@@ -8,6 +8,10 @@ export const buses: BusLink[] = [
     plane: 'in-band-data',
     label: 'PCIe 6.0 Root Port <-> Switch Fabric',
     protocolLayers: ['PCIe 6.0 Flit Mode', 'TLP Routing (ID / 64b Addr)', 'ACS'],
+    interconnectType: 'PCIe 6.0 x16 Flit Fabric',
+    bandwidth: '128 GB/s',
+    lanesOrWidth: 'x16 PAM4 64 GT/s',
+    medium: 'serdes-lanes',
     summary:
       'Root Port to Switch Upstream Port PCIe 6.0 link carrying downstream Configuration/MMIO TLPs and upstream DMA MRd/MWr/MSI-X TLPs subject to ACS policies.',
     specOverlays: [
@@ -43,6 +47,10 @@ export const buses: BusLink[] = [
     plane: 'in-band-data',
     label: '64.0 GT/s PAM4 256B Flit SerDes Link',
     protocolLayers: ['1b/1b PAM4 SerDes', '256B Flit Interleave', 'Retimer Pseudo-Ports'],
+    interconnectType: 'PCIe 6.0 x4 EDSFF E3.S Link',
+    bandwidth: '32 GB/s',
+    lanesOrWidth: 'x4 PAM4 64 GT/s',
+    medium: 'serdes-lanes',
     summary:
       'High-speed 64.0 GT/s PAM4 physical lanes (x1/x2/x4/x8/x16) traversing optional L0/L1-capable Retimers to deliver byte-interleaved 256B Flits and Ordered Sets.',
     specOverlays: [
@@ -79,6 +87,10 @@ export const buses: BusLink[] = [
     plane: 'in-band-data',
     label: 'Flit / Symbol Framing & LTSSM Link Up',
     protocolLayers: ['FEC ECC0..2 Decode', '8B Flit CRC Check', 'LTSSM DL_Active'],
+    interconnectType: 'PCIe 6.0 PIPE 6.x Flit Datapath',
+    bandwidth: '32 GB/s – 128 GB/s',
+    lanesOrWidth: '256B Flit / 1024-bit PIPE',
+    medium: 'on-die-crossbar',
     summary:
       'Transfers FEC-corrected, CRC-verified 256-byte Flits (236B TLP + 6B DLP) and LTSSM LinkUp/Recovery state transitions between Physical and Data Link Layers.',
     specOverlays: [
@@ -115,6 +127,10 @@ export const buses: BusLink[] = [
     plane: 'in-band-data',
     label: 'Ack/Nak Checked TLPs & FC Credit Updates',
     protocolLayers: ['236B TLP Stream', 'Optimized_Update_FC', 'Shared/Merged FC'],
+    interconnectType: 'PCIe 6.0 Ack/Nak TLP & FC Pipe',
+    bandwidth: '128 GB/s',
+    lanesOrWidth: '236B TLP + 4B Opt_FC',
+    medium: 'on-die-crossbar',
     summary:
       'Delivers in-sequence Ack/Nak-verified TLPs from the 236-byte Flit TLP payload region and exchanges InitFC/UpdateFC/Optimized_Update_FC credit releases.',
     specOverlays: [
@@ -150,6 +166,10 @@ export const buses: BusLink[] = [
     plane: 'security-crypto',
     label: 'IDE Stream AES-GCM TLP Encryption/MAC',
     protocolLayers: ['PCIe OHC-C / IDE Prefix', 'AES-GCM-256', '96-bit MAC + PCRC'],
+    interconnectType: 'PCIe 6.0 DOE / IDE Selective Stream',
+    bandwidth: 'AES-GCM-256 Line-Rate',
+    lanesOrWidth: '96b MAC TLP (OHC-C)',
+    medium: 'serdes-lanes',
     summary:
       'Routes TLPs matching Link or Selective IDE Streams through inline AES-GCM-256 payload encryption, header AAD authentication, and 96-bit MAC verification.',
     specOverlays: [
@@ -185,6 +205,10 @@ export const buses: BusLink[] = [
     plane: 'control-admin',
     label: 'CfgRd/CfgWr0 Configuration Transactions',
     protocolLayers: ['CfgRd0 / CfgWr0', 'Cpl / CplD', 'OHC-A3'],
+    interconnectType: 'PCIe 6.0 Type 0 Config ECAM (CfgRd0/Wr0)',
+    bandwidth: 'Non-Posted 1-DW TLP',
+    lanesOrWidth: '32-bit DW + OHC-A3',
+    medium: 'serdes-lanes',
     summary:
       'Carries Non-Posted Type 0 Configuration Read/Write TLPs (Type 04h/24h in Flit Mode with OHC-A3 Byte Enables) to enumerate BARs and Extended Capabilities.',
     specOverlays: [
@@ -215,6 +239,10 @@ export const buses: BusLink[] = [
     plane: 'control-admin',
     label: 'Outbound MSI-X Memory Write IRQ TLP',
     protocolLayers: ['MWr32 / MWr64 Posted TLP', 'MSI-X Vector Table', 'PBA'],
+    interconnectType: 'PCIe 6.0 Posted MWr (16B CQE & MSI-X)',
+    bandwidth: '1-DW IRQ Write TLP',
+    lanesOrWidth: '32-bit Data @ 0xFEE0_xxxx',
+    medium: 'serdes-lanes',
     summary:
       'Reads unmasked MSI-X Table entries (Message Address/Upper Address/Data) to emit Posted 1-DW Memory Write TLPs toward host APIC/ITS interrupt controllers.',
     specOverlays: [
@@ -246,6 +274,10 @@ export const buses: BusLink[] = [
     plane: 'mutation-fault',
     label: 'Malformed/Poisoned/CTO AER Fault Reporting',
     protocolLayers: ['AER Status/Header Log', 'ERR_COR / ERR_NONFATAL / ERR_FATAL Msg'],
+    interconnectType: 'PCIe 6.0 AER Fault & Header Log Bus',
+    bandwidth: 'Event-Driven Msg TLP',
+    lanesOrWidth: '14-DW Flit Header Log',
+    medium: 'on-die-crossbar',
     summary:
       'Signals transaction-layer and link-layer faults (Poisoned TLP, Malformed TLP, ECRC, CTO, UR, IDE Check Failed) into AER Status/Header Log and generates Root Error Messages.',
     specOverlays: [
@@ -276,6 +308,10 @@ export const buses: BusLink[] = [
     plane: 'security-crypto',
     label: 'DOE Extended Cap Object Exchange (SPDM/IDE_KM)',
     protocolLayers: ['DOE Extended Cap (002Eh)', 'CMA / SPDM', 'IDE_KM'],
+    interconnectType: 'PCIe 6.0 DOE / IDE Selective Stream',
+    bandwidth: '32-bit DW Mailbox Stream',
+    lanesOrWidth: 'ExtCap 002Eh (+10h/+14h)',
+    medium: 'serdes-lanes',
     summary:
       'Dispatches Config-Space CfgRd0/CfgWr0 accesses targeting DOE Extended Capability (002Eh) mailboxes (+10h/+14h) to exchange SPDM attestation and IDE_KM key objects.',
     specOverlays: [
@@ -299,5 +335,210 @@ export const buses: BusLink[] = [
     ],
     sourceCitation:
       'PCI Express Base Specification, Revision 6.0, Section 6.30 & 7.9.24, pp. 843-847, 1295-1299',
+  },
+  {
+    id: 'bus-rc-ports-to-switch',
+    fromEntityId: 'rc-root-ports',
+    toEntityId: 'pcie-switch-domain',
+    plane: 'in-band-data',
+    label: 'PCIe 6.0 x16 Root Ports (RP0..RP3) -> Switch USP',
+    protocolLayers: ['PCIe 6.0 Flit Mode', 'Type 1 Bridge Routing', 'ACS P2P Control'],
+    interconnectType: 'PCIe 6.0 x16 Flit Fabric',
+    bandwidth: '128 GB/s',
+    lanesOrWidth: 'x16 PAM4 64 GT/s',
+    medium: 'serdes-lanes',
+    summary:
+      'Connects Root Complex PCIe 6.0 Root Ports (RP0..RP3) to the PCIe Switch Upstream Port, carrying 256-byte Flits across x16 64.0 GT/s PAM4 differential lanes with Secondary/Subordinate bus and ACS policies.',
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: '2.2.4, 4.2.3 & 6.12',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'Type 1 Bridge Bus Numbering & Memory Windows',
+            description:
+              'Forwards downstream BAR0 MMIO / Type 1->0 Config TLPs and upstream 64-bit DMA / MSI-X TLPs between Root Ports and Switch hierarchy.',
+          },
+        ],
+        notes:
+          'Operates in mandatory 256B Flit Mode at 64.0 GT/s with Shared/Merged Flow Control credits.',
+        sourceCitation:
+          'PCI Express Base Specification, Revision 6.0, Section 2.2.4, 4.2.3 & 6.12, pp. 119, 340-352, 751-754',
+      },
+    ],
+    sourceCitation:
+      'PCI Express Base Specification, Revision 6.0, Section 2.2.4 & 4.2.3, pp. 119, 340-352',
+  },
+  {
+    id: 'bus-gpu-p2p-to-pcie-switch',
+    fromEntityId: 'gpu-dma-p2p-gds',
+    toEntityId: 'pcie-switch-domain',
+    plane: 'in-band-data',
+    label: 'GPUDirect Storage BAR1 P2P DMA <-> PCIe 6.0 Switch',
+    protocolLayers: ['PCIe 6.0 Flit Mode', 'ACS Direct Translated P2P', '64-bit BAR1 Aperture'],
+    interconnectType: 'PCIe 6.0 x16 P2P / GPUDirect',
+    bandwidth: '128 GB/s',
+    lanesOrWidth: 'x16 PAM4',
+    medium: 'serdes-lanes',
+    summary:
+      'Zero-copy Peer-to-Peer PCIe 6.0 x16 fabric link allowing NVMe SSD PRP/SGL DMA engines and GPU BAR1 apertures (GPUDirect Storage / cuFile) to transfer payloads directly across Switch Downstream Ports without host DRAM bounce buffers.',
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: '6.12 (ACS P2P Direct Translated & Redirect Controls)',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'ACS Direct Translated P2P (Offset 06h[6])',
+            description:
+              'Allows Translated (AT=10b) or unredirected 64-bit Memory Read/Write TLPs to route directly between NVMe DSP and GPU DSP at 128 GB/s.',
+          },
+        ],
+        notes:
+          'Eliminates CPU DRAM bounce copies and Root Complex Host Bridge traversal on AI training/checkpointing reads and writes.',
+        sourceCitation:
+          'PCI Express Base Specification, Revision 6.0, Section 6.12, pp. 751-754; PCI Express Technology (MindShare), Ch. 19',
+      },
+    ],
+    sourceCitation:
+      'PCI Express Base Specification, Revision 6.0, Section 6.12, pp. 751-754',
+  },
+  {
+    id: 'bus-switch-to-retimer',
+    fromEntityId: 'pcie-switch-domain',
+    toEntityId: 'pcie-retimer-phy',
+    plane: 'in-band-data',
+    label: 'Switch DSP -> 64 GT/s PAM4 Retimer Segment A',
+    protocolLayers: ['64.0 GT/s PAM4 1b/1b', 'LTSSM Phase 2/3 EQ', '256B Flit Stream'],
+    interconnectType: 'PCIe 6.0 x16 Flit Fabric',
+    bandwidth: '128 GB/s',
+    lanesOrWidth: 'x16 PAM4 64 GT/s',
+    medium: 'serdes-lanes',
+    summary:
+      'First physical PCB/riser differential Link segment from PCIe Switch Downstream Port to Retimer Upstream Pseudo Port with independent 64.0 GT/s Phase 2/3 Link Equalization.',
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: '4.3.1 & 4.3.2 (Supported Retimer Topologies)',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'Upstream Link Segment Equalization',
+            description:
+              'Retimer Upstream Pseudo Port terminates Segment A ISI loss, recovers CDR clock, and re-transmits clean PAM4 symbols onto Segment B.',
+          },
+        ],
+        notes:
+          'Control SKP Ordered Sets with Margin Payload (ExtCap 0027h) address Retimer Pseudo-Port Receivers in-band.',
+        sourceCitation:
+          'PCI Express Base Specification, Revision 6.0, Section 4.3.1-4.3.2, pp. 564-567',
+      },
+    ],
+    sourceCitation:
+      'PCI Express Base Specification, Revision 6.0, Section 4.3.1-4.3.2, pp. 564-567',
+  },
+  {
+    id: 'bus-retimer-to-edsff',
+    fromEntityId: 'pcie-retimer-phy',
+    toEntityId: 'pcie-edsff-connector',
+    plane: 'in-band-data',
+    label: 'Retimer Segment B -> EDSFF E3.S SFF-TA-1002 Bay',
+    protocolLayers: ['64.0 GT/s PAM4 Precoded', '16-Tap DFE Reach Ext', 'SFF-TA-1002 Stripline'],
+    interconnectType: 'PCIe 6.0 x4 EDSFF E3.S Link',
+    bandwidth: '32 GB/s',
+    lanesOrWidth: 'x4 PAM4 64 GT/s (1C)',
+    medium: 'serdes-lanes',
+    summary:
+      'Re-timed and equalized 64.0 GT/s PAM4 backplane differential trace driving the SFF-TA-1002 EDSFF E3.S / E1.S hot-swap drive bay within the 36 dB end-to-end channel loss budget.',
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: '4.3.2 & 8.4.1.10',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'Downstream Pseudo Port -> EDSFF Backplane Segment',
+            description:
+              'Compensates backplane + orthogonal connector insertion loss with TX Precoding and 3-tap FIR pre/post-cursor equalization.',
+          },
+        ],
+        notes:
+          'Supports x4 (1C, 32 GB/s), x8 (2C, 64 GB/s), or x16 (4C, 128 GB/s) EDSFF backplane bays.',
+        sourceCitation:
+          'PCI Express Base Specification, Revision 6.0, Section 4.3.2 & 8.4.1.10, pp. 566-567, 1374-1375',
+      },
+    ],
+    sourceCitation:
+      'PCI Express Base Specification, Revision 6.0, Section 4.3.2 & 8.4.1.10, pp. 566-567, 1374-1375',
+  },
+  {
+    id: 'bus-edsff-to-endpoint',
+    fromEntityId: 'pcie-edsff-connector',
+    toEntityId: 'pcie-endpoint-interface',
+    plane: 'in-band-data',
+    label: 'SFF-TA-1002 Card-Edge Fingers + PERST#/REFCLK/PWRBRK#',
+    protocolLayers: ['SFF-TA-1002 / SFF-TA-1009', '64.0 GT/s PAM4 + 100MHz SRIS', '12V + Sideband'],
+    interconnectType: 'PCIe 6.0 x4 EDSFF E3.S Link',
+    bandwidth: '32 GB/s',
+    lanesOrWidth: 'x4 PAM4 64 GT/s + Pins',
+    medium: 'serdes-lanes',
+    summary:
+      'Mates the EDSFF E3.S / E1.S SSD paddle-card gold fingers to the PCIe Endpoint Upstream Port, delivering x4/x8/x16 64 GT/s PAM4 lanes, 100 MHz REFCLK (Common/SRIS), PERST#, PWRBRK#, and 12V/3.3Vaux.',
+    specOverlays: [
+      {
+        specName: 'OCP Datacenter NVMe SSD Specification v2.8',
+        sectionRef: 'Section 10.1 (GFF-3..5) & Section 10.7 (FFE3-1..6)',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'SFF-TA-1009 Pin & Signal Interface',
+            description:
+              'Delivers high-speed PETp/n & PERp/n pairs with full/partial lane reversal plus PERST#, PWRDIS, PWRBRK#, and 3.3V SMBus v3.2.',
+          },
+        ],
+        notes:
+          'SRIS vs Common Clock mode switches cleanly on power cycle or PERST# assertion (FFE3-3).',
+        sourceCitation:
+          'OCP Datacenter NVMe SSD Specification v2.8, Section 10.1 & 10.7, pp. 232, 237-238',
+      },
+    ],
+    sourceCitation:
+      'OCP Datacenter NVMe SSD Specification v2.8, Section 10.1 & 10.7, pp. 232, 237-238',
+  },
+  {
+    id: 'bus-endpoint-to-sriov',
+    fromEntityId: 'pcie-endpoint-interface',
+    toEntityId: 'pcie-sriov-vf-array',
+    plane: 'control-admin',
+    label: 'SR-IOV PF0 / VF1..VF64 ARI RID & VFBAR0 Demux',
+    protocolLayers: ['SR-IOV ExtCap (0010h)', 'ARI 8-bit Function ID', 'VF BAR0 Stride'],
+    interconnectType: 'SR-IOV PF/VF RID & BAR Demux',
+    bandwidth: '32 GB/s – 128 GB/s',
+    lanesOrWidth: 'PF0 + 64 VFs (ARI)',
+    medium: 'on-die-crossbar',
+    summary:
+      'Demultiplexes inbound MMIO/Config TLPs and tags outbound DMA/MSI-X TLPs across PF0 and VF1..VF64 using ARI 8-bit Function numbers and strided VF BAR0/1 apertures.',
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: '9.3.3.3 & 9.3.3.9–9.3.3.14',
+        requirementLevel: 'optional',
+        fieldsOrRegisters: [
+          {
+            name: 'VF Enable, VF MSE & VF BAR0 Aperture',
+            offset: 'SR-IOV + 08h / +24h',
+            description:
+              'Routes MMIO address VFBAR0 + (v - 1) * PageSize and ARI RID FirstVFOffset + (v - 1) * VFStride to VFv.',
+          },
+        ],
+        notes:
+          'Supports isolated per-VF Function Level Reset (PXDC.IFLR) and 14-bit Extended Tag Requester IDs.',
+        sourceCitation:
+          'PCI Express Base Specification, Revision 6.0, Section 9.3.3, pp. 1450-1463',
+      },
+    ],
+    sourceCitation:
+      'PCI Express Base Specification, Revision 6.0, Section 9.3.3, pp. 1450-1463',
   },
 ];

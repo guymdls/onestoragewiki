@@ -1,7 +1,8 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import {
   ArrowRight,
   BookOpen,
+  Cable,
   ChevronDown,
   ChevronUp,
   Compass,
@@ -12,7 +13,9 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import type { BusLink, Entity, Flow } from '../../schema/atlas';
-import { PLANE_META, planeColor } from '../shell/planeMeta';
+import { useAtlasStore } from '../../store/atlasStore';
+import { buildEntityHierarchy, getInterconnectMediumMeta } from '../shell/interconnectMeta';
+import { PLANE_META, planeColor, planeTint } from '../shell/planeMeta';
 import { deriveOverview } from './deriveOverview';
 
 export interface OverviewPanelProps {
@@ -25,10 +28,14 @@ export interface OverviewPanelProps {
   description?: string;
   /** Drill into a top-level domain (zoom the canvas to it). */
   onDrillIn: (entityId: string) => void;
+  /** Select a representative interconnect bus link to inspect. */
+  onSelectBus?: (busId: string) => void;
   /** Start a guided flow. When omitted the "Start here" section is hidden. */
   onStartFlow?: (flowId: string) => void;
   /** Number of "Start here" flows to suggest. */
   starterCount?: number;
+  /** Interconnect types shown before "Show all". */
+  interconnectLimit?: number;
   /** Specs shown before "Show all". */
   specLimit?: number;
 }
@@ -36,12 +43,23 @@ export interface OverviewPanelProps {
 const DEFAULT_DESCRIPTION =
   'An interactive, citation-backed map of the storage stack — from host software through the interconnect and controller down to the media, plus the management and security paths around them. Explore the topology as isometric zones, drill into any block, and replay protocol flows step by step with live queue, register and mapping state next to the exact specification sections behind each step.';
 
-function SectionTitle({ icon: Icon, children }: { icon: typeof Layers; children: ReactNode }) {
+function SectionTitle({
+  icon: Icon,
+  children,
+  trailing,
+}: {
+  icon: typeof Layers;
+  children: ReactNode;
+  trailing?: ReactNode;
+}) {
   return (
-    <h3 className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-      <Icon className="h-3 w-3" />
-      <span>{children}</span>
-    </h3>
+    <div className="flex items-center justify-between gap-2">
+      <h3 className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+        <Icon className="h-3 w-3" />
+        <span>{children}</span>
+      </h3>
+      {trailing}
+    </div>
   );
 }
 
@@ -63,10 +81,13 @@ export function OverviewPanel({
   title = 'Storage Protocol Atlas',
   description = DEFAULT_DESCRIPTION,
   onDrillIn,
+  onSelectBus,
   onStartFlow,
   starterCount = 4,
+  interconnectLimit = 8,
   specLimit = 6,
 }: OverviewPanelProps) {
+  const [showAllInterconnects, setShowAllInterconnects] = useState(false);
   const [showAllSpecs, setShowAllSpecs] = useState(false);
 
   const data = useMemo(
@@ -74,8 +95,35 @@ export function OverviewPanel({
     [entities, buses, flows, starterCount],
   );
 
-  const entityById = useMemo(() => new Map(entities.map((e) => [e.id, e])), [entities]);
+  const hierarchy = useMemo(() => buildEntityHierarchy(entities), [entities]);
+  const entityById = hierarchy.entityById;
 
+  const handleInspectBus = useCallback(
+    (busId: string) => {
+      if (onSelectBus) {
+        onSelectBus(busId);
+        return;
+      }
+      const bus = buses.find((b) => b.id === busId);
+      const commonContainer = bus
+        ? hierarchy.findCommonZoomContainer(bus.fromEntityId, bus.toEntityId)
+        : null;
+      const store = useAtlasStore.getState();
+      if (commonContainer !== null && store.zoomEntityId === null) {
+        onDrillIn(commonContainer);
+      }
+      if (store.buses.some((b) => b.id === busId)) {
+        store.selectFromSearch('bus', busId, commonContainer);
+      } else {
+        store.selectBus(busId);
+      }
+    },
+    [onSelectBus, buses, hierarchy, onDrillIn],
+  );
+
+  const visibleInterconnects = showAllInterconnects
+    ? data.interconnects
+    : data.interconnects.slice(0, interconnectLimit);
   const visibleSpecs = showAllSpecs ? data.specs : data.specs.slice(0, specLimit);
   const maxCitations = data.specs[0]?.citations ?? 1;
 
@@ -90,9 +138,10 @@ export function OverviewPanel({
           </h2>
         </div>
         <p className="text-xs leading-relaxed text-slate-700 dark:text-slate-300">{description}</p>
-        <div className="grid grid-cols-4 gap-1.5">
+        <div className="grid grid-cols-5 gap-1.5">
           <Stat value={data.domains.length} label="domains" />
           <Stat value={data.totals.entities} label="blocks" />
+          <Stat value={data.totals.buses} label="links" />
           <Stat value={data.totals.flows} label="flows" />
           <Stat value={data.totals.citations} label="citations" />
         </div>
@@ -101,7 +150,7 @@ export function OverviewPanel({
             <MousePointerClick className="mt-0.5 h-3 w-3 shrink-0 text-blue-600 dark:text-blue-400" />
             <span>
               <strong className="font-semibold text-slate-800 dark:text-slate-100">Click</strong> a
-              block or link to inspect it;{' '}
+              block or interconnect to inspect its specs and sub-components;{' '}
               <strong className="font-semibold text-slate-800 dark:text-slate-100">
                 double-click
               </strong>{' '}
@@ -152,9 +201,23 @@ export function OverviewPanel({
                     {d.entity.summary}
                   </p>
                 )}
+                {d.entity.specs && d.entity.specs.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {d.entity.specs.slice(0, 2).map((spec) => (
+                      <span
+                        key={`${spec.label}:${spec.value}`}
+                        className="truncate rounded border border-slate-200/90 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-slate-700 dark:border-slate-700/80 dark:bg-slate-800/80 dark:text-slate-300"
+                      >
+                        {spec.value}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-slate-500 dark:text-slate-400">
                   <span className="font-mono tabular-nums">
-                    {d.childCount} sub-component{d.childCount === 1 ? '' : 's'}
+                    {d.descendantCount > d.childCount
+                      ? `${d.descendantCount} sub-components`
+                      : `${d.childCount} sub-component${d.childCount === 1 ? '' : 's'}`}
                   </span>
                   {d.flowCount > 0 && (
                     <span className="font-mono tabular-nums">
@@ -177,6 +240,123 @@ export function OverviewPanel({
               </button>
             ))}
           </div>
+        </section>
+      )}
+
+      {/* Interconnect Types & Fabrics Directory */}
+      {data.interconnects.length > 0 && (
+        <section className="space-y-2 rounded-xl border border-slate-200/90 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/50">
+          <SectionTitle
+            icon={Cable}
+            trailing={
+              <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 font-mono text-[10px] tabular-nums text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+                {data.totals.buses} total links
+              </span>
+            }
+          >
+            Interconnect Types &amp; Fabrics ({data.interconnects.length})
+          </SectionTitle>
+
+          <div className="space-y-1.5">
+            {visibleInterconnects.map((item) => {
+              const mediumMeta = getInterconnectMediumMeta(item.medium);
+              const fromEnt = entityById.get(item.sampleEndpoints.fromId);
+              const toEnt = entityById.get(item.sampleEndpoints.toId);
+              const sampleRoute = `${fromEnt?.shortLabel ?? item.sampleEndpoints.fromId} → ${
+                toEnt?.shortLabel ?? item.sampleEndpoints.toId
+              }`;
+
+              return (
+                <button
+                  key={item.interconnectType}
+                  type="button"
+                  onClick={() => handleInspectBus(item.representativeBusId)}
+                  title={`Inspect ${item.interconnectType} (${sampleRoute})`}
+                  className="group flex w-full min-w-0 items-stretch gap-2.5 rounded-xl border border-slate-200 bg-white p-2.5 text-left transition-all hover:border-blue-400 hover:bg-blue-50/40 hover:shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-slate-800 dark:bg-slate-900/80 dark:hover:border-blue-500 dark:hover:bg-blue-950/25"
+                >
+                  {/* Semantic Plane Color Bar */}
+                  <span
+                    aria-hidden
+                    className="w-1 shrink-0 rounded-full"
+                    style={{ backgroundColor: planeColor(item.primaryPlane) }}
+                  />
+
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="min-w-0 break-words font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
+                        {item.interconnectType}
+                      </span>
+
+                      <span className="inline-flex shrink-0 items-center gap-1">
+                        <span
+                          className="rounded-full border px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums"
+                          style={{
+                            borderColor: planeTint(item.primaryPlane, 40),
+                            backgroundColor: planeTint(item.primaryPlane, 10),
+                            color: planeColor(item.primaryPlane),
+                          }}
+                        >
+                          {item.busCount} {item.busCount === 1 ? 'link' : 'links'}
+                        </span>
+                        <ArrowRight className="h-3.5 w-3.5 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-600 dark:group-hover:text-blue-400" />
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                      {mediumMeta && (
+                        <span
+                          className={`rounded border px-1.5 py-0.5 font-medium ${mediumMeta.badgeClass}`}
+                        >
+                          {mediumMeta.short}
+                        </span>
+                      )}
+
+                      {item.bandwidth && (
+                        <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono font-semibold tabular-nums text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                          {item.bandwidth}
+                        </span>
+                      )}
+
+                      {item.lanesOrWidth && (
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono tabular-nums text-slate-600 dark:bg-slate-800/80 dark:text-slate-300">
+                          {item.lanesOrWidth}
+                        </span>
+                      )}
+
+                      <span className="ml-auto inline-flex items-center gap-1 truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                        {item.planes.map((p) => (
+                          <span
+                            key={p}
+                            title={PLANE_META[p].label}
+                            className="h-1.5 w-1.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: planeColor(p) }}
+                          />
+                        ))}
+                        <span className="max-w-[130px] truncate">{sampleRoute}</span>
+                      </span>
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {data.interconnects.length > interconnectLimit && (
+            <button
+              type="button"
+              onClick={() => setShowAllInterconnects((v) => !v)}
+              className="inline-flex items-center gap-1 pt-0.5 text-[11px] font-medium text-blue-700 hover:underline dark:text-blue-300"
+            >
+              {showAllInterconnects ? (
+                <ChevronUp className="h-3 w-3" />
+              ) : (
+                <ChevronDown className="h-3 w-3" />
+              )}
+              {showAllInterconnects
+                ? 'Show fewer fabrics'
+                : `Show all ${data.interconnects.length} interconnect types`}
+            </button>
+          )}
         </section>
       )}
 

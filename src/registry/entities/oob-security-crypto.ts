@@ -12,6 +12,14 @@ export const entities: Entity[] = [
     iconType: 'shield-check',
     summary:
       'Unifies out-of-band NVMe-MI management, TCG Opal SED locking, inline AES-XTS encryption, and SPDM/DICE attestation',
+    layoutTier: 4,
+    visualArchetype: 'security-hsm',
+    specs: [
+      { label: 'OOB Transports', value: 'SMBus 400 kHz + PCIe VDM' },
+      { label: 'Attestation', value: 'SPDM 1.4.1 · DICE · ML-DSA-87' },
+      { label: 'Inline Cipher', value: 'XTS-AES-256/512 · FIPS 140-3 L2' },
+      { label: 'SED Governance', value: 'TCG Core 2.01 / Opal 2.30' },
+    ],
     deepDetails:
       'Root security and out-of-band management domain inside the NVMe SSD subsystem. Isolates BMC-facing MCTP/NVMe-MI Management Endpoints and auxiliary SMBus/I2C/I3C FRU paths from the host PCIe data plane, governs TCG Core 2.01 / Opal 2.30 Security Providers (Admin SP and Locking SP) over Security Send/Receive (81h/82h), feeds hardware media encryption keys into the inline XTS-AES-256 / Key-Per-I/O crypto engine, roots firmware identity in DICE/CNSA 2.0 Secure Boot with SPDM 1.4 dual-bank attestation, and enforces Command & Feature Lockdown (Log 14h) and multi-phase Sanitize (Opcode 84h / Log 81h).',
     specOverlays: [
@@ -77,6 +85,13 @@ export const entities: Entity[] = [
     iconType: 'server',
     summary:
       'Executes NVMe-MI Control Primitives, MI Command Set, Tunneled NVMe Admin Commands, and PCIe Config Read',
+    visualArchetype: 'bmc-module',
+    specs: [
+      { label: 'MCTP Msg Type', value: 'MT = 4h (NVMe-MI Rev 2.2)' },
+      { label: 'Command Slots', value: '2 Slots (CSI 0/1) · 4,224B Max' },
+      { label: 'Message Sets', value: 'Ctrl Prim · MI · Admin · PCIe · AEM' },
+      { label: 'Integrity MIC', value: '32-bit CRC-32C (1EDC6F41h)' },
+    ],
     deepDetails:
       'Two-slot (Command Slot 0 and Command Slot 1, selected via CSI bit) NVMe-MI responder implementing the Receive -> Process -> Transmit -> Idle servicing state machine. Dispatches NMIMT message types: 0h Control Primitives (Pause 00h, Resume 01h, Abort 02h, Get State 03h, Replay 04h), 1h Management Interface Command Set (opcodes 00h–0Fh), 2h Tunneled NVMe Admin Commands (Get Log Page 02h, Identify 06h, Get Features 0Ah, Lockdown 24h, Sanitize 84h, etc. over OOB only), 4h PCIe Command Set (Config/Memory/IO R/W), and 5h Asynchronous Event Messages (AEM).',
     defaultStateVisual: {
@@ -257,6 +272,13 @@ export const entities: Entity[] = [
     iconType: 'network',
     summary:
       'Packetizes NVMe-MI/SPDM messages over MCTP (100/400kHz SMBus 250B MTU or PCIe VDM MPS) with CRC-32C MIC',
+    visualArchetype: 'connector-phy',
+    specs: [
+      { label: '2-Wire Binding', value: 'SMBus 400 kHz / 1 MHz @ 3Ah' },
+      { label: 'In-Band Sideband', value: 'MCTP over PCIe VDM (PF0)' },
+      { label: 'Packet MTU', value: '64B Default -> 250B SMBus / MPS' },
+      { label: 'Multiplexing', value: 'NVMe-MI (MT=4h) + SPDM (DSP0276)' },
+    ],
     deepDetails:
       'Implements DMTF MCTP Base (DSP0236) framing, multi-packet assembly/segmentation (SOM, EOM, Pkt Seq #, Msg tag, TO, Source/Destination EID), and transport bindings across 2-Wire SMBus/I2C (default 7-bit/8-bit address 3Ah, 100 kHz / 400 kHz / 1 MHz frequencies via Configuration Identifier 01h, up to 250-byte MTU with SMBus PEC; optional MIPI I3C with MDB AEh / DCR CCh and 64B default MTU) and PCIe Vendor Defined Messages (VDMs on Function 0). Computes and validates the 32-bit CRC-32C (Castagnoli poly 1EDC6F41h, Init FFFFFFFFh, RefIn/RefOut True, XorOut FFFFFFFFh) Message Integrity Check (MIC) over the NVMe-MI Message Body.',
     defaultStateVisual: {
@@ -410,6 +432,13 @@ export const entities: Entity[] = [
     iconType: 'database',
     summary:
       'Exposes Vital Product Data (VPD) and 32B SMBus Appendix A status even when main PCIe link is down',
+    visualArchetype: 'register-bank',
+    specs: [
+      { label: 'FRU I2C Addr', value: 'A6h (SSD) / A4h (Carrier)' },
+      { label: 'EEPROM Size', value: '256 B – 64 KiB IPMI MultiRecord' },
+      { label: 'Basic Mgmt', value: 'SMBus D4h (32B Appendix A + PEC)' },
+      { label: 'Standby Power', value: '3.3Vaux Active w/ Link Down' },
+    ],
     deepDetails:
       'Provides auxiliary-power out-of-band inventory and health visibility. Houses the 256 B to 65,536 B IPMI-formatted FRU Information Device containing Common Header, Product Info Area, and NVMe MultiRecord / PCIe Port / Topology MultiRecord Areas accessible at SMBus/I2C address A6h (non-Carrier SSD) or A4h (Carrier) and via NVMe-MI VPD Read (05h) / VPD Write (06h). Also implements the legacy 32-byte NVMe Basic Management Command (Appendix A) at SMBus address D4h (Command Code 00h: Status Flags SFLGS, inverted SMART Warnings SMTW, Composite Temp CTemp, PDLU, COTWT, Current Power CPWR + PEC; Command Code 08h: 2B VID + 20B Serial Number + PEC; Send Byte FFh clears SARB arbitration bit).',
     defaultStateVisual: {
@@ -522,6 +551,13 @@ export const entities: Entity[] = [
     iconType: 'activity',
     summary:
       'Manages ME Buffer Read/Write, Persistent Data Area (PDA), and Asynchronous Event Messages (AEM) to BMC',
+    visualArchetype: 'queue-ring',
+    specs: [
+      { label: 'ME Buffer Ops', value: 'Opcodes 0Ah Read / 0Bh Write' },
+      { label: 'Persistent Area', value: 'PDA 0Dh–0Fh (4K/512B/Byte)' },
+      { label: 'BMC Alert Push', value: 'NMIMT=5h AEM (<= 4 KiB List)' },
+      { label: 'Sanitize Hook', value: 'Auto-Zeroed on Subsystem Sanitize' },
+    ],
     deepDetails:
       'Houses three OOB state engines inside the Management Endpoint: (1) Management Endpoint Buffer (opcodes 0Ah Read / 0Bh Write, referenced by NMH.MEB=1b) for staging large command/response payloads and automatically zeroed upon NVM Subsystem Sanitize (returning Management Endpoint Buffer Cleared Due to Sanitize); (2) NVMe-MI Persistent Data Area (PDA, opcodes 0Dh Read / 0Eh Write / 0Fh Write Zeroes with DFORMAT 4KiB/512B/Byte) stored in non-volatile memory and cleared to 0h by sanitize; and (3) Asynchronous Event Message (AEM, NMIMT=5h) engine implementing AE Armed / AE Disarmed states, AEM Delay & Transmission Intervals, AE Occurrence List (up to 4 KiB, Overflow AEOLO bit), and AE Sync via Configuration Set/Get Identifier 04h.',
     defaultStateVisual: {
@@ -648,6 +684,13 @@ export const entities: Entity[] = [
     iconType: 'shield',
     summary:
       'Implements TCG Core 2.01 / Opal 2.30 over NVMe Security Send/Receive (Protocols 01h/02h)',
+    visualArchetype: 'security-hsm',
+    specs: [
+      { label: 'NVMe Opcodes', value: '81h Sec Send / 82h Sec Recv' },
+      { label: 'Sec Protocols', value: '00h FIPS · 01h TCG · 02h Reset' },
+      { label: 'SSC Profile', value: 'Opal v2.30 (0203h) + Single User' },
+      { label: 'DataStore Size', value: '>= 10 MiB Non-Volatile Table' },
+    ],
     deepDetails:
       'Cryptographic policy processor embedded inside the SSD controller implementing the TCG Storage Architecture Core 2.01 and Opal SSC 2.30 Trusted Peripheral (TPer) model. Terminates NVMe Admin Security Send (opcode 81h) and Security Receive (opcode 82h) commands carrying Security Protocols 00h (Supported Protocols / FIPS 140), 01h (TCG Storage Architecture / IF-SEND & IF-RECV), 02h (Stack Protocol Reset / TPER_RESET), and EAh (NVMe Security), and contains the Session Manager, Admin SP, and Locking SP.',
     specOverlays: [
@@ -706,6 +749,13 @@ export const entities: Entity[] = [
     iconType: 'workflow',
     summary:
       'Handles Level 0 Discovery, ComID allocation, Sync/Async packet framing, and SP session state machines',
+    visualArchetype: 'controller-asic',
+    specs: [
+      { label: 'Static ComIDs', value: '0001h L0 Disc · 0004h TPER_RESET' },
+      { label: 'Dynamic ComIDs', value: '1000h–FFFFh Sync Sessions' },
+      { label: 'MaxComPacket', value: '>= 2,048 B (Token >= 1,992 B)' },
+      { label: 'Packet Framing', value: 'ComPacket -> Packet (TSN:HSN)' },
+    ],
     deepDetails:
       'Parses and emits TCG ComPacket / Packet / Data Subpacket frames (Minimum MaxComPacketSize 2048 B, MaxPacketSize 2028 B, MaxIndTokenSize 1992 B) and tokenized method byte streams (Tiny/Short/Medium/Long atoms, Start/End List, CALL, EOD, EOS). Routes static ComID 0x0001 (Level 0 Discovery), ComID 0x0004 (TPER_RESET on Protocol 0x02), and dynamic/static ComIDs 0x1000–0xFFFF to Session Manager methods: Properties, StartSession (HostSessionID, SPID, Write, HostChallenge, HostSigningAuthority), SyncSession (TSN:HSN), and CloseSession.',
     defaultStateVisual: {
@@ -811,6 +861,13 @@ export const entities: Entity[] = [
     iconType: 'key',
     summary:
       'Owns SP lifecycle (Issued/Manufactured), SID/PSID authorities, Activate(LockingSP), and Revert/RevertSP',
+    visualArchetype: 'security-hsm',
+    specs: [
+      { label: 'Admin SP UID', value: '00 00 02 05 00 00 00 01' },
+      { label: 'Authorities', value: 'SID · MSID · Makers · PSID' },
+      { label: 'PSID Entropy', value: '32-Char ASCII (>= 160-bit)' },
+      { label: 'Brute-Force Guard', value: 'TryLimit=10 · 100–250 ms KDF' },
+    ],
     deepDetails:
       'Primary governance Security Provider (UID 00 00 02 05 00 00 00 01) instantiated in the Manufactured state at factory. Manages the SP table (tracking Locking SP UID 00 00 02 05 00 00 00 02 from Manufactured-Inactive to Manufactured via Activate), TPerInfo, Authority table (Anybody, Admins, Makers, SID UID 00 00 00 09 00 00 00 06, Admin1), and C_PIN table (C_PIN_SID UID 00 00 00 0B 00 00 00 01, C_PIN_MSID UID 00 00 00 0B 00 00 84 02). Enforces OCP TryLimit=10, Persistence=FALSE, 100–250 ms cryptographic KDF auth delay, and Physical Presence SID (PSID: 32 ASCII chars, >=160-bit entropy) Revert to Original Factory State.',
     defaultStateVisual: {
@@ -935,6 +992,13 @@ export const entities: Entity[] = [
     iconType: 'lock',
     summary:
       'Enforces per-namespace Locking Ranges (16+ per NS), Read/WriteLockEnabled, MBR Shadow, and Cryptographic Erase',
+    visualArchetype: 'security-hsm',
+    specs: [
+      { label: 'Locking SP UID', value: '00 00 02 05 00 00 00 02' },
+      { label: 'Locking Bands', value: 'Global + >= 16 Ranges / NS' },
+      { label: 'Shadow MBR', value: '>= 128 MiB Pre-Boot Region' },
+      { label: 'Crypto Erase', value: 'GenKey (10h) / RevertSP (11h)' },
+    ],
     deepDetails:
       'Governs LBA-range access control and per-band Media Encryption Keys (MEKs) once activated. Implements LockingInfo (UID 00 00 08 01 00 00 00 01, MaxRanges >= 8 in Opal / >= 16 per namespace in OCP DSSD 2.8), Locking table (GlobalRange 00 00 08 02 00 00 00 01 and Range1..RangeN 00 00 08 02 00 03 NN NN with RangeStart, RangeLength, ReadLockEnabled, WriteLockEnabled, ReadLocked, WriteLocked, LockOnReset {Power Cycle, Programmatic}, ActiveKey), MBRControl (00 00 08 03 00 00 00 01 Enable/Done/DoneOnReset) + >=128 MiB Shadow MBR byte table (00 00 08 04), K_AES_256 key objects (00 00 08 06 ...), >=10 MiB DataStore, and MethodIDs GenKey (00 00 00 06 00 00 00 10) and RevertSP (00 00 00 06 00 00 00 11).',
     defaultStateVisual: {
@@ -1045,6 +1109,13 @@ export const entities: Entity[] = [
     iconType: 'key-round',
     summary:
       'Encrypts/decrypts user data inline at wire speed using per-band MEK or NVMe Key-Per-I/O keys (FIPS 140)',
+    visualArchetype: 'security-hsm',
+    specs: [
+      { label: 'Cipher Engine', value: 'XTS-AES-256/512 · AES-GCM-256' },
+      { label: 'Line Throughput', value: '32–64 GB/s Zero-Stall Inline' },
+      { label: 'Key Selection', value: 'Opal Band MEK + NVMe KPIOTAG' },
+      { label: 'FIPS Boundary', value: 'FIPS 140-3 L2 · SP 800-90 DRNG' },
+    ],
     deepDetails:
       'Inline hardware cryptographic pipeline sitting in the datapath between host DMA and flash media. Implements NIST SP 800-38E / IEEE 1619 XTS-AES-256 (or AES-256-GCM per NIST SP 800-38D) inside a FIPS 140-3 Level 2 capable cryptographic boundary seeded by NIST SP 800-90A/B/C DRNG. Selects keyslot per LBA range from TCG Locking SP K_AES_256 MEKs or per-I/O command using NVMe Base 2.4 Key Per I/O (Identify Controller KPIOS, Namespace KPIOSNS/KPIOENS, Submission Queue Entry CETYPE=1h KPIOTAG & CEV=16-bit KEYTAG). Supports instant hardware zeroization for TCG GenKey/Revert and NVMe Sanitize Crypto Erase.',
     defaultStateVisual: {
@@ -1279,6 +1350,13 @@ export const entities: Entity[] = [
     iconType: 'cpu',
     summary:
       'CNSA 2.0 immutable ROM RoT, DICE measurement chain, and dual-bank SPDM 1.4 device/FW attestation over DOE/MCTP',
+    visualArchetype: 'security-hsm',
+    specs: [
+      { label: 'Hardware RoT', value: 'Immutable ROM CRTM + TCG DICE' },
+      { label: 'PQC Signatures', value: 'CNSA 1.0 + CNSA 2.0 (ML-DSA-87)' },
+      { label: 'Attestation', value: 'SPDM 1.4.1 Dual-Bank + CoRIM' },
+      { label: 'Bindings', value: 'PCIe DOE 1.1 · MCTP SMBus/VDM' },
+    ],
     deepDetails:
       'Establishes immutable hardware identity and remote attestation. At reset, immutable ROM Core Root of Trust for Measurement (CRTM) verifies dual CNSA 1.0 + CNSA 2.0 (ML-DSA-87) firmware signatures with anti-rollback Security Version Number (SVN) and >=4 key revocations (>=5 keys), deriving layered DICE AliasCert/DeviceCert identities. Serves DMTF SPDM 1.4.1 (backwards compatible to 1.1) and PCI-SIG CMA-SPDM over PCIe Data Object Exchange (DOE Rev 1.1), MCTP over SMBus/I2C, MCTP over I3C, and MCTP over PCIe VDM, exposing dual-bank certificate chains (classical + ML-DSA-87) and signed measurement blocks (00h ROM, 01h mutable FW, 02h HW straps/debug, 03h FW config, 08h HEM) matching vendor CoRIM/COSE Reference Integrity Manifests.',
     defaultStateVisual: {
@@ -1413,6 +1491,13 @@ export const entities: Entity[] = [
     iconType: 'alert-triangle',
     summary:
       'Enforces OOB/In-band Command & Feature Lockdown and multi-phase Sanitize (Block/Crypto/Overwrite + Log 81h)',
+    visualArchetype: 'security-hsm',
+    specs: [
+      { label: 'Lockdown Cmd', value: 'Opcode 24h · Log Page 14h' },
+      { label: 'Filter Scopes', value: 'Admin · FID · MI · PCIe (IFC 0–2)' },
+      { label: 'Sanitize Cmd', value: 'Opcode 84h · Log Page 81h' },
+      { label: 'Erase Modes', value: 'Crypto · Block · Overwrite + EMVS' },
+    ],
     deepDetails:
       'Policy and eradication enforcement engine combining two NVMe Base 2.4 security mechanisms: (1) Command and Feature Lockdown (Admin opcode 24h, Log Page 14h) prohibiting or allowing specific Admin opcodes (SCP=0h), Set Features FIDs (SCP=2h), MI opcodes (SCP=3h), or PCIe MI opcodes (SCP=4h) across Admin SQ (IFC=00b), Admin SQ + OOB ME (IFC=01b), or OOB ME (IFC=10b), scoped via CSEL/CSS; and (2) NVM Subsystem / Namespace Sanitize State Machine (Admin opcodes 84h / 8Ch, Log Pages 81h / 7Fh) driving Idle -> Restricted/Unrestricted Processing -> Media Verification (EMVS) -> Post-Verification Deallocation -> Idle (or Restricted/Unrestricted Failure), updating SPROG, SSTAT (SOS/GDE/MVCNCLD/NDE/PRGD), and blocking conflicting Admin/I/O commands and zeroing ME Buffer & PDA.',
     defaultStateVisual: {

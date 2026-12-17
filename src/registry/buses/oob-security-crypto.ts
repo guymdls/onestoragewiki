@@ -8,6 +8,10 @@ export const buses: BusLink[] = [
     plane: 'oob-management',
     label: 'MCTP Demux & MIC Verification -> MI Handler',
     protocolLayers: ['SMBus/I2C / I3C / PCIe VDM', 'MCTP (DSP0236)', 'NVMe-MI MT=4h + CRC-32C MIC'],
+    interconnectType: 'MCTP Demux & CRC-32C Pipe',
+    bandwidth: '4,224B Max Msg',
+    lanesOrWidth: '2-Slot CSI 0/1 Demux',
+    medium: 'sideband-oob',
     summary:
       'Reassembles multi-packet MCTP frames (SOM/EOM/PktSeq), verifies the 32-bit CRC-32C Message Integrity Check (when IC=1b), and dispatches NVMe-MI Control Primitives (NMIMT=0h) and Command Messages (NMIMT=1h/2h/4h) to Command Slot 0 or 1.',
     specOverlays: [
@@ -46,6 +50,10 @@ export const buses: BusLink[] = [
     plane: 'oob-management',
     label: 'ME Buffer R/W, PDA & Async Event Msg (AEM)',
     protocolLayers: ['NVMe-MI Opcodes 0Ah–0Fh', 'NVMe-MI NMIMT=5h (AEM)'],
+    interconnectType: 'ME Staging & AEM Push Bus',
+    bandwidth: '4 KiB Buffer / PDA',
+    lanesOrWidth: '32-bit Internal OOB Bus',
+    medium: 'sideband-oob',
     summary:
       'Transfers staged payloads to/from the Management Endpoint Buffer (0Ah/0Bh, NMH.MEB=1b), reads/writes the non-volatile Persistent Data Area (0Dh/0Eh/0Fh), and emits armed Asynchronous Event Messages (NMIMT=5h) to the BMC.',
     specOverlays: [
@@ -83,6 +91,10 @@ export const buses: BusLink[] = [
     plane: 'oob-management',
     label: 'Tunneled NVMe Admin Commands & Health Status Poll',
     protocolLayers: ['NVMe-MI NMIMT=1h (01h/02h)', 'NVMe-MI NMIMT=2h (Admin Tunneling)'],
+    interconnectType: 'MCTP over PCIe VDM',
+    bandwidth: 'In-Band Sideband',
+    lanesOrWidth: 'PCIe Type 1 Msg / OOB Mailbox',
+    medium: 'sideband-oob',
     summary:
       'Bridges OOB Management Interface Health Status Polls (01h Subsystem, 02h Controller) and tunneled NVMe Admin Commands (NMIMT=2h: Get Log Page 02h, Identify 06h, Get Features 0Ah, FW Download/Commit 11h/10h, Format/Sanitize 80h/84h) into the NVMe controller.',
     specOverlays: [
@@ -120,6 +132,10 @@ export const buses: BusLink[] = [
     plane: 'oob-management',
     label: 'NVMe-MI PCIe Configuration Read (OOB)',
     protocolLayers: ['NVMe-MI NMIMT=4h (PCIe Command Set)', 'Opcode 00h'],
+    interconnectType: 'OOB PCIe Config Shadow Bus',
+    bandwidth: '32-bit Cfg Read',
+    lanesOrWidth: 'NMIMT 4h Type-0 Shadow',
+    medium: 'sideband-oob',
     summary:
       'Executes out-of-band PCIe Configuration Read (opcode 00h, CTLID + Length + Config Offset) against the target NVMe controller Type 0 PCIe configuration space, enforcing Access Denied / PCIe Inaccessible guards.',
     specOverlays: [
@@ -151,6 +167,10 @@ export const buses: BusLink[] = [
     plane: 'security-crypto',
     label: 'Security Send/Receive (01h/02h) -> TCG ComID Stack',
     protocolLayers: ['NVMe Admin 81h/82h', 'Security Protocol 01h/02h', 'TCG ComPacket'],
+    interconnectType: 'Security Send/Recv DMA Mailbox',
+    bandwidth: '4 GB/s',
+    lanesOrWidth: 'SECP 00h/01h/02h ComPacket',
+    medium: 'on-die-crossbar',
     summary:
       'Forwards NVMe Admin Security Send (81h) and Security Receive (82h) commands (CDW10 SECP=01h/02h, SPSP1:SPSP0=ComID, CDW11 TL=Transfer Length) from the NVMe controller into the TCG Session Manager.',
     specOverlays: [
@@ -183,6 +203,10 @@ export const buses: BusLink[] = [
     plane: 'security-crypto',
     label: 'Admin SP Auth (SID/PSID), Activate & Revert',
     protocolLayers: ['TCG Synchronous Protocol', 'Admin SP Methods'],
+    interconnectType: 'TPer Enclave IPC (Admin SP)',
+    bandwidth: '2 KiB Token Stream',
+    lanesOrWidth: 'HSM Internal RPC',
+    medium: 'on-die-crossbar',
     summary:
       'Dispatches authenticated Admin SP session calls (Get C_PIN_MSID, Authenticate SID/PSID, Set C_PIN_SID, Activate Locking SP, and TPer Revert) between the Session Manager and Admin SP.',
     specOverlays: [
@@ -214,6 +238,10 @@ export const buses: BusLink[] = [
     plane: 'security-crypto',
     label: 'Locking SP Range Config, Lock/Unlock & GenKey',
     protocolLayers: ['TCG Synchronous Protocol', 'Locking SP Methods'],
+    interconnectType: 'TPer Enclave IPC (Locking SP)',
+    bandwidth: '2 KiB Token Stream',
+    lanesOrWidth: 'HSM Internal RPC',
+    medium: 'on-die-crossbar',
     summary:
       'Routes authenticated Admin/User session invocations (Get/Set Locking Table ranges, ReadLocked/WriteLocked, MBRControl Enable/Done, GenKey band rotation, and RevertSP) from the Session Manager to Locking SP.',
     specOverlays: [
@@ -245,6 +273,10 @@ export const buses: BusLink[] = [
     plane: 'security-crypto',
     label: 'Band MEK Keyslot Program & Crypto Erase Zeroize',
     protocolLayers: ['Internal Crypto Control', 'K_AES_256 Keyslot Bus'],
+    interconnectType: 'AES-XTS-512 Inline Cipher Pipe',
+    bandwidth: '32 GB/s Line-Rate',
+    lanesOrWidth: '512-bit Keystream',
+    medium: 'on-die-crossbar',
     summary:
       'Programs hardware AES-XTS-256 Media Encryption Keys (K_AES_256) and LBA range lock/unlock masks into inline crypto keyslots, and triggers instantaneous key zeroization on GenKey, RevertSP, or Crypto Erase.',
     specOverlays: [
@@ -276,6 +308,10 @@ export const buses: BusLink[] = [
     plane: 'security-crypto',
     label: 'SPDM 1.4 Attestation over PCIe DOE / MCTP',
     protocolLayers: ['PCI-SIG DOE Rev 1.1', 'CMA-SPDM ECN', 'DMTF SPDM 1.4.1'],
+    interconnectType: 'PCIe DOE / MCTP over PCIe VDM',
+    bandwidth: 'In-Band Sideband',
+    lanesOrWidth: 'PCIe ExtCap DOE / Type 1 Msg',
+    medium: 'sideband-oob',
     summary:
       'Delivers PCI-SIG CMA/SPDM 1.4.1 attestation exchanges (GET_VERSION, GET_CAPABILITIES, NEGOTIATE_ALGORITHMS, GET_DIGESTS, GET_CERTIFICATE, CHALLENGE, GET_MEASUREMENTS, KEY_EXCHANGE) from PCIe DOE (and MCTP) to the DICE/SPDM engine.',
     specOverlays: [
@@ -307,6 +343,10 @@ export const buses: BusLink[] = [
     plane: 'security-crypto',
     label: 'OOB Command/Feature Lockdown & Sanitize Trigger',
     protocolLayers: ['NVMe-MI NMIMT=2h (Admin Tunneling)', 'Admin Opcodes 24h & 84h'],
+    interconnectType: 'OOB Security Policy Mailbox',
+    bandwidth: 'Atomic Policy Latch',
+    lanesOrWidth: 'Opcodes 24h / 84h Gate',
+    medium: 'sideband-oob',
     summary:
       'Submits out-of-band tunneled Lockdown (opcode 24h) and Sanitize (opcode 84h) commands from the Management Endpoint to the Lockdown & Sanitize policy FSM, and coordinates ME Buffer / PDA zeroization.',
     specOverlays: [
@@ -338,6 +378,10 @@ export const buses: BusLink[] = [
     plane: 'mutation-fault',
     label: 'In-Band Opcode Block & Sanitize Restricted Mode',
     protocolLayers: ['Controller Policy Gate', 'Log 14h / Log 81h Enforcement'],
+    interconnectType: 'Hardware Opcode Filter Gate',
+    bandwidth: 'Line-Rate SQ Filter',
+    lanesOrWidth: '256-Opcode Lock Bitmap',
+    medium: 'on-die-crossbar',
     summary:
       'Enforces active Command & Feature Lockdown prohibitions (returning Command Prohibited by Command and Feature Lockdown) and Sanitize Restricted Processing mode (blocking Admin/I/O commands and posting Sanitize Status Log 81h updates) on the NVMe controller.',
     specOverlays: [
@@ -367,5 +411,49 @@ export const buses: BusLink[] = [
     ],
     sourceCitation:
       'NVMe Base Rev 2.4, Sec 5.1.1 (p. 204), Sec 8.1.5 (pp. 623–624), Sec 8.1.27.4–5 (pp. 745–757)',
+  },
+  {
+    id: 'bus-pch-smbus-to-mi',
+    fromEntityId: 'rc-pch-southbridge',
+    toEntityId: 'nvme-mi-mctp-transport',
+    plane: 'oob-management',
+    label: 'PCH Southbridge SMBus/I2C Master -> NVMe-MI MCTP Sideband',
+    protocolLayers: [
+      'SMBus 3.2 / I2C 2-Wire (Target Addr 3Ah + PEC)',
+      'DMTF MCTP over SMBus/I2C Binding (DSP0237)',
+      'NVMe-MI Rev 2.2 (MT=4h) & SPDM 1.4.1 (DSP0276)',
+    ],
+    interconnectType: 'MCTP over SMBus / I2C',
+    bandwidth: '400 kHz',
+    lanesOrWidth: '2-Wire Sideband',
+    medium: 'sideband-oob',
+    summary:
+      'Connects the host Platform Controller Hub (PCH) / Southbridge SMBus/I2C master controller across the 2-wire chassis management sideband (default target address 3Ah, 100/400 kHz / 1 MHz, up to 250B MTU) to the SSD MCTP Transport Engine.',
+    specOverlays: [
+      {
+        specName: 'NVM Express Management Interface Specification, Revision 2.2',
+        sectionRef: 'Section 2.1–2.2 (Figure 16) & Section 3.2.1 (MCTP over 2-Wire)',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: '2-Wire ME SMBus Target Address',
+            value: '3Ah (Default) + SMBus PEC',
+            description:
+              'Carries MCTP-packetized NVMe-MI Health Polls, VPD reads, and SPDM attestation independent of host PCIe link state.',
+          },
+          {
+            name: 'SMBus Frequency (CID 01h)',
+            value: '100 kHz / 400 kHz / 1 MHz',
+            description:
+              'Negotiable 2-wire clock rate and up to 250-byte MCTP transmission unit.',
+          },
+        ],
+        notes: 'Complies with SMBus 3.2 and 3.3V logic signaling per SFF-TA-1009 / OCP DSSD Sec. 10.4–10.6.',
+        sourceCitation:
+          'NVMe-MI Rev 2.2, Sec 2.1–2.2 (pp. 35–38) & Sec 3.2.1 (pp. 45–47); OCP DSSD v2.8 Sec 10.5 & 11.3 (pp. 236, 245–248)',
+      },
+    ],
+    sourceCitation:
+      'NVMe-MI Rev 2.2, Sec 2.1–2.2 (pp. 35–38) & Sec 3.2.1 (pp. 45–47); OCP DSSD v2.8 Sec 11.3 (pp. 245–248)',
   },
 ];

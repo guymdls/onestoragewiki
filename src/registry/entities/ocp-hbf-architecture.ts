@@ -114,6 +114,14 @@ export const entities: Entity[] = [
     iconType: 'layers',
     summary:
       'High Bandwidth Flash cube (16 NAND dies, 16 host channels, 3072 GB/s effective BW) for AI/LLM weight & KV serving.',
+    layoutTier: 2,
+    visualArchetype: 'hbf-cube',
+    specs: [
+      { label: 'Host Interface', value: '32 GT/s · 16-Ch UCIe-A' },
+      { label: 'Bandwidth & Cap', value: '3072 GB/s · 512 GiB' },
+      { label: '3D Stack Array', value: '16 NAND Dies · 16 Banks/Ch' },
+      { label: 'Cube Footprint', value: '16 × 10.975 mm × 775 µm' },
+    ],
     deepDetails:
       'The OCP High Bandwidth Flash (HBF) v0.7.0 3D-stacked cube is tightly coupled to a host xPU compute die across an on-package UCIe interconnect (<2 mm reach). It comprises a CMOS Logic Base Die beneath a 16-die Core NAND stack interconnected via Through-Silicon Vias (TSVs). At Speed Grade 3 (16x 64-bit UCIe-A channels at 32 GT/s, 75% AXI link-layer efficiency), a single 512 GiB cube delivers 4096 GB/s raw link bandwidth and 3072 GB/s effective user read bandwidth across 16 independent host channels (16 banks per channel, 4096B NAND page size) with an approximate package footprint of 10.975 mm x 16 mm x 775 um. Reliability targets 10-year lifespan (until endurance reaches 100%), 24-hour power-on data retention at 85 C, UBER 1e-16, and 20M hours MTBF / 0.04% AFR.',
     specOverlays: [
@@ -161,6 +169,13 @@ export const entities: Entity[] = [
     iconType: 'cpu',
     summary:
       'CMOS base die integrating 16 independent UCIe-A channels, AXI protocol engines, Base Die controllers, SRAM, and debug.',
+    visualArchetype: 'controller-asic',
+    specs: [
+      { label: 'Silicon Tier', value: 'CMOS Logic Base Die' },
+      { label: 'Channel Domains', value: '16 Async Isolated Modules' },
+      { label: 'Per-Bank Cache', value: '2 × 4 KiB Buffers / Bank' },
+      { label: 'Test & Repair', value: 'IEEE 1500 · DA[39:0] · JTAG' },
+    ],
     deepDetails:
       'Sitting beneath the Core NAND die stack, the HBF CMOS Base Die integrates four primary subsystems per channel alongside shared test/debug logic: (1) UCIe Controller & PHY (D2D Adapter + UCIe Streaming Protocol Layer), (2) AXI Link Layer & ALL Adapter, (3) Base Die Controller (host/NAND command scheduling, global-to-local address mapping, 2x 4 KiB page cache buffers per bank, ECC encode/decode, read-refresh counters, TSV redundancy mapping, and wear-leveling/zone remapping), and (4) Admin/Debug Management (IEEE 1500, IEEE 1149.1 JTAG, and DA[39:0] port).',
     specOverlays: [
@@ -203,6 +218,13 @@ export const entities: Entity[] = [
     iconType: 'cable',
     summary:
       'Full-duplex 64-bit UCIe-A host interface per channel (256 GB/s raw each) with sideband message support.',
+    visualArchetype: 'connector-phy',
+    specs: [
+      { label: 'Mainband Rate', value: '32 GT/s (256 GB/s Raw/Ch)' },
+      { label: 'Data Lanes', value: '64 Data + 4 Redundant Tx/Rx' },
+      { label: 'Flit Framing', value: 'UCIe 3.0 Fmt-6 256B Flit' },
+      { label: 'Sideband / Pitch', value: '800 MHz 1+1b · 45 µm Bump' },
+    ],
     deepDetails:
       'Each of the 16 host channels implements a self-contained UCIe-A Advanced Package module (<2 mm channel reach, 45 um bump pitch, raw BER 1e-15 at >=16 GT/s or 1e-27 at 12 GT/s). The Physical Layer carries 64 single-ended mainband lanes + 4 redundant data lanes, differential clocks + redundant clock, valid + redundant valid, and track in each direction (IM_DATA[63:0]/OM_DATA[63:0]), plus an 800 MHz 1-bit (+1 redundant) sideband bus (IS_DATA/IS_CLK, OS_DATA/OS_CLK) for link training, parameter exchange, and register accesses. The Die-to-Die (D2D) Adapter connects via RDI to the PHY and FDI to the Protocol Layer, negotiating UCIe v3.0 Streaming Protocol with Format 6 Latency-Optimized 256B Flits with Optional Bytes (header + per-128B CRC).',
     defaultStateVisual: {
@@ -305,6 +327,13 @@ export const entities: Entity[] = [
     iconType: 'arrow-left-right',
     summary:
       'Up to 16 virtual AXI interfaces per UCIe channel with 64B-granularity address interleaving and 75% link efficiency.',
+    visualArchetype: 'queue-ring',
+    specs: [
+      { label: 'Link Profile', value: 'AXI over UCIe (AoU v0.8)' },
+      { label: 'Channel Widths', value: '512b Data · 36b Addr · 14b ID' },
+      { label: 'Virtual Ports', value: '1–4 AXI Ports/Ch (64B Intlv)' },
+      { label: 'Link Efficiency', value: '75% (192 GB/s Eff / Ch)' },
+    ],
     deepDetails:
       'Implements the AXI over UCIe (AoU v0.8 HBF Profile) Link Layer and AXI Link Layer (ALL) Adapter over UCIe Streaming Protocol. Supports 5 AXI channels (AR, AW, W, R, B) with 36-bit addresses, 512-bit data (64B beat), 14-bit AXI IDs (allowing out-of-order completion across different IDs and strict in-order per ID), 8-bit burst length, 8-bit SYNC field, and 9-bit USER signals. ARUSER[1:0]/AWUSER[1:0] classify packets into Flash IO CMD (2b00), Scratchpad IO CMD (2b01), or CSR/ADMIN CMD (2b10); ARUSER[2] selects Regular Read (0) vs Batch Read (1); RUSER[5:2]/BUSER[5:2] return HBF status codes (0x0-0xF) and RUSER[8:6]/BUSER[8:6] carry ErrorInfo/Retry Stage.',
     defaultStateVisual: {
@@ -430,6 +459,13 @@ export const entities: Entity[] = [
     iconType: 'network',
     summary:
       'Translates host global -> local UCIe channel address (4b bank, 2b die) and schedules read-optimized Core Die accesses.',
+    visualArchetype: 'controller-asic',
+    specs: [
+      { label: 'Address Decode', value: 'DLU = Addr >> 6 (4b Bnk, 2b Die)' },
+      { label: 'Transfer Sizes', value: '64B–4 KiB Read · 4 KiB Write' },
+      { label: 'Wear Leveling', value: 'Host Zone Remap (0x08 · 0 GC)' },
+      { label: 'Queue Depth', value: 'Up to 16K Cmds (BUCC.MOCS)' },
+    ],
     deepDetails:
       'Processes decoded AXI Flash IO, Scratchpad, and CSR/ADMIN commands, translating each UCIe local channel address into Core Die physical coordinates: Device Logical Unit = Local Addr >> 6 (4 KiB granularity), with the lowest 4 bits encoding the Bank number (16 banks/die) and the next 2 bits encoding the Die number (4 dies per group / 16 dies total). Maintains 2x 4 KiB Cache Buffers per Bank (BUCCAP.NCBB=0x01) to serve cache-hit reads immediately, enforces 64B read-after-write coherency during mixed workloads, accumulates full 4 KiB sequential writes before Core Die program (auto-erasing on page-0 WL-0 Str-0), executes ECC encode/decode + host-driven or Base-Die read retry, tracks per-block read counts and PECs, and executes Host-Controlled Zone Remapping (Opcode 0x08) with zero background Garbage Collection.',
     defaultStateVisual: {
@@ -542,6 +578,13 @@ export const entities: Entity[] = [
     iconType: 'memory-stick',
     summary:
       'Optional L3-cache-latency volatile SRAM per UCIe channel prioritized for LLM intermediate activations and layer buffers.',
+    visualArchetype: 'dram-dimm',
+    specs: [
+      { label: 'Access Latency', value: 'L3-Cache Class Volatile SRAM' },
+      { label: 'Granularity', value: '64B R/W (USER[1:0]=2b01)' },
+      { label: 'MMIO Aperture', value: 'SMEMSA (0x1C) + SMEMSZ (0x24)' },
+      { label: 'Target Workload', value: 'LLM Activations & Layer Buf' },
+    ],
     deepDetails:
       'Optional per-channel volatile SRAM inside the Base Die, discovered via BUCCAP.SMEMS (bit 4), SMEMSA (MMIO 0x001C, 64B-aligned start address), and SMEMSZ (MMIO 0x0024, per-AXI-port size in 64B multiples). Accessed via AXI ARUSER[1:0]=2b01 / AWUSER[1:0]=2b01 (Scratchpad IO CMD) at 64B granularity without requiring 4 KiB NAND page alignment. Scratchpad reads/writes are serviced at highest priority with L3-cache-order latency and full UCIe channel bandwidth. Contents remain valid until power cycle (or Secure Erase with Capacity Type 11b), and host software manages all contents and validity.',
     defaultStateVisual: {
@@ -604,6 +647,13 @@ export const entities: Entity[] = [
     iconType: 'sliders',
     summary:
       'Device config, voltage format, thermal throttling, zone remapping tables, and HBF-to-Host error status registers.',
+    visualArchetype: 'register-bank',
+    specs: [
+      { label: 'Register Banks', value: 'Always-On 0x000 + MMIO 0x000' },
+      { label: 'Access Paths', value: 'UCIe Sideband & AXI Op 0x20' },
+      { label: 'Thermal Control', value: 'TMON / TTTEMP + CATTRIP' },
+      { label: 'Endurance CSRs', value: 'MAXPEC · AVGPEC · REDCAP' },
+    ],
     deepDetails:
       'Each UCIe channel exposes Protocol-Specific Always-On Configuration Registers (Table 15: ID 0x0000, STS 0x0004, RID 0x0008, MADDR 0x0010, PWR 0x0018, UCONFIG 0x0058, CAP 0x0098, VPR 0x0200) and Protocol-Specific MMIO Registers (Table 16: BUCCAP 0x0000, VS 0x0008, BUCC 0x000C, BUCSTS 0x0010, BUCR 0x0014, TMON 0x0018, SMEMSA/Z 0x001C-0x0033, FIOSA/Z 0x0034-0x004B, SMSZ 0x004C, VSTSZ 0x0054, ESZ 0x005C, ENC 0x0064, TMR 0x0100, LOCKOUT 0x0140, MAXPEC 0x0144, AVGPEC 0x0148, REDCAP 0x014C, TTTEMP 0x0150). Accessible both via UCIe Sideband packets and via Mainband AXI Register Read/Write commands (Opcode 0x20, ARUSER[2]/AWUSER[2]: 0=Always-On, 1=MMIO).',
     defaultStateVisual: {
@@ -731,6 +781,13 @@ export const entities: Entity[] = [
     iconType: 'terminal',
     summary:
       'Direct Access (DA) out-of-band register port, JTAG, and IEEE 1500 test port for FW download and SW BIST.',
+    visualArchetype: 'bmc-module',
+    specs: [
+      { label: 'IEEE 1500 Port', value: '100 MHz · 14b WIR · WSO[15:0]' },
+      { label: 'Direct Access', value: 'DA[39:0] @ 30 MHz Core Bypass' },
+      { label: 'Maintenance Ops', value: '0x30–0x32 Signed FW · 0x33 BIST' },
+      { label: 'Mission Lockout', value: 'LOCKOUT (0x0140) Enforced' },
+    ],
     deepDetails:
       'Integrates three mutually gated test & debug ports (Table 25 & Table 31): (1) Direct Access (DA[39:0]) 30 MHz port bypassing the Base Die Controller for physical Core NAND / PHY defect isolation (DA[12]=1 & LOCKOUT=DISABLE); (2) IEEE 1149.1 (JTAG) external debugger port for firmware debug; and (3) IEEE 1500 100 MHz internal xPU-connected port (H_WRST_n, H_WRCK, H_SelectWIR, H_ShiftWR, H_CaptureWR, H_UpdateWR, H_WSI, H_WSO[15:0], plus H_RM[1:0] redundant WSO lanes) driven by a 14-bit WIR[13:0] (WIR[13:8] selects single channel, channel group, or 0x3F broadcast; WIR[7:0] opcode) for TSV self-repair (0x19/0x1A/0x1B), Config/MMIO register R/W (0x20-0x23), Firmware Download (0x30-0x32 with ECDSA/RSA signature & CRC check), and SW-Based BIST (0x33/0x35/0x36).',
     defaultStateVisual: {
@@ -824,6 +881,13 @@ export const entities: Entity[] = [
     iconType: 'git-branch',
     summary:
       'Through-Silicon Via vertical interconnect with redundant WSO/TSV repair lanes linking Base Die to Core Die stack.',
+    visualArchetype: 'switch-fabric',
+    specs: [
+      { label: 'Vertical Fabric', value: '16 Isolated TSV Channel Buses' },
+      { label: 'Aggregate BW', value: '3072 GB/s Base <-> Core Stack' },
+      { label: 'TSV Self-Repair', value: 'WIR 0x19 CAP · 0x1A SELF_REP' },
+      { label: 'WSO Redundancy', value: 'H_RM[1:0] Lane Remap (0x12/13)' },
+    ],
     deepDetails:
       'Vertical Through-Silicon Via (TSV) bus routing command, address, clock, and data signals between the CMOS Base Die and the 16 stacked Core NAND dies across 16 isolated channel domains. Supports built-in failure detection and redundancy remapping controlled by the Base Die Controller and IEEE 1500 test instructions: HS_REP_CAP (0x19) queries Core TSV repair source availability, SELF_REP (0x1A) triggers internal TSV self-repair, SELF_REP_RESULTS (0x1B) reads repair outcome, and SOFT_LANE_REPAIR (0x12) / HARD_LANE_REPAIR (0x13) remap damaged WSO lanes onto H_RM[1:0].',
     defaultStateVisual: {
@@ -883,6 +947,13 @@ export const entities: Entity[] = [
     iconType: 'boxes',
     summary:
       'Vertical stack of 16 high-speed NAND dies partitioned into 16 independent host channels.',
+    visualArchetype: 'hbf-cube',
+    specs: [
+      { label: 'Stack Height', value: '16 High-Speed NAND Dies (SG3)' },
+      { label: 'Cube Density', value: '512 GiB (32 GiB / Channel)' },
+      { label: 'Reliability', value: 'UBER 1e-16 · 24h @ 85°C Ret' },
+      { label: 'Thermal / Vmon', value: '0–105°C Tj · Vmon <= 12V' },
+    ],
     deepDetails:
       'The HBF Core Die stack comprises up to 16 high-speed NAND flash dies stacked vertically above the CMOS Base Die (Speed Grade 1 supports up to 8 dies Die-0..Die-7; Speed Grades 2 & 3 support up to 16 dies, 512 GiB cube density). Dies are partitioned across the 16 independent host UCIe channels so each channel accesses its own discrete pool of NAND capacity. Core dies incorporate temperature sensors read by firmware (reported via IEEE 1500 0x0F/0x15 and able to trigger CATTRIP), voltage monitoring test outputs (Vmon up to 12V for VPGM/VERA with Core-side ESD), and optional Power-on Erase obfuscation (Sec 12.1) and HBF Sanitize (Sec 12.2).',
     specOverlays: [
@@ -925,6 +996,13 @@ export const entities: Entity[] = [
     iconType: 'grid-3x3',
     summary:
       '16 independent banks per channel (4096B pages); supports host-controlled zone remapping with zero background GC.',
+    visualArchetype: 'nand-3d-stack',
+    specs: [
+      { label: 'Bank Geometry', value: '16 Banks/Ch · 4096B Page' },
+      { label: 'Erase Trigger', value: 'Auto-Erase on Page-0 WL0/Str0' },
+      { label: 'LLM Interleave', value: '4 KiB × N × 16-Ch Parallel' },
+      { label: 'Bad Block Map', value: '1024-Bit Bitmap (Opcode 0x0A)' },
+    ],
     deepDetails:
       'Physical NAND array organized across 16 Core Dies and 16 independent Banks per channel with 4096-byte (4 KiB) page granularity. Reads operate at 64B-aligned granularity (64B to 4 KiB without crossing a 4 KiB page boundary), backed by 2x 4 KiB Base Die cache buffers per bank (BUCCAP.NCBB=0x01) and strict per-bank sense ordering. Writes must accumulate a full 4 KiB page consecutively within a NAND block (no skipping/jumping; page-0 WL-0 Str-0 triggers internal auto-erase). Maximum bandwidth is achieved by interleaving 4 KiB * N * 16 channels in parallel (e.g., QKV/Output/Gate-Up/Down LLM weights). Bad blocks and retired capacity are tracked in a 1024-entry Per-Block Bitmap queried via Reduced Capacity (Opcode 0x0A), and wear-leveling uses host-controlled Zone Remapping (Opcode 0x08) with zero internal Garbage Collection.',
     defaultStateVisual: {

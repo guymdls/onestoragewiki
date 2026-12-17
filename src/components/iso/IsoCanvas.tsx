@@ -8,6 +8,7 @@ import {
 } from '../../layout/elkIsoLayout';
 import type { BusLink, Entity, FlowStep, PlaneId } from '../../schema/atlas';
 import { IsoBlock, type CompareRole } from './IsoBlock';
+import { IsoDrilledChassis } from './IsoDrilledChassis';
 import { IsoLink } from './IsoLink';
 import { IsoMinimap } from './IsoMinimap';
 import { IsoEdgeBundlePopover, IsoEdgeTooltip, IsoNodeTooltip } from './IsoOverlays';
@@ -108,6 +109,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   const [isLayouting, setIsLayouting] = useState<boolean>(true);
   const [hoveredEntityId, setHoveredEntityId] = useState<string | null>(null);
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
+  const [hoveredPortId, setHoveredPortId] = useState<string | null>(null);
   const [pointerPos, setPointerPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [bundlePopover, setBundlePopover] = useState<BundlePopoverState | null>(null);
@@ -242,6 +244,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     setBundlePopover(null);
     setHoveredEntityId(null);
     setHoveredEdgeId(null);
+    setHoveredPortId(null);
   }, [zoomEntityId, layoutMode]);
 
   // Dismiss bundle popover on Escape
@@ -548,7 +551,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     if (!wasMoved) {
       const target = e.target as Element | null;
       const clickedInteractive = target?.closest(
-        '[data-entity-id],[data-zone-id],[data-zone-pill-id],[data-link-id],[data-iso-ui]',
+        '[data-entity-id],[data-zone-id],[data-zone-pill-id],[data-link-id],[data-drilled-chassis-id],[data-iso-ui]',
       );
       if (!clickedInteractive) {
         // Background click clears active selection and dismisses bundle popover
@@ -562,6 +565,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   const handlePointerLeave = (e: React.PointerEvent<HTMLDivElement>) => {
     setHoveredEntityId(null);
     setHoveredEdgeId(null);
+    setHoveredPortId(null);
     handlePointerUp(e);
   };
 
@@ -654,6 +658,20 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       onDrillDown?.(entityId);
     },
     [onDrillDown],
+  );
+
+  const handleJumpToExternalEntity = useCallback(
+    (externalEntity: Entity) => {
+      setBundlePopover(null);
+      onSelectLink?.(null);
+      onSelectEntity?.(externalEntity.id);
+      if (externalEntity.parentId !== null) {
+        onDrillDown?.(externalEntity.parentId);
+      } else {
+        onDrillDown?.(externalEntity.id);
+      }
+    },
+    [onDrillDown, onSelectEntity, onSelectLink],
   );
 
   const resolveEdgeState = useCallback(
@@ -762,6 +780,26 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
 
         {/* World scene camera group */}
         <g transform={`translate(${camera.x}, ${camera.y}) scale(${camera.scale})`}>
+          {/* Layer 0: Drilled Outer 3D Cloudcraft Chassis Slab & Boundary Port Traces */}
+          {layout?.chassis && (
+            <IsoDrilledChassis
+              chassis={layout.chassis}
+              theme={theme}
+              zoomScale={lodScale}
+              selectedEntityId={selectedEntityId}
+              selectedLinkId={selectedLinkId}
+              activeLinkSet={activeLinkSet}
+              compareLinkRoleMap={compareLinkRoleMap}
+              hoveredPortId={hoveredPortId}
+              renderPart="slab"
+              onSelectEntity={handleSelectEntity}
+              onSelectBus={handleSelectLink}
+              onJumpToExternalEntity={handleJumpToExternalEntity}
+              onZoomOut={onZoomOut}
+              onHoverPortChange={setHoveredPortId}
+            />
+          )}
+
           {/* Layer 1: Isometric Zones (sorted outer-to-inner) */}
           {layout?.zones.map((zone) => {
             const compareRole = compareNodeRoleMap.get(zone.entity.id) ?? null;
@@ -911,6 +949,26 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
               />
             );
           })}
+
+          {/* Layer 4c: Drilled Chassis Nameplate & External Interface Boundary Port Pads */}
+          {layout?.chassis && (
+            <IsoDrilledChassis
+              chassis={layout.chassis}
+              theme={theme}
+              zoomScale={lodScale}
+              selectedEntityId={selectedEntityId}
+              selectedLinkId={selectedLinkId}
+              activeLinkSet={activeLinkSet}
+              compareLinkRoleMap={compareLinkRoleMap}
+              hoveredPortId={hoveredPortId}
+              renderPart="overlay"
+              onSelectEntity={handleSelectEntity}
+              onSelectBus={handleSelectLink}
+              onJumpToExternalEntity={handleJumpToExternalEntity}
+              onZoomOut={onZoomOut}
+              onHoverPortChange={setHoveredPortId}
+            />
+          )}
         </g>
       </svg>
 

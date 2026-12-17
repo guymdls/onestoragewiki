@@ -8,6 +8,10 @@ export const buses: BusLink[] = [
     plane: 'oob-management',
     label: 'Log 07h/08h & Feature C8h Telemetry Snapshot',
     protocolLayers: ['NVMe Admin Get Log Page (07h/08h)', 'Set Features C8h', 'OCP Data Areas 1–4'],
+    interconnectType: 'SoC Telemetry DMA Ring',
+    bandwidth: '16 GB/s',
+    lanesOrWidth: '256-bit AXI4 Snapshot',
+    medium: 'on-die-crossbar',
     summary:
       'Captures host-initiated (Log 07h, CTHID/MCDA) or controller-initiated (Log 08h, TCDA/TCDGN) telemetry state formatted per Feature C8h profile and TVDFHR/TVDPHR settings.',
     specOverlays: [
@@ -44,6 +48,10 @@ export const buses: BusLink[] = [
     plane: 'oob-management',
     label: 'STATI & Context Descriptor Serialization',
     protocolLayers: ['OCP Telemetry Data Area 1–4', 'Statistic Descriptor (STATF)', 'Context Descriptor (6Dh–71h)'],
+    interconnectType: 'Telemetry STATI Buffer Bus',
+    bandwidth: '8 GB/s',
+    lanesOrWidth: '64-bit STATF Stream',
+    medium: 'on-die-crossbar',
     summary:
       'Serializes fixed-offset Statistic Buffers in Data Areas 1–4 using 8-byte STATF headers, STATI-2..134 payloads, and scoped Context Descriptors.',
     specOverlays: [
@@ -78,6 +86,10 @@ export const buses: BusLink[] = [
     plane: 'oob-management',
     label: 'Event FIFO Append & String Log C9h Mapping',
     protocolLayers: ['OCP Event FIFO 1–16', 'Event Descriptor (EVENTD)', 'Telemetry String Log C9h'],
+    interconnectType: 'Telemetry Event FIFO Bus',
+    bandwidth: '8 GB/s',
+    lanesOrWidth: '16× Event Ring Mux',
+    medium: 'on-die-crossbar',
     summary:
       'Routes ordered Event Descriptors into Event FIFOs 1–16 across Data Areas 1–4 and binds vendor-unique IDs to ASCII strings in Log C9h.',
     specOverlays: [
@@ -114,6 +126,10 @@ export const buses: BusLink[] = [
     plane: 'oob-management',
     label: 'SQ-Fetch-to-CQ-Post Latency Sample Hook',
     protocolLayers: ['NVMe Command Execution', 'Feature C5h Config', 'Timestamp Feature 0Eh'],
+    interconnectType: 'HW Command Timestamp Tap',
+    bandwidth: '10M IOPS Line-Rate',
+    lanesOrWidth: '64-bit ns Timer Tap',
+    medium: 'on-die-crossbar',
     summary:
       'Samples elapsed command duration from Submission Queue fetch to Completion Queue post for Read (02h), Write (01h), and Deallocate (09h AD=1) commands.',
     specOverlays: [
@@ -149,6 +165,10 @@ export const buses: BusLink[] = [
     plane: 'oob-management',
     label: 'Bucket Threshold Counter Increment',
     protocolLayers: ['Latency Monitor Threshold Comparator (A<B<C<D)', 'Active Buckets 0–3'],
+    interconnectType: 'Atomic Counter Compare Bus',
+    bandwidth: '10M Ops/s',
+    lanesOrWidth: '4× Threshold Comparators',
+    medium: 'on-die-crossbar',
     summary:
       'Compares measured command latency against Thresholds A–D and atomically increments the matching Active Bucket counter, Measured Latency, and Timestamp.',
     specOverlays: [
@@ -184,6 +204,10 @@ export const buses: BusLink[] = [
     plane: 'oob-management',
     label: 'Timer Expiry Snapshot Move -> Log C3h/CAh',
     protocolLayers: ['Active Bucket Timer Rollover', 'Log Page C3h Static Buckets', 'Log Page CAh Debug Telemetry'],
+    interconnectType: 'Latching Snapshot Bus',
+    bandwidth: '4 KiB Atomic Copy',
+    lanesOrWidth: '128-bit Register Latch',
+    medium: 'on-die-crossbar',
     summary:
       'Transfers Active Buckets 0–3, Stamps, and Measured Latencies to Static Buckets when Active Bucket Timer reaches Threshold, and triggers Log CAh debug capture.',
     specOverlays: [
@@ -221,6 +245,10 @@ export const buses: BusLink[] = [
     plane: 'oob-management',
     label: 'Get Log Page C0h SMART Extended Read',
     protocolLayers: ['NVMe Admin Get Log Page (LID C0h)', 'UUID Index (UUID-5)', '512B OCP SMART Extended'],
+    interconnectType: 'SoC Health CSR Read Bus',
+    bandwidth: '4 GB/s',
+    lanesOrWidth: '64-bit CSR APB/AXI',
+    medium: 'on-die-crossbar',
     summary:
       'Reads the 512-byte background-updated OCP SMART/Health Extended Log C0h (<=5 ms I/O impact, accessible during Sanitize/Format).',
     specOverlays: [
@@ -250,6 +278,10 @@ export const buses: BusLink[] = [
     plane: 'mutation-fault',
     label: 'Panic/Assert Watchdog -> Log C1h Recovery Flow',
     protocolLayers: ['Watchdog (<2s)', 'DSSD-AEN-1 / CSTS.CFS', 'Get Log Page C1h (RAE=1/0)'],
+    interconnectType: 'Watchdog & Panic Trap Bus',
+    bandwidth: '< 2 s Hang Trap',
+    lanesOrWidth: 'NMI / Panic Vector',
+    medium: 'on-die-crossbar',
     summary:
       'Signals firmware hang/assert via DSSD-AEN-1 (LID C1h) or CSTS.CFS, saves Error ID + Log 08h, and executes host-driven Reset & Recovery Actions.',
     specOverlays: [
@@ -278,6 +310,10 @@ export const buses: BusLink[] = [
     plane: 'oob-management',
     label: 'Log C4h/C5h/C6h/C7h/CBh Diagnostic & Audit Read',
     protocolLayers: ['NVMe Admin Get Log Page (C4h–C7h, CBh)', 'Feature CCh Config', 'UUID Index (UUID-5)'],
+    interconnectType: 'Diagnostic & Audit CSR Bus',
+    bandwidth: '4 GB/s',
+    lanesOrWidth: '64-bit APB/AXI4-Lite',
+    medium: 'on-die-crossbar',
     summary:
       'Exposes NVM-subsystem capabilities (C4h), unsupported IDs (C5h), hardware component lot traceability (C6h), TCG state (C7h), and Admin Command History (CBh).',
     specOverlays: [
@@ -307,6 +343,10 @@ export const buses: BusLink[] = [
     plane: 'mutation-fault',
     label: 'PLP Holdup Power & Emergency Volatile Flush',
     protocolLayers: ['PLP Capacitor Bank', 'Supply Voltage Drop Detect', 'Emergency DRAM-to-NAND Flush'],
+    interconnectType: 'PLP Hold-Up Rail & Flush Trigger',
+    bandwidth: '35V -> 1.2V / ~60 mJ',
+    lanesOrWidth: 'Power Rail + PFAIL_N',
+    medium: 'sideband-oob',
     summary:
       'Supplies capacitor holdup energy on main supply drop to flush acknowledged volatile DRAM write-buffer user data and metadata to NAND, or triggers Feature C2h fallback on capacitor health check failure.',
     specOverlays: [
@@ -336,6 +376,10 @@ export const buses: BusLink[] = [
     plane: 'control-admin',
     label: 'TMT1/TMT2 Thermal Throttling & Shutdown Signal',
     protocolLayers: ['Composite Thermal Sensor (>=1 Hz)', 'SMART 02h/C0h + AEN', 'Thermal Shutdown FSM'],
+    interconnectType: 'I2C / On-Die Temp Sensor Bus',
+    bandwidth: '1 MHz (>= 1 Hz Poll)',
+    lanesOrWidth: '4-Zone Thermal Mux',
+    medium: 'sideband-oob',
     summary:
       'Signals composite temperature excursions to engage multi-stage throttling at 77°C (WCTEMP), clear hysteresis below 75°C, or execute data-preserving thermal shutdown at 85°C (CCTEMP).',
     specOverlays: [
@@ -365,6 +409,10 @@ export const buses: BusLink[] = [
     plane: 'mutation-fault',
     label: 'Feature C0h Fault Injection (Media/PCIe/Panic/PLP)',
     protocolLayers: ['Set Features FID C0h (4096B PRP)', 'Event Recovery Type 1–4', 'Notification Type 0–3'],
+    interconnectType: 'SoC Fault Injection Trigger Bus',
+    bandwidth: '4 KiB PRP Descriptor',
+    lanesOrWidth: '39-Bit Fault Vector',
+    medium: 'on-die-crossbar',
     summary:
       'Injects simulated controller hangs, NAND/DRAM/SRAM corruption, latency spikes, thermal excursions, PCIe AER errors, PLP defects, and Secure Boot failures into the controller.',
     specOverlays: [
@@ -395,6 +443,10 @@ export const buses: BusLink[] = [
     plane: 'security-crypto',
     label: 'Dual-Slot Firmware Signature & DICE Verify',
     protocolLayers: ['OCP Secure Boot (CNSA 1.0/2.0)', 'TCG DICE Root of Trust', 'DMTF SPDM 1.4.1 / CoRIM'],
+    interconnectType: 'Secure Boot Hash & DICE Bus',
+    bandwidth: '8 GB/s SHA-512/ML-DSA',
+    lanesOrWidth: '256-bit Crypto Mailbox',
+    medium: 'on-die-crossbar',
     summary:
       'Verifies firmware slot signatures with immutable hardware root keys (SBT-1..5), enforces SVN anti-rollback (FWUP-8), and extends SPDM/DICE mutable firmware measurements without reset.',
     specOverlays: [

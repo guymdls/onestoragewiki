@@ -14,6 +14,10 @@ export const buses: BusLink[] = [
       'UCIe Die-to-Die (D2D) Adapter (RDI / FDI)',
       'UCIe 3.0 Streaming Protocol (Format 6 256B Latency-Optimized Flits)',
     ],
+    interconnectType: 'UCIe-A 32 GT/s Die-to-Die',
+    bandwidth: '3072 GB/s Eff',
+    lanesOrWidth: '16 Host Channels',
+    medium: 'die-interposer',
     summary:
       '16 independent, non-synchronous 64-bit full-duplex UCIe-A Advanced Package channels connecting the xPU compute die to the HBF Base Die (256 GB/s raw/ch, 4096 GB/s raw cube, 3072 GB/s effective BW).',
     specOverlays: [
@@ -51,6 +55,10 @@ export const buses: BusLink[] = [
       'AoU v0.8 HBF Profile Link Layer (8b SYNC, FIFO Flow Control)',
       'Virtual AXI AR/AW/W/R/B Channels (1, 2, or 4 Ports/Ch)',
     ],
+    interconnectType: 'Virtual AXI4 64B Interleave',
+    bandwidth: '4096 GB/s Raw',
+    lanesOrWidth: '16× AXI4 Channels',
+    medium: 'on-die-crossbar',
     summary:
       'Unpacks Format 6 UCIe flits from the D2D Adapter FDI into up to 16 virtual AXI interfaces per channel with 64B-granularity address interleaving and 75% AXI link-layer efficiency.',
     specOverlays: [
@@ -88,6 +96,10 @@ export const buses: BusLink[] = [
       '64B Read / 4 KiB Write Accumulation Queue',
       'Local Address Mapper (DLU = Addr >> 6: 4b Bank, 2b Die)',
     ],
+    interconnectType: 'Base Die AXI4 Command Crossbar',
+    bandwidth: '3072 GB/s',
+    lanesOrWidth: '16× 512-bit Channel Pipes',
+    medium: 'on-die-crossbar',
     summary:
       'Delivers decoded AXI Flash IO and CSR/ADMIN commands into the Base Die Controller, translating host local addresses to 4b Bank / 2b Die coordinates and enforcing 64B RAW ordering.',
     specOverlays: [
@@ -125,6 +137,10 @@ export const buses: BusLink[] = [
       '64B-Granular Volatile SRAM Access',
       'Priority Bypass Scheduler',
     ],
+    interconnectType: 'L3-Latency Scratchpad SRAM Bus',
+    bandwidth: '3072 GB/s Peak',
+    lanesOrWidth: '16× 512-bit (64B Granular)',
+    medium: 'on-die-crossbar',
     summary:
       'High-priority, 64B-granular path from the Virtual AXI Link Layer to per-channel Scratchpad SRAM (SMEMSA/SMEMSZ) delivering L3-cache-latency reads/writes for LLM activations.',
     specOverlays: [
@@ -162,6 +178,10 @@ export const buses: BusLink[] = [
       'TSV Redundancy & Repair Mapper',
       'Vertical Channel Bus (16 Isolated Channels)',
     ],
+    interconnectType: '3D Silicon TSV Stack Array',
+    bandwidth: '3072 GB/s',
+    lanesOrWidth: '16-Die Vertical TSV',
+    medium: 'die-interposer',
     summary:
       'Transfers 4 KiB ECC-protected page payloads and Core NAND commands from each Base Die channel controller onto the vertical TSV interconnect with active lane repair mapping.',
     specOverlays: [
@@ -199,6 +219,10 @@ export const buses: BusLink[] = [
       'Core Die NAND-Side PHY',
       '16-Bank 4 KiB Page Sense / Auto-Erase Program',
     ],
+    interconnectType: '3D Silicon TSV Bank Interconnect',
+    bandwidth: '3072 GB/s',
+    lanesOrWidth: '16-Die × 16-Bank TSV',
+    medium: 'die-interposer',
     summary:
       'Routes vertical TSV transactions into the target Core Die and 16-bank NAND array at 4 KiB page granularity for parallel multi-bank reads and sequential block writes.',
     specOverlays: [
@@ -236,6 +260,10 @@ export const buses: BusLink[] = [
       'Mainband Register R/W (Opcode 0x20) & CSR/ADMIN',
       'Always-On Config (0x0000-0x03FF) & MMIO Registers (0x0000-0x02FF)',
     ],
+    interconnectType: 'UCIe 800 MHz Sideband & CSR',
+    bandwidth: '800 Mb/s / Ch',
+    lanesOrWidth: '1+1b Sideband + AXI Op 0x20',
+    medium: 'sideband-oob',
     summary:
       'Carries UCIe sideband register accesses (32b/64b CFG/MMIO packets, opcode 10011b HBF Vendor Specific) and mainband Opcode 0x20 CSR transactions to Always-On and MMIO configuration/status/error registers.',
     specOverlays: [
@@ -273,6 +301,10 @@ export const buses: BusLink[] = [
       'Direct Access DA[39:0] 30 MHz Port & IEEE 1149.1 JTAG',
       'LOCKOUT (0x0140) & DA[12] Mode Gating',
     ],
+    interconnectType: 'IEEE 1500 / DA[39:0] / JTAG',
+    bandwidth: '100 MHz WIR / 30 MHz DA',
+    lanesOrWidth: '16-Ch WSO + 40-Pin DA',
+    medium: 'sideband-oob',
     summary:
       'Out-of-band test & maintenance bus enabling IEEE 1500 Config/MMIO R/W (0x20-0x23), signed Firmware Download (0x30-0x32), SW BIST (0x33/0x35/0x36), TSV Self-Repair (0x1A), and DA Core NAND debug when LOCKOUT allows.',
     specOverlays: [

@@ -18,6 +18,14 @@ export const entities: Entity[] = [
     iconType: 'circuit-board',
     summary:
       'Complete internal SSD hardware/firmware data path from PCIe front-end through FTL/LDPC to 3D NAND dies.',
+    layoutTier: 3,
+    visualArchetype: 'controller-asic',
+    specs: [
+      { label: 'Flash Channels', value: '2400 MT/s · 8–16 Ch ONFI 5.1' },
+      { label: 'SoC Interconnect', value: '512-bit AXI4 / NoC (64 GB/s)' },
+      { label: 'Buffer & Hold-Up', value: 'LPDDR5-6400 MPECC + 35V PLP' },
+      { label: 'Reliability Target', value: 'UBER < 1e-18 · QC-LDPC + XOR' },
+    ],
     deepDetails:
       'The SSD Controller SoC bridges the NVMe over PCIe host interface to Nc parallel 8-bit/16-bit Toggle or ONFI DDR flash channels (each hosting Nd NAND dies). Actual sustained controller bandwidth degrades from ideal Sum(Nd,i * Bd) as dies become busy with reads, writes, read-retries, and garbage collection: Bcont(PE, T, RD, WAF) = Sum((Nd,i - ni(PE, T, RD, WAF)) * Bd). Internal end-to-end data-path protection guards every stage using Host FIFO (HFIFO) SRAM parity, DRAM Memory Protection ECC (MPECC), LFSR data scrambling seeded by LBA, inline AES-XTS-256 encryption, systematic BCH/LDPC ECC + NAND FIFO CRC, and superpage-level XOR RAID parity. Drive lifetime is governed by PEC * (1 + OP) / (365 * DWPD * WA * Rcompress), balancing overprovisioning OP = (PBA - LBA) / LBA against ECC coding rate and write amplification (WA).',
     specOverlays: [
@@ -77,6 +85,357 @@ export const entities: Entity[] = [
       'Inside Solid State Drives (2nd Ed.), Ch. 1 Sec. 1.2 & 1.5-1.6 (pp. 20-32) and Ch. 9 Sec. 9.1 (pp. 250-263)',
   },
   {
+    id: 'ssd-host-frontend',
+    name: 'Host Front-End (HFE) TLP/NVMe Command & DMA Bridge',
+    shortLabel: 'Host Front-End',
+    category: 'frontend-hardware',
+    planeTags: ['in-band-data', 'control-admin', 'mutation-fault'],
+    parentId: 'ssd-soc-platform',
+    zoneColor: '#0284C7',
+    iconType: 'cpu',
+    summary:
+      'Hardware PRP/SGL scatter-gather DMA walker, T10 DIF/DIX strip/insert pipeline, and HFIFO parity-protected SoC ingress FIFO.',
+    deepDetails:
+      'Hardware front-end bridge sitting between the NVMe/PCIe controller queue logic and the internal 512-bit SoC AXI4/NoC crossbar. Walks multi-page PRP1/PRP2 lists and chained SGL Data Block/Segment descriptors autonomously at wire speed, validates or strips/inserts 8B/16B/64B T10 DIF/DIX Protection Information (Guard CRC-16/CRC-64, Application Tag, Reference/Storage Tag), and stages 512-bit payload beats in on-die Host FIFO (HFIFO) SRAM. Prior to entering HFIFO, hardware appends HFIFO SRAM parity and DRAM Memory Protection ECC (MPECC) check bits so end-to-end internal datapath corruption is caught and logged in OCP SMART-8 (Log C0h Bytes 79:72).',
+    visualArchetype: 'controller-asic',
+    specs: [
+      { label: 'DMA Walker', value: 'HW PRP1/PRP2 & Chained SGL' },
+      { label: 'Ingress Rate', value: '32–64 GB/s Line-Rate FIFO' },
+      { label: 'Integrity Pipe', value: 'T10 DIF/DIX + HFIFO Parity' },
+      { label: 'Queue Contexts', value: 'Up to 64K SQ/CQ Descriptors' },
+    ],
+    defaultStateVisual: {
+      kind: 'RingBuffer',
+      title: 'Host Front-End (HFE) DMA Walker & HFIFO Ingress Ring',
+      subtitle: 'Hardware PRP/SGL scatter-gather, T10 DIF verify/strip, and HFIFO parity + MPECC append',
+      capacity: 8,
+      circular: true,
+      pointers: [
+        { id: 'hfe-dma-head', label: 'DMA Ingress', index: 0, color: '#0284C7' },
+        { id: 'hfe-axi-tail', label: 'AXI4 Drain', index: 4, color: '#0D9488' },
+      ],
+      slots: [
+        {
+          index: 0,
+          id: 'hfe-slot-0',
+          label: 'PRP1/PRP2 Walk',
+          hex: 'CID:0x01A4',
+          state: 'active',
+          meta: '4 KiB Page Scatter-Gather MRd/CplD',
+        },
+        {
+          index: 1,
+          id: 'hfe-slot-1',
+          label: 'SGL Seg Chain',
+          hex: 'CID:0x01A5',
+          state: 'queued',
+          meta: '64 KiB Data Block Descriptor Burst',
+        },
+        {
+          index: 2,
+          id: 'hfe-slot-2',
+          label: 'T10 DIF Check',
+          hex: 'CRC16:OK',
+          state: 'active',
+          meta: 'Guard + Ref Tag Verified (PRCHK=111b)',
+        },
+        {
+          index: 3,
+          id: 'hfe-slot-3',
+          label: 'HFIFO + MPECC',
+          hex: 'PAR:VALID',
+          state: 'queued',
+          meta: 'HFIFO SRAM Parity + MPECC Appended',
+        },
+        {
+          index: 4,
+          id: 'hfe-slot-4',
+          label: 'AXI4 Master Out',
+          hex: '512b BEAT',
+          state: 'completed',
+          meta: 'HFIFO Parity Checked -> AXI4 Crossbar',
+        },
+        {
+          index: 5,
+          id: 'hfe-slot-5',
+          label: 'CQE + MSI-X',
+          hex: '16B CQE',
+          state: 'completed',
+          meta: 'Posted MWr Completion + Phase Flip',
+        },
+        {
+          index: 6,
+          id: 'hfe-slot-6',
+          label: 'Free HFIFO Slot',
+          hex: 'CRED:OK',
+          state: 'free',
+          meta: 'Available 4 KiB Ingress SRAM Credit',
+        },
+        {
+          index: 7,
+          id: 'hfe-slot-7',
+          label: 'Free HFIFO Slot',
+          hex: 'CRED:OK',
+          state: 'free',
+          meta: 'Available 4 KiB Ingress SRAM Credit',
+        },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'Inside Solid State Drives (2nd Ed.)',
+        sectionRef: 'Sec. 1.5 (Fig. 1.9), Sec. 9.1.3.1 & Sec. 9.1.3.8 (Fig. 9.3)',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'HFIFO Parity & MPECC Generator',
+            description:
+              'Appends HFIFO SRAM parity and DRAM MPECC check bits on ingress before buffering host writes; verifies HFIFO parity on egress.',
+          },
+          {
+            name: 'Host Interface Command Queue',
+            description:
+              'Hardware DMA front-end buffers incoming host payloads and dispatches decoded NVMe requests to FE/FTL schedulers.',
+          },
+        ],
+        notes:
+          'Separates wire-speed scatter-gather DMA and T10 PI checking from FTL logical-to-physical translation.',
+        sourceCitation:
+          'Inside Solid State Drives (2nd Ed.), Sec. 1.5 pp. 26-27, Sec. 9.1.3.1 pp. 253-254, Sec. 9.1.3.8 pp. 258-259',
+      },
+      {
+        specName: 'NVMe NVM Command Set 1.3 & OCP DSSD v2.8',
+        sectionRef: 'NVM Cmd Set 1.3 Sec. 5.3.1; OCP DSSD v2.8 Sec. 4.8.6 SMART-8',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'PRACT / PRCHK T10 PI Pipeline',
+            value: '16b / 32b / 64b Guard + Tag',
+            description:
+              'Inline T10 DIF/DIX Guard CRC and Reference/Storage Tag verification or strip/insert at line rate.',
+          },
+          {
+            name: 'SMART-8 Internal SRAM/DRAM E2E Count',
+            offset: 'Log C0h Bytes 79:72',
+            size: '8 B',
+            description:
+              'Records internal HFIFO SRAM parity and DRAM MPECC detected/corrected bit errors.',
+          },
+        ],
+        notes: 'Failed T10 Protection Information aborts with status code 81h before FTL allocation.',
+        sourceCitation:
+          'NVMe NVM Command Set 1.3 Sec. 5.3.1 (pp. 130-132); OCP DSSD v2.8 Sec. 4.8.6 (p. 32)',
+      },
+    ],
+    sourceCitation:
+      'Inside Solid State Drives (2nd Ed.), Sec. 1.5 (p. 27) & Sec. 9.1.3.8 (pp. 258-259); NVMe NVM Command Set 1.3 Sec. 5.3.1 (pp. 130-132)',
+  },
+  {
+    id: 'ssd-axi-noc-crossbar',
+    name: '512-bit Coherent AXI4 / NoC SoC Interconnect Matrix',
+    shortLabel: 'AXI4 / NoC Matrix',
+    category: 'soc-interconnect',
+    planeTags: ['in-band-data', 'control-admin', 'security-crypto'],
+    parentId: 'ssd-soc-platform',
+    zoneColor: '#0D9488',
+    iconType: 'network',
+    summary:
+      'Non-blocking 512-bit multi-master AXI4/NoC crossbar linking HFE, LPDDR5 DRAM, AES-XTS Crypto, LDPC ECC, and ONFI Channels with QoS arbitration.',
+    deepDetails:
+      'Central on-die 512-bit AXI4 / Network-on-Chip (NoC) switching fabric delivering 64 GB/s sustained internal bandwidth across concurrent read, write, metadata, and background GC streams. Arbitrates multi-master transactions from Host Front-End DMA, FE/FTL/BE Firmware Cores, Inline AES-XTS-256/512 Crypto, and QC-LDPC Decoders toward LPDDR5-6400 DRAM controllers and 8–16 ONFI/Toggle NAND channel FIFOs. Multi-tier QoS weights prioritize host read completions and emergency PLP DRAM-to-NAND flushes ahead of background garbage collection and wear-leveling traffic while preserving end-to-end parity/MPECC across every hop.',
+    visualArchetype: 'switch-fabric',
+    specs: [
+      { label: 'Fabric Width', value: '512-bit @ 1.0 GHz (64 GB/s)' },
+      { label: 'Topology', value: 'Non-Blocking Multi-Master NoC' },
+      { label: 'QoS Priority', value: 'Host Read & PLP > Host Wr > GC' },
+      { label: 'Data Integrity', value: 'AXI Parity + Passthrough MPECC' },
+    ],
+    defaultStateVisual: {
+      kind: 'CellMatrix',
+      title: '512-bit SoC AXI4 / NoC Crossbar Arbitration Matrix',
+      subtitle: 'Masters (Rows: HFE, FW Cores, Crypto, LDPC) × Targets (Cols: LPDDR5, AES-XTS, LDPC, ONFI NFIFO)',
+      columns: 4,
+      rows: 4,
+      legend: [
+        { state: 'qos-urgent', label: 'QoS Urgent (Read / PLP)', color: '#0284C7' },
+        { state: 'qos-active', label: 'Active 512b Burst', color: '#059669' },
+        { state: 'qos-meta', label: 'FTL Metadata MPECC', color: '#0D9488' },
+        { state: 'idle-link', label: 'Crosspoint Idle', color: '#475569' },
+      ],
+      cells: [
+        {
+          id: 'noc-m0-s0',
+          row: 0,
+          col: 0,
+          label: 'HFE->DRAM',
+          hex: '32 GB/s',
+          state: 'qos-active',
+          tooltip: 'HFE DMA writing MPECC-tagged host write pages to LPDDR5 buffer',
+        },
+        {
+          id: 'noc-m0-s1',
+          row: 0,
+          col: 1,
+          label: 'HFE->XTS',
+          hex: 'BYPASS',
+          state: 'idle-link',
+          tooltip: 'Direct write-through crypto path (standby while DRAM coalescing active)',
+        },
+        {
+          id: 'noc-m0-s2',
+          row: 0,
+          col: 2,
+          label: 'HFE<-LDPC',
+          hex: 'READ',
+          state: 'qos-urgent',
+          tooltip: 'Urgent QoS host read completion returning from LDPC/XTS to HFE',
+        },
+        {
+          id: 'noc-m0-s3',
+          row: 0,
+          col: 3,
+          label: 'HFE--ONFI',
+          hex: 'ISOL',
+          state: 'idle-link',
+          tooltip: 'Isolated: all flash traffic traverses XTS & LDPC stages',
+        },
+        {
+          id: 'noc-m1-s0',
+          row: 1,
+          col: 0,
+          label: 'CPU<->DRAM',
+          hex: 'L2P/MPECC',
+          state: 'qos-meta',
+          tooltip: 'FE/FTL/BE cores accessing MPECC-protected L2P cache & journal in LPDDR5',
+        },
+        {
+          id: 'noc-m1-s1',
+          row: 1,
+          col: 1,
+          label: 'CPU->XTS',
+          hex: 'KEYTAG',
+          state: 'qos-meta',
+          tooltip: 'Descriptor keyslot/KPIOTAG control tagging',
+        },
+        {
+          id: 'noc-m1-s2',
+          row: 1,
+          col: 2,
+          label: 'CPU->LDPC',
+          hex: 'RRL/LLR',
+          state: 'qos-meta',
+          tooltip: 'Soft-decode LLR & superpage XOR recovery control CSRs',
+        },
+        {
+          id: 'noc-m1-s3',
+          row: 1,
+          col: 3,
+          label: 'CPU->ONFI',
+          hex: 'TCQ DISP',
+          state: 'qos-active',
+          tooltip: 'Back-End core dispatching per-die TCQ descriptors to ONFI channels',
+        },
+        {
+          id: 'noc-m2-s0',
+          row: 2,
+          col: 0,
+          label: 'DRAM->XTS',
+          hex: '32 GB/s',
+          state: 'qos-active',
+          tooltip: 'Coalesced superpage draining from LPDDR5 into inline AES-XTS-256/512',
+        },
+        {
+          id: 'noc-m2-s1',
+          row: 2,
+          col: 1,
+          label: 'XTS SELF',
+          hex: 'LOOP',
+          state: 'idle-link',
+          tooltip: 'Internal keystream pipeline',
+        },
+        {
+          id: 'noc-m2-s2',
+          row: 2,
+          col: 2,
+          label: 'XTS<->LDPC',
+          hex: '32 GB/s',
+          state: 'qos-active',
+          tooltip: 'Encrypted 512b beats streaming directly into systematic QC-LDPC encoder',
+        },
+        {
+          id: 'noc-m2-s3',
+          row: 2,
+          col: 3,
+          label: 'XTS--ONFI',
+          hex: 'ISOL',
+          state: 'idle-link',
+          tooltip: 'Ciphertext always framed by LDPC + CRC prior to ONFI bus',
+        },
+        {
+          id: 'noc-m3-s0',
+          row: 3,
+          col: 0,
+          label: 'LDPC->DRAM',
+          hex: 'GC/XOR',
+          state: 'qos-meta',
+          tooltip: 'Decoded GC relocation & XOR parity reconstruction buffer access',
+        },
+        {
+          id: 'noc-m3-s1',
+          row: 3,
+          col: 1,
+          label: 'LDPC->XTS',
+          hex: 'DECRYPT',
+          state: 'qos-urgent',
+          tooltip: 'ECC-corrected read codewords streaming into AES-XTS decryption',
+        },
+        {
+          id: 'noc-m3-s2',
+          row: 3,
+          col: 2,
+          label: 'XOR RAID',
+          hex: 'PARITY',
+          state: 'qos-meta',
+          tooltip: 'On-die superpage XOR parity accumulator slice',
+        },
+        {
+          id: 'noc-m3-s3',
+          row: 3,
+          col: 3,
+          label: 'LDPC<->ONFI',
+          hex: '25.6 GB/s',
+          state: 'qos-urgent',
+          tooltip: 'CRC-checked codewords streaming between LDPC codec and 8/16-Ch NFIFOs',
+        },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'Inside Solid State Drives (2nd Ed.)',
+        sectionRef: 'Sec. 1.5, Sec. 7.3.1 & Sec. 9.1.3.8 (Fig. 9.3 Internal Data Paths)',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'Three Protected SoC Data Paths',
+            description:
+              'Concurrently routes (1) host write path (HFIFO -> DRAM -> ECC -> NFIFO), (2) host read path (NFIFO -> ECC -> DRAM/HFIFO), and (3) FTL metadata path (Processors <-> MPECC DRAM).',
+          },
+          {
+            name: 'QoS Multi-Master Arbitration',
+            description:
+              'Prevents background GC copy traffic or slow read-retry channels from head-of-line blocking foreground host reads and PLP emergency flushes.',
+          },
+        ],
+        notes:
+          '512-bit (64B) beat width matches PCIe 6.0 / NVMe SQE size (64B) and LPDDR5 burst length.',
+        sourceCitation:
+          'Inside Solid State Drives (2nd Ed.), Sec. 1.5 pp. 26-27, Sec. 7.3.1 p. 205, Sec. 9.1.3.8 pp. 258-259',
+      },
+    ],
+    sourceCitation:
+      'Inside Solid State Drives (2nd Ed.), Sec. 1.5 (pp. 26-27) & Sec. 9.1.3.8 (pp. 258-259); OCP DSSD v2.8 Sec. 4.8.6 SMART-8 (p. 32)',
+  },
+  {
     id: 'ssd-embedded-cores',
     name: 'SSD Multi-Core Firmware Processors (FE/FTL/BE)',
     shortLabel: 'FE/FTL/BE Cores',
@@ -87,6 +446,13 @@ export const entities: Entity[] = [
     iconType: 'cpu',
     summary:
       'Embedded ARM/RISC-V cores executing NVMe front-end parsing, FTL translation, and NAND channel scheduling.',
+    visualArchetype: 'cpu-socket',
+    specs: [
+      { label: 'Core Partition', value: 'Multi-Core ARM/RISC-V (FE/FTL/BE)' },
+      { label: 'Queue Hierarchy', value: 'Host CQ -> Per-Die TCQ' },
+      { label: 'Hang Watchdog', value: '< 2.0 s Timeout (CRASH-5)' },
+      { label: 'Local Memory', value: 'TCM SRAM + MPECC DRAM' },
+    ],
     deepDetails:
       'Embedded firmware processors partition controller work across Front-End (FE) host command queue (CQ) scheduling, Flash Translation Layer (FTL) L2P/GC/wear-leveling execution, and Back-End (BE) per-die Target Command Queue (TCQ) dispatch. By maintaining a small dedicated TCQ per NAND die below the shared host CQ, the BE scheduler reduces die-busy collisions across channels. Under OCP DSSD v2.8 CRASH-5, a hardware/firmware watchdog timer (< 2 s timeout) guards against CPU/controller hangs, while Boot Sequence Debug Class (05h) records FTL Load Complete (0001h), FTL Rebuild Started (0002h), FTL Rebuild Complete (0003h), and Main FW Boot Complete (0000h).',
     defaultStateVisual: {
@@ -226,6 +592,13 @@ export const entities: Entity[] = [
     iconType: 'memory-stick',
     summary:
       'Holds coalesced host write buffers, L2P mapping cache, and volatile metadata protected by PLP capacitors.',
+    visualArchetype: 'dram-dimm',
+    specs: [
+      { label: 'DRAM Interface', value: 'LPDDR5-6400 64b Dual-Ch' },
+      { label: 'L2P Ratio', value: '1 GiB DRAM / 1 TiB NAND' },
+      { label: 'Error Protection', value: 'HFIFO Parity + Inline MPECC' },
+      { label: 'Hold-Up Flush', value: '100% PLP Acknowledged Data' },
+    ],
     deepDetails:
       'The controller pairs on-die Host FIFO (HFIFO) SRAM with external controller DRAM managed by the DRAM Manager. Incoming host writes pass through HFIFO (protected by HFIFO parity) into DRAM slots protected by Memory Protection ECC (MPECC) before encoding into NAND ECC codewords and NAND FIFO CRC. DRAM also caches hot L2P indirection entries (e.g., 50:1 or 15:1 NAND/DRAM ratio) to eliminate flash reads on lookup. Under OCP DSSD v2.8, SMART-8 (Log C0h Bytes 79:72) counts end-to-end DRAM/SRAM ECC detected/corrected errors, and PLP-1..PLP-9 require 100% holdup protection for all acknowledged DRAM/SRAM data and metadata, checked at power-on and every 15 minutes via SMART-19 Capacitor Health (>1% holdup margin).',
     defaultStateVisual: {
@@ -463,6 +836,13 @@ export const entities: Entity[] = [
     iconType: 'workflow',
     summary:
       'Orchestrates out-of-place flash writes, block allocation, trim invalidation, wear-leveling, and crash recovery.',
+    visualArchetype: 'controller-asic',
+    specs: [
+      { label: 'Indirection Unit', value: '4 KiB IU Out-of-Place Map' },
+      { label: 'Stripe Topology', value: 'Superblock / Superpage RAID' },
+      { label: 'Stream Isolation', value: 'NVMe FDP Reclaim Unit (RU)' },
+      { label: 'Scrambler', value: 'LBA-Seeded LFSR (2^n - 1)' },
+    ],
     deepDetails:
       'Because NAND flash cells cannot be overwritten in place without erasing an entire block, the FTL executes out-of-place writes: new host data is directed to the next sequential page in an open superblock (striping across channels, dies, and planes) while the prior physical page is marked invalid. Before writing to NAND, an n-bit LFSR scrambler seeded with the logical address randomizes bit patterns (generating 2^n - 1 pseudo-random bits) so GC page migrations do not require descrambling/rescrambling. When NVMe FDP is active, the FTL constrains physical block allocation to the target Reclaim Unit (RU) referenced by the Placement Handle (RUH). OCP DSSD v2.8 mandates single-LBA Write Uncorrectable granularity regardless of FTL Indirection Unit (IU) size (NVMe-IO-11) and < 1 minute full-device Write Zeroes deallocation (NVMe-IO-6).',
     defaultStateVisual: {
@@ -594,6 +974,13 @@ export const entities: Entity[] = [
     iconType: 'table',
     summary:
       'Maps host NSID+LBA to physical Channel/Die/Plane/Block/Page addresses with valid/invalid bitmap tracking.',
+    visualArchetype: 'register-bank',
+    specs: [
+      { label: 'Pointer Width', value: '32–36b PBA per 4 KiB LBA' },
+      { label: 'Cache Residency', value: 'LPDDR5 Hot + NAND Checkpoint' },
+      { label: 'Bad Block Pool', value: 'OBB < 2% + Same-Plane GBB' },
+      { label: 'Zeroes Dealloc', value: '< 60 s Full-Device Map Update' },
+    ],
     deepDetails:
       'The L2P indirection table translates each host logical block address (NSID + LBA, typically 4 KiB per Indirection Unit) to its current physical block address (PBA: Channel / Die / Plane / Block / Page) in NAND flash, backed by a DRAM cache and persistent NAND system-area checkpoints. On host overwrites or Deallocate/Trim, the previous PBA entry is invalidated in the block valid-page bitmap and the LBA is remapped to a freshly allocated page. A companion Bad Block Table records factory Original Bad Blocks (OBBs, <2% of blocks, marked non-0xFF in the block status byte) and runtime Growth Bad Blocks (GBBs, detected via program/erase status failure) remapping them to reserved blocks in the same plane to preserve superpage parallelism.',
     defaultStateVisual: {
@@ -741,6 +1128,13 @@ export const entities: Entity[] = [
     iconType: 'activity',
     summary:
       'Greedy/cost-benefit GC victim block compaction, dual-pool wear leveling, and background read-disturb/retention refresh.',
+    visualArchetype: 'controller-asic',
+    specs: [
+      { label: 'Wear Leveling', value: 'Dual-Pool Hot/Cold (TH=16)' },
+      { label: 'Victim Policy', value: 'Greedy / Cost-Benefit Valid %' },
+      { label: 'Refresh Model', value: 'Arrhenius Temp-Scaled BKGND' },
+      { label: 'Spare Monitor', value: 'SMART-17 % Free Block Guard' },
+    ],
     deepDetails:
       'Garbage Collection (GC) reclaims fragmented flash blocks by selecting victim blocks with the highest invalid page count, migrating remaining valid pages to a new open block (updating L2P and incrementing Write Amplification WA), erasing the victim block, and returning it to the free block list. To balance P/E wear evenly across blocks (~1,000 P/E for 1x-nm TLC, ~3,000 for 1x-nm MLC), the Dual-Pool Wear Leveling algorithm partitions blocks into Hot and Cold pools tracking erase count (ec) and recent erase count (rec) with threshold TH (e.g., TH=16): when max_hot(ec) - min_cold(ec) > TH, cold data is migrated to the old block and protected from immediate re-selection. Background data refresh (OCP DSSD BKGND-1..3) and read reclaim continuously rewrite blocks approaching retention or read-disturb limits using an Arrhenius temperature-scaled schedule.',
     defaultStateVisual: {
@@ -883,6 +1277,13 @@ export const entities: Entity[] = [
     iconType: 'shield-check',
     summary:
       'Appends parity on program and performs hard-decision/LLR soft-decision Belief Propagation LDPC + RAID/XOR recovery.',
+    visualArchetype: 'controller-asic',
+    specs: [
+      { label: 'Code Framing', value: 'Systematic QC-LDPC (Rate ~0.90)' },
+      { label: 'Decode Latency', value: '~80 µs Hard -> +80 µs/Lvl LLR' },
+      { label: 'Codeword Floor', value: 'CWER < 1e-15 (Min-Sum BP)' },
+      { label: 'Outer Parity', value: 'Superpage XOR RAID (~10 ms)' },
+    ],
     deepDetails:
       'Modern SSDs encode 512 B to 2 KiB chunks into systematic n-bit QC-LDPC (or BCH) codewords (coding rates ~0.84-0.93) so k data bits sit verbatim alongside (n-k) parity bits defined by sparse parity-check matrix H (valid iff H * c^T = 0). On read, Stage 1 performs Hard-Decision LDPC Belief Propagation (Min-Sum algorithm across Tanner graph check/bit nodes, ~80 us). If syndrome check fails after max iterations, Stage 2 invokes Soft-Decision LDPC (Levels 1..N, ~80 us/level), reading the page with shifted Vref thresholds to bin cells into R0..R3 intervals and assign precomputed Log-Likelihood Ratios (LLRs). If all soft levels fail to keep the error floor below 10^-15 CWER, Stage 3 triggers Superpage-Level XOR RAID Parity recovery (~10 ms) across sibling dies in the same plane. OCP DSSD v2.8 tracks Soft ECC (SMART-7), XOR Recovery (SMART-5), and Uncorrectable Read Errors (SMART-6) toward UBER-1 (< 1 sector per 10^18 bits).',
     defaultStateVisual: {
@@ -1031,6 +1432,13 @@ export const entities: Entity[] = [
     iconType: 'sliders',
     summary:
       'Drives parallel 8-bit/16-bit DDR flash channels with command/address/data timing, die interleaving, and read-retry Vth stepping.',
+    visualArchetype: 'connector-phy',
+    specs: [
+      { label: 'Flash Bus Rate', value: '2400 MT/s · 8-Ch ONFI 5.1' },
+      { label: 'Channel Pinout', value: '8-bit DQ + DQS + CE0#..CE7#' },
+      { label: 'I/O Signalling', value: '1.2V Low-Swing DDR Strobe' },
+      { label: 'Vth Calibration', value: 'Adaptive Vopt & Disparity Retry' },
+    ],
     deepDetails:
       'Each flash channel connects the SoC to multiple NAND packages over a shared 8-bit or 16-bit bidirectional DQ[7:0] bus with per-die CE# chip enables, CLE/ALE latch strobes, WP#, R/B#, and bidirectional DQS data strobe sampling on both clock edges (ONFI uses CLK + W/R#; Toggle-Mode uses RE# + WE# + DQS). Because I/O power scales as P = 9 * eta * f * C * V^2, modern DDR channels scale I/O voltage from 3 V to 1.8 V and below while interleaving transfers across dies so the channel bus stays busy during 200 us page program intervals. When hard ECC fails, the channel controller executes Read-Retry by shifting read reference voltages (Vth) using per-block Sampling-Based Adaptive Vopt tables or Disparity-Based Vinitial binary search (Vb -> Va/Vc) to minimize read-retry latency.',
     defaultStateVisual: {
@@ -1148,6 +1556,246 @@ export const entities: Entity[] = [
       'Inside Solid State Drives (2nd Ed.), Sec. 6.3 (pp. 158-160), Sec. 9.1.2 (p. 252), and Sec. 9.4.4-9.4.5 (pp. 292-297)',
   },
   {
+    id: 'ssd-pmic-plp-hw',
+    name: 'Enterprise PMIC & Tantalum PLP Hold-Up Capacitor Array',
+    shortLabel: 'PMIC & PLP Caps',
+    category: 'power-hardware',
+    planeTags: ['mutation-fault', 'oob-management', 'control-admin'],
+    parentId: 'ssd-soc-platform',
+    zoneColor: '#F59E0B',
+    iconType: 'battery-charging',
+    summary:
+      '12V->0.8V/1.2V/2.5V multi-phase buck PMIC, PCIe PWRBRK# emergency monitor, and 35V Polymer Tantalum bank storing ~60 mJ hold-up energy for DRAM->NAND flush.',
+    deepDetails:
+      'Board-level Enterprise Power Management IC (PMIC, OCP Log C6h CITYPE-5 = 0004h) paired with a boosted 35V Polymer Tantalum hold-up capacitor array (CITYPE-7 = 0006h). Under normal operation, synchronous buck regulators step the 12V EDSFF/U.3 main rail down to 0.8V SoC Core, 1.2V LPDDR5/ONFI I/O, and 2.5V/3.3V NAND VCC while trickle-charging the 35V tantalum bank (~60–120 mJ usable energy: E = 0.5 * C * (Vinit^2 - Vmin^2)). Monitors input UVLO (`PFAIL_N`), EDSFF `PWRDIS`, and PCIe `PWRBRK#` (Emergency Power Reduction State per PCIe 6.0 Sec. 6.24): on sudden 12V loss, the PMIC seamlessly reverses its boost converter into a 35V->12V/sub-rail hold-up buck, asserts `PFAIL_N` IRQ to the SoC, sheds host PCIe PHY load, and sustains LPDDR5 + NAND rails for 10–25 ms so 100% of acknowledged dirty DRAM buffers and FTL journals flush to non-volatile SLC NAND. Every 15 minutes (OCP Feature C6h), an integrated discharge-slope ADC measures true capacitance and ESR health without degrading I/O, updating SMART-19 Capacitor Health %.',
+    visualArchetype: 'capacitor-pmic',
+    specs: [
+      { label: 'Buck Rails', value: '12V -> 0.8V Core / 1.2V / 2.5V' },
+      { label: 'Hold-Up Bank', value: '35V Polymer Tantalum (~60 mJ)' },
+      { label: 'Control Signals', value: 'PWRBRK# · PFAIL_N · PWRDIS' },
+      { label: 'Health Telemetry', value: '15-Min ESR/Cap ADC (SMART-19)' },
+    ],
+    defaultStateVisual: {
+      kind: 'BitfieldStrip',
+      title: 'Enterprise PMIC Rail, PWRBRK# & 35V Tantalum PLP Telemetry Register',
+      subtitle: '35V Boost Bank Voltage, Buck Power-Good Mask, PCIe PWRBRK# State, and PLP Emergency Flush Trigger',
+      bitWidth: 32,
+      fields: [
+        {
+          id: 'pmic-vcap-mv',
+          name: 'VCAP_BOOST_100MV',
+          msb: 31,
+          lsb: 20,
+          valueHex: '0x15E',
+          description:
+            'Polymer Tantalum PLP capacitor bank voltage in 100 mV units (0x15E = 350 -> 35.0 V nominal charged hold-up rail).',
+        },
+        {
+          id: 'pmic-energy-mj',
+          name: 'HOLDUP_MARGIN_PCT',
+          msb: 19,
+          lsb: 12,
+          valueHex: '0x6E',
+          description:
+            'Measured usable hold-up energy margin (~66 mJ vs 60 mJ flush budget = 110% / 0x6E exported to Log C0h SMART-19).',
+        },
+        {
+          id: 'pmic-rail-pg',
+          name: 'BUCK_PG_MASK',
+          msb: 11,
+          lsb: 8,
+          valueHex: '0xF',
+          valueBin: '1111',
+          description:
+            'Multi-phase buck Power-Good bitmap: b0=0.8V SoC, b1=1.2V LPDDR5, b2=1.2V ONFI VCCQ, b3=2.5V NAND VCC.',
+        },
+        {
+          id: 'pmic-pwrbrk-n',
+          name: 'PWRBRK_N_PIN',
+          msb: 7,
+          lsb: 6,
+          valueHex: '0x1',
+          valueBin: '01',
+          description:
+            'PCIe 6.0 Sec. 6.24 PWRBRK# Emergency Power Reduction input: 01b=Deasserted (Normal), 00b=Asserted (Immediate Throttle).',
+          enumOptions: [
+            { label: '00b PWRBRK# Asserted (Emergency Throttle)', value: 'emergency', hex: '0x0' },
+            { label: '01b PWRBRK# Deasserted (Nominal)', value: 'nominal', hex: '0x1' },
+          ],
+        },
+        {
+          id: 'pmic-plp-state',
+          name: 'PLP_SWITCHOVER_FSM',
+          msb: 5,
+          lsb: 2,
+          valueHex: '0x1',
+          valueBin: '0001',
+          description:
+            'PMIC hold-up state machine: 0x1 Charged Armed, 0x2 15-Min Margin Test, 0x4 Hold-Up Discharging (DRAM->NAND Flush), 0x8 Fault.',
+          enumOptions: [
+            { label: '0x1 Armed (35V Charged)', value: 'armed', hex: '0x1' },
+            { label: '0x2 15-Min ADC Health Check', value: 'health-test', hex: '0x2' },
+            { label: '0x4 Hold-Up Emergency Flush', value: 'discharging', hex: '0x4' },
+            { label: '0x8 Cap Fault -> ROM/WTM', value: 'fault', hex: '0x8' },
+          ],
+        },
+        {
+          id: 'pmic-pfail-irq',
+          name: 'PFAIL_FLUSH_IRQ',
+          msb: 1,
+          lsb: 0,
+          valueHex: '0x0',
+          valueBin: '00',
+          description:
+            'Bit 1: 12V UVLO detected (<10.4V); Bit 0: Emergency DRAM->SLC NAND flush NMI asserted (increments SMART-24).',
+        },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'OCP Datacenter NVMe SSD Specification v2.8',
+        sectionRef: 'Sec. 4.8.6 (SMART-19/24), Sec. 4.8.13 (Log C6h CITYPE-5/7) & Sec. 7.8 (PLP-1..9)',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'CITYPE-5 PMIC (0004h) & CITYPE-7 Capacitor (0006h)',
+            offset: 'Log C6h Byte 64+',
+            description:
+              'Hardware Component Log C6h mandates vendor, revision, and lot traceability descriptors for all on-board PMICs and PLP capacitors (HWCOMP-3).',
+          },
+          {
+            name: 'PLP-1 / PLP-4 / PLP-6 Energy Margin',
+            offset: 'Log C0h Bytes 129:128 & 175:160',
+            description:
+              'Measures true capacitor discharge energy margin every 15 min while keeping reserve energy to survive a power loss mid-test.',
+          },
+        ],
+        notes: 'EDSFF E1.S/E1.L/E3/E2 also mandate `PWRDIS` support independent of 3.3Vaux LEDs (FFE1S-7/9).',
+        sourceCitation:
+          'OCP DSSD v2.8 FINAL, Sec. 4.8.6 (pp. 34-36), Sec. 4.8.13 (pp. 79-81), Sec. 7.8 (pp. 225-226), Sec. 10.5 (p. 236)',
+      },
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: 'Section 6.24 Emergency Power Reduction State (Table 6-16, Fig. 6-27)',
+        requirementLevel: 'optional',
+        fieldsOrRegisters: [
+          {
+            name: 'PWRBRK# Emergency Power Reduction',
+            value: 'Form-Factor Signal / Power Budgeting Cap',
+            description:
+              'Hardware fail-safe signal commanding immediate device power reduction to prevent chassis PSU overload before UVLO trip.',
+          },
+        ],
+        notes: 'Overrides software slot power limits when asserted on EDSFF / CEM connectors.',
+        sourceCitation: 'PCIe Base Specification Rev. 6.0, Section 6.24 (pp. 812-815)',
+      },
+    ],
+    sourceCitation:
+      'OCP DSSD v2.8 FINAL, Sec. 4.8.13 & 7.8 (pp. 79-81, 225-226); PCIe Base 6.0 Sec. 6.24 (pp. 812-815)',
+  },
+  {
+    id: 'ssd-nor-spi-boot',
+    name: 'Dual-Slot QSPI NOR Boot & Secure Recovery Flash',
+    shortLabel: 'QSPI NOR Boot',
+    category: 'boot-hardware',
+    planeTags: ['control-admin', 'security-crypto', 'mutation-fault'],
+    parentId: 'ssd-soc-platform',
+    zoneColor: '#8B5CF6',
+    iconType: 'disc',
+    summary:
+      'On-board Quad-SPI NOR flash hosting stage-1 bootloader images, CNSA 2.0 signed active/backup FW headers, DICE fuse manifests, and panic rescue logs.',
+    deepDetails:
+      'Dedicated on-board 64–128 Mb x4 Quad-SPI (133 MHz DDR/SDR) NOR flash chip coupled to the SoC immutable Mask ROM Bootloader (CRTM). Because main 3D TLC NAND arrays require complex ONFI training, Vth calibration, and FTL bad-block discovery before reliable reads, QSPI NOR provides deterministic instant-on XIP/DMA boot access within milliseconds of power-good so PCIe link training and Identify Controller complete well inside OCP TTR-1 (<= 1 s). Partitioned into redundant signed Stage-1 Bootloader Slots A & B (dual CNSA 1.0 ECDSA/RSA + CNSA 2.0 ML-DSA-87 signatures with hardware SVN anti-rollback), DICE/SPDM certificate & hardware component lot manifests (Log C6h), and an emergency Panic/Assert Rescue Header allowing Admin Queue and Log C1h/08h readout even when main NAND FTL fails to mount (OCP CRASH-2).',
+    visualArchetype: 'register-bank',
+    specs: [
+      { label: 'SPI Interface', value: 'x4 QSPI @ 133 MHz (66 MB/s)' },
+      { label: 'NOR Capacity', value: '128 Mb (16 MiB) SECDED ECC' },
+      { label: 'Partitions', value: 'CRTM Hdr · Slot A/B · Panic Log' },
+      { label: 'Crypto Root', value: 'CNSA 1.0 + ML-DSA-87 + SVN' },
+    ],
+    defaultStateVisual: {
+      kind: 'MappingTable',
+      title: 'QSPI NOR Flash Partition & Secure Boot Slot Map',
+      subtitle: '16 MiB QSPI NOR Layout | Mask ROM CRTM -> Signed Boot Slots A/B + Panic Rescue Region',
+      sourceColumnLabel: 'NOR Offset / Region',
+      targetColumnLabel: 'Image / Security Payload',
+      metaColumnLabel: 'Auth / Status',
+      entries: [
+        {
+          id: 'nor-region-rom-vec',
+          sourceKey: '0x0000_0000 (64 KiB)',
+          sourceHex: 'WP:LOCKED',
+          targetValue: 'Stage-0 CRTM Descriptor & Key Revocation Fuse Mirror',
+          targetHex: '5+ Keys',
+          meta: 'Immutable RoT (SBT-5)',
+          status: 'valid',
+        },
+        {
+          id: 'nor-region-slot-a',
+          sourceKey: '0x0001_0000 (4 MiB)',
+          sourceHex: 'SLOT_A',
+          targetValue: 'Active Stage-1 FW Bootloader v1.4.2 (ML-DSA-87 Signed)',
+          targetHex: 'SVN=0x03',
+          meta: 'Verified Active Boot',
+          status: 'hit',
+        },
+        {
+          id: 'nor-region-slot-b',
+          sourceKey: '0x0041_0000 (4 MiB)',
+          sourceHex: 'SLOT_B',
+          targetValue: 'Staged / Backup Recovery Bootloader v1.5.0',
+          targetHex: 'SVN=0x03',
+          meta: 'Fallback / Hitless Ready',
+          status: 'valid',
+        },
+        {
+          id: 'nor-region-dice-c6',
+          sourceKey: '0x0081_0000 (1 MiB)',
+          sourceHex: 'MFG_DATA',
+          targetValue: 'DICE DeviceCert + Log C6h HW Component Lot Table',
+          targetHex: 'CRC32:OK',
+          meta: 'Factory Provisioned',
+          status: 'valid',
+        },
+        {
+          id: 'nor-region-panic-c1',
+          sourceKey: '0x0091_0000 (2 MiB)',
+          sourceHex: 'PANIC_HDR',
+          targetValue: 'CRASH-2 Safe-Mode Stub & Log C1h / TELRI Panic Header',
+          targetHex: 'ERR:0x00',
+          meta: 'Clean (Armed for Dump)',
+          status: 'pending',
+        },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'OCP Datacenter NVMe SSD Specification v2.8',
+        sectionRef: 'Sec. 4.11 (FWUP-6..9), Sec. 7.3 (TTR-1), Sec. 7.4 (CRASH-2) & Sec. 12.2 (SBT-1..5)',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'SBT-1..5 Hardware Secure Boot',
+            value: 'CNSA 1.0 + CNSA 2.0 (ML-DSA-87)',
+            description:
+              'Immutable hardware boot flow verifies NOR/NAND firmware signatures against immutable root keys and enforces SVN anti-rollback (FWUP-8).',
+          },
+          {
+            name: 'TTR-1 & CRASH-2 Safe-Mode Boot',
+            value: 'Identify <= 1 s | Safe Admin Access',
+            description:
+              'Enables sub-second PCIe/Identify bring-up before full FTL mount and preserves Admin/Log C1h readout if main NAND FTL panics.',
+          },
+        ],
+        notes: 'Redundant physical copies (FWUP-9) protect boot firmware against single-sector NOR/NAND corruption.',
+        sourceCitation:
+          'OCP DSSD v2.8 FINAL, Sec. 4.11 (pp. 158-160), Sec. 7.3-7.4 (pp. 222-223), Sec. 12.2 (pp. 254-255)',
+      },
+    ],
+    sourceCitation:
+      'OCP DSSD v2.8 FINAL, Sec. 4.11, 7.3-7.4 & 12.2 (pp. 158-160, 222-223, 254-255); Inside Solid State Drives (2nd Ed.) Sec. 1.5 (p. 27)',
+  },
+  {
     id: 'nand-package',
     name: '3D NAND Flash Package',
     shortLabel: '3D NAND Pkg',
@@ -1158,6 +1806,13 @@ export const entities: Entity[] = [
     iconType: 'package',
     summary:
       'Multi-die 3D Charge-Trap / Floating-Gate NAND package attached to a controller flash channel.',
+    visualArchetype: 'nand-3d-stack',
+    specs: [
+      { label: 'Die Stacking', value: '8–16 Dies / BGA Package' },
+      { label: '3D Cell Array', value: '200+ WL Layer BiCS Charge-Trap' },
+      { label: 'Signal Integrity', value: 'TSV / Interface Chip Low-SSN' },
+      { label: 'Chip Enables', value: 'CE0#–CE7# Interleaved LUNs' },
+    ],
     deepDetails:
       'A TSOP or BGA 3D NAND flash package encapsulates one or more stacked silicon dies (commonly 4-16 packages per SSD, up to 16 dies per package) bonded to a flash channel. Inside 3D NAND, vertical polysilicon-channel strings (BiCS / P-BiCS with Macaroni Body dielectric filler to curb grain-boundary trap variation) pass through stacked Control Gate wordline layers, replacing planar lithography scaling. Package bond-wire inductance (5-10 nH) and 50-100 pF output capacitance create Simultaneous Switching Noise (VSSN = N * L * dI/dt), motivating controlled slew-rate push-pull drivers, lowered I/O supply voltages, and TSV Local Interconnect Bus architectures with an Interface Chip.',
     defaultStateVisual: {
@@ -1284,6 +1939,13 @@ export const entities: Entity[] = [
     iconType: 'microchip',
     summary:
       'Independent NAND execution unit supporting multi-plane concurrent read/program/erase and die-interleaved ops.',
+    visualArchetype: 'nand-3d-stack',
+    specs: [
+      { label: 'Die Density', value: '1 Tb (128 GiB) 3D TLC LUN' },
+      { label: 'Plane Count', value: '4 Concurrent Planes / Die' },
+      { label: 'Array Timings', value: 'tR 45 µs / tPROG 650 µs' },
+      { label: 'Die Telemetry', value: 'SMART-36..38 Health & Offline' },
+    ],
     deepDetails:
       'A NAND silicon die (Logical Unit, LUN) operates independently of other dies on the channel when selected via CE#. Internally, its periphery integrates a Command Interface (CI) FSM clocked by WE# and driven by CLE/ALE/CE#/RE#/WP#/DQ[7:0], an internal microcontroller executing read/program/erase algorithms from ROM/Code RAM, a Test Interface (TI), high-voltage charge pumps/regulators, and a pipelined high-speed datapath (DP_UP/DP_DW latches) serving 1 to 4 planes. OCP DSSD v2.8 monitors die-level fleet health via SMART-36 (Total Media Dies), SMART-37 (Media Die Failure Tolerance), SMART-38 (Media Dies Offline), and SMART-30 (Proactive Bad Die Retirement).',
     defaultStateVisual: {
@@ -1400,6 +2062,13 @@ export const entities: Entity[] = [
     iconType: 'layers',
     summary:
       'Contains independent sense-amp page buffer & cache register enabling multi-plane pipelined transfers.',
+    visualArchetype: 'nand-3d-stack',
+    specs: [
+      { label: 'Data Latches', value: '16 KiB + OOB Page & Cache Reg' },
+      { label: 'Concurrency', value: '4-Plane Pipelined R/W/Erase' },
+      { label: 'Spare Remap', value: 'Same-Plane OBB/GBB Pool' },
+      { label: 'TLC Staging', value: 'Plane-Local SLC Foggy-Fine Buf' },
+    ],
     deepDetails:
       'Each plane inside a NAND die comprises hundreds to thousands of flash blocks coupled to a dedicated bank of Sense Amplifiers and Page Buffer / Cache Register latches (one per bitline, tens of thousands in parallel). Planes execute flash operations in parallel and pipeline data transfers over the shared die I/O bus every cycle. Each plane reserves a small pool of spare blocks for same-plane Original Bad Block (OBB) and Growth Bad Block (GBB) remapping so superpage striping never loses plane-level parallelism, and holds plane-local SLC buffers for multi-step TLC foggy-fine programming.',
     defaultStateVisual: {
@@ -1563,6 +2232,13 @@ export const entities: Entity[] = [
     iconType: 'blocks',
     summary:
       'Minimum erase unit composed of 3D vertical NAND strings, wordline layers, and P/E cycle wear counters.',
+    visualArchetype: 'nand-3d-stack',
+    specs: [
+      { label: 'Erase Timing', value: 'tBERS ~3.5 ms (Verase ~23 V)' },
+      { label: 'Block Geometry', value: '256–1024 Pages (128–512 WLs)' },
+      { label: 'P/E Endurance', value: '~3,000–5,000 Enterprise TLC' },
+      { label: 'Program Order', value: 'Strict Sequential WL Cursor' },
+    ],
     deepDetails:
       'A NAND flash block is the minimum unit of erasure because all cell transistors in the block share a common substrate/p-well biased up to Verase (~23 V staircase, ~1 ms) with wordlines at 0 V to eject electrons back into the ER state via Fowler-Nordheim tunneling (up to 4 erase pulses + erase verify). Structurally, a block contains 128-512 wordline rows (each spanning 32K-64K cells along vertical bitline strings gated by SSL/BLS and GSL/SLS select transistors), yielding 256-1,024 pages per MLC/TLC block. Pages must be programmed sequentially within an open block; worn or read-hot blocks can be dynamically downgraded from TLC (8 states) to MLC (4 states: ER, P3, P5, P7) or SLC to widen Vth margins.',
     defaultStateVisual: {
@@ -1764,6 +2440,13 @@ export const entities: Entity[] = [
     iconType: 'grid-3x3',
     summary:
       'Minimum read/program unit (16 KiB + OOB spare) sensing SLC/TLC/QLC threshold-voltage (Vt) distributions.',
+    visualArchetype: 'nand-3d-stack',
+    specs: [
+      { label: 'Page Size', value: '16 KiB Main + ~2 KiB OOB ECC' },
+      { label: 'TLC Vth States', value: '8 Gray States (1/2/4 Vread)' },
+      { label: 'Program Pulses', value: 'ISPP 16–19 V (dV ~250 mV)' },
+      { label: 'Temp Tracking', value: '-1.5 mV/°C Vth Compensation' },
+    ],
     deepDetails:
       'A NAND page (4, 8, or 16 KiB main area plus hundreds of bytes of OOB spare per 4 KiB for LDPC/ECC and metadata) is the atomic read and program unit. During read, the Wordline Row Decoder precharges HV NMOS pass-transistor gates (VPRECH -> VBLC boost) to route VPASS (> Vth_max) onto unselected wordlines and VREAD onto the selected wordline while the All-BitLine (ABL) Sense Amplifier integrates string current (tens of nA) on capacitor CSO against comparator VTHSA. Reading TLC cells requires 1 reference voltage (Vd) for LSB, 2 for CSB, and 4 for MSB across 8 Vth states (ER, P1-P7), with temperature-tracking regulators compensating ~-1.5 mV/degC Vth drift. During program, ISPP applies stepped Vprogram pulses (~16-19 V, dV ~250 mV) + Vverify with self-boosted SSL program inhibit and 3-stage TLC foggy-fine programming backed by SLC buffers.',
     defaultStateVisual: {

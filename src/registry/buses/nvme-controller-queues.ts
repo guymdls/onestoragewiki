@@ -8,6 +8,10 @@ export const buses: BusLink[] = [
     plane: 'control-admin',
     label: 'BAR0 MMIO Property & Doorbell Writes',
     protocolLayers: ['PCIe MWr/MRd TLP', 'BAR0/BAR1 MMIO', 'NVMe Controller Properties'],
+    interconnectType: 'PCIe 6.0 Posted MMIO (BAR0 Doorbell)',
+    bandwidth: '32-bit MWr TLP',
+    lanesOrWidth: 'BAR0 + 1000h (4B Stride)',
+    medium: 'serdes-lanes',
     summary:
       'Routes uncacheable PCIe Memory Read/Write TLPs targeting MLBAR/MUBAR (BAR0/BAR1) controller properties (00h..E18h) and SQyTDBL/CQyHDBL doorbells (1000h+).',
     specOverlays: [
@@ -57,6 +61,10 @@ export const buses: BusLink[] = [
     plane: 'control-admin',
     label: 'NVMe PCIe Transport 1.4 Header, MSICAP/PXCAP & FLR',
     protocolLayers: ['PCIe CfgRd/CfgWr0', 'Type 0 Header', 'PXCAP / MSIXCAP / AERCAP'],
+    interconnectType: 'PCIe 6.0 Type 0 Config ECAM (CfgRd0/Wr0)',
+    bandwidth: '32-bit Non-Posted Cfg',
+    lanesOrWidth: '4 KiB PCI/PCIe Cap Map',
+    medium: 'on-die-crossbar',
     summary:
       'Binds generic PCIe Type 0 configuration space transactions to NVMe-specific PCI Header, PMCAP, MSICAP/MSIXCAP, PXCAP (FLR), AERCAP, and TDISP structures.',
     specOverlays: [
@@ -92,6 +100,10 @@ export const buses: BusLink[] = [
     plane: 'control-admin',
     label: 'Bus Master Enable, PM D0/D3 & FLR Reset Control',
     protocolLayers: ['PCI CMD.BME/MSE', 'PMCS.PS', 'PXDC.IFLR / Conventional Reset'],
+    interconnectType: 'Controller Config & FLR/PERST# Wire',
+    bandwidth: 'Hardware Control Signals',
+    lanesOrWidth: 'BME/MSE · D0/D3 · IFLR',
+    medium: 'on-die-crossbar',
     summary:
       'Delivers Bus Master Enable (CMD.BME), Memory Space Enable (CMD.MSE), PCI PM D0/D3hot state transitions, and Function Level Reset / PERST# signals to the controller.',
     specOverlays: [
@@ -127,6 +139,10 @@ export const buses: BusLink[] = [
     plane: 'in-band-data',
     label: 'PCIe BAR Direct SQE / PRP / PMR Memory Writes',
     protocolLayers: ['PCIe MWr/MRd TLP', 'CMB / PMR BAR2..BAR5'],
+    interconnectType: 'PCIe 6.0 BAR2/BAR4 Direct Memory Write',
+    bandwidth: '32 GB/s',
+    lanesOrWidth: 'x4 PAM4 Burst up to MPS',
+    medium: 'serdes-lanes',
     summary:
       'Streams host-initiated PCIe Memory Write/Read TLPs directly into Controller Memory Buffer (CMB) SQ/PRP/Data regions or Persistent Memory Region (PMR) BAR apertures.',
     specOverlays: [
@@ -151,6 +167,10 @@ export const buses: BusLink[] = [
     plane: 'in-band-data',
     label: 'CMB-Resident I/O Submission Queue Fetch',
     protocolLayers: ['Controller Internal SRAM/DRAM', 'NVMe SQE'],
+    interconnectType: 'Controller AXI4-Stream Command Pipe',
+    bandwidth: '64 GB/s',
+    lanesOrWidth: '512-bit Internal (64B SQE)',
+    medium: 'on-die-crossbar',
     summary:
       'Reads 64-byte I/O Submission Queue Entries directly from controller-resident CMB memory (when CMBSZ.SQS=1b and CMBMSC.CMSE=1b) without PCIe upstream MRd round trips.',
     specOverlays: [
@@ -175,6 +195,10 @@ export const buses: BusLink[] = [
     plane: 'control-admin',
     label: 'CC.EN / SHN / NSSR / SQxTDBL Trigger Signals',
     protocolLayers: ['BAR0 Property Decode', 'Reset / Shutdown / Doorbell Triggers'],
+    interconnectType: 'Controller Register & Doorbell Wake Bus',
+    bandwidth: 'Single-Cycle Trigger',
+    lanesOrWidth: '32-bit CC / 16-bit DBL',
+    medium: 'on-die-crossbar',
     summary:
       'Propagates BAR0 property writes (CC.EN enable/reset, CC.SHN/NSSD shutdown, NSSR reset, AQA/ASQ/ACQ config, and SQxTDBL/CQxHDBL updates) to controller state machines.',
     specOverlays: [
@@ -200,6 +224,10 @@ export const buses: BusLink[] = [
     plane: 'control-admin',
     label: 'BPRSEL -> BPMBL Boot Partition DMA Read',
     protocolLayers: ['BAR0 BPINFO/BPRSEL/BPMBL', 'Pre-OS DMA Engine'],
+    interconnectType: 'Pre-OS Boot Partition DMA Channel',
+    bandwidth: '4 GB/s',
+    lanesOrWidth: '4 KiB Chunk DMA (BPMBL)',
+    medium: 'on-die-crossbar',
     summary:
       'Triggers pre-OS Boot Partition read operations upon host write to BPRSEL (44h), copying 4 KiB-indexed boot data to host BPMBL (48h) and updating BPINFO.BRS (40h).',
     specOverlays: [
@@ -225,6 +253,10 @@ export const buses: BusLink[] = [
     plane: 'control-admin',
     label: 'Admin SQE Fetch (64B Command)',
     protocolLayers: ['PCIe MRd TLP', 'NVMe Admin SQE (64B)'],
+    interconnectType: 'PCIe 6.0 DMA MRd/CplD (SQE & PRP/SGL)',
+    bandwidth: '32 GB/s',
+    lanesOrWidth: '64B Admin SQE (PRP Only)',
+    medium: 'serdes-lanes',
     summary:
       'Controller fetches 64-byte Admin Submission Queue Entries from ASQ.ASQB (host DRAM or CMB) when SQ0TDBL advances past internal ASQ Head.',
     specOverlays: [
@@ -248,6 +280,10 @@ export const buses: BusLink[] = [
     plane: 'control-admin',
     label: 'Admin CQE Post (16B Completion + Phase)',
     protocolLayers: ['PCIe MWr TLP (RO=0)', 'NVMe Admin CQE (16B)'],
+    interconnectType: 'PCIe 6.0 Posted MWr (16B CQE & MSI-X)',
+    bandwidth: '16B CQE + Vector 0',
+    lanesOrWidth: 'Coherent Write (RO=0b)',
+    medium: 'serdes-lanes',
     summary:
       'Controller DMA-writes 16-byte Admin Completion Queue Entries to ACQ.ACQB with updated ASQ Head (SQHD), CID, Status, and inverted Phase Tag (P).',
     specOverlays: [
@@ -271,6 +307,10 @@ export const buses: BusLink[] = [
     plane: 'control-admin',
     label: 'Host Shadow Doorbell & EventIdx DMA Sync',
     protocolLayers: ['Host Memory Coherent Write', 'PCIe MRd/MWr (Shadow/EventIdx)'],
+    interconnectType: 'Host DRAM Shadow Doorbell & EventIdx DMA',
+    bandwidth: '32 GB/s Coherent',
+    lanesOrWidth: '2 × 4 KiB Pages (PRP1/PRP2)',
+    medium: 'memory-bus',
     summary:
       'Host writes SQ Tail / CQ Head values to the page-aligned Shadow Doorbell buffer (PRP1) in DRAM while the controller updates/reads EventIdx (PRP2) via DMA.',
     specOverlays: [
@@ -295,6 +335,10 @@ export const buses: BusLink[] = [
     plane: 'control-admin',
     label: 'EventIdx Coalesced SQ Tail Update',
     protocolLayers: ['Shadow Doorbell Algorithm', 'SQyTDBL Fallback'],
+    interconnectType: 'Shadow Doorbell EventIdx Coalesce Pipe',
+    bandwidth: 'Zero-VM-Exit Poll',
+    lanesOrWidth: '16-bit Modular Tail/EventIdx',
+    medium: 'software-ipc',
     summary:
       'Propagates coalesced SQ Tail pointer updates to the active I/O SQ; MMIO SQyTDBL is only written when (New - EventIdx) mod QD <= (New - Old) mod QD.',
     specOverlays: [
@@ -318,6 +362,10 @@ export const buses: BusLink[] = [
     plane: 'in-band-data',
     label: 'I/O SQE Arbitrated Fetch (RR / WRR)',
     protocolLayers: ['PCIe MRd TLP', 'SQ Arbitration (RR / WRRUPC)', 'NVMe I/O SQE (64B)'],
+    interconnectType: 'PCIe 6.0 DMA MRd/CplD (SQE & PRP/SGL)',
+    bandwidth: '32 GB/s',
+    lanesOrWidth: '64B SQE / 4KiB Pages',
+    medium: 'serdes-lanes',
     summary:
       'Controller arbitration engine selects candidate I/O SQs (Round Robin or Weighted Round Robin with Urgent Priority Class) and DMA-fetches 64-byte SQEs.',
     specOverlays: [
@@ -341,6 +389,10 @@ export const buses: BusLink[] = [
     plane: 'in-band-data',
     label: 'I/O CQE Post & Phase Tag Inversion',
     protocolLayers: ['PCIe MWr TLP (RO=0)', 'NVMe I/O CQE (16B)'],
+    interconnectType: 'PCIe 6.0 Posted MWr (16B CQE & MSI-X)',
+    bandwidth: '16B CQE + Vector',
+    lanesOrWidth: 'Coherent Write (RO=0b)',
+    medium: 'serdes-lanes',
     summary:
       'Posts 16-byte I/O Completion Queue Entries to the CQID bound to the originating I/O SQ, updating SQHD, SQID, CID, Status, and inverting Phase Tag (P) on wrap.',
     specOverlays: [
@@ -364,6 +416,10 @@ export const buses: BusLink[] = [
     plane: 'control-admin',
     label: 'CQE Aggregation Timer (TIME) & Threshold (THR)',
     protocolLayers: ['Interrupt Coalescing (Feat 08h/09h)', 'Per-Vector Aggregation'],
+    interconnectType: 'Controller IRQ Coalescing Aggregator',
+    bandwidth: 'Per-Vector Counter/Timer',
+    lanesOrWidth: '8-bit THR + 100µs TIME',
+    medium: 'on-die-crossbar',
     summary:
       'Tracks newly posted I/O CQEs with IEN=1b against per-vector Aggregation Threshold (THR) and Aggregation Time (TIME, 100 us units) unless CD=1b or error CQE.',
     specOverlays: [
@@ -388,6 +444,10 @@ export const buses: BusLink[] = [
     plane: 'control-admin',
     label: 'Vector Interrupt Trigger (MSI-X / INTMS Masked)',
     protocolLayers: ['MSI-X Table Lookup (BAR0)', 'PCIe MWr TLP (RO=0)'],
+    interconnectType: 'PCIe 6.0 Posted MWr (16B CQE & MSI-X)',
+    bandwidth: '1-DW Vector Trigger',
+    lanesOrWidth: 'Up to 2,048 Vectors (BAR0)',
+    medium: 'on-die-crossbar',
     summary:
       'Issues a 64-bit MSI-X Memory Write TLP (or pin/MSI assertion gated by INTMS/INTMC) using the CQ Interrupt Vector (IV) entry in the BAR0 MSI-X Table.',
     specOverlays: [
@@ -411,6 +471,10 @@ export const buses: BusLink[] = [
     plane: 'in-band-data',
     label: 'Host Data Buffer PRP/SGL DMA Transfer',
     protocolLayers: ['NVMe DPTR/MPTR', 'PRP List / SGL Segment Walk'],
+    interconnectType: 'Controller AXI4-Stream Command Pipe',
+    bandwidth: '64 GB/s',
+    lanesOrWidth: '512-bit Internal',
+    medium: 'on-die-crossbar',
     summary:
       'Dispatches SQE Data Pointer (PRP1/PRP2 or SGL1) and Metadata Pointer (MPTR) descriptors to the controller DMA parser for host payload scatter/gather.',
     specOverlays: [
@@ -434,6 +498,10 @@ export const buses: BusLink[] = [
     plane: 'in-band-data',
     label: 'Controller-Initiated PCIe MRd/MWr Data TLPs',
     protocolLayers: ['PCIe 64-bit MRd/MWr TLP', 'PXDC.MPS / ERO'],
+    interconnectType: 'PCIe 6.0 DMA MRd/CplD (SQE & PRP/SGL)',
+    bandwidth: '32 GB/s – 128 GB/s',
+    lanesOrWidth: '64B SQE / 4KiB Pages',
+    medium: 'serdes-lanes',
     summary:
       'Emits 64-bit PCIe Memory Read (host-to-controller Write payload / PRP List / SGL Segment) and Memory Write (controller-to-host Read payload) TLPs up to PXDC.MPS.',
     specOverlays: [
@@ -458,6 +526,10 @@ export const buses: BusLink[] = [
     plane: 'oob-management',
     label: 'Async Event Notification & CDQ Entry Push',
     protocolLayers: ['NVMe AER (Opcode 0Ch)', 'CDQ (Opcode 07h / Feat 21h)', 'DSSD AENs'],
+    interconnectType: 'NVMe AEN & CDQ Event DMA Stream',
+    bandwidth: 'Async Notice / Circular DMA',
+    lanesOrWidth: '16B AER CQE / CDQ Entry',
+    medium: 'on-die-crossbar',
     summary:
       'Delivers Asynchronous Event Notifications (SMART, Error, Namespace, FDP, Firmware, OCP DSSD C1h/Media Ready) and pushes circular CDQ entries with CDQP toggle.',
     specOverlays: [
@@ -474,5 +546,103 @@ export const buses: BusLink[] = [
       },
     ],
     sourceCitation: 'nvme-base-2.4, Section 5.2.2 & 8.1.7, pp. 210-217, 638-640; ocp-dssd-2.8, pp. 12-16',
+  },
+  {
+    id: 'bus-sriov-to-nvme-ctrl',
+    fromEntityId: 'pcie-sriov-vf-array',
+    toEntityId: 'nvme-controller',
+    plane: 'control-admin',
+    label: 'Primary PF0 & Secondary VF1..64 VQ/VI Controller Binding',
+    protocolLayers: ['SR-IOV VF BAR0 Doorbells', 'NVMe Virt Mgmt (1Ch)', 'Secondary Ctrl List (CNS 15h)'],
+    interconnectType: 'SR-IOV Secondary Controller VQ/VI Fabric',
+    bandwidth: '64 GB/s',
+    lanesOrWidth: 'PF0 + 64 Secondary Ctrls',
+    medium: 'on-die-crossbar',
+    summary:
+      'Binds SR-IOV Physical Function 0 (Primary Controller) and Virtual Functions VF1..VF64 (Secondary Controllers) to dedicated Virtual Queue (VQ) and Virtual Interrupt (VI) slices inside the NVMe controller.',
+    specOverlays: [
+      {
+        specName: 'NVM Express Base Specification, Rev 2.4',
+        sectionRef: 'Section 5.2.31 (Opcode 1Ch) & Section 8.2.4 (Single Root I/O Virtualization)',
+        requirementLevel: 'optional',
+        fieldsOrRegisters: [
+          {
+            name: 'Secondary Controller Entry (Identify CNS 15h)',
+            size: '32 B / entry',
+            description:
+              'Reports SCID, PCID, SCS (Offline/Online), VFN (Virtual Function Number), NVQ (Assigned Virtual Queues), and NVI (Assigned Virtual Interrupts).',
+          },
+        ],
+        notes:
+          'PF0 assigns flexible VQ/VI resources via Virtualization Management (1Ch) before transitioning each VF Secondary Controller Online.',
+        sourceCitation: 'nvme-base-2.4, Section 5.2.31 & 8.2.4, pp. 549-552, 770-771',
+      },
+    ],
+    sourceCitation: 'nvme-base-2.4, Section 5.2.31 & 8.2.4, pp. 549-552, 770-771',
+  },
+  {
+    id: 'bus-iosq-to-arbiter',
+    fromEntityId: 'nvme-io-sq',
+    toEntityId: 'nvme-cmd-arbiter',
+    plane: 'in-band-data',
+    label: 'Urgent / High / Med / Low Candidate SQE Burst Fetch',
+    protocolLayers: ['WRRUPC Service Classes', 'Feature 01h (AB / HPW / MPW / LPW)', '64B SQE'],
+    interconnectType: 'Controller AXI4-Stream Command Pipe',
+    bandwidth: '64 GB/s',
+    lanesOrWidth: '512-bit Internal (AB=2^n)',
+    medium: 'on-die-crossbar',
+    summary:
+      'Feeds candidate 64-byte I/O Submission Queue Entries (up to min(2^AB, remaining WRR credits) per queue, plus atomic Fused Compare+Write pairs) into the WRR + Urgent Priority command arbiter.',
+    specOverlays: [
+      {
+        specName: 'NVM Express Base Specification, Rev 2.4',
+        sectionRef: 'Section 3.4.4 (Figure 81) & Section 5.2.30.1.1 (Feature 01h)',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'QPRIO & Arbitration Burst (AB)',
+            bits: 'CDW11[2:1] / Feat 01h[2:0]',
+            description:
+              'Schedules Urgent (00b) strictly ahead of WRR High (01b) / Medium (10b) / Low (11b) rings while respecting 2^AB burst limits.',
+          },
+        ],
+        notes: 'OCP NVMe-CFG-24 validates full throughput with AB=011b (8 commands) at QD 1024.',
+        sourceCitation: 'nvme-base-2.4, Section 3.4.4 & 5.2.30.1.1, pp. 128-130, 486; ocp-dssd-2.8, p. 10',
+      },
+    ],
+    sourceCitation: 'nvme-base-2.4, Section 3.4.4 & 5.2.30.1.1, pp. 128-130, 486',
+  },
+  {
+    id: 'bus-arbiter-to-prp-dma',
+    fromEntityId: 'nvme-cmd-arbiter',
+    toEntityId: 'nvme-prp-sgl-dma',
+    plane: 'in-band-data',
+    label: 'Winning Arbitrated SQE -> PRP/SGL DMA Descriptor Walker',
+    protocolLayers: ['512-bit Command Pipe', 'SQE DPTR (PRP1/2 or SGL1)', 'MPTR'],
+    interconnectType: 'Controller AXI4-Stream Command Pipe',
+    bandwidth: '64 GB/s',
+    lanesOrWidth: '512-bit Internal',
+    medium: 'on-die-crossbar',
+    summary:
+      'Streams winning 64-byte SQEs selected by the RR / WRRUPC arbiter directly into the hardware PRP/SGL pointer parser and PCIe scatter-gather DMA engine.',
+    specOverlays: [
+      {
+        specName: 'NVM Express Base Specification, Rev 2.4',
+        sectionRef: 'Section 3.4.4 & Section 4.3 (PRP & SGL)',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'Arbitrated SQE DPTR / MPTR Dispatch',
+            offset: 'SQE Bytes 39:16',
+            size: '24 B',
+            description:
+              'Hands CDW0.PSDT, MPTR, and PRP1/PRP2 or 16B SGL1 descriptor to hardware DMA walkers for 64-bit PCIe MRd/MWr burst generation.',
+          },
+        ],
+        notes: 'Decouples multi-queue priority arbitration from out-of-order PCIe split-transaction DMA execution.',
+        sourceCitation: 'nvme-base-2.4, Section 3.4.4 & 4.3, pp. 128-130, 184-191',
+      },
+    ],
+    sourceCitation: 'nvme-base-2.4, Section 3.4.4 & 4.3, pp. 128-130, 184-191',
   },
 ];

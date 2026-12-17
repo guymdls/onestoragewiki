@@ -141,6 +141,19 @@ export const IsoMinimap: React.FC<IsoMinimapProps> = ({
         onPointerCancel={handlePointerUp}
       >
         <g transform={`translate(${offsetX.toFixed(2)}, ${offsetY.toFixed(2)}) scale(${mapScale.toFixed(5)})`}>
+          {/* Drilled outer chassis frame */}
+          {layout.chassis && (
+            <path
+              d={layout.chassis.topPath}
+              fill={hexToRgba(
+                layout.chassis.entity.zoneColor || '#3B82F6',
+                theme === 'dark' ? 0.16 : 0.12,
+              )}
+              stroke={hexToRgba(layout.chassis.entity.zoneColor || '#3B82F6', 0.8)}
+              strokeWidth={1.6 / mapScale}
+            />
+          )}
+
           {/* Zone mats */}
           {layout.zones.map((zone) => {
             const color = zone.entity.zoneColor || '#3B82F6';

@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
+  Cable,
   Cpu,
   GitBranch,
-  Link2,
   Search,
   Table2,
   X,
 } from 'lucide-react';
-import { BusLink, Entity, Flow } from '../../schema/atlas';
+import { BusLink, Entity, EntitySpecItem, Flow, PlaneId } from '../../schema/atlas';
+import { buildEntityHierarchy, getInterconnectMediumMeta } from './interconnectMeta';
+import { PLANE_META, planeColor, planeTint } from './planeMeta';
 
 export interface GlobalSearchModalProps {
   isOpen: boolean;
@@ -21,6 +23,8 @@ export interface GlobalSearchModalProps {
   onSelectBus?: (busId: string, zoomEntityId: string | null) => void;
 }
 
+type SearchCategoryFilter = 'all' | 'entity' | 'bus' | 'field' | 'flow';
+
 type SearchResultItem =
   | {
       kind: 'entity';
@@ -28,8 +32,28 @@ type SearchResultItem =
       title: string;
       subtitle: string;
       badge: string;
+      zoneColor: string;
+      specPills: EntitySpecItem[];
       citation: string;
       entityId: string;
+      zoomEntityId: string | null;
+      score: number;
+    }
+  | {
+      kind: 'bus';
+      id: string;
+      title: string;
+      subtitle: string;
+      badge: string;
+      plane: PlaneId;
+      mediumLabel?: string;
+      mediumBadgeClass?: string;
+      bandwidth?: string;
+      lanesOrWidth?: string;
+      citation: string;
+      busId: string;
+      fallbackEntityId: string;
+      fallbackZoomEntityId: string | null;
       zoomEntityId: string | null;
       score: number;
     }
@@ -42,6 +66,7 @@ type SearchResultItem =
       citation: string;
       offset?: string;
       entityId: string;
+      busId?: string;
       zoomEntityId: string | null;
       score: number;
     }
@@ -54,27 +79,55 @@ type SearchResultItem =
       citation: string;
       flowId: string;
       score: number;
-    }
-  | {
-      kind: 'bus';
-      id: string;
-      title: string;
-      subtitle: string;
-      badge: string;
-      citation: string;
-      busId: string;
-      fallbackEntityId: string;
-      zoomEntityId: string | null;
-      score: number;
     };
 
-function scoreMatch(haystack: string, query: string, weight: number): number {
-  const h = haystack.toLowerCase();
-  if (!h.includes(query)) return 0;
-  if (h === query) return weight * 3;
-  if (h.startsWith(query)) return weight * 2;
-  return weight;
+function tokenizeQuery(q: string): string[] {
+  return q
+    .toLowerCase()
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
 }
+
+function scoreField(
+  haystack: string | undefined | null,
+  q: string,
+  tokens: string[],
+  weight: number,
+): number {
+  if (!haystack) return 0;
+  const h = haystack.toLowerCase();
+  if (h === q) return weight * 4;
+  if (h.startsWith(q)) return weight * 2.5;
+  if (h.includes(q)) return weight * 1.5;
+  if (tokens.length > 1) {
+    let hitCount = 0;
+    for (const tok of tokens) {
+      if (h.includes(tok)) hitCount += 1;
+    }
+    if (hitCount > 0) {
+      return weight * (hitCount / tokens.length);
+    }
+  }
+  return 0;
+}
+
+function matchesAllQueryTokens(parts: Array<string | undefined | null>, tokens: string[]): boolean {
+  if (tokens.length === 0) return true;
+  const combined = parts.filter(Boolean).join(' ').toLowerCase();
+  for (const tok of tokens) {
+    if (!combined.includes(tok)) return false;
+  }
+  return true;
+}
+
+const FILTER_OPTIONS: Array<{ id: SearchCategoryFilter; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'entity', label: 'Hardware & Blocks' },
+  { id: 'bus', label: 'Interconnects' },
+  { id: 'field', label: 'Registers & Fields' },
+  { id: 'flow', label: 'Flows' },
+];
 
 export function GlobalSearchModal({
   isOpen,
@@ -87,49 +140,89 @@ export function GlobalSearchModal({
   onSelectBus,
 }: GlobalSearchModalProps) {
   const [query, setQuery] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<SearchCategoryFilter>('all');
   const [activeIdx, setActiveIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (isOpen) {
       setQuery('');
+      setCategoryFilter('all');
       setActiveIdx(0);
       const timer = window.setTimeout(() => inputRef.current?.focus(), 20);
       return () => window.clearTimeout(timer);
     }
   }, [isOpen]);
 
-  const entityMaps = useMemo(() => {
-    const byId = new Map<string, Entity>();
-    const hasChildren = new Set<string>();
-    for (const e of entities) {
-      byId.set(e.id, e);
-      if (e.parentId) hasChildren.add(e.parentId);
-    }
-    return { byId, hasChildren };
-  }, [entities]);
+  const hierarchy = useMemo(() => buildEntityHierarchy(entities), [entities]);
 
-  const results = useMemo<SearchResultItem[]>(() => {
+  const allMatchingResults = useMemo<SearchResultItem[]>(() => {
     const q = query.trim().toLowerCase();
+    const tokens = tokenizeQuery(q);
     const items: SearchResultItem[] = [];
+    const byId = hierarchy.entityById;
 
     if (!q) {
-      // Show compact starter overview across entities and flows
-      for (const entity of entities.slice(0, 8)) {
-        const isLeaf = !entityMaps.hasChildren.has(entity.id);
+      // Starter overview across hardware blocks, explicit interconnects, and guided flows
+      for (const entity of entities.slice(0, 7)) {
+        const childCount = (hierarchy.childrenByParent.get(entity.id) ?? []).length;
+        const parentName = entity.parentId ? byId.get(entity.parentId)?.shortLabel : null;
         items.push({
           kind: 'entity',
           id: `entity:${entity.id}`,
           title: entity.name,
-          subtitle: `${entity.category}${isLeaf ? ' (leaf)' : ' (container)'} — ${entity.summary}`,
+          subtitle: `${parentName ? `${parentName} / ` : ''}${entity.category}${
+            childCount === 0 ? ' • leaf' : ` • ${childCount} sub-blocks`
+          } — ${entity.summary}`,
           badge: entity.shortLabel,
+          zoneColor: entity.zoneColor,
+          specPills: entity.specs?.slice(0, 2) ?? [],
           citation: entity.sourceCitation,
           entityId: entity.id,
           zoomEntityId: entity.parentId,
           score: 1,
         });
       }
-      for (const flow of flows.slice(0, 6)) {
+
+      // Deduplicate starter interconnects by interconnectType/label so starter list stays diverse
+      const seenBusTypes = new Set<string>();
+      const prioritizedBuses = [...buses].sort(
+        (a, b) => Number(Boolean(b.interconnectType)) - Number(Boolean(a.interconnectType)),
+      );
+      for (const bus of prioritizedBuses) {
+        if (seenBusTypes.size >= 6) break;
+        const typeKey = (bus.interconnectType ?? bus.label).trim().toLowerCase();
+        if (seenBusTypes.has(typeKey)) continue;
+        seenBusTypes.add(typeKey);
+
+        const fromEntity = byId.get(bus.fromEntityId);
+        const toEntity = byId.get(bus.toEntityId);
+        const mediumMeta = getInterconnectMediumMeta(bus.medium);
+        const commonZoom = hierarchy.findCommonZoomContainer(bus.fromEntityId, bus.toEntityId);
+
+        items.push({
+          kind: 'bus',
+          id: `bus:${bus.id}`,
+          title: bus.interconnectType ?? bus.label,
+          subtitle: `${fromEntity?.shortLabel ?? bus.fromEntityId} → ${
+            toEntity?.shortLabel ?? bus.toEntityId
+          }${bus.interconnectType && bus.interconnectType !== bus.label ? ` • ${bus.label}` : ''}`,
+          badge: PLANE_META[bus.plane].short,
+          plane: bus.plane,
+          mediumLabel: mediumMeta?.short,
+          mediumBadgeClass: mediumMeta?.badgeClass,
+          bandwidth: bus.bandwidth,
+          lanesOrWidth: bus.lanesOrWidth,
+          citation: bus.sourceCitation,
+          busId: bus.id,
+          fallbackEntityId: bus.fromEntityId,
+          fallbackZoomEntityId: fromEntity?.parentId ?? null,
+          zoomEntityId: commonZoom,
+          score: 1,
+        });
+      }
+
+      for (const flow of flows.slice(0, 5)) {
         items.push({
           kind: 'flow',
           id: `flow:${flow.id}`,
@@ -144,45 +237,95 @@ export function GlobalSearchModal({
       return items;
     }
 
-    // 1. Entities & their SpecOverlay fields/registers
+    // 1. Entities, Entity.specs, & their SpecOverlay fields/registers
     for (const entity of entities) {
-      const isLeaf = !entityMaps.hasChildren.has(entity.id);
-      const parentName = entity.parentId ? entityMaps.byId.get(entity.parentId)?.name : null;
+      const childCount = (hierarchy.childrenByParent.get(entity.id) ?? []).length;
+      const parentName = entity.parentId ? byId.get(entity.parentId)?.name : null;
+      const specsText =
+        entity.specs?.map((s) => `${s.label} ${s.value}`).join(' ') ?? '';
 
-      const entityScore =
-        scoreMatch(entity.name, q, 10) +
-        scoreMatch(entity.shortLabel, q, 9) +
-        scoreMatch(entity.id, q, 8) +
-        scoreMatch(entity.category, q, 5) +
-        scoreMatch(entity.summary, q, 4) +
-        scoreMatch(entity.deepDetails, q, 2) +
-        scoreMatch(entity.sourceCitation, q, 6);
+      const entityParts = [
+        entity.name,
+        entity.shortLabel,
+        entity.id,
+        entity.category,
+        entity.visualArchetype,
+        specsText,
+        entity.summary,
+        entity.deepDetails,
+        entity.sourceCitation,
+      ];
 
-      if (entityScore > 0) {
-        items.push({
-          kind: 'entity',
-          id: `entity:${entity.id}`,
-          title: entity.name,
-          subtitle: `${parentName ? `${parentName} / ` : ''}${entity.category}${
-            isLeaf ? ' • leaf' : ' • container'
-          }`,
-          badge: entity.shortLabel,
-          citation: entity.sourceCitation,
-          entityId: entity.id,
-          zoomEntityId: entity.parentId,
-          score: entityScore,
-        });
+      if (matchesAllQueryTokens(entityParts, tokens)) {
+        let specScore = 0;
+        const matchedSpecs: EntitySpecItem[] = [];
+        const otherSpecs: EntitySpecItem[] = [];
+
+        for (const spec of entity.specs ?? []) {
+          const sScore =
+            scoreField(spec.value, q, tokens, 11) +
+            scoreField(spec.label, q, tokens, 8) +
+            scoreField(`${spec.label}: ${spec.value}`, q, tokens, 10);
+          if (sScore > 0) {
+            specScore = Math.max(specScore, sScore);
+            matchedSpecs.push(spec);
+          } else {
+            otherSpecs.push(spec);
+          }
+        }
+
+        const entityScore =
+          scoreField(entity.name, q, tokens, 12) +
+          scoreField(entity.shortLabel, q, tokens, 11) +
+          scoreField(entity.id, q, tokens, 8) +
+          scoreField(entity.category, q, tokens, 6) +
+          scoreField(entity.visualArchetype, q, tokens, 5) +
+          specScore +
+          scoreField(entity.summary, q, tokens, 5) +
+          scoreField(entity.deepDetails, q, tokens, 2) +
+          scoreField(entity.sourceCitation, q, tokens, 6);
+
+        if (entityScore > 0) {
+          items.push({
+            kind: 'entity',
+            id: `entity:${entity.id}`,
+            title: entity.name,
+            subtitle: `${parentName ? `${parentName} / ` : ''}${entity.category}${
+              childCount === 0 ? ' • leaf' : ` • ${childCount} sub-blocks`
+            }`,
+            badge: entity.shortLabel,
+            zoneColor: entity.zoneColor,
+            specPills: [...matchedSpecs, ...otherSpecs].slice(0, 2),
+            citation: entity.sourceCitation,
+            entityId: entity.id,
+            zoomEntityId: entity.parentId,
+            score: entityScore,
+          });
+        }
       }
 
       for (const overlay of entity.specOverlays) {
         for (const field of overlay.fieldsOrRegisters) {
+          const fieldParts = [
+            field.name,
+            field.offset,
+            field.bits,
+            field.value,
+            field.description,
+            overlay.specName,
+            overlay.sectionRef,
+            overlay.sourceCitation,
+          ];
+          if (!matchesAllQueryTokens(fieldParts, tokens)) continue;
+
           const fieldScore =
-            scoreMatch(field.name, q, 12) +
-            scoreMatch(field.offset ?? '', q, 11) +
-            scoreMatch(field.description, q, 4) +
-            scoreMatch(overlay.specName, q, 4) +
-            scoreMatch(overlay.sectionRef, q, 4) +
-            scoreMatch(overlay.sourceCitation, q, 6);
+            scoreField(field.name, q, tokens, 12) +
+            scoreField(field.offset, q, tokens, 11) +
+            scoreField(field.value, q, tokens, 6) +
+            scoreField(field.description, q, tokens, 4) +
+            scoreField(overlay.specName, q, tokens, 4) +
+            scoreField(overlay.sectionRef, q, tokens, 4) +
+            scoreField(overlay.sourceCitation, q, tokens, 6);
 
           if (fieldScore > 0) {
             items.push({
@@ -202,20 +345,140 @@ export function GlobalSearchModal({
       }
     }
 
-    // 2. Flows & step citations
+    // 2. Buses / Interconnects & their fields/citations
+    for (const bus of buses) {
+      const fromEntity = byId.get(bus.fromEntityId);
+      const toEntity = byId.get(bus.toEntityId);
+      const mediumMeta = getInterconnectMediumMeta(bus.medium);
+      const commonZoom = hierarchy.findCommonZoomContainer(bus.fromEntityId, bus.toEntityId);
+      const layersJoined = bus.protocolLayers.join(' ');
+
+      const busParts = [
+        bus.interconnectType,
+        bus.label,
+        bus.bandwidth,
+        bus.lanesOrWidth,
+        bus.medium,
+        mediumMeta?.label,
+        mediumMeta?.short,
+        layersJoined,
+        bus.id,
+        bus.summary,
+        bus.sourceCitation,
+        fromEntity?.name,
+        fromEntity?.shortLabel,
+        toEntity?.name,
+        toEntity?.shortLabel,
+      ];
+
+      if (matchesAllQueryTokens(busParts, tokens)) {
+        const busScore =
+          scoreField(bus.interconnectType, q, tokens, 14) +
+          scoreField(bus.label, q, tokens, 10) +
+          scoreField(bus.bandwidth, q, tokens, 10) +
+          scoreField(bus.lanesOrWidth, q, tokens, 10) +
+          scoreField(bus.medium, q, tokens, 7) +
+          scoreField(mediumMeta?.label, q, tokens, 7) +
+          scoreField(layersJoined, q, tokens, 7) +
+          scoreField(bus.id, q, tokens, 6) +
+          scoreField(bus.summary, q, tokens, 4) +
+          scoreField(bus.sourceCitation, q, tokens, 6) +
+          scoreField(fromEntity?.shortLabel, q, tokens, 3) +
+          scoreField(toEntity?.shortLabel, q, tokens, 3);
+
+        if (busScore > 0) {
+          items.push({
+            kind: 'bus',
+            id: `bus:${bus.id}`,
+            title: bus.interconnectType ?? bus.label,
+            subtitle: `${fromEntity?.shortLabel ?? bus.fromEntityId} → ${
+              toEntity?.shortLabel ?? bus.toEntityId
+            }${
+              bus.interconnectType && bus.interconnectType !== bus.label
+                ? ` • ${bus.label}`
+                : ''
+            }`,
+            badge: PLANE_META[bus.plane].short,
+            plane: bus.plane,
+            mediumLabel: mediumMeta?.short,
+            mediumBadgeClass: mediumMeta?.badgeClass,
+            bandwidth: bus.bandwidth,
+            lanesOrWidth: bus.lanesOrWidth,
+            citation: bus.sourceCitation,
+            busId: bus.id,
+            fallbackEntityId: bus.fromEntityId,
+            fallbackZoomEntityId: fromEntity?.parentId ?? null,
+            zoomEntityId: commonZoom,
+            score: busScore,
+          });
+        }
+      }
+
+      for (const overlay of bus.specOverlays) {
+        for (const field of overlay.fieldsOrRegisters) {
+          const fParts = [
+            field.name,
+            field.offset,
+            field.description,
+            overlay.specName,
+            overlay.sectionRef,
+            overlay.sourceCitation,
+          ];
+          if (!matchesAllQueryTokens(fParts, tokens)) continue;
+
+          const fScore =
+            scoreField(field.name, q, tokens, 11) +
+            scoreField(field.offset, q, tokens, 10) +
+            scoreField(field.description, q, tokens, 4) +
+            scoreField(overlay.specName, q, tokens, 4) +
+            scoreField(overlay.sourceCitation, q, tokens, 5);
+
+          if (fScore > 0 && fromEntity) {
+            items.push({
+              kind: 'field',
+              id: `busfield:${bus.id}:${overlay.specName}:${field.name}:${field.offset ?? ''}`,
+              title: field.name,
+              subtitle: `${bus.interconnectType ?? bus.label} • ${overlay.specName} ${overlay.sectionRef}`,
+              badge: field.bits ? `bits ${field.bits}` : overlay.specName,
+              citation: overlay.sourceCitation,
+              offset: field.offset,
+              entityId: fromEntity.id,
+              busId: bus.id,
+              zoomEntityId: commonZoom,
+              score: fScore,
+            });
+          }
+        }
+      }
+    }
+
+    // 3. Flows & step citations
     for (const flow of flows) {
+      const stepTexts = flow.steps.flatMap((s) => [s.title, s.explanation, s.sourceCitation]);
+      const flowParts = [
+        flow.title,
+        flow.domain,
+        flow.id,
+        flow.summary,
+        flow.sourceCitation,
+        ...flow.triggerPaths,
+        ...stepTexts,
+      ];
+
+      if (!matchesAllQueryTokens(flowParts, tokens)) continue;
+
       let flowScore =
-        scoreMatch(flow.title, q, 10) +
-        scoreMatch(flow.domain, q, 7) +
-        scoreMatch(flow.id, q, 7) +
-        scoreMatch(flow.summary, q, 4) +
-        scoreMatch(flow.sourceCitation, q, 6);
+        scoreField(flow.title, q, tokens, 11) +
+        scoreField(flow.domain, q, tokens, 7) +
+        scoreField(flow.id, q, tokens, 7) +
+        scoreField(flow.summary, q, tokens, 5) +
+        scoreField(flow.sourceCitation, q, tokens, 6);
 
       for (const step of flow.steps) {
         flowScore +=
-          scoreMatch(step.title, q, 4) +
-          scoreMatch(step.sourceCitation, q, 4) +
-          scoreMatch(step.explanation, q, 1);
+          scoreField(step.title, q, tokens, 4) +
+          scoreField(step.sourceCitation, q, tokens, 4) +
+          scoreField(step.explanation, q, tokens, 1);
       }
 
       if (flowScore > 0) {
@@ -232,76 +495,51 @@ export function GlobalSearchModal({
       }
     }
 
-    // 3. Buses & their fields/citations
-    for (const bus of buses) {
-      const fromEntity = entityMaps.byId.get(bus.fromEntityId);
-      const toEntity = entityMaps.byId.get(bus.toEntityId);
+    return q ? items.sort((a, b) => b.score - a.score) : items;
+  }, [query, entities, buses, flows, hierarchy]);
 
-      const busScore =
-        scoreMatch(bus.label, q, 8) +
-        scoreMatch(bus.id, q, 6) +
-        scoreMatch(bus.summary, q, 4) +
-        scoreMatch(bus.protocolLayers.join(' '), q, 5) +
-        scoreMatch(bus.sourceCitation, q, 6);
-
-      if (busScore > 0) {
-        items.push({
-          kind: 'bus',
-          id: `bus:${bus.id}`,
-          title: bus.label,
-          subtitle: `${fromEntity?.shortLabel ?? bus.fromEntityId} -> ${
-            toEntity?.shortLabel ?? bus.toEntityId
-          } (${bus.plane})`,
-          badge: bus.plane,
-          citation: bus.sourceCitation,
-          busId: bus.id,
-          fallbackEntityId: bus.fromEntityId,
-          zoomEntityId: fromEntity?.parentId ?? null,
-          score: busScore,
-        });
-      }
-
-      for (const overlay of bus.specOverlays) {
-        for (const field of overlay.fieldsOrRegisters) {
-          const fScore =
-            scoreMatch(field.name, q, 11) +
-            scoreMatch(field.offset ?? '', q, 10) +
-            scoreMatch(overlay.sourceCitation, q, 5);
-          if (fScore > 0 && fromEntity) {
-            items.push({
-              kind: 'field',
-              id: `busfield:${bus.id}:${overlay.specName}:${field.name}`,
-              title: field.name,
-              subtitle: `${bus.label} • ${overlay.specName} ${overlay.sectionRef}`,
-              badge: field.bits ? `bits ${field.bits}` : overlay.specName,
-              citation: overlay.sourceCitation,
-              offset: field.offset,
-              entityId: fromEntity.id,
-              zoomEntityId: fromEntity.parentId,
-              score: fScore,
-            });
-          }
-        }
-      }
+  const categoryCounts = useMemo(() => {
+    const counts: Record<SearchCategoryFilter, number> = {
+      all: allMatchingResults.length,
+      entity: 0,
+      bus: 0,
+      field: 0,
+      flow: 0,
+    };
+    for (const item of allMatchingResults) {
+      counts[item.kind] += 1;
     }
+    return counts;
+  }, [allMatchingResults]);
 
-    return items.sort((a, b) => b.score - a.score).slice(0, 40);
-  }, [query, entities, buses, flows, entityMaps]);
+  const results = useMemo(() => {
+    const filtered =
+      categoryFilter === 'all'
+        ? allMatchingResults
+        : allMatchingResults.filter((item) => item.kind === categoryFilter);
+    return filtered.slice(0, 45);
+  }, [allMatchingResults, categoryFilter]);
 
   useEffect(() => {
     setActiveIdx(0);
-  }, [query]);
+  }, [query, categoryFilter]);
 
   const handleSelectItem = (item: SearchResultItem) => {
-    if (item.kind === 'entity' || item.kind === 'field') {
+    if (item.kind === 'entity') {
       onSelectEntity(item.entityId, item.zoomEntityId);
+    } else if (item.kind === 'field') {
+      if (item.busId && onSelectBus) {
+        onSelectBus(item.busId, item.zoomEntityId);
+      } else {
+        onSelectEntity(item.entityId, item.zoomEntityId);
+      }
     } else if (item.kind === 'flow') {
       onSelectFlow(item.flowId);
     } else if (item.kind === 'bus') {
       if (onSelectBus) {
         onSelectBus(item.busId, item.zoomEntityId);
       } else {
-        onSelectEntity(item.fallbackEntityId, item.zoomEntityId);
+        onSelectEntity(item.fallbackEntityId, item.fallbackZoomEntityId);
       }
     }
     onClose();
@@ -334,7 +572,7 @@ export function GlobalSearchModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-slate-950/55 px-4 pt-16 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-slate-950/55 px-4 pt-14 backdrop-blur-sm"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -352,9 +590,21 @@ export function GlobalSearchModal({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search entities, registers, hex offsets, flows, or spec citations..."
+            placeholder="Search hardware blocks, specs, interconnect types, registers, flows, or citations..."
             className="w-full bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
           />
+          {query && (
+            <button
+              type="button"
+              onClick={() => {
+                setQuery('');
+                inputRef.current?.focus();
+              }}
+              className="rounded px-1.5 py-0.5 font-mono text-[10px] text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              Clear
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}
@@ -365,11 +615,40 @@ export function GlobalSearchModal({
           </button>
         </div>
 
+        {/* Category Filter Strip */}
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200/80 bg-slate-50/70 px-4 py-2 dark:border-slate-800 dark:bg-slate-900/50">
+          {FILTER_OPTIONS.map((opt) => {
+            const count = categoryCounts[opt.id];
+            const selected = categoryFilter === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setCategoryFilter(opt.id)}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                  selected
+                    ? 'bg-slate-900 text-white shadow-sm dark:bg-blue-600 dark:text-white'
+                    : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                <span>{opt.label}</span>
+                <span
+                  className={`font-mono text-[10px] tabular-nums ${
+                    selected ? 'text-white/80' : 'text-slate-400 dark:text-slate-500'
+                  }`}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
         {/* Results */}
-        <div className="max-h-[60vh] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80">
+        <div className="max-h-[58vh] divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800/80">
           {results.length === 0 ? (
             <div className="px-4 py-10 text-center text-sm text-slate-500 dark:text-slate-400">
-              No matching entities, registers, flows, or citations found.
+              No matching hardware blocks, specs, interconnects, registers, or flows found.
             </div>
           ) : (
             results.map((item, idx) => {
@@ -386,17 +665,32 @@ export function GlobalSearchModal({
                       : 'hover:bg-slate-50 dark:hover:bg-slate-900/60'
                   }`}
                 >
-                  <div className="flex min-w-0 items-start gap-3">
+                  <div className="flex min-w-0 flex-1 items-start gap-3">
                     <span className="mt-0.5 rounded-lg border border-slate-200 bg-slate-50 p-1.5 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
                       {item.kind === 'entity' && <Box className="h-3.5 w-3.5" />}
                       {item.kind === 'field' && <Table2 className="h-3.5 w-3.5" />}
                       {item.kind === 'flow' && <GitBranch className="h-3.5 w-3.5" />}
-                      {item.kind === 'bus' && <Link2 className="h-3.5 w-3.5" />}
+                      {item.kind === 'bus' && (
+                        <Cable
+                          className="h-3.5 w-3.5"
+                          style={{ color: planeColor(item.plane) }}
+                        />
+                      )}
                     </span>
 
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-sm text-slate-900 dark:text-slate-100">
+                        {item.kind === 'entity' && (
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded-sm"
+                            style={{ backgroundColor: item.zoneColor }}
+                          />
+                        )}
+                        <span
+                          className={`text-sm font-semibold text-slate-900 dark:text-slate-100 ${
+                            item.kind === 'bus' ? 'font-mono text-[13px]' : ''
+                          }`}
+                        >
                           {item.title}
                         </span>
                         {item.kind === 'field' && item.offset && (
@@ -405,18 +699,74 @@ export function GlobalSearchModal({
                           </span>
                         )}
                       </div>
+
                       <p className="mt-0.5 truncate text-xs text-slate-600 dark:text-slate-300">
                         {item.subtitle}
                       </p>
+
+                      {/* Entity hardware spec pills */}
+                      {item.kind === 'entity' && item.specPills.length > 0 && (
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {item.specPills.map((spec, sIdx) => (
+                            <span
+                              key={`${item.id}-spec-${sIdx}`}
+                              className="inline-flex items-center gap-1 rounded border border-slate-200/90 bg-white px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                            >
+                              <span className="text-slate-400">{spec.label}:</span>
+                              <span className="font-semibold">{spec.value}</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Bus interconnect metadata pills */}
+                      {item.kind === 'bus' &&
+                        (item.mediumLabel || item.bandwidth || item.lanesOrWidth) && (
+                          <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px]">
+                            {item.mediumLabel && (
+                              <span
+                                className={`rounded border px-1.5 py-0.5 font-medium ${
+                                  item.mediumBadgeClass ?? ''
+                                }`}
+                              >
+                                {item.mediumLabel}
+                              </span>
+                            )}
+                            {item.bandwidth && (
+                              <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono font-semibold tabular-nums text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+                                {item.bandwidth}
+                              </span>
+                            )}
+                            {item.lanesOrWidth && (
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono tabular-nums text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                {item.lanesOrWidth}
+                              </span>
+                            )}
+                          </div>
+                        )}
+
                       <p className="mt-0.5 truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
                         {item.citation}
                       </p>
                     </div>
                   </div>
 
-                  <span className="shrink-0 rounded-full border border-slate-200 bg-white px-2 py-0.5 font-mono text-[10px] text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
-                    {item.badge}
-                  </span>
+                  {item.kind === 'bus' ? (
+                    <span
+                      className="shrink-0 rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold"
+                      style={{
+                        borderColor: planeTint(item.plane, 45),
+                        backgroundColor: planeTint(item.plane, 10),
+                        color: planeColor(item.plane),
+                      }}
+                    >
+                      {item.badge}
+                    </span>
+                  ) : (
+                    <span className="shrink-0 rounded-full border border-slate-200 bg-white px-2 py-0.5 font-mono text-[10px] text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+                      {item.badge}
+                    </span>
+                  )}
                 </button>
               );
             })
@@ -428,12 +778,13 @@ export function GlobalSearchModal({
           <div className="flex items-center gap-2">
             <Cpu className="h-3.5 w-3.5" />
             <span>
-              {entities.length} entities &bull; {buses.length} buses &bull; {flows.length} flows
+              {entities.length} entities &bull; {buses.length} interconnects &bull; {flows.length}{' '}
+              flows
             </span>
           </div>
           <div className="hidden items-center gap-3 font-mono sm:flex">
             <span>&uarr;&darr; navigate</span>
-            <span>&crarr; jump</span>
+            <span>&crarr; inspect</span>
             <span>esc close</span>
           </div>
         </div>

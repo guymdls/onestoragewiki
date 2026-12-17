@@ -186,98 +186,168 @@
           "name": "Host Server Compute Platform",
           "category": "system-root",
           "parentId": null,
-          "summary": "Top-level datacenter server platform hosting xPU cores, memory hierarchy, OS kernel, Root Complex, and BMC"
+          "summary": "Top-level datacenter server platform hosting user-space applications, OS storage stack, xPU/CPU cores, DDR5 IMC/DIMMs, AI GPU + HBM3e + GPUDirect Storage, multi-engine PCIe 6.0 Root Complex, and BMC."
         },
         {
           "id": "host-user-app",
-          "name": "User-Space Application & io_uring Engine",
+          "name": "User-Space Application & io_uring / cuFile Engine",
           "category": "software-layer",
           "parentId": "host-system",
-          "summary": "User-space workload submitting async I/O via io_uring SQ/CQ shared rings or POSIX syscalls"
+          "summary": "User-space workload submitting buffered POSIX I/O, lockless async I/O via shared io_uring rings, or GPUDirect Storage cuFile P2P reads."
         },
         {
           "id": "host-os-kernel",
           "name": "OS Kernel Storage & VM Subsystem",
           "category": "software-layer",
           "parentId": "host-system",
-          "summary": "Linux kernel virtual memory, VFS, block layer, and NVMe PCIe host driver stack"
+          "summary": "Linux kernel virtual memory, VFS/file system, blk-mq multi-queue block layer, PCI P2PDMA, and NVMe PCIe host driver stack."
         },
         {
           "id": "host-vfs-page-cache",
           "name": "VFS, File System & Page Cache",
           "category": "kernel-subsystem",
           "parentId": "host-os-kernel",
-          "summary": "Virtual File System, extent/journal metadata, and buffered Page Cache bypassed by O_DIRECT"
+          "summary": "Virtual File System, inode/extent/journal metadata, and unified Page Cache bypassed by O_DIRECT and GPUDirect Storage."
         },
         {
           "id": "host-blk-mq",
           "name": "Linux blk-mq Multi-Queue Block Layer",
           "category": "kernel-subsystem",
           "parentId": "host-os-kernel",
-          "summary": "Per-CPU software staging queues mapped to hardware dispatch queues with tag allocation and I/O merging"
+          "summary": "Per-CPU software staging queues mapped to hardware dispatch queues with tag allocation and I/O merging."
         },
         {
           "id": "host-nvme-driver",
           "name": "NVMe PCIe Host Kernel Driver",
           "category": "kernel-driver",
           "parentId": "host-os-kernel",
-          "summary": "Builds 64B SQEs, PRP/SGL descriptor chains, writes SQ tail / Shadow Doorbells, and handles MSI-X IRQs/iopoll"
+          "summary": "Builds 64B SQEs, PRP/SGL descriptor chains (Host DRAM or GPU BAR1 P2P), writes SQ tail / Shadow Doorbells, and handles MSI-X IRQs or iopoll."
         },
         {
           "id": "host-cpu-complex",
-          "name": "Host CPU / xPU Complex",
+          "name": "Host CPU / xPU Socket Complex",
           "category": "compute-hardware",
           "parentId": "host-system",
-          "summary": "Multi-core processor / AI accelerator complex with coherent cache hierarchy and memory controllers"
+          "summary": "Server CPU socket complex integrating out-of-order cores, MMU/TLBs, MESIF/MOESI shared LLC coherency directory with DDIO, and 8-channel DDR5-6400 IMC."
         },
         {
           "id": "host-cpu-core",
-          "name": "CPU Core, L1/L2/L3 Cache & Store Buffer",
+          "name": "CPU Core, Private L1/L2 Cache & Store Buffer",
           "category": "processor-unit",
           "parentId": "host-cpu-complex",
-          "summary": "Execution pipeline, store buffer, and MESI/directory-coherent LLC interacting with PCIe DMA"
+          "summary": "Execution pipeline, FIFO store buffer, Local x2APIC, and coherent L1/L2 cache hierarchy interacting with LLC and PCIe DMA."
+        },
+        {
+          "id": "host-cpu-cache-llc",
+          "name": "L1/L2 Cache & Shared LLC Coherency Directory (MESIF/MOESI & DDIO)",
+          "category": "cache-hierarchy",
+          "parentId": "host-cpu-complex",
+          "summary": "Distributed shared Last-Level Cache (LLC) slices with MESIF/MOESI directory bit-vectors and PCIe DDIO/DCA direct cache-way injection."
         },
         {
           "id": "host-mmu-tlb",
           "name": "CPU MMU & Multi-Level TLB",
           "category": "memory-hardware",
           "parentId": "host-cpu-complex",
-          "summary": "Translates user/kernel virtual addresses (VA) to host physical addresses (HPA) via page table walks"
+          "summary": "Translates user/kernel virtual addresses (VA) to host physical addresses (HPA) via TLB lookups and multi-level page table walks."
+        },
+        {
+          "id": "host-imc-ddr5",
+          "name": "Integrated DDR5-6400 Memory Controller (IMC)",
+          "category": "memory-controller",
+          "parentId": "host-cpu-complex",
+          "summary": "8-channel DDR5-6400 memory scheduler managing dual 40-bit sub-channels, 32-bank FR-FCFS interleaving, Same-Bank Refresh, and SECDED/Chipkill ECC."
         },
         {
           "id": "host-dram-memory",
-          "name": "Host System DRAM",
+          "name": "Host System DDR5-6400 ECC RDIMMs",
           "category": "memory-hardware",
           "parentId": "host-cpu-complex",
-          "summary": "Hosts NVMe SQ/CQ ring buffers, Shadow Doorbell/EventIdx buffers, PRP/SGL lists, DMA payload buffers, and HMB"
+          "summary": "8-channel DDR5-6400 ECC RDIMMs hosting NVMe SQ/CQ ring buffers, Shadow Doorbell/EventIdx buffers, PRP/SGL lists, DMA payload buffers, and HMB."
+        },
+        {
+          "id": "host-gpu-complex",
+          "name": "AI GPU & HBM3e Accelerator Complex",
+          "category": "accelerator-complex",
+          "parentId": "host-system",
+          "summary": "PCIe 6.0 x16 AI GPU package integrating Streaming Multiprocessors (SMs), 6× 8-Hi HBM3e stacks on a 2.5D CoWoS interposer, and a GPUDirect Storage BAR1 P2P DMA aperture."
+        },
+        {
+          "id": "gpu-sm-tensor-cores",
+          "name": "GPU Streaming Multiprocessors (SM) & Tensor Cores",
+          "category": "accelerator-core",
+          "parentId": "host-gpu-complex",
+          "summary": "SIMT Streaming Multiprocessors executing 32-thread warps, 48-warp hardware scoreboards, Tensor Memory Accelerator (TMA) loads, and FP8/BF16 matrix multiply-accumulate."
+        },
+        {
+          "id": "gpu-hbm3e-stacks",
+          "name": "8-Hi HBM3e 3D Memory Stacks & CoWoS Interposer",
+          "category": "accelerator-memory",
+          "parentId": "host-gpu-complex",
+          "summary": "6× 8-Hi HBM3e 3D TSV-stacked memory cubes mounted on a 2.5D CoWoS silicon interposer delivering 4.8 TB/s across 5120 I/O pins."
+        },
+        {
+          "id": "gpu-dma-p2p-gds",
+          "name": "GPUDirect Storage (GDS / cuFile) BAR1 P2P Aperture & Copy Engine",
+          "category": "dma-engine",
+          "parentId": "host-gpu-complex",
+          "summary": "Exposes GPU HBM3e virtual buffers as 64-bit PCIe BAR1 physical P2P DMA addresses for direct NVMe SGL transfers alongside async Copy Engines."
         },
         {
           "id": "host-root-complex",
-          "name": "PCIe Root Complex",
+          "name": "PCIe 6.0 Multi-Engine Root Complex",
           "category": "interconnect-root",
           "parentId": "host-system",
-          "summary": "Bridges CPU/DRAM coherent fabric to PCIe 6.0 Root Ports"
+          "summary": "6-engine silicon I/O hub integrating Host Bridge, IOMMU/IOTLB, Root Port DMA Engine, PCIe 6.0 Root Ports with ACS P2P, RCEC/MSI-X Interrupt Remapping, and PCH Southbridge."
+        },
+        {
+          "id": "rc-host-bridge",
+          "name": "Host Bridge & Coherent Mesh-to-PCIe Adapter",
+          "category": "interconnect-bridge",
+          "parentId": "host-root-complex",
+          "summary": "Adapts coherent CPU mesh transactions to PCIe Bus 0 split-transaction Posted/Non-Posted/Completion credit queues with DDIO/TPH snoop filtering."
         },
         {
           "id": "host-iommu",
           "name": "IOMMU / DMA Remapping Unit",
           "category": "translation-hardware",
           "parentId": "host-root-complex",
-          "summary": "Translates device IOVA/PASID DMA requests to HPA and enforces PCIe ACS/device isolation"
+          "summary": "Translates device IOVA/PASID DMA requests to HPA, services ATS Translation Requests, caches mappings in IOTLB, and blocks rogue DMA."
         },
         {
           "id": "host-dma-engine",
-          "name": "Root Port DMA & MSI-X Interrupt Dispatcher",
+          "name": "Root Port DMA & TLP Prefix Dispatcher",
           "category": "interconnect-unit",
           "parentId": "host-root-complex",
-          "summary": "Routes inbound DMA MRd/MWr TLPs to DRAM/LLC and dispatches MSI-X interrupts to target APIC/CPU cores"
+          "summary": "Parses inbound DMA MRd/MWr/PASID TLPs from Root Ports toward IOMMU/LLC and dispatches MSI-X memory writes toward interrupt remapping."
+        },
+        {
+          "id": "rc-msix-router",
+          "name": "RCEC & MSI-X Interrupt Remapping Unit (IRTE -> LAPIC)",
+          "category": "interrupt-controller",
+          "parentId": "host-root-complex",
+          "summary": "Intercepts PCIe Posted MWr TLPs to 0xFEE0_xxxx, verifies Source-ID against 64K IRTE entries, collects RCiEP AER/PME events via RCEC, and signals CPU Local x2APICs."
+        },
+        {
+          "id": "rc-root-ports",
+          "name": "PCIe 6.0 Root Ports (RP0..RP3) & ACS P2P Router",
+          "category": "interconnect-port",
+          "parentId": "host-root-complex",
+          "summary": "Type 1 PCI-to-PCI bridge Root Ports (RP0..RP3) implementing Secondary/Subordinate bus routing, 64-bit BAR apertures, and ACS P2P Redirect/Direct control."
+        },
+        {
+          "id": "rc-pch-southbridge",
+          "name": "Platform Controller Hub (PCH) / Southbridge Sideband I/O",
+          "category": "sideband-hub",
+          "parentId": "host-root-complex",
+          "summary": "Platform Southbridge / PCH integrating SMBus/I2C sideband master, Dual-SPI UEFI boot flash controller, slot PERST#/PWRBRK# GPIOs, and eSPI link to the BMC."
         },
         {
           "id": "host-bmc",
           "name": "Baseboard Management Controller (BMC)",
           "category": "management-controller",
           "parentId": "host-system",
-          "summary": "Out-of-band server management controller polling NVMe-MI / SMBus / PCIe VDM / SPDM telemetry and health"
+          "summary": "Out-of-band server management controller connected to PCH via eSPI and to NVMe bays via SMBus/I2C & PCIe VDM for NVMe-MI telemetry, VPD, and SPDM."
         }
       ]
     },
@@ -307,11 +377,32 @@
           "summary": "PCIe Root Port, Downstream/Upstream Switch Ports, P2P routing, ACS, and L0/L1 retimers"
         },
         {
+          "id": "pcie-retimer-phy",
+          "name": "PCIe 6.0 64 GT/s PAM4 Signal Retimer",
+          "category": "phy-retimer",
+          "parentId": "pcie-interconnect-root",
+          "summary": "Protocol-transparent 64.0 GT/s PAM4 SerDes retimer with dual Pseudo Ports, 6-pole CTLE + 16-tap DFE equalization, and 36 dB reach extension"
+        },
+        {
+          "id": "pcie-edsff-connector",
+          "name": "EDSFF E3.S / SFF-TA-1002 x4/x8/x16 Edge Connector",
+          "category": "physical-connector",
+          "parentId": "pcie-interconnect-root",
+          "summary": "Hot-swappable SFF-TA-1002 (1C/2C/4C) card-edge bay carrying 64 GT/s differential lanes, 12V/3.3Vaux rails, PERST#, 100 MHz REFCLK, PWRBRK#, and SMBus"
+        },
+        {
           "id": "pcie-endpoint-interface",
           "name": "PCIe Endpoint Function Interface (PF/VF)",
           "category": "endpoint-interface",
           "parentId": "pcie-interconnect-root",
           "summary": "Physical/Virtual Function PCIe device interface exposing BAR0/BAR2, SR-IOV, and MSI-X"
+        },
+        {
+          "id": "pcie-sriov-vf-array",
+          "name": "SR-IOV Physical & Virtual Functions (PF0 + VF1..VF64)",
+          "category": "virtualization-fabric",
+          "parentId": "pcie-endpoint-interface",
+          "summary": "Hardware SR-IOV PF0 + VF1..VF64 demultiplexer mapping ARI Requester IDs and strided VF BAR0 doorbell apertures to NVMe Primary/Secondary controllers"
         },
         {
           "id": "pcie-config-space",
@@ -387,98 +478,105 @@
           "name": "NVM Express PCIe Subsystem",
           "category": "subsystem-root",
           "parentId": null,
-          "summary": "Top-level PCIe-attached NVMe subsystem (NQN) containing PCIe ports, static controllers, and NVM storage domains"
+          "summary": "Top-level PCIe-attached NVMe subsystem (NQN) containing PCIe ports, static I/O & Administrative controllers, and NVM storage domains."
         },
         {
           "id": "nvme-controller",
           "name": "NVMe PCIe I/O & Administrative Controller",
           "category": "protocol-controller",
           "parentId": "nvme-subsystem",
-          "summary": "Static PCIe-based NVMe controller processing Admin and I/O commands over memory-mapped queues"
+          "summary": "Static PCIe-based NVMe controller processing Admin and I/O commands over memory-mapped queues, arbitration, and DMA engines."
         },
         {
           "id": "nvme-bar0-registers",
           "name": "NVMe Controller Properties (BAR0 / MLBAR)",
           "category": "register-space",
           "parentId": "nvme-controller",
-          "summary": "Memory-mapped properties: CAP, VS, INTMS/INTMC, CC, CSTS, NSSR, AQA, ASQ, ACQ, CMBLOC/SZ, BPINFO, PMRCTL"
+          "summary": "Memory-mapped properties in PCI BAR0/BAR1: CAP, VS, INTMS/INTMC, CC, CSTS, NSSR, AQA, ASQ, ACQ, CMBLOC/SZ, BPINFO, PMRCTL, and Doorbells."
         },
         {
           "id": "nvme-pcie-config-space",
           "name": "NVMe PCIe Config Header, MSICAP, PXCAP & FLR",
           "category": "register-space",
           "parentId": "nvme-controller",
-          "summary": "NVMe PCIe Transport 1.4 Type 0 PCI header, PCI PM, MSI/MSI-X Caps, PCIe Cap (FLR), AER, PLS, and TDISP report"
+          "summary": "NVMe PCIe Transport 1.4 Type 0 PCI header, PCI PM, MSI/MSI-X Caps, PCIe Cap (FLR), AER, PLS, and TDISP device interface report."
         },
         {
           "id": "nvme-admin-sq",
           "name": "Admin Submission Queue (ASQ) & Tail Doorbell",
           "category": "queue-structure",
           "parentId": "nvme-controller",
-          "summary": "Circular ring buffer (64B SQEs) for Admin commands with SQ0TDBL doorbell at BAR0+1000h"
+          "summary": "Physically contiguous circular ring buffer of 64-byte Admin SQEs (QID 0) in host memory (or CMB), indexed by SQ0TDBL at BAR0+1000h."
         },
         {
           "id": "nvme-admin-cq",
           "name": "Admin Completion Queue (ACQ) & Head Doorbell",
           "category": "queue-structure",
           "parentId": "nvme-controller",
-          "summary": "Circular ring buffer (16B CQEs with Phase Tag) for Admin completions with CQ0HDBL doorbell"
+          "summary": "Physically contiguous circular ring buffer of 16-byte Admin CQEs (QID 0) bound to Interrupt Vector 0 and CQ0HDBL."
         },
         {
           "id": "nvme-io-sq",
           "name": "I/O Submission Queues (SQ1..SQn)",
           "category": "queue-structure",
           "parentId": "nvme-controller",
-          "summary": "Multi-queue circular SQ rings with arbitration (RR/WRR), fused ops, and BAR0 tail doorbells"
+          "summary": "Multi-queue circular I/O SQ rings (64B SQEs) created via Admin opcode 01h with RR/WRRUPC arbitration, fused ops, and SQyTDBL doorbells."
+        },
+        {
+          "id": "nvme-cmd-arbiter",
+          "name": "Weighted Round Robin (WRR) with Urgent Priority Command Arbiter",
+          "category": "arbitration-engine",
+          "parentId": "nvme-controller",
+          "summary": "Hardware SQ command scheduler enforcing strict Admin > Urgent priority tiers and Weighted Round Robin (HPW/MPW/LPW) with Arbitration Burst (AB) fetching"
         },
         {
           "id": "nvme-shadow-doorbell",
           "name": "Shadow Doorbell & EventIdx Host Memory Buffers",
           "category": "queue-optimization",
           "parentId": "nvme-io-sq",
-          "summary": "Admin-configured host DRAM Shadow Doorbell & EventIdx buffers reducing PCIe MMIO doorbell writes"
+          "summary": "Admin-configured host DRAM Shadow Doorbell & EventIdx buffers (Opcode 7Ch) reducing expensive PCIe MMIO/VM-exit doorbell writes."
         },
         {
           "id": "nvme-io-cq",
           "name": "I/O Completion Queues (CQ1..CQn)",
           "category": "queue-structure",
           "parentId": "nvme-controller",
-          "summary": "Completion rings with Phase Tag inversion and per-CQ MSI-X vector mapping"
+          "summary": "Circular 16B CQE completion rings created via Admin opcode 05h with Phase Tag inversion and per-CQ MSI-X interrupt vector mapping."
         },
         {
           "id": "nvme-msix-coalescing",
           "name": "Interrupt Vector & Coalescing (THR / TIME) Control",
           "category": "interrupt-controller",
           "parentId": "nvme-io-cq",
-          "summary": "NVMe PCIe Transport 1.4 per-vector interrupt masking (INTMS/INTMC), Aggregation Threshold (THR), and Aggregation Time (TIME)"
+          "summary": "NVMe PCIe Transport 1.4 per-vector interrupt masking (INTMS/INTMC / MSI-X), Aggregation Threshold (THR), and Aggregation Time (TIME)."
         },
         {
           "id": "nvme-prp-sgl-dma",
           "name": "PRP / SGL Pointer Parser & Controller DMA Engine",
           "category": "dma-engine",
           "parentId": "nvme-controller",
-          "summary": "Parses 4K/8K PRP1/PRP2 lists and SGL descriptors (Data Block, Segment, Bit Bucket, Keyed) for PCIe DMA"
+          "summary": "Parses 4K/8K PRP1/PRP2 lists and SGL descriptors (Data Block, Bit Bucket, Segment, Last Segment, Keyed) for PCIe DMA."
         },
         {
           "id": "nvme-cmb-pmr",
           "name": "Controller Memory Buffer (CMB) & PMR BARs",
           "category": "memory-region",
           "parentId": "nvme-controller",
-          "summary": "PCIe-BAR exposed SQ/CQE/Data/PRP memory space (CMBLOC/CMBSZ/CMBMSC) and Persistent Memory Region (PMRCTL/PMRSTS)"
+          "summary": "PCIe-BAR exposed SQ/CQ/Data/PRP memory space (CMBLOC/CMBSZ/CMBMSC) and Persistent Memory Region (PMRCAP/PMRCTL/PMRSTS)."
         },
         {
           "id": "nvme-boot-partition",
           "name": "NVMe Boot Partitions (BPINFO / BPRSEL)",
           "category": "storage-region",
           "parentId": "nvme-controller",
-          "summary": "Immutable pre-OS boot partitions read via BPMBL/BPRSEL without initializing Admin/I/O queues"
+          "summary": "Immutable pre-OS boot partitions read via BPINFO/BPRSEL/BPMBL properties without initializing Admin/I/O queues or CC.EN=1."
         },
         {
           "id": "nvme-aer-cdq",
           "name": "Asynchronous Event Request (AER) & Controller Data Queue",
           "category": "event-mechanism",
           "parentId": "nvme-controller",
-          "summary": "Outstanding AER queue signaling SMART/Namespace/FDP/DSSD AENs and host-allocated CDQ event buffers"
+          "summary": "Outstanding Admin AER slot pool signaling SMART/Namespace/FDP/DSSD AENs and host-allocated circular CDQ event buffers."
         }
       ]
     },
@@ -596,112 +694,112 @@
           "name": "OCP Datacenter NVMe SSD v2.8/v2.7 Profile",
           "category": "profile-root",
           "parentId": null,
-          "summary": "Hyperscale datacenter SSD compliance layer extending NVMe over PCIe with telemetry, latency monitor, error recovery, and PLP"
+          "summary": "Hyperscale datacenter SSD compliance layer extending NVMe over PCIe with telemetry, latency monitor, error recovery, and PLP."
         },
         {
           "id": "ocp-telemetry-engine",
           "name": "OCP Telemetry Engine (Log 07h / 08h / Feature C8h)",
           "category": "telemetry-subsystem",
           "parentId": "ocp-dssd-platform",
-          "summary": "Structures host/controller-initiated telemetry into Data Areas 1-4 (including OCP 2.8 human-readable Areas 3-4) with Profiles & Reason ID"
+          "summary": "Structures host/controller-initiated telemetry into Data Areas 1–4 (including OCP 2.8 human-readable Areas 3–4) with Profiles & Reason ID."
         },
         {
           "id": "ocp-telemetry-stats-area",
           "name": "Telemetry Statistic Area & Context Descriptors",
           "category": "telemetry-table",
           "parentId": "ocp-telemetry-engine",
-          "summary": "Standardized Statistic Descriptors (STATI) and Context Descriptors (FDP, Queue, Namespace)"
+          "summary": "Standardized Statistic Descriptors (STATI), Context Descriptors (FDP, Queue, Namespace, Controller), and Log C9h string decode mappings."
         },
         {
           "id": "ocp-telemetry-event-fifo",
           "name": "Telemetry Event FIFO & String Log (Log C9h)",
           "category": "telemetry-buffer",
           "parentId": "ocp-telemetry-engine",
-          "summary": "Ordered FIFO event rings across Event Classes paired with ASCII decode tables in Log Page C9h"
+          "summary": "Ordered FIFO event rings across Event Classes paired with ASCII decode tables in Log Page C9h."
         },
         {
           "id": "ocp-latency-monitor",
           "name": "OCP Latency Monitor Controller (Feature C5h)",
           "category": "telemetry-subsystem",
           "parentId": "ocp-dssd-platform",
-          "summary": "Measures SQ-fetch-to-CQ-post command latency outliers across 4 programmable threshold buckets"
+          "summary": "Measures SQ-fetch-to-CQ-post command latency outliers across 4 programmable threshold buckets."
         },
         {
           "id": "ocp-latency-active-buckets",
-          "name": "Latency Monitor Active Buckets (Buckets 0-3)",
+          "name": "Latency Monitor Active Buckets (Buckets 0–3)",
           "category": "counter-bank",
           "parentId": "ocp-latency-monitor",
-          "summary": "Real-time saturating Read/Write/Deallocate counters with Measured Latency & Timestamp per bucket"
+          "summary": "Real-time saturating Read/Write/Deallocate counters with Measured Latency & Timestamp per bucket."
         },
         {
           "id": "ocp-latency-static-buckets",
           "name": "Latency Monitor Static Buckets (Log C3h / CAh)",
           "category": "counter-bank",
           "parentId": "ocp-latency-monitor",
-          "summary": "Timer-latched snapshot buckets read via Log C3h alongside human-readable Latency Monitor Debug Telemetry Log CAh"
+          "summary": "Timer-latched snapshot buckets read via Log C3h alongside human-readable Latency Monitor Debug Telemetry Log CAh."
         },
         {
           "id": "ocp-log-pages-suite",
           "name": "OCP Vendor-Specific Log Pages Suite",
           "category": "log-subsystem",
           "parentId": "ocp-dssd-platform",
-          "summary": "Collection of mandatory OCP DSSD diagnostic, capability, component, and audit log pages"
+          "summary": "Collection of mandatory OCP DSSD diagnostic, capability, component, and audit log pages."
         },
         {
           "id": "ocp-smart-extended-c0",
           "name": "SMART / Health Information Extended Log (C0h)",
           "category": "log-page",
           "parentId": "ocp-log-pages-suite",
-          "summary": "512B OCP health log: Media Units, Bad NAND Blocks, PCIe Corr/Uncorr errors, PLP Capacitor Health, Thermal Throttling"
+          "summary": "512B OCP health log: Media Units, Bad NAND Blocks, PCIe Corr/Uncorr errors, PLP Capacitor Health, Thermal Throttling."
         },
         {
           "id": "ocp-error-recovery-c1",
           "name": "Error Recovery & Panic/Assert Log (Log C1h)",
           "category": "log-page",
           "parentId": "ocp-log-pages-suite",
-          "summary": "Drives host-initiated Admin/I/O Error Recovery Tests and reports Panic/Assert Reset Actions & Core Dump status"
+          "summary": "Drives host-initiated Admin/I/O Error Recovery Tests and reports Panic/Assert Reset Actions & Core Dump status."
         },
         {
           "id": "ocp-caps-hwcomp-logs",
           "name": "Device Caps (C4h), HW Comp (C6h) & Cmd History (CBh)",
           "category": "log-page",
           "parentId": "ocp-log-pages-suite",
-          "summary": "Reports DSSD capabilities (C4h), Unsupported Reqs (C5h), ASIC/PMIC/DRAM/NAND lot IDs (C6h), TCG Config (C7h), Admin Cmd History (CBh)"
+          "summary": "Reports DSSD capabilities (C4h), Unsupported Reqs (C5h), ASIC/PMIC/DRAM/NAND lot IDs (C6h), TCG Config (C7h), Admin Cmd History (CBh)."
         },
         {
           "id": "ocp-reliability-power-thermal",
           "name": "OCP Reliability, PLP & Thermal Control Unit",
           "category": "hardware-control",
           "parentId": "ocp-dssd-platform",
-          "summary": "Enforces UBER/AFR, holdup energy, thermal limits, and form-factor power envelopes (M.2, E1.S, E1.L, E3, U.2/U.3, E2)"
+          "summary": "Enforces UBER/AFR, holdup energy, thermal limits, and form-factor power envelopes (M.2, E1.S, E1.L, E3, U.2/U.3, E2)."
         },
         {
           "id": "ocp-plp-capacitor-ctrl",
           "name": "PLP Holdup Capacitors & Health Check (C2h / C6h)",
           "category": "power-hardware",
           "parentId": "ocp-reliability-power-thermal",
-          "summary": "Monitors capacitor margin energy every 15 min; transitions to Write-Through or Read-Only mode on failure"
+          "summary": "Monitors capacitor margin energy every 15 min; transitions to Write-Through or Read-Only mode on failure."
         },
         {
           "id": "ocp-thermal-throttle-ctrl",
           "name": "Thermal Sensor Array & Throttling FSM",
           "category": "thermal-hardware",
           "parentId": "ocp-reliability-power-thermal",
-          "summary": "Tracks composite/ASIC/NAND temperatures against TMT1/TMT2 thresholds and triggers graceful throttling or thermal shutdown"
+          "summary": "Tracks composite/ASIC/NAND temperatures against TMT1/TMT2 thresholds and triggers graceful throttling or thermal shutdown."
         },
         {
           "id": "ocp-event-injection",
           "name": "OCP Event Injection Engine (Feature C0h)",
           "category": "fault-injector",
           "parentId": "ocp-dssd-platform",
-          "summary": "Injects deterministic media, PCIe, panic, PLP, and thermal faults with recovery/notification types for validation"
+          "summary": "Injects deterministic media, PCIe, panic, PLP, and thermal faults with recovery/notification types for validation."
         },
         {
           "id": "ocp-firmware-boot-slot",
           "name": "Dual-Slot Firmware Activation & Boot History",
           "category": "firmware-unit",
           "parentId": "ocp-dssd-platform",
-          "summary": "Manages hitless Firmware Image Download/Commit (CA=0..3), Persistent Event Log FW history, and Factory Default restore"
+          "summary": "Manages hitless Firmware Image Download/Commit (CA=0..3), Persistent Event Log FW history, and Factory Default restore."
         }
       ]
     },
@@ -719,77 +817,77 @@
           "name": "OCP HBF 512 GiB 3D-Stacked Cube Device",
           "category": "hbf-root",
           "parentId": null,
-          "summary": "High Bandwidth Flash cube (16 NAND dies, 16 host channels, 3072 GB/s effective BW) for AI/LLM weight & KV serving"
+          "summary": "High Bandwidth Flash cube (16 NAND dies, 16 host channels, 3072 GB/s effective BW) for AI/LLM weight & KV serving."
         },
         {
           "id": "hbf-base-die",
           "name": "HBF Logic Base Die",
           "category": "logic-die",
           "parentId": "hbf-cube-device",
-          "summary": "CMOS base die integrating 16 independent UCIe-A channels, AXI protocol engines, Base Die controllers, SRAM, and debug"
+          "summary": "CMOS base die integrating 16 independent UCIe-A channels, AXI protocol engines, Base Die controllers, SRAM, and debug."
         },
         {
           "id": "hbf-ucie-phy-ctrl",
           "name": "HBF UCIe-A PHY & D2D Adapter (16x 64-bit @ 32GT/s)",
           "category": "phy-controller",
           "parentId": "hbf-base-die",
-          "summary": "Full-duplex 64-bit UCIe-A host interface per channel (256 GB/s raw each) with sideband message support"
+          "summary": "Full-duplex 64-bit UCIe-A host interface per channel (256 GB/s raw each) with sideband message support."
         },
         {
           "id": "hbf-axi-link-layer",
           "name": "HBF Virtual AXI Protocol & Link Layer",
           "category": "protocol-layer",
           "parentId": "hbf-base-die",
-          "summary": "Up to 16 virtual AXI interfaces per UCIe channel with 64B-granularity address interleaving and 75% link efficiency"
+          "summary": "Up to 16 virtual AXI interfaces per UCIe channel with 64B-granularity address interleaving and 75% link efficiency."
         },
         {
           "id": "hbf-base-die-ctrl",
           "name": "HBF Base Die Controller & Address Mapper",
           "category": "memory-controller",
           "parentId": "hbf-base-die",
-          "summary": "Translates host global -> local UCIe channel address (4b bank, 2b die) and schedules read-optimized Core Die accesses"
+          "summary": "Translates host global -> local UCIe channel address (4b bank, 2b die) and schedules read-optimized Core Die accesses."
         },
         {
           "id": "hbf-scratchpad-sram",
           "name": "HBF Per-Channel Scratchpad SRAM",
           "category": "sram-buffer",
           "parentId": "hbf-base-die",
-          "summary": "Optional L3-cache-latency volatile SRAM per UCIe channel prioritized for LLM intermediate activations and layer buffers"
+          "summary": "Optional L3-cache-latency volatile SRAM per UCIe channel prioritized for LLM intermediate activations and layer buffers."
         },
         {
           "id": "hbf-config-registers",
           "name": "HBF MMIO Configuration & Error Status Registers",
           "category": "register-space",
           "parentId": "hbf-base-die",
-          "summary": "Device config, voltage format, thermal throttling, zone remapping tables, and HBF-to-Host error status registers"
+          "summary": "Device config, voltage format, thermal throttling, zone remapping tables, and HBF-to-Host error status registers."
         },
         {
           "id": "hbf-debug-test-ports",
           "name": "HBF DA Port, IEEE 1149.1 & IEEE 1500 Test Ports",
           "category": "debug-interface",
           "parentId": "hbf-base-die",
-          "summary": "Direct Access (DA) out-of-band register port, JTAG, and IEEE 1500 test port for FW download and SW BIST"
+          "summary": "Direct Access (DA) out-of-band register port, JTAG, and IEEE 1500 test port for FW download and SW BIST."
         },
         {
           "id": "hbf-tsv-channel-fabric",
           "name": "HBF TSV Inter-Die Channel & Repair Fabric",
           "category": "interconnect-tsv",
           "parentId": "hbf-cube-device",
-          "summary": "Through-Silicon Via vertical interconnect with redundant WSO/TSV repair lanes linking Base Die to Core Die stack"
+          "summary": "Through-Silicon Via vertical interconnect with redundant WSO/TSV repair lanes linking Base Die to Core Die stack."
         },
         {
           "id": "hbf-core-nand-stack",
           "name": "HBF Core Die Stack (16 Independent NAND Dies)",
           "category": "nand-stack",
           "parentId": "hbf-cube-device",
-          "summary": "Vertical stack of 16 high-speed NAND dies partitioned into 16 independent host channels"
+          "summary": "Vertical stack of 16 high-speed NAND dies partitioned into 16 independent host channels."
         },
         {
           "id": "hbf-nand-channel-bank",
           "name": "HBF Channel 16-Bank NAND Array (4 KiB Pages)",
           "category": "nand-array",
           "parentId": "hbf-core-nand-stack",
-          "summary": "16 independent banks per channel (4096B pages); supports host-controlled zone remapping with zero background GC"
+          "summary": "16 independent banks per channel (4096B pages); supports host-controlled zone remapping with zero background GC."
         }
       ]
     },
@@ -809,91 +907,119 @@
           "name": "SSD Controller SoC & 3D NAND Media",
           "category": "soc-root",
           "parentId": null,
-          "summary": "Complete internal SSD hardware/firmware data path from PCIe front-end through FTL/LDPC to 3D NAND dies"
+          "summary": "Complete internal SSD hardware/firmware data path from PCIe front-end through FTL/LDPC to 3D NAND dies."
+        },
+        {
+          "id": "ssd-host-frontend",
+          "name": "Host Front-End (HFE) TLP/NVMe Command & DMA Bridge",
+          "category": "frontend-hardware",
+          "parentId": "ssd-soc-platform",
+          "summary": "Hardware PRP/SGL scatter-gather DMA walker, T10 DIF/DIX strip/insert pipeline, and HFIFO parity-protected SoC ingress FIFO."
+        },
+        {
+          "id": "ssd-axi-noc-crossbar",
+          "name": "512-bit Coherent AXI4 / NoC SoC Interconnect Matrix",
+          "category": "soc-interconnect",
+          "parentId": "ssd-soc-platform",
+          "summary": "Non-blocking 512-bit multi-master AXI4/NoC crossbar linking HFE, LPDDR5 DRAM, AES-XTS Crypto, LDPC ECC, and ONFI Channels with QoS arbitration."
         },
         {
           "id": "ssd-embedded-cores",
           "name": "SSD Multi-Core Firmware Processors (FE/FTL/BE)",
           "category": "processor-unit",
           "parentId": "ssd-soc-platform",
-          "summary": "Embedded ARM/RISC-V cores executing NVMe front-end parsing, FTL translation, and NAND channel scheduling"
+          "summary": "Embedded ARM/RISC-V cores executing NVMe front-end parsing, FTL translation, and NAND channel scheduling."
         },
         {
           "id": "ssd-dram-write-buffer",
           "name": "Controller DRAM Buffer & On-Die SRAM",
           "category": "memory-hardware",
           "parentId": "ssd-soc-platform",
-          "summary": "Holds coalesced host write buffers, L2P mapping cache, and volatile metadata protected by PLP capacitors"
+          "summary": "Holds coalesced host write buffers, L2P mapping cache, and volatile metadata protected by PLP capacitors."
         },
         {
           "id": "ssd-ftl-engine",
           "name": "Flash Translation Layer (FTL) Engine",
           "category": "firmware-engine",
           "parentId": "ssd-soc-platform",
-          "summary": "Orchestrates out-of-place flash writes, block allocation, trim invalidation, wear-leveling, and crash recovery"
+          "summary": "Orchestrates out-of-place flash writes, block allocation, trim invalidation, wear-leveling, and crash recovery."
         },
         {
           "id": "ssd-l2p-mapping-table",
           "name": "Logical-to-Physical (L2P) Indirection Table",
           "category": "mapping-table",
           "parentId": "ssd-ftl-engine",
-          "summary": "Maps host NSID+LBA to physical Channel/Die/Plane/Block/Page addresses with valid/invalid bitmap tracking"
+          "summary": "Maps host NSID+LBA to physical Channel/Die/Plane/Block/Page addresses with valid/invalid bitmap tracking."
         },
         {
           "id": "ssd-gc-wear-leveling",
           "name": "Garbage Collection, Wear Leveling & Refresh",
           "category": "background-engine",
           "parentId": "ssd-ftl-engine",
-          "summary": "Greedy/cost-benefit GC victim block compaction, dual-pool wear leveling, and background read-disturb/retention refresh"
+          "summary": "Greedy/cost-benefit GC victim block compaction, dual-pool wear leveling, and background read-disturb/retention refresh."
         },
         {
           "id": "ssd-ecc-ldpc-engine",
           "name": "ECC / LDPC Soft-Decision & BCH Engine",
           "category": "ecc-hardware",
           "parentId": "ssd-soc-platform",
-          "summary": "Appends parity on program and performs hard-decision/LLR soft-decision Belief Propagation LDPC + RAID/XOR recovery"
+          "summary": "Appends parity on program and performs hard-decision/LLR soft-decision Belief Propagation LDPC + RAID/XOR recovery."
         },
         {
           "id": "ssd-nand-channel-ctrl",
           "name": "Multi-Channel Toggle / ONFI DDR NAND Controller",
           "category": "nand-interface",
           "parentId": "ssd-soc-platform",
-          "summary": "Drives parallel 8-bit/16-bit DDR flash channels with command/address/data timing and multi-plane interleaving"
+          "summary": "Drives parallel 8-bit/16-bit DDR flash channels with command/address/data timing, die interleaving, and read-retry Vth stepping."
+        },
+        {
+          "id": "ssd-pmic-plp-hw",
+          "name": "Enterprise PMIC & Tantalum PLP Hold-Up Capacitor Array",
+          "category": "power-hardware",
+          "parentId": "ssd-soc-platform",
+          "summary": "12V->0.8V/1.2V/2.5V multi-phase buck PMIC, PCIe PWRBRK# emergency monitor, and 35V Polymer Tantalum bank storing ~60 mJ hold-up energy for DRAM->NAND flush."
+        },
+        {
+          "id": "ssd-nor-spi-boot",
+          "name": "Dual-Slot QSPI NOR Boot & Secure Recovery Flash",
+          "category": "boot-hardware",
+          "parentId": "ssd-soc-platform",
+          "summary": "On-board Quad-SPI NOR flash hosting stage-1 bootloader images, CNSA 2.0 signed active/backup FW headers, DICE fuse manifests, and panic rescue logs."
         },
         {
           "id": "nand-package",
           "name": "3D NAND Flash Package",
           "category": "media-package",
           "parentId": "ssd-soc-platform",
-          "summary": "Multi-die 3D Charge-Trap / Floating-Gate NAND package attached to a controller flash channel"
+          "summary": "Multi-die 3D Charge-Trap / Floating-Gate NAND package attached to a controller flash channel."
         },
         {
           "id": "nand-die",
           "name": "3D NAND Silicon Die (LUN)",
           "category": "media-die",
           "parentId": "nand-package",
-          "summary": "Independent NAND execution unit supporting multi-plane concurrent read/program/erase and die-interleaved ops"
+          "summary": "Independent NAND execution unit supporting multi-plane concurrent read/program/erase and die-interleaved ops."
         },
         {
           "id": "nand-plane",
           "name": "NAND Plane & Page/Cache Data Registers",
           "category": "media-plane",
           "parentId": "nand-die",
-          "summary": "Contains independent sense-amp page buffer & cache register enabling multi-plane pipelined transfers"
+          "summary": "Contains independent sense-amp page buffer & cache register enabling multi-plane pipelined transfers."
         },
         {
           "id": "nand-block",
           "name": "3D NAND Erase Block (Wordline String Matrix)",
           "category": "media-block",
           "parentId": "nand-plane",
-          "summary": "Minimum erase unit composed of 3D vertical NAND strings, wordline layers, and P/E cycle wear counters"
+          "summary": "Minimum erase unit composed of 3D vertical NAND strings, wordline layers, and P/E cycle wear counters."
         },
         {
           "id": "nand-page",
           "name": "NAND Page, Wordline Decoder & Sense Amplifier",
           "category": "media-page",
           "parentId": "nand-block",
-          "summary": "Minimum read/program unit (16 KiB + OOB spare) sensing SLC/TLC/QLC threshold-voltage (Vt) distributions"
+          "summary": "Minimum read/program unit (16 KiB + OOB spare) sensing SLC/TLC/QLC threshold-voltage (Vt) distributions."
         }
       ]
     },
@@ -1008,91 +1134,216 @@
           "fromEntityId": "host-user-app",
           "toEntityId": "host-vfs-page-cache",
           "plane": "in-band-data",
-          "label": "POSIX / VFS Buffered I/O & Page Cache"
+          "label": "POSIX / VFS Buffered I/O & Page Cache",
+          "interconnectType": "POSIX Syscall / VFS Buffered IPC"
         },
         {
           "id": "bus-app-to-iouring-blkmq",
           "fromEntityId": "host-user-app",
           "toEntityId": "host-blk-mq",
           "plane": "in-band-data",
-          "label": "io_uring O_DIRECT / Passthrough Ring Submit"
+          "label": "io_uring O_DIRECT / Passthrough Ring Submit",
+          "interconnectType": "Linux io_uring Shared Ring IPC"
         },
         {
           "id": "bus-vfs-to-blkmq",
           "fromEntityId": "host-vfs-page-cache",
           "toEntityId": "host-blk-mq",
           "plane": "in-band-data",
-          "label": "bio Request Submission to blk-mq"
+          "label": "bio Request Submission to blk-mq",
+          "interconnectType": "Linux Kernel struct bio Pipe"
         },
         {
           "id": "bus-blkmq-to-nvme-drv",
           "fromEntityId": "host-blk-mq",
           "toEntityId": "host-nvme-driver",
           "plane": "in-band-data",
-          "label": "blk-mq Hardware Queue Dispatch to nvme.ko"
+          "label": "blk-mq Hardware Queue Dispatch to nvme.ko",
+          "interconnectType": "blk-mq Lockless hctx Dispatch"
         },
         {
           "id": "bus-cpu-to-tlb",
           "fromEntityId": "host-cpu-core",
           "toEntityId": "host-mmu-tlb",
           "plane": "in-band-data",
-          "label": "VA -> PA Translation & Cache Coherency"
+          "label": "VA -> PA Translation & Cache Coherency",
+          "interconnectType": "On-Core AGU / Multi-Level TLB Pipe"
         },
         {
           "id": "bus-tlb-to-dram",
           "fromEntityId": "host-mmu-tlb",
           "toEntityId": "host-dram-memory",
           "plane": "in-band-data",
-          "label": "Host Physical Memory Access (SQ/CQ/Buffers)"
+          "label": "Host Physical Memory Access (PTEs / Page Walk)",
+          "interconnectType": "DDR5-6400 8-Ch Memory Bus"
+        },
+        {
+          "id": "bus-cpu-core-to-llc",
+          "fromEntityId": "host-cpu-core",
+          "toEntityId": "host-cpu-cache-llc",
+          "plane": "in-band-data",
+          "label": "Coherent L1/L2 <-> Shared LLC Mesh & Directory Probe",
+          "interconnectType": "UPI / Coherent Mesh Interconnect"
+        },
+        {
+          "id": "bus-llc-to-imc-ddr5",
+          "fromEntityId": "host-cpu-cache-llc",
+          "toEntityId": "host-imc-ddr5",
+          "plane": "in-band-data",
+          "label": "LLC Miss Fill / Dirty Writeback to DDR5 IMC",
+          "interconnectType": "UPI / Coherent Mesh Interconnect"
+        },
+        {
+          "id": "bus-imc-to-dram-ddr5",
+          "fromEntityId": "host-imc-ddr5",
+          "toEntityId": "host-dram-memory",
+          "plane": "in-band-data",
+          "label": "8-Channel DDR5-6400 Sub-Channel & SECDED ECC Bus",
+          "interconnectType": "DDR5-6400 8-Ch Memory Bus"
         },
         {
           "id": "bus-nvme-drv-to-dram",
           "fromEntityId": "host-nvme-driver",
           "toEntityId": "host-dram-memory",
           "plane": "in-band-data",
-          "label": "SQE, Shadow Doorbell & PRP/SGL Ring Buffers"
+          "label": "SQE, Shadow Doorbell & PRP/SGL Ring Buffers",
+          "interconnectType": "DDR5-6400 8-Ch Memory Bus"
+        },
+        {
+          "id": "bus-llc-to-rc-host-bridge",
+          "fromEntityId": "host-cpu-cache-llc",
+          "toEntityId": "rc-host-bridge",
+          "plane": "in-band-data",
+          "label": "Coherent Mesh <-> RC Host Bridge (DDIO & Snoop Filter)",
+          "interconnectType": "UPI / Coherent Mesh Interconnect"
+        },
+        {
+          "id": "bus-rc-host-bridge-to-iommu",
+          "fromEntityId": "rc-host-bridge",
+          "toEntityId": "host-iommu",
+          "plane": "in-band-data",
+          "label": "Host Bridge <-> IOMMU Translated Coherent DMA Pipe",
+          "interconnectType": "PCIe 6.0 x16 Internal RC Fabric"
+        },
+        {
+          "id": "bus-iommu-to-rc-root-ports",
+          "fromEntityId": "host-iommu",
+          "toEntityId": "rc-root-ports",
+          "plane": "in-band-data",
+          "label": "Root Port <-> IOMMU IOVA/ATS & ACS Redirect Bus",
+          "interconnectType": "PCIe 6.0 x16 Internal RC Fabric"
         },
         {
           "id": "bus-iommu-to-dram",
           "fromEntityId": "host-iommu",
           "toEntityId": "host-dram-memory",
           "plane": "in-band-data",
-          "label": "IOVA-Translated DMA Read/Write to Host RAM"
+          "label": "IOVA-Translated DMA & ATPT Page Walk to DDR5",
+          "interconnectType": "DDR5-6400 8-Ch Memory Bus"
         },
         {
           "id": "bus-dma-to-iommu",
           "fromEntityId": "host-dma-engine",
           "toEntityId": "host-iommu",
           "plane": "in-band-data",
-          "label": "Inbound PCIe DMA IOVA/PASID Lookup"
+          "label": "Inbound PCIe DMA IOVA/PASID Lookup",
+          "interconnectType": "PCIe 6.0 x16 Internal RC Fabric"
+        },
+        {
+          "id": "bus-rc-ports-to-msix-router",
+          "fromEntityId": "rc-root-ports",
+          "toEntityId": "rc-msix-router",
+          "plane": "control-admin",
+          "label": "Inbound 0xFEE0_xxxx MSI-X & RCEC Error Capture",
+          "interconnectType": "MSI-X Posted Write 0xFEE0_xxxx"
+        },
+        {
+          "id": "bus-msix-router-to-cpu-core",
+          "fromEntityId": "rc-msix-router",
+          "toEntityId": "host-cpu-core",
+          "plane": "control-admin",
+          "label": "IRTE-Validated x2APIC Interrupt Vector Delivery",
+          "interconnectType": "MSI-X Posted Write 0xFEE0_xxxx"
         },
         {
           "id": "bus-dma-to-cpu-irq",
           "fromEntityId": "host-dma-engine",
           "toEntityId": "host-cpu-core",
           "plane": "control-admin",
-          "label": "MSI-X Vector Interrupt Delivery"
+          "label": "MSI-X Vector Interrupt Delivery",
+          "interconnectType": "MSI-X Posted Write 0xFEE0_xxxx"
         },
         {
           "id": "bus-nvme-drv-to-rc",
           "fromEntityId": "host-nvme-driver",
           "toEntityId": "host-root-complex",
           "plane": "control-admin",
-          "label": "MMIO Doorbell Write (SQxTDBL / CQxHDBL)"
+          "label": "MMIO Doorbell Write (SQxTDBL / CQxHDBL)",
+          "interconnectType": "PCIe 6.0 Posted MMIO Doorbell"
+        },
+        {
+          "id": "bus-gpu-sm-to-hbm3e",
+          "fromEntityId": "gpu-sm-tensor-cores",
+          "toEntityId": "gpu-hbm3e-stacks",
+          "plane": "in-band-data",
+          "label": "2.5D CoWoS 5120-bit HBM3e Tensor Memory Fabric",
+          "interconnectType": "2.5D CoWoS HBM3e Bus"
+        },
+        {
+          "id": "bus-gpu-hbm3e-to-gds",
+          "fromEntityId": "gpu-hbm3e-stacks",
+          "toEntityId": "gpu-dma-p2p-gds",
+          "plane": "in-band-data",
+          "label": "GPU Internal Crossbar (HBM3e <-> BAR1 P2P & Copy Engine)",
+          "interconnectType": "NVLink / GPU Internal Crossbar"
+        },
+        {
+          "id": "bus-gpu-gds-to-rc-ports",
+          "fromEntityId": "gpu-dma-p2p-gds",
+          "toEntityId": "rc-root-ports",
+          "plane": "in-band-data",
+          "label": "PCIe 6.0 x16 GPU BAR1 P2P <-> Root Port Link",
+          "interconnectType": "PCIe 6.0 x16 P2P / GPUDirect"
+        },
+        {
+          "id": "bus-app-cufile-to-gds",
+          "fromEntityId": "host-user-app",
+          "toEntityId": "gpu-dma-p2p-gds",
+          "plane": "control-admin",
+          "label": "cuFileRegisterBuffer / cuFileRead Zero-Copy P2P Control",
+          "interconnectType": "CUDA cuFile / nvidia-fs P2P IPC"
+        },
+        {
+          "id": "bus-rc-bridge-to-pch",
+          "fromEntityId": "rc-host-bridge",
+          "toEntityId": "rc-pch-southbridge",
+          "plane": "control-admin",
+          "label": "DMI 4.0 x8 Root Complex <-> PCH Southbridge Uplink",
+          "interconnectType": "DMI 4.0 x8 Southbridge Link"
+        },
+        {
+          "id": "bus-pch-to-bmc-espi",
+          "fromEntityId": "rc-pch-southbridge",
+          "toEntityId": "host-bmc",
+          "plane": "oob-management",
+          "label": "eSPI 66 MHz & SMBus 400 kHz PCH <-> BMC Sideband",
+          "interconnectType": "eSPI / SMBus 400 kHz"
         },
         {
           "id": "bus-bmc-to-nvme-mi",
           "fromEntityId": "host-bmc",
           "toEntityId": "nvme-mi-mctp-transport",
           "plane": "oob-management",
-          "label": "MCTP over SMBus/I2C (100/400kHz) & PCIe VDM"
+          "label": "MCTP over SMBus/I2C (100/400kHz) & PCIe VDM",
+          "interconnectType": "eSPI / SMBus 400 kHz & PCIe VDM"
         },
         {
           "id": "bus-bmc-to-vpd",
           "fromEntityId": "host-bmc",
           "toEntityId": "nvme-mi-vpd-fru",
           "plane": "oob-management",
-          "label": "SMBus Appendix A Basic Mgmt & VPD FRU Read"
+          "label": "SMBus Appendix A Basic Mgmt & VPD FRU Read",
+          "interconnectType": "SMBus / I2C 400 kHz Basic Mgmt"
         }
       ]
     },
@@ -1106,63 +1357,120 @@
           "fromEntityId": "host-root-complex",
           "toEntityId": "pcie-switch-domain",
           "plane": "in-band-data",
-          "label": "PCIe 6.0 Root Port <-> Switch Fabric"
+          "label": "PCIe 6.0 Root Port <-> Switch Fabric",
+          "interconnectType": "PCIe 6.0 x16 Flit Fabric"
         },
         {
           "id": "bus-switch-to-phy",
           "fromEntityId": "pcie-switch-domain",
           "toEntityId": "pcie-phy-flit-64gt",
           "plane": "in-band-data",
-          "label": "64.0 GT/s PAM4 256B Flit SerDes Link"
+          "label": "64.0 GT/s PAM4 256B Flit SerDes Link",
+          "interconnectType": "PCIe 6.0 x4 EDSFF E3.S Link"
         },
         {
           "id": "bus-phy-to-dll",
           "fromEntityId": "pcie-phy-flit-64gt",
           "toEntityId": "pcie-data-link-layer",
           "plane": "in-band-data",
-          "label": "Flit / Symbol Framing & LTSSM Link Up"
+          "label": "Flit / Symbol Framing & LTSSM Link Up",
+          "interconnectType": "PCIe 6.0 PIPE 6.x Flit Datapath"
         },
         {
           "id": "bus-dll-to-tl",
           "fromEntityId": "pcie-data-link-layer",
           "toEntityId": "pcie-transaction-layer",
           "plane": "in-band-data",
-          "label": "Ack/Nak Checked TLPs & FC Credit Updates"
+          "label": "Ack/Nak Checked TLPs & FC Credit Updates",
+          "interconnectType": "PCIe 6.0 Ack/Nak TLP & FC Pipe"
         },
         {
           "id": "bus-tl-to-ide",
           "fromEntityId": "pcie-transaction-layer",
           "toEntityId": "pcie-ide-engine",
           "plane": "security-crypto",
-          "label": "IDE Stream AES-GCM TLP Encryption/MAC"
+          "label": "IDE Stream AES-GCM TLP Encryption/MAC",
+          "interconnectType": "PCIe 6.0 DOE / IDE Selective Stream"
         },
         {
           "id": "bus-tl-to-config",
           "fromEntityId": "pcie-transaction-layer",
           "toEntityId": "pcie-config-space",
           "plane": "control-admin",
-          "label": "CfgRd/CfgWr0 Configuration Transactions"
+          "label": "CfgRd/CfgWr0 Configuration Transactions",
+          "interconnectType": "PCIe 6.0 Type 0 Config ECAM (CfgRd0/Wr0)"
         },
         {
           "id": "bus-tl-to-msix",
           "fromEntityId": "pcie-transaction-layer",
           "toEntityId": "pcie-msix-table",
           "plane": "control-admin",
-          "label": "Outbound MSI-X Memory Write IRQ TLP"
+          "label": "Outbound MSI-X Memory Write IRQ TLP",
+          "interconnectType": "PCIe 6.0 Posted MWr (16B CQE & MSI-X)"
         },
         {
           "id": "bus-tl-to-aer",
           "fromEntityId": "pcie-transaction-layer",
           "toEntityId": "pcie-aer-engine",
           "plane": "mutation-fault",
-          "label": "Malformed/Poisoned/CTO AER Fault Reporting"
+          "label": "Malformed/Poisoned/CTO AER Fault Reporting",
+          "interconnectType": "PCIe 6.0 AER Fault & Header Log Bus"
         },
         {
           "id": "bus-config-to-doe",
           "fromEntityId": "pcie-config-space",
           "toEntityId": "pcie-doe-mailbox",
           "plane": "security-crypto",
-          "label": "DOE Extended Cap Object Exchange (SPDM/IDE_KM)"
+          "label": "DOE Extended Cap Object Exchange (SPDM/IDE_KM)",
+          "interconnectType": "PCIe 6.0 DOE / IDE Selective Stream"
+        },
+        {
+          "id": "bus-rc-ports-to-switch",
+          "fromEntityId": "rc-root-ports",
+          "toEntityId": "pcie-switch-domain",
+          "plane": "in-band-data",
+          "label": "PCIe 6.0 x16 Root Ports (RP0..RP3) -> Switch USP",
+          "interconnectType": "PCIe 6.0 x16 Flit Fabric"
+        },
+        {
+          "id": "bus-gpu-p2p-to-pcie-switch",
+          "fromEntityId": "gpu-dma-p2p-gds",
+          "toEntityId": "pcie-switch-domain",
+          "plane": "in-band-data",
+          "label": "GPUDirect Storage BAR1 P2P DMA <-> PCIe 6.0 Switch",
+          "interconnectType": "PCIe 6.0 x16 P2P / GPUDirect"
+        },
+        {
+          "id": "bus-switch-to-retimer",
+          "fromEntityId": "pcie-switch-domain",
+          "toEntityId": "pcie-retimer-phy",
+          "plane": "in-band-data",
+          "label": "Switch DSP -> 64 GT/s PAM4 Retimer Segment A",
+          "interconnectType": "PCIe 6.0 x16 Flit Fabric"
+        },
+        {
+          "id": "bus-retimer-to-edsff",
+          "fromEntityId": "pcie-retimer-phy",
+          "toEntityId": "pcie-edsff-connector",
+          "plane": "in-band-data",
+          "label": "Retimer Segment B -> EDSFF E3.S SFF-TA-1002 Bay",
+          "interconnectType": "PCIe 6.0 x4 EDSFF E3.S Link"
+        },
+        {
+          "id": "bus-edsff-to-endpoint",
+          "fromEntityId": "pcie-edsff-connector",
+          "toEntityId": "pcie-endpoint-interface",
+          "plane": "in-band-data",
+          "label": "SFF-TA-1002 Card-Edge Fingers + PERST#/REFCLK/PWRBRK#",
+          "interconnectType": "PCIe 6.0 x4 EDSFF E3.S Link"
+        },
+        {
+          "id": "bus-endpoint-to-sriov",
+          "fromEntityId": "pcie-endpoint-interface",
+          "toEntityId": "pcie-sriov-vf-array",
+          "plane": "control-admin",
+          "label": "SR-IOV PF0 / VF1..VF64 ARI RID & VFBAR0 Demux",
+          "interconnectType": "SR-IOV PF/VF RID & BAR Demux"
         }
       ]
     },
@@ -1176,126 +1484,168 @@
           "fromEntityId": "pcie-transaction-layer",
           "toEntityId": "nvme-bar0-registers",
           "plane": "control-admin",
-          "label": "BAR0 MMIO Property & Doorbell Writes"
+          "label": "BAR0 MMIO Property & Doorbell Writes",
+          "interconnectType": "PCIe 6.0 Posted MMIO (BAR0 Doorbell)"
         },
         {
           "id": "bus-pcie-cfg-to-nvme-cfg",
           "fromEntityId": "pcie-config-space",
           "toEntityId": "nvme-pcie-config-space",
           "plane": "control-admin",
-          "label": "NVMe PCIe Transport 1.4 Header, MSICAP/PXCAP & FLR"
+          "label": "NVMe PCIe Transport 1.4 Header, MSICAP/PXCAP & FLR",
+          "interconnectType": "PCIe 6.0 Type 0 Config ECAM (CfgRd0/Wr0)"
         },
         {
           "id": "bus-nvme-cfg-to-ctrl",
           "fromEntityId": "nvme-pcie-config-space",
           "toEntityId": "nvme-controller",
           "plane": "control-admin",
-          "label": "Bus Master Enable, PM D0/D3 & FLR Reset Control"
+          "label": "Bus Master Enable, PM D0/D3 & FLR Reset Control",
+          "interconnectType": "Controller Config & FLR/PERST# Wire"
         },
         {
           "id": "bus-pcie-tl-to-cmb",
           "fromEntityId": "pcie-transaction-layer",
           "toEntityId": "nvme-cmb-pmr",
           "plane": "in-band-data",
-          "label": "PCIe BAR Direct SQE / PRP / PMR Memory Writes"
+          "label": "PCIe BAR Direct SQE / PRP / PMR Memory Writes",
+          "interconnectType": "PCIe 6.0 BAR2/BAR4 Direct Memory Write"
         },
         {
           "id": "bus-cmb-to-iosq",
           "fromEntityId": "nvme-cmb-pmr",
           "toEntityId": "nvme-io-sq",
           "plane": "in-band-data",
-          "label": "CMB-Resident I/O Submission Queue Fetch"
+          "label": "CMB-Resident I/O Submission Queue Fetch",
+          "interconnectType": "Controller AXI4-Stream Command Pipe"
         },
         {
           "id": "bus-bar0-to-ctrl",
           "fromEntityId": "nvme-bar0-registers",
           "toEntityId": "nvme-controller",
           "plane": "control-admin",
-          "label": "CC.EN / SHN / NSSR / SQxTDBL Trigger Signals"
+          "label": "CC.EN / SHN / NSSR / SQxTDBL Trigger Signals",
+          "interconnectType": "Controller Register & Doorbell Wake Bus"
         },
         {
           "id": "bus-bar0-to-boot",
           "fromEntityId": "nvme-bar0-registers",
           "toEntityId": "nvme-boot-partition",
           "plane": "control-admin",
-          "label": "BPRSEL -> BPMBL Boot Partition DMA Read"
+          "label": "BPRSEL -> BPMBL Boot Partition DMA Read",
+          "interconnectType": "Pre-OS Boot Partition DMA Channel"
         },
         {
           "id": "bus-ctrl-to-asq",
           "fromEntityId": "nvme-controller",
           "toEntityId": "nvme-admin-sq",
           "plane": "control-admin",
-          "label": "Admin SQE Fetch (64B Command)"
+          "label": "Admin SQE Fetch (64B Command)",
+          "interconnectType": "PCIe 6.0 DMA MRd/CplD (SQE & PRP/SGL)"
         },
         {
           "id": "bus-ctrl-to-acq",
           "fromEntityId": "nvme-controller",
           "toEntityId": "nvme-admin-cq",
           "plane": "control-admin",
-          "label": "Admin CQE Post (16B Completion + Phase)"
+          "label": "Admin CQE Post (16B Completion + Phase)",
+          "interconnectType": "PCIe 6.0 Posted MWr (16B CQE & MSI-X)"
         },
         {
           "id": "bus-dram-to-shadow-db",
           "fromEntityId": "host-dram-memory",
           "toEntityId": "nvme-shadow-doorbell",
           "plane": "control-admin",
-          "label": "Host Shadow Doorbell & EventIdx DMA Sync"
+          "label": "Host Shadow Doorbell & EventIdx DMA Sync",
+          "interconnectType": "Host DRAM Shadow Doorbell & EventIdx DMA"
         },
         {
           "id": "bus-shadow-db-to-iosq",
           "fromEntityId": "nvme-shadow-doorbell",
           "toEntityId": "nvme-io-sq",
           "plane": "control-admin",
-          "label": "EventIdx Coalesced SQ Tail Update"
+          "label": "EventIdx Coalesced SQ Tail Update",
+          "interconnectType": "Shadow Doorbell EventIdx Coalesce Pipe"
         },
         {
           "id": "bus-ctrl-to-iosq",
           "fromEntityId": "nvme-controller",
           "toEntityId": "nvme-io-sq",
           "plane": "in-band-data",
-          "label": "I/O SQE Arbitrated Fetch (RR / WRR)"
+          "label": "I/O SQE Arbitrated Fetch (RR / WRR)",
+          "interconnectType": "PCIe 6.0 DMA MRd/CplD (SQE & PRP/SGL)"
         },
         {
           "id": "bus-ctrl-to-iocq",
           "fromEntityId": "nvme-controller",
           "toEntityId": "nvme-io-cq",
           "plane": "in-band-data",
-          "label": "I/O CQE Post & Phase Tag Inversion"
+          "label": "I/O CQE Post & Phase Tag Inversion",
+          "interconnectType": "PCIe 6.0 Posted MWr (16B CQE & MSI-X)"
         },
         {
           "id": "bus-iocq-to-coalescing",
           "fromEntityId": "nvme-io-cq",
           "toEntityId": "nvme-msix-coalescing",
           "plane": "control-admin",
-          "label": "CQE Aggregation Timer (TIME) & Threshold (THR)"
+          "label": "CQE Aggregation Timer (TIME) & Threshold (THR)",
+          "interconnectType": "Controller IRQ Coalescing Aggregator"
         },
         {
           "id": "bus-coalescing-to-msix",
           "fromEntityId": "nvme-msix-coalescing",
           "toEntityId": "pcie-msix-table",
           "plane": "control-admin",
-          "label": "Vector Interrupt Trigger (MSI-X / INTMS Masked)"
+          "label": "Vector Interrupt Trigger (MSI-X / INTMS Masked)",
+          "interconnectType": "PCIe 6.0 Posted MWr (16B CQE & MSI-X)"
         },
         {
           "id": "bus-ctrl-to-prp-dma",
           "fromEntityId": "nvme-controller",
           "toEntityId": "nvme-prp-sgl-dma",
           "plane": "in-band-data",
-          "label": "Host Data Buffer PRP/SGL DMA Transfer"
+          "label": "Host Data Buffer PRP/SGL DMA Transfer",
+          "interconnectType": "Controller AXI4-Stream Command Pipe"
         },
         {
           "id": "bus-prp-dma-to-pcie-tl",
           "fromEntityId": "nvme-prp-sgl-dma",
           "toEntityId": "pcie-transaction-layer",
           "plane": "in-band-data",
-          "label": "Controller-Initiated PCIe MRd/MWr Data TLPs"
+          "label": "Controller-Initiated PCIe MRd/MWr Data TLPs",
+          "interconnectType": "PCIe 6.0 DMA MRd/CplD (SQE & PRP/SGL)"
         },
         {
           "id": "bus-ctrl-to-aer-cdq",
           "fromEntityId": "nvme-controller",
           "toEntityId": "nvme-aer-cdq",
           "plane": "oob-management",
-          "label": "Async Event Notification & CDQ Entry Push"
+          "label": "Async Event Notification & CDQ Entry Push",
+          "interconnectType": "NVMe AEN & CDQ Event DMA Stream"
+        },
+        {
+          "id": "bus-sriov-to-nvme-ctrl",
+          "fromEntityId": "pcie-sriov-vf-array",
+          "toEntityId": "nvme-controller",
+          "plane": "control-admin",
+          "label": "Primary PF0 & Secondary VF1..64 VQ/VI Controller Binding",
+          "interconnectType": "SR-IOV Secondary Controller VQ/VI Fabric"
+        },
+        {
+          "id": "bus-iosq-to-arbiter",
+          "fromEntityId": "nvme-io-sq",
+          "toEntityId": "nvme-cmd-arbiter",
+          "plane": "in-band-data",
+          "label": "Urgent / High / Med / Low Candidate SQE Burst Fetch",
+          "interconnectType": "Controller AXI4-Stream Command Pipe"
+        },
+        {
+          "id": "bus-arbiter-to-prp-dma",
+          "fromEntityId": "nvme-cmd-arbiter",
+          "toEntityId": "nvme-prp-sgl-dma",
+          "plane": "in-band-data",
+          "label": "Winning Arbitrated SQE -> PRP/SGL DMA Descriptor Walker",
+          "interconnectType": "Controller AXI4-Stream Command Pipe"
         }
       ]
     },
@@ -1309,56 +1659,64 @@
           "fromEntityId": "nvme-controller",
           "toEntityId": "nvme-namespace",
           "plane": "in-band-data",
-          "label": "NSID Command Dispatch & LBA Translation"
+          "label": "NSID Command Dispatch & LBA Translation",
+          "interconnectType": "Controller AXI4-Stream Command Pipe"
         },
         {
           "id": "bus-ns-to-pi",
           "fromEntityId": "nvme-namespace",
           "toEntityId": "nvme-pi-engine",
           "plane": "in-band-data",
-          "label": "DIF/DIX 4K+64 Metadata & Guard/Ref Check"
+          "label": "DIF/DIX 4K+64 Metadata & Guard/Ref Check",
+          "interconnectType": "Inline T10 DIF/DIX CRC-16/32C/64 Pipe"
         },
         {
           "id": "bus-ns-to-fdp-ruh",
           "fromEntityId": "nvme-namespace",
           "toEntityId": "nvme-fdp-ruh",
           "plane": "in-band-data",
-          "label": "DSPEC Placement Handle -> Reclaim Unit Handle"
+          "label": "DSPEC Placement Handle -> Reclaim Unit Handle",
+          "interconnectType": "FDP DSPEC Placement ID Lookup Bus"
         },
         {
           "id": "bus-fdp-ruh-to-ru",
           "fromEntityId": "nvme-fdp-ruh",
           "toEntityId": "nvme-fdp-reclaim-unit",
           "plane": "in-band-data",
-          "label": "RU Allocation, Capacity Decrement & RU Rollover"
+          "label": "RU Allocation, Capacity Decrement & RU Rollover",
+          "interconnectType": "FDP Superblock Stream Append Channel"
         },
         {
           "id": "bus-fdp-to-eg",
           "fromEntityId": "nvme-fdp-subsystem",
           "toEntityId": "nvme-endurance-group",
           "plane": "control-admin",
-          "label": "FDP Mode Config & Endurance Group Event Log"
+          "label": "FDP Mode Config & Endurance Group Event Log",
+          "interconnectType": "Endurance Group FDP Config & WAF Telemetry"
         },
         {
           "id": "bus-eg-to-domain",
           "fromEntityId": "nvme-endurance-group",
           "toEntityId": "nvme-domain",
           "plane": "control-admin",
-          "label": "Capacity Management & Endurance Boundary"
+          "label": "Capacity Management & Endurance Boundary",
+          "interconnectType": "Domain Capacity & Wear Isolation Bus"
         },
         {
           "id": "bus-ns-to-zns-kv",
           "fromEntityId": "nvme-namespace",
           "toEntityId": "nvme-zns-kv-extensions",
           "plane": "in-band-data",
-          "label": "ZNS Zone State / KV Key Routing / Rate Limiter"
+          "label": "ZNS Zone State / KV Key Routing / Rate Limiter",
+          "interconnectType": "CSI Command Set & Rate-Limiter Pipe"
         },
         {
           "id": "bus-ns-to-resv",
           "fromEntityId": "nvme-namespace",
           "toEntityId": "nvme-reservation-engine",
           "plane": "control-admin",
-          "label": "Persistent Reservation & Exported NS Lock"
+          "label": "Persistent Reservation & Exported NS Lock",
+          "interconnectType": "Multi-Host Reservation Key Filter"
         }
       ]
     },
@@ -1372,91 +1730,104 @@
           "fromEntityId": "nvme-controller",
           "toEntityId": "ocp-telemetry-engine",
           "plane": "oob-management",
-          "label": "Log 07h/08h & Feature C8h Telemetry Snapshot"
+          "label": "Log 07h/08h & Feature C8h Telemetry Snapshot",
+          "interconnectType": "SoC Telemetry DMA Ring"
         },
         {
           "id": "bus-telemetry-to-stats",
           "fromEntityId": "ocp-telemetry-engine",
           "toEntityId": "ocp-telemetry-stats-area",
           "plane": "oob-management",
-          "label": "STATI & Context Descriptor Serialization"
+          "label": "STATI & Context Descriptor Serialization",
+          "interconnectType": "Telemetry STATI Buffer Bus"
         },
         {
           "id": "bus-telemetry-to-fifo",
           "fromEntityId": "ocp-telemetry-engine",
           "toEntityId": "ocp-telemetry-event-fifo",
           "plane": "oob-management",
-          "label": "Event FIFO Append & String Log C9h Mapping"
+          "label": "Event FIFO Append & String Log C9h Mapping",
+          "interconnectType": "Telemetry Event FIFO Bus"
         },
         {
           "id": "bus-ctrl-to-latmon",
           "fromEntityId": "nvme-controller",
           "toEntityId": "ocp-latency-monitor",
           "plane": "oob-management",
-          "label": "SQ-Fetch-to-CQ-Post Latency Sample Hook"
+          "label": "SQ-Fetch-to-CQ-Post Latency Sample Hook",
+          "interconnectType": "HW Command Timestamp Tap"
         },
         {
           "id": "bus-latmon-to-active",
           "fromEntityId": "ocp-latency-monitor",
           "toEntityId": "ocp-latency-active-buckets",
           "plane": "oob-management",
-          "label": "Bucket Threshold Counter Increment"
+          "label": "Bucket Threshold Counter Increment",
+          "interconnectType": "Atomic Counter Compare Bus"
         },
         {
           "id": "bus-active-to-static",
           "fromEntityId": "ocp-latency-active-buckets",
           "toEntityId": "ocp-latency-static-buckets",
           "plane": "oob-management",
-          "label": "Timer Expiry Snapshot Move -> Log C3h/CAh"
+          "label": "Timer Expiry Snapshot Move -> Log C3h/CAh",
+          "interconnectType": "Latching Snapshot Bus"
         },
         {
           "id": "bus-ctrl-to-smart-c0",
           "fromEntityId": "nvme-controller",
           "toEntityId": "ocp-smart-extended-c0",
           "plane": "oob-management",
-          "label": "Get Log Page C0h SMART Extended Read"
+          "label": "Get Log Page C0h SMART Extended Read",
+          "interconnectType": "SoC Health CSR Read Bus"
         },
         {
           "id": "bus-ctrl-to-erec-c1",
           "fromEntityId": "nvme-controller",
           "toEntityId": "ocp-error-recovery-c1",
           "plane": "mutation-fault",
-          "label": "Panic/Assert Watchdog -> Log C1h Recovery Flow"
+          "label": "Panic/Assert Watchdog -> Log C1h Recovery Flow",
+          "interconnectType": "Watchdog & Panic Trap Bus"
         },
         {
           "id": "bus-ctrl-to-hwcomp",
           "fromEntityId": "nvme-controller",
           "toEntityId": "ocp-caps-hwcomp-logs",
           "plane": "oob-management",
-          "label": "Log C4h/C5h/C6h/C7h/CBh Diagnostic & Audit Read"
+          "label": "Log C4h/C5h/C6h/C7h/CBh Diagnostic & Audit Read",
+          "interconnectType": "Diagnostic & Audit CSR Bus"
         },
         {
           "id": "bus-plp-to-dram",
           "fromEntityId": "ocp-plp-capacitor-ctrl",
           "toEntityId": "ssd-dram-write-buffer",
           "plane": "mutation-fault",
-          "label": "PLP Holdup Power & Emergency Volatile Flush"
+          "label": "PLP Holdup Power & Emergency Volatile Flush",
+          "interconnectType": "PLP Hold-Up Rail & Flush Trigger"
         },
         {
           "id": "bus-thermal-to-ctrl",
           "fromEntityId": "ocp-thermal-throttle-ctrl",
           "toEntityId": "nvme-controller",
           "plane": "control-admin",
-          "label": "TMT1/TMT2 Thermal Throttling & Shutdown Signal"
+          "label": "TMT1/TMT2 Thermal Throttling & Shutdown Signal",
+          "interconnectType": "I2C / On-Die Temp Sensor Bus"
         },
         {
           "id": "bus-evtinj-to-ctrl",
           "fromEntityId": "ocp-event-injection",
           "toEntityId": "nvme-controller",
           "plane": "mutation-fault",
-          "label": "Feature C0h Fault Injection (Media/PCIe/Panic/PLP)"
+          "label": "Feature C0h Fault Injection (Media/PCIe/Panic/PLP)",
+          "interconnectType": "SoC Fault Injection Trigger Bus"
         },
         {
           "id": "bus-fw-to-spdm",
           "fromEntityId": "ocp-firmware-boot-slot",
           "toEntityId": "spdm-dice-rot",
           "plane": "security-crypto",
-          "label": "Dual-Slot Firmware Signature & DICE Verify"
+          "label": "Dual-Slot Firmware Signature & DICE Verify",
+          "interconnectType": "Secure Boot Hash & DICE Bus"
         }
       ]
     },
@@ -1470,56 +1841,64 @@
           "fromEntityId": "host-cpu-core",
           "toEntityId": "hbf-ucie-phy-ctrl",
           "plane": "in-band-data",
-          "label": "16x 64-bit UCIe-A Host Channels @ 32 GT/s"
+          "label": "16x 64-bit UCIe-A Host Channels @ 32 GT/s",
+          "interconnectType": "UCIe-A 32 GT/s Die-to-Die"
         },
         {
           "id": "bus-hbf-ucie-to-axi",
           "fromEntityId": "hbf-ucie-phy-ctrl",
           "toEntityId": "hbf-axi-link-layer",
           "plane": "in-band-data",
-          "label": "D2D Adapter -> Virtual AXI Link Layer (64B Interleave)"
+          "label": "D2D Adapter -> Virtual AXI Link Layer (64B Interleave)",
+          "interconnectType": "Virtual AXI4 64B Interleave"
         },
         {
           "id": "bus-hbf-axi-to-basedie",
           "fromEntityId": "hbf-axi-link-layer",
           "toEntityId": "hbf-base-die-ctrl",
           "plane": "in-band-data",
-          "label": "Global -> Local Channel Address Decode & Queue"
+          "label": "Global -> Local Channel Address Decode & Queue",
+          "interconnectType": "Base Die AXI4 Command Crossbar"
         },
         {
           "id": "bus-hbf-axi-to-sram",
           "fromEntityId": "hbf-axi-link-layer",
           "toEntityId": "hbf-scratchpad-sram",
           "plane": "in-band-data",
-          "label": "High-Priority L3-Latency Scratchpad SRAM R/W"
+          "label": "High-Priority L3-Latency Scratchpad SRAM R/W",
+          "interconnectType": "L3-Latency Scratchpad SRAM Bus"
         },
         {
           "id": "bus-hbf-basedie-to-tsv",
           "fromEntityId": "hbf-base-die-ctrl",
           "toEntityId": "hbf-tsv-channel-fabric",
           "plane": "in-band-data",
-          "label": "Base Die -> TSV Vertical Core Die Channel Bus"
+          "label": "Base Die -> TSV Vertical Core Die Channel Bus",
+          "interconnectType": "3D Silicon TSV Stack Array"
         },
         {
           "id": "bus-hbf-tsv-to-core",
           "fromEntityId": "hbf-tsv-channel-fabric",
           "toEntityId": "hbf-nand-channel-bank",
           "plane": "in-band-data",
-          "label": "Per-Channel 16-Bank NAND Page Read/Program"
+          "label": "Per-Channel 16-Bank NAND Page Read/Program",
+          "interconnectType": "3D Silicon TSV Bank Interconnect"
         },
         {
           "id": "bus-hbf-ucie-sb-to-cfg",
           "fromEntityId": "hbf-ucie-phy-ctrl",
           "toEntityId": "hbf-config-registers",
           "plane": "control-admin",
-          "label": "UCIe Sideband & MMIO Config/Zone Remap Registers"
+          "label": "UCIe Sideband & MMIO Config/Zone Remap Registers",
+          "interconnectType": "UCIe 800 MHz Sideband & CSR"
         },
         {
           "id": "bus-hbf-debug-to-cfg",
           "fromEntityId": "hbf-debug-test-ports",
           "toEntityId": "hbf-config-registers",
           "plane": "oob-management",
-          "label": "DA / IEEE 1149.1 / IEEE 1500 Register & FW Download"
+          "label": "DA / IEEE 1149.1 / IEEE 1500 Register & FW Download",
+          "interconnectType": "IEEE 1500 / DA[39:0] / JTAG"
         }
       ]
     },
@@ -1533,84 +1912,160 @@
           "fromEntityId": "nvme-pi-engine",
           "toEntityId": "ssd-ftl-engine",
           "plane": "in-band-data",
-          "label": "Validated 4K+Meta I/O -> FTL Write/Read Path"
+          "label": "Validated 4K+Meta I/O -> FTL Write/Read Path",
+          "interconnectType": "AXI4-Stream T10 PI Datapath"
         },
         {
           "id": "bus-fdp-to-ftl",
           "fromEntityId": "nvme-fdp-reclaim-unit",
           "toEntityId": "ssd-ftl-engine",
           "plane": "control-admin",
-          "label": "FDP Reclaim Unit -> Physical Block Allocation Constraint"
+          "label": "FDP Reclaim Unit -> Physical Block Allocation Constraint",
+          "interconnectType": "FTL Placement Control Bus"
         },
         {
           "id": "bus-ftl-to-l2p",
           "fromEntityId": "ssd-ftl-engine",
           "toEntityId": "ssd-l2p-mapping-table",
           "plane": "in-band-data",
-          "label": "LBA -> Physical Block/Page Lookup & Update"
+          "label": "LBA -> Physical Block/Page Lookup & Update",
+          "interconnectType": "TCM / MPECC L2P Lookup Bus"
         },
         {
           "id": "bus-ftl-to-dram",
           "fromEntityId": "ssd-ftl-engine",
           "toEntityId": "ssd-dram-write-buffer",
           "plane": "in-band-data",
-          "label": "Write Coalescing & L2P Indirection Cache Access"
+          "label": "Write Coalescing & L2P Indirection Cache Access",
+          "interconnectType": "LPDDR5-6400 Controller Bus"
         },
         {
           "id": "bus-gc-to-ftl",
           "fromEntityId": "ssd-gc-wear-leveling",
           "toEntityId": "ssd-ftl-engine",
           "plane": "mutation-fault",
-          "label": "Victim Block Relocation, Wear Leveling & Refresh"
+          "label": "Victim Block Relocation, Wear Leveling & Refresh",
+          "interconnectType": "FTL Background Relocation IPC"
         },
         {
           "id": "bus-dram-to-crypto",
           "fromEntityId": "ssd-dram-write-buffer",
           "toEntityId": "crypto-xts-aes-engine",
           "plane": "security-crypto",
-          "label": "Inline AES-XTS-256 Encryption/Decryption Stream"
+          "label": "Inline AES-XTS-256 Encryption/Decryption Stream",
+          "interconnectType": "AES-XTS-512 Inline Cipher Pipe"
         },
         {
           "id": "bus-crypto-to-ldpc",
           "fromEntityId": "crypto-xts-aes-engine",
           "toEntityId": "ssd-ecc-ldpc-engine",
           "plane": "in-band-data",
-          "label": "Ciphertext <-> LDPC/BCH Parity Encode & Decode"
+          "label": "Ciphertext <-> LDPC/BCH Parity Encode & Decode",
+          "interconnectType": "AXI4-Stream Cipher-to-ECC Pipe"
         },
         {
           "id": "bus-ldpc-to-nandctrl",
           "fromEntityId": "ssd-ecc-ldpc-engine",
           "toEntityId": "ssd-nand-channel-ctrl",
           "plane": "in-band-data",
-          "label": "Codeword Transfer & Soft-Read Retry LLR Feedback"
+          "label": "Codeword Transfer & Soft-Read Retry LLR Feedback",
+          "interconnectType": "NAND FIFO Codeword & LLR Bus"
         },
         {
           "id": "bus-nandctrl-to-die",
           "fromEntityId": "ssd-nand-channel-ctrl",
           "toEntityId": "nand-die",
           "plane": "in-band-data",
-          "label": "ONFI / Toggle DDR Channel Bus (CLE/ALE/DQ)"
+          "label": "ONFI / Toggle DDR Channel Bus (CLE/ALE/DQ)",
+          "interconnectType": "ONFI 5.1 / Toggle 5.0 Flash Bus"
         },
         {
           "id": "bus-die-to-plane",
           "fromEntityId": "nand-die",
           "toEntityId": "nand-plane",
           "plane": "in-band-data",
-          "label": "Multi-Plane Page Register Transfer"
+          "label": "Multi-Plane Page Register Transfer",
+          "interconnectType": "On-Die Pipelined Page Bus"
         },
         {
           "id": "bus-plane-to-block",
           "fromEntityId": "nand-plane",
           "toEntityId": "nand-block",
           "plane": "in-band-data",
-          "label": "Block Erase & Wordline String Selection"
+          "label": "Block Erase & Wordline String Selection",
+          "interconnectType": "HV Bitline & P-Well Array Bus"
         },
         {
           "id": "bus-block-to-page",
           "fromEntityId": "nand-block",
           "toEntityId": "nand-page",
           "plane": "in-band-data",
-          "label": "Wordline Decoder & Sense Amplifier Vt Read/Program"
+          "label": "Wordline Decoder & Sense Amplifier Vt Read/Program",
+          "interconnectType": "Wordline Row & ABL Sense Bus"
+        },
+        {
+          "id": "bus-prp-dma-to-hfe",
+          "fromEntityId": "nvme-prp-sgl-dma",
+          "toEntityId": "ssd-host-frontend",
+          "plane": "in-band-data",
+          "label": "PRP/SGL Scatter-Gather Payload -> Host Front-End HFIFO",
+          "interconnectType": "AXI4 512-bit Host DMA Ingress"
+        },
+        {
+          "id": "bus-hfe-to-axi-noc",
+          "fromEntityId": "ssd-host-frontend",
+          "toEntityId": "ssd-axi-noc-crossbar",
+          "plane": "in-band-data",
+          "label": "HFE Parity-Checked DMA Beats <-> Coherent AXI4/NoC Matrix",
+          "interconnectType": "AXI4 512-bit SoC Crossbar"
+        },
+        {
+          "id": "bus-cores-to-axi-noc",
+          "fromEntityId": "ssd-embedded-cores",
+          "toEntityId": "ssd-axi-noc-crossbar",
+          "plane": "control-admin",
+          "label": "FE/FTL/BE Firmware Core Control & Metadata NoC Port",
+          "interconnectType": "AXI4 256-bit Coherent Control Port"
+        },
+        {
+          "id": "bus-axi-noc-to-dram",
+          "fromEntityId": "ssd-axi-noc-crossbar",
+          "toEntityId": "ssd-dram-write-buffer",
+          "plane": "in-band-data",
+          "label": "AXI4/NoC <-> LPDDR5-6400 Write Buffer & L2P Cache",
+          "interconnectType": "LPDDR5-6400 Controller Bus"
+        },
+        {
+          "id": "bus-axi-noc-to-ldpc",
+          "fromEntityId": "ssd-axi-noc-crossbar",
+          "toEntityId": "ssd-ecc-ldpc-engine",
+          "plane": "in-band-data",
+          "label": "AXI4/NoC <-> QC-LDPC Codec & Superpage XOR Engine",
+          "interconnectType": "AXI4 512-bit SoC Crossbar"
+        },
+        {
+          "id": "bus-axi-noc-to-nandctrl",
+          "fromEntityId": "ssd-axi-noc-crossbar",
+          "toEntityId": "ssd-nand-channel-ctrl",
+          "plane": "in-band-data",
+          "label": "AXI4/NoC <-> Multi-Channel ONFI/Toggle Backend DMA",
+          "interconnectType": "AXI4 512-bit SoC Crossbar"
+        },
+        {
+          "id": "bus-pmic-plp-to-dram",
+          "fromEntityId": "ssd-pmic-plp-hw",
+          "toEntityId": "ssd-dram-write-buffer",
+          "plane": "mutation-fault",
+          "label": "35V Tantalum PLP Hold-Up Buck Rail & PWRBRK# Flush Trigger",
+          "interconnectType": "PLP 35V->1.2V Hold-Up Power & IRQ"
+        },
+        {
+          "id": "bus-nor-spi-to-cores",
+          "fromEntityId": "ssd-nor-spi-boot",
+          "toEntityId": "ssd-embedded-cores",
+          "plane": "security-crypto",
+          "label": "QSPI NOR Stage-1 Bootloader, Signed FW & Panic Header Fetch",
+          "interconnectType": "QSPI 133 MHz Firmware Bus"
         }
       ]
     },
@@ -1624,77 +2079,96 @@
           "fromEntityId": "nvme-mi-mctp-transport",
           "toEntityId": "nvme-mi-endpoint",
           "plane": "oob-management",
-          "label": "MCTP Demux & MIC Verification -> MI Handler"
+          "label": "MCTP Demux & MIC Verification -> MI Handler",
+          "interconnectType": "MCTP Demux & CRC-32C Pipe"
         },
         {
           "id": "bus-mi-to-aem",
           "fromEntityId": "nvme-mi-endpoint",
           "toEntityId": "nvme-mi-aem-buffer",
           "plane": "oob-management",
-          "label": "ME Buffer R/W, PDA & Async Event Msg (AEM)"
+          "label": "ME Buffer R/W, PDA & Async Event Msg (AEM)",
+          "interconnectType": "ME Staging & AEM Push Bus"
         },
         {
           "id": "bus-mi-to-ctrl",
           "fromEntityId": "nvme-mi-endpoint",
           "toEntityId": "nvme-controller",
           "plane": "oob-management",
-          "label": "Tunneled NVMe Admin Commands & Health Status Poll"
+          "label": "Tunneled NVMe Admin Commands & Health Status Poll",
+          "interconnectType": "MCTP over PCIe VDM"
         },
         {
           "id": "bus-mi-to-pcie-cfg",
           "fromEntityId": "nvme-mi-endpoint",
           "toEntityId": "pcie-config-space",
           "plane": "oob-management",
-          "label": "NVMe-MI PCIe Configuration Read (OOB)"
+          "label": "NVMe-MI PCIe Configuration Read (OOB)",
+          "interconnectType": "OOB PCIe Config Shadow Bus"
         },
         {
           "id": "bus-ctrl-to-tcg-sess",
           "fromEntityId": "nvme-controller",
           "toEntityId": "tcg-session-manager",
           "plane": "security-crypto",
-          "label": "Security Send/Receive (01h/02h) -> TCG ComID Stack"
+          "label": "Security Send/Receive (01h/02h) -> TCG ComID Stack",
+          "interconnectType": "Security Send/Recv DMA Mailbox"
         },
         {
           "id": "bus-tcg-sess-to-admin",
           "fromEntityId": "tcg-session-manager",
           "toEntityId": "tcg-admin-sp",
           "plane": "security-crypto",
-          "label": "Admin SP Auth (SID/PSID), Activate & Revert"
+          "label": "Admin SP Auth (SID/PSID), Activate & Revert",
+          "interconnectType": "TPer Enclave IPC (Admin SP)"
         },
         {
           "id": "bus-tcg-sess-to-locking",
           "fromEntityId": "tcg-session-manager",
           "toEntityId": "tcg-locking-sp",
           "plane": "security-crypto",
-          "label": "Locking SP Range Config, Lock/Unlock & GenKey"
+          "label": "Locking SP Range Config, Lock/Unlock & GenKey",
+          "interconnectType": "TPer Enclave IPC (Locking SP)"
         },
         {
           "id": "bus-locking-to-xts",
           "fromEntityId": "tcg-locking-sp",
           "toEntityId": "crypto-xts-aes-engine",
           "plane": "security-crypto",
-          "label": "Band MEK Keyslot Program & Crypto Erase Zeroize"
+          "label": "Band MEK Keyslot Program & Crypto Erase Zeroize",
+          "interconnectType": "AES-XTS-512 Inline Cipher Pipe"
         },
         {
           "id": "bus-doe-to-spdm",
           "fromEntityId": "pcie-doe-mailbox",
           "toEntityId": "spdm-dice-rot",
           "plane": "security-crypto",
-          "label": "SPDM 1.4 Attestation over PCIe DOE / MCTP"
+          "label": "SPDM 1.4 Attestation over PCIe DOE / MCTP",
+          "interconnectType": "PCIe DOE / MCTP over PCIe VDM"
         },
         {
           "id": "bus-mi-to-lockdown",
           "fromEntityId": "nvme-mi-endpoint",
           "toEntityId": "nvme-lockdown-sanitize",
           "plane": "security-crypto",
-          "label": "OOB Command/Feature Lockdown & Sanitize Trigger"
+          "label": "OOB Command/Feature Lockdown & Sanitize Trigger",
+          "interconnectType": "OOB Security Policy Mailbox"
         },
         {
           "id": "bus-lockdown-to-ctrl",
           "fromEntityId": "nvme-lockdown-sanitize",
           "toEntityId": "nvme-controller",
           "plane": "mutation-fault",
-          "label": "In-Band Opcode Block & Sanitize Restricted Mode"
+          "label": "In-Band Opcode Block & Sanitize Restricted Mode",
+          "interconnectType": "Hardware Opcode Filter Gate"
+        },
+        {
+          "id": "bus-pch-smbus-to-mi",
+          "fromEntityId": "rc-pch-southbridge",
+          "toEntityId": "nvme-mi-mctp-transport",
+          "plane": "oob-management",
+          "label": "PCH Southbridge SMBus/I2C Master -> NVMe-MI MCTP Sideband",
+          "interconnectType": "MCTP over SMBus / I2C"
         }
       ]
     }
@@ -1716,17 +2190,27 @@
         {
           "id": "flow-io-uring-nvme-read",
           "title": "io_uring -> blk-mq -> NVMe Read & Completion Path",
-          "summary": "End-to-end host I/O submission comparing O_DIRECT/io_uring vs buffered Page Cache and IRQ vs iopoll"
+          "summary": "End-to-end host I/O submission comparing O_DIRECT/io_uring vs buffered Page Cache and MSI-X IRQ vs iopoll completion."
         },
         {
           "id": "flow-iommu-dma-translation",
           "title": "Host VA/IOVA Remapping, IOMMU & MSI-X Delivery",
-          "summary": "Virtual address translation through MMU/TLB, IOMMU IOVA page tables, and per-core MSI-X interrupts"
+          "summary": "Virtual address translation through CPU MMU/TLB, IOMMU IOVA/PASID DMA remapping with ATS, fault blocking, and MSI-X delivery."
         },
         {
           "id": "flow-cpu-cache-coherence-dma",
           "title": "CPU Cache Coherency, Store Buffers & PCIe DMA Ordering",
-          "summary": "Interaction between CPU L1/L2/LLC coherence protocols, MMIO doorbell ordering, and DMA buffers"
+          "summary": "Interaction between CPU store buffers, L1/L2/LLC MESI/directory coherence protocols, uncacheable MMIO doorbell ordering, and PCIe DMA attributes."
+        },
+        {
+          "id": "flow-gpudirect-p2p-nvme-read",
+          "title": "AI GPU / GPUDirect Storage (GDS) Peer-to-Peer PCIe 6.0 DMA Read into HBM3e",
+          "summary": "End-to-end AI checkpoint/tensor load comparing zero-copy GPUDirect Storage (cuFile) PCIe 6.0 BAR1 P2P DMA directly into 8-Hi HBM3e against legacy CPU DDR5 bounce-buffer copies."
+        },
+        {
+          "id": "flow-root-complex-iommu-ats-msix",
+          "title": "Root Complex Deep Path: Host Bridge DDIO Snoop, IOMMU IOTLB & MSI-X Interrupt Remapping",
+          "summary": "Internal silicon traversal across the 6-engine PCIe 6.0 Root Complex tracing Type 1 Root Port ACS Source Validation, IOMMU IOTLB lookup, Host Bridge DDIO/TPH cache-way allocation into the shared LLC directory, and IRTE-verified MSI-X delivery."
         }
       ]
     },
@@ -1772,27 +2256,27 @@
         {
           "id": "flow-nvme-ctrl-init-queues",
           "title": "NVMe PCIe Controller Initialization & I/O Queue Creation",
-          "summary": "PCIe Config/CAP/VS inspection, AQA/ASQ/ACQ setup, CC.EN->CSTS.RDY handshake, Identify, and Create I/O CQ/SQ"
+          "summary": "End-to-end PCIe enumeration, CAP/VS/CRTO inspection, AQA/ASQ/ACQ allocation, CC.EN->CSTS.RDY handshake, Identify & Number of Queues negotiation, MSI-X vector mapping, and Create I/O CQ/SQ instantiation."
         },
         {
           "id": "flow-nvme-admin-cmd-lifecycle",
           "title": "NVMe Admin Command & Asynchronous Event Lifecycle",
-          "summary": "Admin SQE submission, PRP/SGL data transfer, CQE completion, and AER outstanding event notification"
+          "summary": "Admin 64B SQE submission (PRPs mandatory on PCIe), SQ0TDBL doorbell, arbitration & PRP1/PRP2 DMA, uncoalesced Vector 0 ACQ completion, and Asynchronous Event Request (AER) arming, firing, and RAE=0b Get Log Page clearing."
         },
         {
           "id": "flow-nvme-io-sq-cq-doorbell",
           "title": "NVMe I/O Submission, PRP/SGL DMA & MSI-X Coalescing Flow",
-          "summary": "64B SQE construction, SQxTDBL doorbell write, DMA scatter/gather, CQE phase-tag flip, and coalesced MSI-X delivery"
+          "summary": "64B I/O SQE construction (including optional Fused pairs), SQyTDBL doorbell write, RR/WRRUPC arbitration, PRP1/PRP2 vs SGL scatter/gather DMA, CQE posting with Phase Tag inversion (RO=0b), and MSI-X interrupt coalescing (THR/TIME)."
         },
         {
           "id": "flow-nvme-pcie-cmb-shadow-db",
           "title": "NVMe PCIe CMB/PMR Placement & Shadow Doorbell EventIdx Flow",
-          "summary": "Configuring Controller Memory Buffer (CMB)/PMR BARs and Doorbell Buffer Config (Shadow Doorbell + EventIdx) to minimize MMIO"
+          "summary": "Enabling Controller Memory Buffer (CMBMSC.CRE/CMSE/CBA) for zero-MRd SQs/PRPs, Persistent Memory Region (PMRCTL/PMRSTS) barrier writes, and Doorbell Buffer Config (Opcode 7Ch) Shadow Doorbell + EventIdx modular MMIO elision."
         },
         {
           "id": "flow-nvme-reset-shutdown-recovery",
           "title": "NVMe PCIe Shutdown, Controller Reset, FLR & NSSR Recovery",
-          "summary": "Normal/Abrupt CC.SHN shutdown, CC.EN=0 Controller Level Reset, PCIe Function Level Reset (FLR), and NSSR subsystem reset"
+          "summary": "Normal & Abrupt CC.SHN / NSSD.NSSC shutdown state machines (CSTS.SHST 00b->01b->10b), CC.EN=0b Controller Reset preserving AQA/ASQ/ACQ/CMBMSC, PCIe Function Level Reset (PXDC.IFLR=1b), NVM Subsystem Reset (NSSR=4E564D65h / PERST#), and post-CLR ACQ zeroing & recovery."
         }
       ]
     },
@@ -1810,22 +2294,22 @@
         {
           "id": "flow-fdp-placement-write-ruh",
           "title": "Flexible Data Placement (FDP) Write, RUH Isolation & Rollover",
-          "summary": "Placement Handle mapping, DSPEC PID validation, RU capacity decrement, RUH rollover, and Invalid PID FDP Event"
+          "summary": "Endurance-Group FDP enablement (Log 20h, Feature 1Dh), Namespace Placement Handle List & Data Placement Directive (DTYPE=02h), Write CDW13.DSPEC PID (RGID:PHNDL) & DSM routing, RUAMW decrement, implicit/manual RUH rollover (I/O Mgmt Send MO=01h), and FDP Events Log 23h (0h/03h/80h/81h)."
         },
         {
           "id": "flow-nvm-dix-dif-write-verify",
           "title": "NVM Write/Read/Compare with T10 DIX/DIF Protection Info",
-          "summary": "4K+64 DIX Type 3 Guard/App/Ref Tag generation and PRCHK validation across Write, Read, Compare, Copy, and Deallocate"
+          "summary": "End-to-end T10 DIX (4K+64 separate MPTR, Type 3) and DIF (512+8 contiguous extended LBA, Type 2) plus 32b/64b Guard formats, PRINFO (PRACT, GRDCHK, ATCHK, RTCHK) and STC validation across Write, Read, Compare, Copy, and Deallocate."
         },
         {
           "id": "flow-zns-kv-namespace-ops",
           "title": "ZNS Zone Append, KV Operations & Namespace Management",
-          "summary": "Zone state transitions (Empty->Implicit/Explicit Open->Full), KV Put/Get, and Namespace Create/Attach"
+          "summary": "Namespace Management Create/Delete (0Dh) and Namespace Attachment Attach/Detach (15h) across I/O Command Sets (CSI 00h NVM, 01h Key-Value, 02h Zoned Namespace), ZNS zone state transitions & error codes B8h-BFh / Log BFh / AEN EFh, and KV Store/Retrieve/Delete/Exist operations."
         },
         {
           "id": "flow-nvme-format-sanitize",
           "title": "Format NVM & Sanitize State Machine (Block/Crypto/Overwrite)",
-          "summary": "Admin command restrictions during sanitize, media/crypto erase execution, Sanitize Status Log 81h, and No-Deallocate"
+          "summary": "Format NVM (80h: SES, LBAF, MSET, PI) vs Sanitize (84h: SANACT Block/Crypto/Overwrite, AUSE, NDAS/NODRM, EMVS Media Verification, PREQ), Admin command processing restrictions (Section 5.1.1), Sanitize Status Log 81h (SPROG, SSTAT, SANS), and AEN 01h/02h/03h."
         }
       ]
     },
@@ -1844,22 +2328,22 @@
         {
           "id": "flow-ocp-telemetry-pull",
           "title": "OCP Host & Controller-Initiated Telemetry Pull (Logs 07h/08h/C9h)",
-          "summary": "Triggering snapshot via Feature C8h / Log 07h, reading Data Areas 1-4 (including OCP 2.8 human-readable Areas 3-4), Context Descriptors, Event FIFO, and String Log C9h"
+          "summary": "Triggering snapshot via Feature C8h / Log 07h, reading Data Areas 1-4 (including OCP 2.8 human-readable Areas 3-4), Context Descriptors, Event FIFO, and String Log C9h."
         },
         {
           "id": "flow-ocp-latency-monitor",
           "title": "OCP Latency Monitor Outlier Capture (Feature C5h & Log C3h/CAh)",
-          "summary": "Configuring 4 active bucket thresholds, latching Active->Static buckets on timer expiry, and debugging outliers via CAh"
+          "summary": "Configuring 4 active bucket thresholds, latching Active->Static buckets on timer expiry, and debugging outliers via CAh."
         },
         {
           "id": "flow-ocp-error-recovery-panic",
           "title": "OCP DSSD Error Recovery Workflow, Panic Log C1h & Event Injection",
-          "summary": "Feature C0h fault injection or FW panic trigger, Log C1h Reset Action inspection, and Admin/I/O Recovery Test sequence"
+          "summary": "Feature C0h fault injection or FW panic trigger, Log C1h Reset Action inspection, and Admin/I/O Recovery Test sequence."
         },
         {
           "id": "flow-ocp-plp-thermal-fw",
           "title": "OCP PLP 15-Min Health Check, Thermal Throttling & Hitless FW Update",
-          "summary": "Capacitor margin test (C2h/C6h) with WTM/ROM fallback, TMT1/TMT2 thermal throttle FSM, and dual-slot Firmware Commit"
+          "summary": "Capacitor margin test (C2h/C6h) with WTM/ROM fallback, TMT1/TMT2 thermal throttle FSM, and dual-slot Firmware Commit."
         }
       ]
     },
@@ -1908,17 +2392,17 @@
         {
           "id": "flow-ftl-l2p-write-amplification",
           "title": "SSD Write Coalescing, L2P Indirection & Out-of-Place Program",
-          "summary": "DRAM write buffer coalescing, L2P table update, old physical page invalidation, and multi-plane NAND programming"
+          "summary": "DRAM write buffer coalescing, L2P table update, old physical page invalidation, and multi-plane NAND programming."
         },
         {
           "id": "flow-ssd-gc-wear-level-refresh",
           "title": "SSD Garbage Collection, Dual-Pool Wear Leveling & Background Refresh",
-          "summary": "Victim block selection, valid page migration, erase cycle balancing across hot/cold pools, and retention refresh"
+          "summary": "Victim block selection, valid page migration, erase cycle balancing across hot/cold pools, and retention refresh."
         },
         {
           "id": "flow-nand-read-ldpc-recovery",
           "title": "3D NAND Sense-Amp Read, LDPC Belief Propagation & Read-Retry",
-          "summary": "Wordline Vt sensing, hard-decision BCH/LDPC decode failure escalation to soft-decision LLR retry and XOR RAID recovery"
+          "summary": "Wordline Vt sensing, hard-decision BCH/LDPC decode failure escalation to soft-decision LLR retry and XOR RAID recovery."
         }
       ]
     },
@@ -1937,17 +2421,17 @@
         {
           "id": "flow-nvme-mi-oob-health-tunnel",
           "title": "NVMe-MI OOB Health Poll, Config & Admin Tunneling over MCTP",
-          "summary": "BMC MCTP packetization over SMBus/PCIe VDM, Subsystem/Controller Health Poll, AEM notification, and tunneled Admin commands"
+          "summary": "BMC MCTP packetization over SMBus/I2C or PCIe VDM, CRC-32C MIC validation, Control Primitives, Subsystem/Controller Health Poll, AEM push events, and OOB Tunneled Admin/PCIe commands."
         },
         {
           "id": "flow-tcg-opal-locking-erase",
           "title": "TCG Opal 2.30 Discovery, Session Auth, Locking Ranges & Revert",
-          "summary": "Security Send/Receive Level 0 Discovery, Admin SP Activate, Locking SP range lock/unlock, and PSID Revert / Crypto Erase"
+          "summary": "Security Send/Receive (81h/82h) Level 0 Discovery, Admin SP Activate, Locking SP range policy, Shadow MBR, GenKey/RevertSP crypto erase, and PSID Revert."
         },
         {
           "id": "flow-spdm-secure-boot-lockdown",
           "title": "DICE Secure Boot, SPDM 1.4 Attestation & Command Lockdown",
-          "summary": "Hardware RoT measurement chain, SPDM dual-bank cert attestation over DOE/MCTP, and OOB Command/Feature Lockdown (Log 14h)"
+          "summary": "Immutable ROM CRTM & CNSA 1.0/2.0 (ML-DSA-87) Secure Boot, SPDM 1.4.1 dual-bank cert/measurement attestation over PCIe DOE or MCTP, hitless FW measurement update, and OOB Command/Feature Lockdown (Log 14h)."
         }
       ]
     }

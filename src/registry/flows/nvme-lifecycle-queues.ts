@@ -1092,17 +1092,37 @@ export const flows: Flow[] = [
         title: 'Arbitrate SQ1..SQn (RR / WRRUPC) & Fetch 64B SQE via PCIe MRd64',
         explanation:
           'Controller arbitration selects SQ1 (up to Arbitration Burst AB commands per round; OCP NVMe-CFG-24 specifies RAB=3 / 8 commands at QD 1024) and issues a Non-Posted 64-bit PCIe MRd TLP (Type 20h, Length=16 DW) through the IOMMU to fetch the 64B SQE from DRAM.',
-        focusEntityId: 'nvme-controller',
+        focusEntityId: 'nvme-cmd-arbiter',
         activeEntityIds: [
           'nvme-controller',
+          'nvme-cmd-arbiter',
           'nvme-io-sq',
+          'nvme-prp-sgl-dma',
           'pcie-transaction-layer',
           'host-dma-engine',
           'host-iommu',
           'host-dram-memory',
         ],
-        activeLinkIds: ['bus-ctrl-to-iosq', 'bus-dma-to-iommu', 'bus-iommu-to-dram'],
+        activeLinkIds: [
+          'bus-ctrl-to-iosq',
+          'bus-iosq-to-arbiter',
+          'bus-arbiter-to-prp-dma',
+          'bus-dma-to-iommu',
+          'bus-iommu-to-dram',
+        ],
         stateVisualPatches: [
+          {
+            targetEntityId: 'nvme-cmd-arbiter',
+            kind: 'RingBuffer',
+            summary: 'WRRUPC arbiter selects High-priority SQ1 (AB=8 burst) and forwards SQE to PRP/SGL DMA',
+            pointerUpdates: [
+              { pointerId: 'arb-winner', index: 2 },
+              { pointerId: 'arb-wrr-cursor', index: 3 },
+            ],
+            slotUpdates: [
+              { index: 2, label: 'High SQ1', hex: 'Winner', state: 'active', meta: 'Fetched CID=0106 (AB<=8)', mutated: true },
+            ],
+          },
           {
             targetEntityId: 'nvme-io-sq',
             kind: 'RingBuffer',

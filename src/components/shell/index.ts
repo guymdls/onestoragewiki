@@ -10,3 +10,10 @@ export { PlaneLegendList, PlaneLegendPopover } from './PlaneLegend';
 export { ShortcutHelpPopover } from './ShortcutHelp';
 export { CopyButton, type CopyButtonProps } from './CopyButton';
 export { PLANE_META, PLANE_ORDER, planeColor, planeTint, type PlaneMeta } from './planeMeta';
+export {
+  INTERCONNECT_MEDIUM_META,
+  buildEntityHierarchy,
+  getInterconnectMediumMeta,
+  type EntityHierarchyIndex,
+  type InterconnectMediumMeta,
+} from './interconnectMeta';

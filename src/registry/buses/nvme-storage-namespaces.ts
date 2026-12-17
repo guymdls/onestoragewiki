@@ -8,6 +8,10 @@ export const buses: BusLink[] = [
     plane: 'in-band-data',
     label: 'NSID Command Dispatch & LBA Translation',
     protocolLayers: ['NVMe SQE (CDW1.NSID)', 'I/O Command Set (CSI)', 'Namespace Routing'],
+    interconnectType: 'Controller AXI4-Stream Command Pipe',
+    bandwidth: '64 GB/s',
+    lanesOrWidth: '32-bit NSID + 64-bit SLBA',
+    medium: 'on-die-crossbar',
     summary:
       'Routes I/O Submission Queue commands from the NVMe controller to the target attached namespace identified by NSID and its bound I/O Command Set.',
     specOverlays: [
@@ -45,6 +49,10 @@ export const buses: BusLink[] = [
     plane: 'in-band-data',
     label: 'DIF/DIX 4K+64 Metadata & Guard/Ref Check',
     protocolLayers: ['NVM Command Set 1.3', 'LBAF (MTELBA / MS)', 'T10 PI (PRINFO / STC)'],
+    interconnectType: 'Inline T10 DIF/DIX CRC-16/32C/64 Pipe',
+    bandwidth: '64 GB/s Line-Rate',
+    lanesOrWidth: '4 KiB LBA + 8B/16B/64B PI',
+    medium: 'on-die-crossbar',
     summary:
       'Passes logical block data and metadata (extended LBA DIF or separate MPTR buffer DIX) through Guard CRC, Application Tag, and Reference/Storage Tag checking.',
     specOverlays: [
@@ -80,6 +88,10 @@ export const buses: BusLink[] = [
     plane: 'in-band-data',
     label: 'DSPEC Placement Handle -> Reclaim Unit Handle',
     protocolLayers: ['Data Placement Directive (02h)', 'Write CDW12/13 (DSPEC)', 'NS PHNDL Table'],
+    interconnectType: 'FDP DSPEC Placement ID Lookup Bus',
+    bandwidth: 'Line-Rate Cmd Dispatch',
+    lanesOrWidth: '16-bit PID (RGID : PHNDL)',
+    medium: 'on-die-crossbar',
     summary:
       'Translates a Write or Copy command Placement Identifier (CDW13.DSPEC = RGID + PHNDL) via the namespace Placement Handle List to the target Endurance Group RUH.',
     specOverlays: [
@@ -111,6 +123,10 @@ export const buses: BusLink[] = [
     plane: 'in-band-data',
     label: 'RU Allocation, Capacity Decrement & RU Rollover',
     protocolLayers: ['FDP RUH Binding', 'I/O Mgmt Send/Receive (MO=01h)', 'RUAMW Tracking'],
+    interconnectType: 'FDP Superblock Stream Append Channel',
+    bandwidth: '32 GB/s Sequential',
+    lanesOrWidth: 'Multi-Plane Erase RU Stream',
+    medium: 'flash-channel',
     summary:
       'Directs incoming write payload to the active Reclaim Unit referenced by the RUH, decrements RUAMW, and swaps to a fresh empty RU on capacity exhaustion or I/O Management Send.',
     specOverlays: [
@@ -148,6 +164,10 @@ export const buses: BusLink[] = [
     plane: 'control-admin',
     label: 'FDP Mode Config & Endurance Group Event Log',
     protocolLayers: ['Feature 1Dh / 1Eh', 'FDP Logs 20h-23h', 'Endurance Group Scope'],
+    interconnectType: 'Endurance Group FDP Config & WAF Telemetry',
+    bandwidth: 'Admin / Log Bus',
+    lanesOrWidth: '16-bit ENDGID · 128-bit Stats',
+    medium: 'on-die-crossbar',
     summary:
       'Applies Endurance-Group-wide FDP enablement and configuration index (Feature 1Dh) and feeds media wear/event metrics across FDP Logs 20h-23h and Endurance Group Log 09h.',
     specOverlays: [
@@ -184,6 +204,10 @@ export const buses: BusLink[] = [
     plane: 'control-admin',
     label: 'Capacity Management & Endurance Boundary',
     protocolLayers: ['Capacity Management (20h)', 'Identify CNS 18h / 19h', 'Domain Scope'],
+    interconnectType: 'Domain Capacity & Wear Isolation Bus',
+    bandwidth: 'Admin Control Plane',
+    lanesOrWidth: '16-bit DID · 128-bit Cap',
+    medium: 'on-die-crossbar',
     summary:
       'Binds each Endurance Group to a single Domain (DID) and enforces MEGDC / Unallocated Domain Capacity limits during Create/Delete Endurance Group operations.',
     specOverlays: [
@@ -221,6 +245,10 @@ export const buses: BusLink[] = [
     plane: 'in-band-data',
     label: 'ZNS Zone State / KV Key Routing / Rate Limiter',
     protocolLayers: ['CSI 01h (KV) / 02h (ZNS)', 'Copy (19h) / DSM (09h)', 'Rate Limiting (28h)'],
+    interconnectType: 'CSI Command Set & Rate-Limiter Pipe',
+    bandwidth: '64 GB/s QoS-Gated',
+    lanesOrWidth: 'CSI 00h/01h/02h + Feat 28h',
+    medium: 'on-die-crossbar',
     summary:
       'Dispatches Zoned Namespace sequential/zone state operations, Key-Value namespace requests, NVM Copy/Dataset Management ranges, Directives, and Rate Limiting enforcement.',
     specOverlays: [
@@ -255,6 +283,10 @@ export const buses: BusLink[] = [
     plane: 'control-admin',
     label: 'Persistent Reservation & Exported NS Lock',
     protocolLayers: ['Reservation Acquire/Register/Release/Report', 'Log 80h / Features 82h-83h', 'Host ID'],
+    interconnectType: 'Multi-Host Reservation Key Filter',
+    bandwidth: 'Zero-Wait Key Match',
+    lanesOrWidth: '128-bit HostID + 64-bit RKEY',
+    medium: 'on-die-crossbar',
     summary:
       'Checks incoming namespace commands against registered Host Identifier keys and active Reservation Type, returning Reservation Conflict when unauthorized and logging unmasked events to Log 80h.',
     specOverlays: [

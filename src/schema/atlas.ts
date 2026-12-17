@@ -422,6 +422,16 @@ export const StateVisualPatchSchema: z.ZodType<StateVisualPatch> = z.object({
   visualOverride: StateVisualSchema.optional(),
 });
 
+export interface EntitySpecItem {
+  label: string;
+  value: string;
+}
+
+export const EntitySpecItemSchema: z.ZodType<EntitySpecItem> = z.object({
+  label: nonEmptyString,
+  value: nonEmptyString,
+});
+
 export interface Entity {
   id: string;
   name: string;
@@ -433,6 +443,15 @@ export interface Entity {
   iconType: string;
   summary: string;
   deepDetails: string;
+  specs?: EntitySpecItem[];
+  layoutTier?: number;
+  /**
+   * Generic 3D isometric hardware sculpture token (e.g. 'cpu-socket' | 'gpu-accelerator' |
+   * 'dram-dimm' | 'root-complex' | 'switch-fabric' | 'controller-asic' | 'nand-3d-stack' |
+   * 'hbf-cube' | 'capacitor-pmic' | 'queue-ring' | 'register-bank' | 'security-hsm' |
+   * 'bmc-module' | 'connector-phy' | 'software-stack').
+   */
+  visualArchetype?: string;
   defaultStateVisual?: StateVisual;
   specOverlays: SpecOverlay[];
   sourceCitation: string;
@@ -449,10 +468,26 @@ export const EntitySchema: z.ZodType<Entity> = z.object({
   iconType: nonEmptyString,
   summary: z.string(),
   deepDetails: z.string(),
+  specs: z.array(EntitySpecItemSchema).optional(),
+  layoutTier: z.number().int().min(0).max(8).optional(),
+  visualArchetype: z.string().trim().min(1).optional(),
   defaultStateVisual: StateVisualSchema.optional(),
   specOverlays: z.array(SpecOverlaySchema),
   sourceCitation: nonEmptyString,
 });
+
+export const InterconnectMediumValues = [
+  'serdes-lanes',
+  'memory-bus',
+  'die-interposer',
+  'on-die-crossbar',
+  'flash-channel',
+  'sideband-oob',
+  'software-ipc',
+] as const;
+
+export type InterconnectMedium = (typeof InterconnectMediumValues)[number];
+export const InterconnectMediumSchema = z.enum(InterconnectMediumValues);
 
 export interface BusLink {
   id: string;
@@ -461,6 +496,10 @@ export interface BusLink {
   plane: PlaneId;
   label: string;
   protocolLayers: string[];
+  interconnectType?: string;
+  bandwidth?: string;
+  lanesOrWidth?: string;
+  medium?: InterconnectMedium;
   summary: string;
   specOverlays: SpecOverlay[];
   sourceCitation: string;
@@ -473,6 +512,10 @@ export const BusLinkSchema: z.ZodType<BusLink> = z.object({
   plane: PlaneIdSchema,
   label: nonEmptyString,
   protocolLayers: z.array(z.string()),
+  interconnectType: nonEmptyString.optional(),
+  bandwidth: nonEmptyString.optional(),
+  lanesOrWidth: nonEmptyString.optional(),
+  medium: InterconnectMediumSchema.optional(),
   summary: z.string(),
   specOverlays: z.array(SpecOverlaySchema),
   sourceCitation: nonEmptyString,
@@ -623,6 +666,7 @@ export interface ManifestBusSummary {
   toEntityId: string;
   plane: PlaneId;
   label: string;
+  interconnectType?: string;
 }
 
 export interface ManifestBusDomain {
@@ -705,6 +749,7 @@ export const AtlasManifestSchema: z.ZodType<AtlasManifest> = z.object({
           toEntityId: nonEmptyString,
           plane: PlaneIdSchema,
           label: nonEmptyString,
+          interconnectType: nonEmptyString.optional(),
         }),
       ),
     }),

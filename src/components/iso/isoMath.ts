@@ -1,4 +1,4 @@
-import type { PlaneId } from '../../schema/atlas';
+import type { BusLink, InterconnectMedium, PlaneId } from '../../schema/atlas';
 
 export interface IsoPoint {
   x: number;
@@ -135,13 +135,13 @@ export const VERIFIED_MUTATION_COLOR = '#059669';
 /* ------------------------------------------------------------------------- */
 
 /** Minimum on-screen font size (px) for primary labels (zone titles, block names). */
-export const LOD_MIN_LABEL_PX = 11.5;
+export const LOD_MIN_LABEL_PX = 11.2;
 /** Below this camera scale, edge text labels are hidden (unless highlighted). */
-export const LOD_EDGE_LABEL_MIN_SCALE = 0.72;
-/** Below this camera scale, block subtitles (category pills) are hidden. */
-export const LOD_SUBTITLE_MIN_SCALE = 0.68;
-/** Below this camera scale, block icons are hidden when labels need the room. */
-export const LOD_ICON_MIN_SCALE = 0.5;
+export const LOD_EDGE_LABEL_MIN_SCALE = 0.14;
+/** Below this camera scale, block subtitles (category / spec pills) are hidden. */
+export const LOD_SUBTITLE_MIN_SCALE = 0.14;
+/** Below this camera scale, block sculptures simplify when labels need the room. */
+export const LOD_ICON_MIN_SCALE = 0.14;
 
 /**
  * Factor by which a label drawn at `baseFontPx` world units must be enlarged so it
@@ -291,3 +291,103 @@ export function shadeHexColor(hex: string, factor: number): string {
       .padStart(2, '0');
   return `#${toChannel(rgb[0])}${toChannel(rgb[1])}${toChannel(rgb[2])}`;
 }
+
+export const INTERCONNECT_MEDIUM_LABELS: Record<InterconnectMedium, string> = {
+  'serdes-lanes': 'SerDes Lanes',
+  'memory-bus': 'Memory Bus',
+  'die-interposer': '2.5D/3D Interposer',
+  'on-die-crossbar': 'On-Die Crossbar',
+  'flash-channel': 'Flash Channel',
+  'sideband-oob': 'Sideband / OOB',
+  'software-ipc': 'Software IPC',
+};
+
+/**
+ * Resolve effective interconnect medium for a bus, falling back cleanly from plane/protocol
+ * when `bus.medium` is omitted.
+ */
+export function resolveBusMedium(bus: BusLink): InterconnectMedium {
+  if (bus.medium) return bus.medium;
+  if (bus.plane === 'oob-management') return 'sideband-oob';
+  if (bus.plane === 'control-admin') return 'on-die-crossbar';
+  return 'serdes-lanes';
+}
+
+/**
+ * Compact verbose hardware interconnect naming tokens into crisp schematic shorthand
+ * while staying 100% domain-agnostic (driven purely by BusLink string fields).
+ */
+function compactInterconnectName(raw: string): string {
+  return raw
+    .replace(/\s*\([^)]*\)\s*/g, ' ')
+    .replace(/\bover\b/gi, '/')
+    .replace(/(\d+)-bit\b/gi, '$1b')
+    .replace(/(\d+)-Channel\b/gi, '$1-Ch')
+    .replace(/\bChannels?\b/gi, 'Ch')
+    .replace(/\bConfiguration\b/gi, 'Cfg')
+    .replace(/\bConfig\b/gi, 'Cfg')
+    .replace(/\bController\b/gi, 'Ctrl')
+    .replace(/\bInterconnect\b/gi, '')
+    .replace(/\bSecondary\s+Ctrl\s+/gi, '')
+    .replace(/\bDie-to-Die\b/gi, 'D2D')
+    .replace(/\bFlit\s+Fabric\b/gi, '')
+    .replace(/\bInternal\s+RC\s+Fabric\b/gi, 'RC')
+    .replace(/\bInternal\s+Crossbar\b/gi, 'Xbar')
+    .replace(/\bCoherent\s+Mesh\b/gi, 'Mesh')
+    .replace(/\bx16\s+P2P\s*\/\s*GPUDirect\b/gi, 'P2P / GDS')
+    .replace(/\bP2P\s*\/\s*GPUDirect\b/gi, 'P2P / GDS')
+    .replace(/\s+&\s+.*$/g, '')
+    .replace(/\s+(Pipe|Stream|Fabric|Link|Array)\b/gi, '')
+    .replace(/-Stream\b/gi, '-S')
+    .replace(/\s+/g, ' ')
+    .replace(/[\s·/-]+$/, '')
+    .trim();
+}
+
+function extractCompactRate(bus: BusLink): string {
+  const src = (bus.bandwidth ?? bus.lanesOrWidth ?? '').trim();
+  if (!src) return '';
+  // Match crisp engineering rate tokens first (e.g. "3072 GB/s", "4.8 TB/s", "64 GT/s", "2400 MT/s", "400 kHz")
+  const rateMatch = src.match(/\d+(?:\.\d+)?\s*(?:TB\/s|GB\/s|MB\/s|GT\/s|MT\/s|GHz|MHz|kHz)\b/i);
+  if (rateMatch) {
+    return rateMatch[0].replace(/\s+/g, ' ').trim();
+  }
+  return src
+    .replace(/\s*\([^)]*\)\s*/g, ' ')
+    .replace(/\s+(Eff|Raw|Agg|Aggregate|Line-Rate)\b/gi, '')
+    .replace(/(\d+)-bit\b/gi, '$1b')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Build a concise, information-dense hardware interconnect badge label from a BusLink
+ * (kept compact around <= 23 chars so pills sit cleanly in corridors without overlapping).
+ * Never degrades to generic plane names like "In-Band Data".
+ */
+export function formatBusInterconnectBadge(bus: BusLink, maxLen = 24): string {
+  const baseName = compactInterconnectName((bus.interconnectType ?? bus.label).trim());
+  const compactRate = extractCompactRate(bus);
+
+  if (!compactRate) {
+    return truncateText(baseName, maxLen);
+  }
+
+  const lowerName = baseName.toLowerCase();
+  if (lowerName.includes(compactRate.toLowerCase())) {
+    return truncateText(baseName, maxLen);
+  }
+
+  const combined = `${baseName} · ${compactRate}`;
+  if (combined.length <= maxLen) {
+    return combined;
+  }
+
+  // Fit compact type + rate within maxLen whenever rate is a concise engineering number
+  const availForType = maxLen - compactRate.length - 3;
+  if (compactRate.length <= 10 && availForType >= 9) {
+    return `${truncateText(baseName, availForType)} · ${compactRate}`;
+  }
+  return truncateText(baseName, maxLen);
+}
+

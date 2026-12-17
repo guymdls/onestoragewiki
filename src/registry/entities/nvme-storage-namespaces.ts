@@ -14,6 +14,14 @@ export const entities: Entity[] = [
       'Hierarchical media and namespace organization: Domains -> Endurance Groups -> NVM Sets / Reclaim Groups -> Namespaces',
     deepDetails:
       'Top-level logical storage container in an NVM Express subsystem partitioning physical non-volatile media across failure/communication Domains, wear-leveling Endurance Groups, deterministic NVM Sets, Flexible Data Placement (FDP) Reclaim Groups/RUHs/RUs, and I/O Command Set Namespaces (CSI 00h NVM, 01h Key Value, 02h Zoned Namespace).',
+    layoutTier: 3,
+    visualArchetype: 'nand-3d-stack',
+    specs: [
+      { label: 'Hierarchy', value: 'Domain -> EG -> NVM Set / RG -> NS' },
+      { label: 'Command Sets', value: 'CSI 00h NVM · 01h KV · 02h ZNS' },
+      { label: 'LBA Formats', value: '512B / 4 KiB + 0B, 8B, 64B Metadata' },
+      { label: 'Factory Config', value: '1 Active NS @ SFF-8447 Max Cap' },
+    ],
     specOverlays: [
       {
         specName: 'NVM Express Base Specification, Revision 2.4',
@@ -77,6 +85,13 @@ export const entities: Entity[] = [
       'Power/wear isolation domain partitioning NVM subsystem capacity into Endurance Groups',
     deepDetails:
       'Smallest indivisible unit in an NVM subsystem sharing state (power, capacity, fault/communication boundaries). Multiple-domain subsystems set CTRATT.MDS=1, support Asymmetric Namespace Access (ANA) reporting, and report Domain Attributes Entries (DID, TDC, UDC, MEGDC) via Identify CNS 18h. Divisions occur when communication between domains is interrupted.',
+    visualArchetype: 'controller-asic',
+    specs: [
+      { label: 'Domain ID', value: '16-Bit DID (Identify CNS 18h)' },
+      { label: 'Capacity Vec', value: '128-Bit TDC · UDC · Max EG (MEGDC)' },
+      { label: 'Admin Opcode', value: 'Capacity Mgmt 20h (OPER 0h–5h)' },
+      { label: 'Isolation', value: 'Power/Fault Boundary + ANA State' },
+    ],
     defaultStateVisual: {
       kind: 'MappingTable',
       title: 'Domain List & Capacity Partitioning (Identify CNS 18h)',
@@ -168,6 +183,13 @@ export const entities: Entity[] = [
       'Media wear-leveling boundary reporting Endurance Group Event Log and enabling FDP configurations',
     deepDetails:
       '16-bit identified (ENDGID != 0h) wear-management boundary residing wholly inside one Domain. Reports lifetime endurance telemetry via Log Page 09h (Endurance Group Information: EGCW, AVSP, AVSPT, PUSED, EE, DUR, DUW, MUW, MDIE, TEGCAP, UEGCAP) and aggregates async warnings into Log Page 0Fh when enabled by Feature 18h. Also serves as the scope for Flexible Data Placement (Feature 1Dh).',
+    visualArchetype: 'nand-3d-stack',
+    specs: [
+      { label: 'Group ID', value: '16-Bit ENDGID (CNS 19h · <= 2,047)' },
+      { label: 'Wear Telemetry', value: 'Log 09h: AVSP/PUSED · DUW vs MUW' },
+      { label: 'Critical Bits', value: 'EGCW: Spare Below · Degraded · RO' },
+      { label: 'FDP Scope', value: 'Governs Feature 1Dh & Logs 20h–23h' },
+    ],
     defaultStateVisual: {
       kind: 'BitfieldStrip',
       title: 'Endurance Group Critical Warning (Log Page 09h, Byte 00)',
@@ -286,6 +308,13 @@ export const entities: Entity[] = [
       'Deterministic I/O isolation container supporting Predictable Latency Mode (DTWIN/NDWIN)',
     deepDetails:
       '16-bit identified (NVMSETID != 0h) logical/physical NVM partition inside a single Endurance Group. Namespaces created within an NVM Set inherit attributes such as Optimal Write Size (OWS) and Random 4 KiB Read Typical (R4KRT) reported in Identify CNS 04h. Supports Predictable Latency Mode (Features 13h/14h, Logs 0Ah/0Bh) alternating between Deterministic Window (DTWIN) and Non-Deterministic maintenance Window (NDWIN).',
+    visualArchetype: 'nand-3d-stack',
+    specs: [
+      { label: 'Set ID', value: '16-Bit NVMSETID (Identify CNS 04h)' },
+      { label: 'Write Unit', value: 'Optimal Write Size (OWS -> NOWS)' },
+      { label: 'PLM Windows', value: 'DTWIN Deterministic <-> NDWIN GC' },
+      { label: 'PLM Controls', value: 'Features 13h/14h & Logs 0Ah/0Bh' },
+    ],
     defaultStateVisual: {
       kind: 'BitfieldStrip',
       title: 'Predictable Latency Per NVM Set Status & Events (Log 0Ah, Bytes 03:00)',
@@ -430,6 +459,13 @@ export const entities: Entity[] = [
       'LBA-addressed namespace with formatted LBA size (512B/4K/4K+64), ANA state, and Write Protection',
     deepDetails:
       'Logically formatted NVM capacity identified by 32-bit NSID and persistent 128-bit NGUID / 64-bit EUI-64 / RFC 9562 UUID (Identify CNS 03h). Reports NSZE, NCAP, NUSE, FLBAS (Format Index + MTELBA), MC, DPC, DPS, DLFEAT (Deallocate Read Behavior), NAWUN/NAWUPF, and LBA Formats (512+0, 512+8, 4096+0, 4096+64). Managed via Namespace Management (0Dh), Namespace Attachment (15h), Format NVM (80h), and Write Protection Config (Feature 84h).',
+    visualArchetype: 'nand-3d-stack',
+    specs: [
+      { label: 'Identifiers', value: '32-Bit NSID + 128-Bit NGUID / UUID' },
+      { label: 'LBA Formats', value: 'Up to 64 LBAFs (512+0/8 · 4K+0/64)' },
+      { label: 'Trim Read', value: 'DLFEAT.DRB = 001b (Deterministic 00h)' },
+      { label: 'Admin Ops', value: 'NS Mgmt 0Dh · Attach 15h · Format 80h' },
+    ],
     defaultStateVisual: {
       kind: 'BitfieldStrip',
       title: 'Format NVM Command Dword 10 (Opcode 80h, Figure 195)',
@@ -605,6 +641,13 @@ export const entities: Entity[] = [
       'Validates/inserts 8B/16B/64B Protection Information (Guard CRC-16, App Tag, Ref/Storage Tag) per PRACT/PRCHK',
     deepDetails:
       'Hardware/firmware pipeline enforcing T10 DIF (contiguous Extended LBA, MSET=1b) and DIX (separate Metadata Pointer MPTR buffer, MSET=0b) across Read, Write, Compare, Copy, and Verify commands. Supports 16b Guard (CRC-16, 8B PI), 32b Guard (CRC-32C Castagnoli 1EDC6F41h, 16B PI for >=4KiB LBA), and 64b Guard formats, plus Type 1/2/3 Reference Tag checking and PRACT strip/insert mode.',
+    visualArchetype: 'security-hsm',
+    specs: [
+      { label: 'Guard CRCs', value: 'CRC-16 / CRC-32C / CRC-64 (8B–16B PI)' },
+      { label: 'OCP Profiles', value: 'DIX-1 (4K+64 MPTR) · DIF-1 (512+8)' },
+      { label: 'Inline Action', value: 'CDW12.PRINFO (PRACT Strip/Insert)' },
+      { label: 'Tag Checks', value: '16b App Tag + Ref/Storage Tag (ILBRT)' },
+    ],
     defaultStateVisual: {
       kind: 'BitfieldStrip',
       title: '16b Guard Protection Information Tuple (8B PI, Figure 155)',
@@ -712,6 +755,13 @@ export const entities: Entity[] = [
       'Host-directed data placement framework isolating streams into Reclaim Groups and Reclaim Units',
     deepDetails:
       'Endurance-Group-scoped placement architecture eliminating mixed-lifetime write amplification. Enabled via Set Features 1Dh (FDPE=1, FDPCIDX=config index) with no namespaces present, followed by Namespace Management Create supplying a Placement Handle List and Directive Send (DTYPE=00h/02h, ENDIR=1) to enable Data Placement Directive on Write/Copy commands (DTYPE=02h, CDW13.DSPEC=PID). Exposes Logs 20h (Configs), 21h (RUH Usage), 22h (Stats: HBMW/MBMW/MBE), and 23h (Events).',
+    visualArchetype: 'controller-asic',
+    specs: [
+      { label: 'Enablement', value: 'Feature 1Dh (FDPE=1) + Directive 02h' },
+      { label: 'Write Tagging', value: 'CDW12.DTYPE=02h + CDW13.DSPEC PID' },
+      { label: 'WAF Telemetry', value: 'Log 22h: MBMW / HBMW (Near-1.0 WAF)' },
+      { label: 'OCP Configs', value: 'FDPSRG (>=8 RUHs) & FDPDP (NRG=Dies)' },
+    ],
     defaultStateVisual: {
       kind: 'BitfieldStrip',
       title: 'Write Command Dword 13 (DSPEC Placement ID + DSM, Figure 72 / 297)',
@@ -856,6 +906,13 @@ export const entities: Entity[] = [
       'Physical failure/erase isolation domain (1 group in SRG or N groups aligned to NAND dies in FDPDP)',
     deepDetails:
       'Partition of non-volatile storage capacity within an FDP-enabled Endurance Group, numbered 0 to NRG-1. Each Reclaim Group contains a pool of Reclaim Units and serves as the isolation domain for garbage collection relocation. In OCP Single Reclaim Group (FDPSRG) NRG=1 and RGIF=0; in OCP Die Placement (FDPDP) NRG equals the flash die count and RGIF>0 encodes RGID in the upper bits of the 16-bit PID.',
+    visualArchetype: 'nand-3d-stack',
+    specs: [
+      { label: 'PID Upper Bits', value: 'RGIF (0..4b) of 16-Bit DSPEC PID' },
+      { label: 'Group Count', value: 'NRG = 1 (SRG) or N Flash Dies (FDPDP)' },
+      { label: 'GC Boundary', value: 'Zero Cross-RG Garbage Collection' },
+      { label: 'RU Size', value: 'RUNS 128 MiB – 4 GiB Superblocks' },
+    ],
     defaultStateVisual: {
       kind: 'MappingTable',
       title: 'FDP Reclaim Group Topology (FDP Config Descriptor, Figure 294)',
@@ -967,6 +1024,13 @@ export const entities: Entity[] = [
       'Maps Namespace Placement Handle + DSPEC PID to active Reclaim Unit (Initially or Persistently Isolated)',
     deepDetails:
       'Indirection handle numbered 0 to NRUH-1 in an FDP Endurance Group. A Namespace binds Placement Handles (PHNDL 0..N-1) to RUH IDs at creation (reported in Log 21h RUHA: 0h Unused, 1h Host Specified, 2h Controller Specified). Each RUH references one active empty/open Reclaim Unit per Reclaim Group, queried via I/O Management Receive (MO=01h) and rotated via I/O Management Send (MO=01h). RUHT=1h (Initially Isolated) allows GC co-mingling with same-type RUHs; RUHT=2h (Persistently Isolated) forbids cross-RUH GC mixing.',
+    visualArchetype: 'register-bank',
+    specs: [
+      { label: 'Stream Count', value: 'PHNDL 0..127 -> NRUH (>= 8 / RG)' },
+      { label: 'Isolation Mode', value: 'RUHT 1h Initially · 2h Persistently' },
+      { label: 'I/O Mgmt Ops', value: 'Recv (RUAMW) & Send (MO=01h Rotate)' },
+      { label: 'Handle Audit', value: 'Log 21h RUHA (Host vs Ctrl Bound)' },
+    ],
     defaultStateVisual: {
       kind: 'MappingTable',
       title: 'PID -> RUH -> Reclaim Group -> Active RU Placement Map',
@@ -1095,6 +1159,13 @@ export const entities: Entity[] = [
       'Erase-aligned physical allocation unit tracked by Remaining Capacity (RUAMW) and FDP Events',
     deepDetails:
       'Physical erase-unit-aligned non-volatile storage pool (nominal size RUNS bytes) inside a Reclaim Group. A Reclaim Unit is referenced by at most one RUH while active. Host writes decrement RUAMW; when written to capacity (or rotated via I/O Mgmt Send / ERUTL expiry / CLR), the RUH switches to an empty erased RU. Host deallocates an entire RU cleanly via Dataset Management (AD=1) to reclaim flash blocks with near-1.0 WAF.',
+    visualArchetype: 'nand-3d-stack',
+    specs: [
+      { label: 'RU Size', value: '128 MiB – 4 GiB Erase Superblock' },
+      { label: 'Write Budget', value: 'RUAMW Blocks & EARUTR Time Limit' },
+      { label: 'Exclusivity', value: 'At Most 1 Active RUH per Open RU' },
+      { label: 'Event Codes', value: 'Log 23h: 00h Unfilled · 81h Rollover' },
+    ],
     defaultStateVisual: {
       kind: 'CellMatrix',
       title: 'FDP Reclaim Units (RU) Matrix across Reclaim Groups (RG0..RG3)',
@@ -1303,6 +1374,13 @@ export const entities: Entity[] = [
       'Zoned Namespaces (Zone Append/State Machine), Key-Value Command Set, Copy/Dataset Mgmt/Rate Limiting',
     deepDetails:
       'Command-set and directive extension layer covering Zoned Namespace Command Set (CSI 02h, Changed Zone List Log BFh, ZNS status codes B8h-BFh), Key Value Command Set (CSI 01h, Feature 20h Key Value Configuration), NVM Copy (Opcode 19h), Dataset Management Deallocate (Opcode 09h, AD/IDW/IDR), Directives (Opcodes 19h/1Ah: Identify 00h, Streams 01h SWS/SGS, Data Placement 02h), and Rate Limiting (Feature 28h Hard/Soft BW & IOPS caps).',
+    visualArchetype: 'nand-3d-stack',
+    specs: [
+      { label: 'Command Sets', value: 'CSI 02h ZNS Zones · CSI 01h KV Store' },
+      { label: 'Zone Status', value: 'Codes B8h–BFh + Log BFh Changed List' },
+      { label: 'Copy & Trim', value: 'Copy (19h) · DSM Deallocate (09h)' },
+      { label: 'Rate Limiter', value: 'Feature 28h Hard/Soft BW & IOPS Caps' },
+    ],
     defaultStateVisual: {
       kind: 'CellMatrix',
       title: 'ZNS Zone Array & Write Pointers (CSI 02h)',
@@ -1540,6 +1618,13 @@ export const entities: Entity[] = [
       'Multi-host reservation keys (Acquire/Register/Release/Report), Dispersed & Exported Namespace access control',
     deepDetails:
       'Coordinates shared-namespace access across multiple Host Identifiers using 64-bit Reservation Keys (CRKEY/NRKEY/PRKEY), Reservation Register (81h), Reservation Acquire (83h: Acquire, Preempt, Preempt & Abort), Reservation Release (84h: Release, Clear), and Reservation Report (82h). Supports 6 Reservation Types (1h-6h), Persist Through Power Loss (PTPL, Feature 83h), Reservation Notification Mask (Feature 82h) + Log 80h, and Dispersed/Exported Namespace state synchronization across Domains.',
+    visualArchetype: 'security-hsm',
+    specs: [
+      { label: 'Key Format', value: '64-Bit RKEY per 64/128-Bit Host ID' },
+      { label: 'I/O Opcodes', value: '81h Reg · 82h Rpt · 83h Acq · 84h Rel' },
+      { label: 'Lock Modes', value: 'RTYPE 1h–6h (Write Excl / Excl Acc)' },
+      { label: 'Persistence', value: 'PTPL Across Power Loss (Feat 83h)' },
+    ],
     defaultStateVisual: {
       kind: 'MappingTable',
       title: 'Namespace Persistent Reservation Registrants & Access Table',

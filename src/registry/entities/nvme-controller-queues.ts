@@ -14,6 +14,14 @@ export const entities: Entity[] = [
       'Top-level PCIe-attached NVMe subsystem (NQN) containing PCIe ports, static I/O & Administrative controllers, and NVM storage domains.',
     deepDetails:
       'An NVM Express PCIe Subsystem encapsulates one or more PCIe physical ports, static PCIe I/O or Administrative controllers, shared or private namespaces, and power/reset boundaries. In OCP Datacenter NVMe SSD v2.8/v2.7 profiles, the subsystem exposes a single domain (CAP.CPS = 11b, Identify Controller CTRATT.MDS = 0b), supports NSSR (BAR0+20h) and Controller Reset (CC.EN 1b->0b), and reports an NQN plus at least 1,023 I/O Queue Pairs with depth >= 1,024.',
+    layoutTier: 2,
+    visualArchetype: 'controller-asic',
+    specs: [
+      { label: 'Identity', value: '256B UTF-8 SUBNQN (Static PCIe)' },
+      { label: 'Queue Scale', value: '>= 1,023 IQPs @ Depth >= 1,024' },
+      { label: 'Power Scope', value: 'Single Domain (CAP.CPS=11b · MDS=0b)' },
+      { label: 'Subsys Reset', value: 'NSSR 4E564D65h ("NVMe") @ BAR0+20h' },
+    ],
     defaultStateVisual: {
       kind: 'MappingTable',
       title: 'NVMe PCIe Subsystem Topology & Controller Map',
@@ -115,6 +123,13 @@ export const entities: Entity[] = [
       'Static PCIe-based NVMe controller processing Admin and I/O commands over memory-mapped queues, arbitration, and DMA engines.',
     deepDetails:
       'The NVMe PCIe controller exposes BAR0/BAR1 properties, fetches 64-byte Submission Queue Entries (SQEs) from ASQ/SQ1..SQn via Round Robin or Weighted Round Robin with Urgent Priority Class (WRRUPC) arbitration, dispatches DMA transfers via PRPs/SGLs, posts 16-byte Completion Queue Entries (CQEs) with Phase Tag inversion, and coordinates Controller Level Resets (CC.EN=0, FLR, Conventional Reset) and Shutdowns (CC.SHN / NSSD).',
+    visualArchetype: 'controller-asic',
+    specs: [
+      { label: 'SQE / CQE', value: '64B (IOSQES=6) / 16B (IOCQES=4)' },
+      { label: 'Arbitration', value: 'Round Robin (000b) & WRR+Urgent (001b)' },
+      { label: 'Max Transfer', value: 'MDTS >= 256 KiB · 4K–64K Host Pages' },
+      { label: 'Ready Mode', value: 'CRWM (CC.CRIME=0b · CAP.TO 500ms)' },
+    ],
     defaultStateVisual: {
       kind: 'BitfieldStrip',
       title: 'Controller Configuration (CC — BAR0 + 14h)',
@@ -283,6 +298,13 @@ export const entities: Entity[] = [
       'Memory-mapped properties in PCI BAR0/BAR1: CAP, VS, INTMS/INTMC, CC, CSTS, NSSR, AQA, ASQ, ACQ, CMBLOC/SZ, BPINFO, PMRCTL, and Doorbells.',
     deepDetails:
       'Mapped to uncacheable PCIe MMIO via MLBAR (BAR0) and MUBAR (BAR1), starting with CAP (00h, 8B), VS (08h, 4B), INTMS (0Ch, 4B), INTMC (10h, 4B), CC (14h, 4B), CSTS (1Ch, 4B), NSSR (20h, 4B), AQA (24h, 4B), ASQ (28h, 8B), ACQ (30h, 8B), CMB properties (38h-60h), NSSD (64h), CRTO (68h), PMR properties (E00h-E18h), and transport-specific Doorbells beginning at 1000h with stride (4 << CAP.DSTRD).',
+    visualArchetype: 'register-bank',
+    specs: [
+      { label: 'BAR0 / BAR1', value: 'MLBAR/MUBAR 10h–17h (>= 16 KiB UC)' },
+      { label: 'Doorbell Base', value: 'BAR0 + 1000h · Stride 4 << CAP.DSTRD' },
+      { label: 'Packed Stride', value: 'CAP.DSTRD = 0h (4B per SQT / CQH)' },
+      { label: 'Max Queue Cap', value: 'CAP.MQES >= 03FFh (1,024–65,536)' },
+    ],
     defaultStateVisual: {
       kind: 'BitfieldStrip',
       title: 'Controller Capabilities (CAP — BAR0 + 00h, 64-bit)',
@@ -539,6 +561,13 @@ export const entities: Entity[] = [
       'NVMe PCIe Transport 1.4 Type 0 PCI header, PCI PM, MSI/MSI-X Caps, PCIe Cap (FLR), AER, PLS, and TDISP device interface report.',
     deepDetails:
       'Defines the NVMe controller binding in PCI Express Configuration Space: Type 0 Header (00h-3Fh with Class Code 01h/08h/02h for NVM Express I/O or 01h/08h/03h for Administrative Controller, 64-bit MLBAR/MUBAR BAR0/BAR1), PCI Power Management (PMCAP, No_Soft_Reset=1b, D0/D3hot), MSI (MSICAP, 64-bit capable) & MSI-X (MSIXCAP, recommended up to 2,048 vectors), PCIe Capability (PXCAP with mandatory FLRC=1b and Role-based Error Reporting), AER (AERCAP), Power Loss Signaling (PLN/PLA), and NVMe TDISP DEVICE_INTERFACE_REPORT (4E564D65h).',
+    visualArchetype: 'register-bank',
+    specs: [
+      { label: 'Class Code', value: '01h/08h/02h (I/O) · 01h/08h/03h (Admin)' },
+      { label: 'Power States', value: 'D0 / D3hot (PMCS.NSFRST=1b)' },
+      { label: 'Reset Hardware', value: 'PXDCAP.FLRC=1b & PERST# Recovery' },
+      { label: 'TDISP Report', value: 'TNI = 4E564D65h ("NVMe") Snapshot' },
+    ],
     defaultStateVisual: {
       kind: 'BitfieldStrip',
       title: 'PCI Express Type 0 Command & Status Register (04h–07h)',
@@ -605,6 +634,13 @@ export const entities: Entity[] = [
       'Physically contiguous circular ring buffer of 64-byte Admin SQEs (QID 0) in host memory (or CMB), indexed by SQ0TDBL at BAR0+1000h.',
     deepDetails:
       'Configured prior to CC.EN=1 via AQA.ASQS (2 to 4,096 entries, 0-based) and 64-bit page-aligned ASQ.ASQB (BAR0+28h). On NVMe over PCIe, Admin commands shall use PRPs (CDW0.PSDT=00b; SGLs are prohibited on ASQ). Each 64-byte Common Command Format SQE encodes CDW0 (OPC[7:0], FUSE[9:8], PSDT[15:14], CID[31:16]), NSID, MPTR, PRP1/PRP2, and CDW10..CDW15. Empty when Head == Tail; Full when Head == (Tail + 1) mod Size.',
+    visualArchetype: 'queue-ring',
+    specs: [
+      { label: 'Queue ID / Cap', value: 'QID 0 · 2 to 4,096 Entries (AQA.ASQS)' },
+      { label: 'Entry Size', value: '64B Contiguous Admin SQE' },
+      { label: 'Data Pointers', value: 'PRPs Mandatory (CDW0.PSDT=00b)' },
+      { label: 'Tail Doorbell', value: 'SQ0TDBL @ BAR0 + 1000h' },
+    ],
     defaultStateVisual: {
       kind: 'RingBuffer',
       title: 'Admin Submission Queue (ASQ — QID 0)',
@@ -667,6 +703,13 @@ export const entities: Entity[] = [
       'Physically contiguous circular ring buffer of 16-byte Admin CQEs (QID 0) bound to Interrupt Vector 0 and CQ0HDBL.',
     deepDetails:
       'Configured via AQA.ACQS (2 to 4,096 entries, 0-based) and 64-bit page-aligned ACQ.ACQB (BAR0+30h). ACQ always uses Interrupt Vector 0 and does not support interrupt coalescing. Each 16-byte CQE holds DW0-DW1 (command specific), DW2 (SQID=0, SQHD), and DW3 (CID[15:0], Phase Tag P[16], Status[31:17] = SC/SCT/CRD/M/DNR). Phase Tag P is initialized to 0 by host and inverted by controller per wrap; P must be updated in the last write of a multi-write CQE.',
+    visualArchetype: 'queue-ring',
+    specs: [
+      { label: 'Queue ID / Cap', value: 'QID 0 · 2 to 4,096 Entries (AQA.ACQS)' },
+      { label: 'Entry Size', value: '16B CQE + DW3[16] Phase Tag Flip' },
+      { label: 'IRQ Vector', value: 'MSI-X Vector 0 (Uncoalesced · RO=0b)' },
+      { label: 'Head Doorbell', value: 'CQ0HDBL @ BAR0 + 1004h' },
+    ],
     defaultStateVisual: {
       kind: 'RingBuffer',
       title: 'Admin Completion Queue (ACQ — QID 0)',
@@ -729,6 +772,13 @@ export const entities: Entity[] = [
       'Multi-queue circular I/O SQ rings (64B SQEs) created via Admin opcode 01h with RR/WRRUPC arbitration, fused ops, and SQyTDBL doorbells.',
     deepDetails:
       'Created via Create I/O Submission Queue (Admin opcode 01h) specifying QID (1..NSQA), QSIZE (up to CAP.MQES+1; >=1,024 per OCP NVMe-CFG-5), target CQID, Queue Priority (QPRIO: Urgent/High/Medium/Low when CC.AMS=WRRUPC), Physically Contiguous (PC), and optional NVMSETID (CDW12). Multiple I/O SQs may map to a single I/O CQ. Supports Fused operations (e.g., Compare + Write in adjacent SQ slots with FUSE=01b/10b).',
+    visualArchetype: 'queue-ring',
+    specs: [
+      { label: 'Queue Scale', value: 'QID 1..65535 (>= 1,023 IQPs · QD >= 1K)' },
+      { label: 'SQE Format', value: '64B Entry · PRP (00b) or SGL (01b/10b)' },
+      { label: 'Priority & Fuse', value: 'QPRIO Urgent..Low · Compare+Write' },
+      { label: 'Tail Doorbell', value: '1000h + 2y * (4 << CAP.DSTRD)' },
+    ],
     defaultStateVisual: {
       kind: 'RingBuffer',
       title: 'I/O Submission Queue 1 (SQ1 -> CQ1)',
@@ -778,6 +828,97 @@ export const entities: Entity[] = [
     sourceCitation: 'nvme-base-2.4, Section 5.3.2, pp. 555-557; nvme-pcie-transport, Section 3.1.2 & 3.2, pp. 10-12',
   },
   {
+    id: 'nvme-cmd-arbiter',
+    name: 'Weighted Round Robin (WRR) with Urgent Priority Command Arbiter',
+    shortLabel: 'WRR + Urgent Arbiter',
+    category: 'arbitration-engine',
+    planeTags: ['in-band-data', 'control-admin'],
+    parentId: 'nvme-controller',
+    zoneColor: '#1d4ed8',
+    iconType: 'git-merge',
+    summary:
+      'Hardware SQ command scheduler enforcing strict Admin > Urgent priority tiers and Weighted Round Robin (HPW/MPW/LPW) with Arbitration Burst (AB) fetching',
+    deepDetails:
+      'Selected when CC.AMS = 001b (CAP.AMS[0]=1b; CC.AMS=000b selects equal Round Robin across ASQ and all I/O SQs). Configured via Set Features Feature ID 01h (Arbitration): CDW11 encodes Arbitration Burst AB[2:0] (max 2^AB commands fetched at once from a single SQ, e.g., 011b = 8 commands per OCP NVMe-CFG-24; 111b = no limit), Low Priority Weight LPW[15:8], Medium Priority Weight MPW[23:16], and High Priority Weight HPW[31:24] (0-based credits per WRR round). Strict priority drains Admin ASQ first, then Round-Robins across Urgent QPRIO (00b) I/O SQs, and finally services the WRR High (01b) / Medium (10b) / Low (11b) credit wheel.',
+    visualArchetype: 'controller-asic',
+    specs: [
+      { label: 'Arb Select', value: 'CC.AMS = 001b (WRRUPC) / 000b (RR)' },
+      { label: 'Strict Tiers', value: 'Admin ASQ > Urgent (00b) > WRR Wheel' },
+      { label: 'WRR Weights', value: 'Feat 01h HPW[31:24] · MPW[23:16] · LPW[15:8]' },
+      { label: 'Burst (AB)', value: '2^AB SQEs / Round (011b = 8 Cmds)' },
+    ],
+    defaultStateVisual: {
+      kind: 'RingBuffer',
+      title: 'WRR with Urgent Priority Arbitration Wheel (CC.AMS=001b, Feat 01h)',
+      subtitle: 'Strict Admin > Urgent RR > Weighted High/Med/Low Credits (AB=011b -> 8 SQEs max)',
+      capacity: 8,
+      circular: true,
+      pointers: [
+        { id: 'arb-winner', label: 'Winning Tier', index: 2, color: '#059669' },
+        { id: 'arb-wrr-cursor', label: 'WRR Cursor', index: 4, color: '#2563eb' },
+      ],
+      slots: [
+        { index: 0, id: 'arb-slot-0', label: 'ASQ (Admin)', hex: 'Tier 0', state: 'completed', meta: 'Strict Highest Priority (QID 0)' },
+        { index: 1, id: 'arb-slot-1', label: 'Urgent SQ4', hex: 'QPRIO=00b', state: 'completed', meta: 'Strict Tier 1 · AB=8 Burst' },
+        { index: 2, id: 'arb-slot-2', label: 'High SQ1', hex: 'QPRIO=01b', state: 'active', meta: 'HPW=31 (32 Credits) · Fetching 8 SQEs' },
+        { index: 3, id: 'arb-slot-3', label: 'High SQ2', hex: 'QPRIO=01b', state: 'queued', meta: 'HPW=31 · 24 Credits Remaining' },
+        { index: 4, id: 'arb-slot-4', label: 'Med SQ3', hex: 'QPRIO=10b', state: 'queued', meta: 'MPW=15 (16 Credits) · Next WRR' },
+        { index: 5, id: 'arb-slot-5', label: 'Med SQ5', hex: 'QPRIO=10b', state: 'queued', meta: 'MPW=15 · 16 Credits Remaining' },
+        { index: 6, id: 'arb-slot-6', label: 'Low SQ6', hex: 'QPRIO=11b', state: 'queued', meta: 'LPW=3 (4 Credits) · Background GC/Scan' },
+        { index: 7, id: 'arb-slot-7', label: 'Fused Pair', hex: 'FUSE=01/10', state: 'reserved', meta: 'Atomic 2-SQE Compare+Write Fetch' },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'NVM Express Base Specification, Rev 2.4',
+        sectionRef: 'Section 3.4.4 (Figure 81) & Section 5.2.30.1.1 (Feature ID 01h, Figure 467)',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'CC.AMS (Arbitration Mechanism Selected)',
+            offset: 'BAR0+14h',
+            bits: '13:11',
+            access: 'RW',
+            value: '000b (RR) / 001b (WRRUPC)',
+            description: 'Selects Round Robin or Weighted Round Robin with Urgent Priority Class while CC.EN=0b.',
+          },
+          {
+            name: 'Feature 01h CDW11 (HPW / MPW / LPW / AB)',
+            bits: '31:24 / 23:16 / 15:8 / 2:0',
+            access: 'RW',
+            description:
+              '0-based High/Medium/Low Priority Weights per round and 2^AB Arbitration Burst limit (111b = unlimited).',
+          },
+          {
+            name: 'Create I/O SQ CDW11.QPRIO',
+            bits: '2:1',
+            value: '00b Urgent, 01b High, 10b Medium, 11b Low',
+            description: 'Assigns each I/O SQ to its WRRUPC service class.',
+          },
+        ],
+        notes:
+          'Candidate commands fetched per SQ per round = min(2^AB, remaining WRR class credits); fused Compare+Write pairs are fetched atomically.',
+        sourceCitation: 'nvme-base-2.4, Section 3.4.4 & 5.2.30.1.1, Figures 81 & 467, pp. 128-130, 486',
+      },
+      {
+        specName: 'OCP Datacenter NVMe SSD Specification v2.8',
+        sectionRef: 'Section 4.3 NVMe-CFG-1 & NVMe-CFG-24',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'NVMe-CFG-1 & NVMe-CFG-24',
+            description:
+              'Mandates Round-Robin default + WRRUPC support, achieving full device performance even on 1 SQ/CQ at QD 1024 with AB=011b (8 commands).',
+          },
+        ],
+        notes:
+          'Queues mapped to a full Completion Queue are temporarily excluded from arbitration until CQyHDBL frees CQE space.',
+        sourceCitation: 'ocp-dssd-2.8, Section 4.3, pp. 8-10 (NVMe-CFG-1, NVMe-CFG-24)',
+      },
+    ],
+    sourceCitation: 'nvme-base-2.4, Section 3.4.4 & 5.2.30.1.1, pp. 128-130, 486; ocp-dssd-2.8, pp. 8-10',
+  },
+  {
     id: 'nvme-shadow-doorbell',
     name: 'Shadow Doorbell & EventIdx Host Memory Buffers',
     shortLabel: 'Shadow Doorbell',
@@ -790,6 +931,13 @@ export const entities: Entity[] = [
       'Admin-configured host DRAM Shadow Doorbell & EventIdx buffers (Opcode 7Ch) reducing expensive PCIe MMIO/VM-exit doorbell writes.',
     deepDetails:
       'Configured via the Doorbell Buffer Config Admin command (Opcode 7Ch), which supplies two page-aligned host memory buffers of size (2^(12+CC.MPS)): PRP1 points to the Shadow Doorbell buffer (updated by host) and PRP2 points to the EventIdx buffer (updated by controller). Mirroring BAR0 doorbell stride (4 << CAP.DSTRD), the host writes the new Tail/Head to Shadow Doorbell and only rings the MMIO doorbell when modular comparison ((New - EventIdx) mod QD) <= ((New - Old) mod QD).',
+    visualArchetype: 'queue-ring',
+    specs: [
+      { label: 'Admin Opcode', value: '7Ch (Doorbell Buffer Config)' },
+      { label: 'DRAM Buffers', value: 'PRP1 Shadow DB + PRP2 EventIdx' },
+      { label: 'Entry Stride', value: '4 << CAP.DSTRD Bytes / Queue' },
+      { label: 'MMIO Elision', value: 'Ring BAR0 Only on EventIdx Cross' },
+    ],
     defaultStateVisual: {
       kind: 'RingBuffer',
       title: 'Shadow Doorbell & EventIdx Coalescing Window (SQ1)',
@@ -839,6 +987,13 @@ export const entities: Entity[] = [
       'Circular 16B CQE completion rings created via Admin opcode 05h with Phase Tag inversion and per-CQ MSI-X interrupt vector mapping.',
     deepDetails:
       'Created via Create I/O Completion Queue (Admin opcode 05h) prior to any associated I/O SQ. CDW10 sets QID (1..NCQA) and QSIZE (<=CAP.MQES+1); CDW11 sets PC (bit 0), IEN (bit 1 Interrupts Enabled), and Interrupt Vector IV (bits 31:16, up to 2,048 MSI-X vectors on PCIe). Supports N:1 SQ-to-CQ fan-in using DW2.SQID + DW3.CID to identify completed commands, and requires all associated SQs to be deleted before Delete I/O CQ (opcode 04h).',
+    visualArchetype: 'queue-ring',
+    specs: [
+      { label: 'CQE Format', value: '16B (DW2.SQID/SQHD + DW3.CID/P)' },
+      { label: 'SQ Fan-In', value: '1:1 Dedicated or N:1 Shared CQ' },
+      { label: 'PCIe Ordering', value: 'Strict RO=0b · Phase Flip on Wrap' },
+      { label: 'Head Doorbell', value: '1000h + (2y + 1) * (4 << DSTRD)' },
+    ],
     defaultStateVisual: {
       kind: 'RingBuffer',
       title: 'I/O Completion Queue 1 (CQ1 — Vector 1)',
@@ -899,6 +1054,13 @@ export const entities: Entity[] = [
       'NVMe PCIe Transport 1.4 per-vector interrupt masking (INTMS/INTMC / MSI-X), Aggregation Threshold (THR), and Aggregation Time (TIME).',
     deepDetails:
       'Configures PCIe interrupt aggregation via Set/Get Features Feature ID 08h (Interrupt Coalescing: THR[7:0] minimum CQEs per vector 0-based, TIME[15:8] max delay in 100 us units; mandatory for PCIe controllers though exact algorithm is implementation-specific) and Feature ID 09h (Interrupt Vector Configuration: IV[15:0], CD[16] Coalescing Disable per vector). Supports pin-based/MSI masking via INTMS/INTMC (0Ch/10h) and MSI-X per-vector masking via MSI-X Table (recommended by OCP PCI-9/PCI-10).',
+    visualArchetype: 'register-bank',
+    specs: [
+      { label: 'Admin Features', value: 'Feat 08h (THR/TIME) & Feat 09h (CD)' },
+      { label: 'Threshold (THR)', value: '0-Based CQE Count (07h = 8 CQEs)' },
+      { label: 'Window (TIME)', value: '100 µs Steps (02h = 200 µs Max)' },
+      { label: 'Bypass Cases', value: 'Admin Vec 0 · CD=1b · Error CQEs' },
+    ],
     defaultStateVisual: {
       kind: 'BitfieldStrip',
       title: 'Interrupt Coalescing (Feature ID 08h — CDW11)',
@@ -996,6 +1158,13 @@ export const entities: Entity[] = [
       'Parses 4K/8K PRP1/PRP2 lists and SGL descriptors (Data Block, Bit Bucket, Segment, Last Segment, Keyed) for PCIe DMA.',
     deepDetails:
       'Translates SQE DPTR (Bytes 39:24) and MPTR (Bytes 23:16) based on CDW0.PSDT: 00b selects Physical Region Pages (PRPs, mandatory for Admin commands on PCIe) using CC.MPS page size (4 KiB..128 MiB) with dword-aligned initial offset in PRP1 and zero offset in PRP2/PRP Lists; 01b/10b selects Scatter Gather Lists (SGLs, 16-byte descriptors with SGLID type/subtype at byte 15). Controller issues PCIe MRd/MWr TLPs using full 64-bit DMA addresses.',
+    visualArchetype: 'controller-asic',
+    specs: [
+      { label: 'PRP Walker', value: '64b PBAO · 4K–64K Pages & PRP Lists' },
+      { label: 'SGL Walker', value: '16B Types 0h Data · 1h BitBucket · 2h/3h' },
+      { label: 'Metadata Ptr', value: 'Contiguous Ext LBA or MPTR SGL' },
+      { label: 'PCIe Burst', value: '64-Bit Uniform DMA · MPS >= 512B' },
+    ],
     defaultStateVisual: {
       kind: 'MappingTable',
       title: 'PRP & SGL Descriptor Translation Table',
@@ -1103,6 +1272,13 @@ export const entities: Entity[] = [
       'PCIe-BAR exposed SQ/CQ/Data/PRP memory space (CMBLOC/CMBSZ/CMBMSC) and Persistent Memory Region (PMRCAP/PMRCTL/PMRSTS).',
     deepDetails:
       'Optional controller memory mapped into PCIe BARs (typically BAR2/BAR4/BAR5). CMB (enabled when CAP.CMBS=1, CMBMSC.CRE=1, and CMBMSC.CMSE=1 with non-overlapping 64-bit CBA) reduces PCIe RTTs by hosting SQs, CQs, PRP/SGL lists, or data/metadata directly on the SSD per CMBSZ flags. PMR (BAR0+E00h..E18h) exposes byte-addressable persistent memory controlled by PMRCTL.EN and barriered by PMRSTS read or memory read per PMRCAP.PMRWBM.',
+    visualArchetype: 'dram-dimm',
+    specs: [
+      { label: 'CMB Registers', value: 'BAR0 38h–60h (CMBLOC/CMBSZ/CMBMSC)' },
+      { label: 'PMR Registers', value: 'BAR0 E00h–E18h (PMRCAP/CTL/STS)' },
+      { label: 'Size Units', value: '4 KiB – 64 GiB (TP4054 Default Off)' },
+      { label: 'BAR Aperture', value: '64-Bit BAR2/BAR4/BAR5 (<= 1 MiB)' },
+    ],
     defaultStateVisual: {
       kind: 'BitfieldStrip',
       title: 'Controller Memory Buffer Size (CMBSZ — BAR0 + 3Ch)',
@@ -1230,6 +1406,13 @@ export const entities: Entity[] = [
       'Immutable pre-OS boot partitions read via BPINFO/BPRSEL/BPMBL properties without initializing Admin/I/O queues or CC.EN=1.',
     deepDetails:
       'When CAP.BPS=1b, two equal-sized Boot Partitions (BP0 and BP1, size BPINFO.BPSZ * 128 KiB) allow UEFI/pre-OS firmware to DMA-read boot images any time power is applied—even with CC.EN=0—by writing BPMBL.BMBBA (64-bit page-aligned host destination) and BPRSEL (BPID[31], BPROF[29:10] in 4 KiB units, BPRSZ[9:0] in 4 KiB units) and polling BPINFO.BRS (01b->10b). Updates use Firmware Image Download + Commit (CA=110b/111b) gated by Feature 85h or RPMB write protection.',
+    visualArchetype: 'register-bank',
+    specs: [
+      { label: 'Dual Slots', value: 'BP0 & BP1 (BPINFO.BPSZ * 128 KiB)' },
+      { label: 'Pre-OS Props', value: 'BAR0 40h–4Fh (Active While CC.EN=0)' },
+      { label: 'DMA Granularity', value: '4 KiB Offset & Length -> Host BPMBL' },
+      { label: 'Write Protect', value: 'Feat 85h Lock / RPMB · EROM=0h' },
+    ],
     defaultStateVisual: {
       kind: 'BitfieldStrip',
       title: 'Boot Partition Information (BPINFO — BAR0 + 40h)',
@@ -1333,6 +1516,13 @@ export const entities: Entity[] = [
       'Outstanding Admin AER slot pool signaling SMART/Namespace/FDP/DSSD AENs and host-allocated circular CDQ event buffers.',
     deepDetails:
       'Hosts post up to AERL+1 (at least 4 per OCP NVMe-AD-24) outstanding Asynchronous Event Request commands (Admin opcode 0Ch) to ASQ with no data transfer; the controller completes an AER CQE when an enabled event fires—encoding AET[2:0] (000b Error, 001b SMART, 010b Notice, 011b Immediate, 100b One-Shot, 110b I/O Specific, 111b Vendor Specific / DSSD AEN), AEI[15:8], and LID[23:16] in DW0. Controller Data Queues (CDQ, Admin opcode 07h, Feature 21h) provide circular host buffers with CDQP Phase Tag for high-volume controller-to-host event/migration feeds.',
+    visualArchetype: 'queue-ring',
+    specs: [
+      { label: 'AER Pool', value: 'Opcode 0Ch · >= 4 Armed (AERL >= 3)' },
+      { label: 'AEN Payload', value: 'DW0: AET[2:0] · AEI[15:8] · LID[23:16]' },
+      { label: 'OCP Notices', value: 'AET=111b -> Log C1h & Media Ready' },
+      { label: 'CDQ Feed', value: 'Opcode 07h / Feat 21h Phase Ring' },
+    ],
     defaultStateVisual: {
       kind: 'RingBuffer',
       title: 'AER Outstanding Event Pool & Controller Data Queue (CDQ)',

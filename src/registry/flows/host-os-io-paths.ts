@@ -2007,4 +2007,1251 @@ export const flows: Flow[] = [
     sourceCitation:
       'book-hennessy-patterson-5e Ch. 2 Sec. 2.6 (p. 142), Ch. 3 (pp. 202-204), Ch. 5 Sec. 5.2 (pp. 381-384); pcie-base-6.0 Sec. 2.2.6.3-2.2.6.5 & 2.4.1 (pp. 159-161, 222-223); ocp-dssd-2.8 Sec. 5 (p. 212)',
   },
+  {
+    id: 'flow-gpudirect-p2p-nvme-read',
+    title: 'AI GPU / GPUDirect Storage (GDS) Peer-to-Peer PCIe 6.0 DMA Read into HBM3e',
+    domain: 'host-os-compute',
+    summary:
+      'End-to-end AI checkpoint/tensor load comparing zero-copy GPUDirect Storage (cuFile) PCIe 6.0 BAR1 P2P DMA directly into 8-Hi HBM3e against legacy CPU DDR5 bounce-buffer copies.',
+    triggerPaths: ['p2p-bar1-zero-copy', 'cpu-dram-bounce-buffer'],
+    parameters: [
+      {
+        id: 'acsDirectTranslated',
+        label: 'ACS Direct Translated P2P (AT=10b)',
+        type: 'boolean',
+        defaultValue: true,
+      },
+      {
+        id: 'sglBurstSize',
+        label: 'NVMe SGL Payload Size',
+        type: 'enum',
+        defaultValue: '256k',
+        options: [
+          {
+            value: '64k',
+            label: '64 KiB SGL',
+            description: 'Single 64 KiB SGL Data Block descriptor',
+          },
+          {
+            value: '256k',
+            label: '256 KiB MDTS',
+            description: 'OCP DSSD minimum MDTS 256 KiB chained SGL burst',
+          },
+        ],
+      },
+    ],
+    steps: [
+      {
+        id: 'step-gds-cufile-register',
+        title: 'AI App & cuFile Register HBM3e Buffer in PCIe BAR1 Aperture',
+        explanation:
+          'An AI training workload allocates a tensor buffer in 8-Hi HBM3e (CUptr 0x7F00_0080_0000) and invokes cuFileRegisterBuffer() / cuFileRead(). On the zero-copy GDS path, nvidia-fs pins the HBM3e pages into the GPU 64-bit Prefetchable PCIe BAR1 physical aperture (0x200_4080_0000) while SM Tensor Core CTAs wait on their hardware scoreboards.',
+        focusEntityId: 'gpu-dma-p2p-gds',
+        activeEntityIds: [
+          'host-user-app',
+          'host-gpu-complex',
+          'gpu-dma-p2p-gds',
+          'gpu-hbm3e-stacks',
+          'gpu-sm-tensor-cores',
+        ],
+        activeLinkIds: [
+          'bus-app-cufile-to-gds',
+          'bus-gpu-hbm3e-to-gds',
+          'bus-gpu-sm-to-hbm3e',
+        ],
+        stateVisualPatches: [
+          {
+            targetEntityId: 'gpu-dma-p2p-gds',
+            kind: 'MappingTable',
+            summary: 'cuFile pins CUptr 0x7F00_0080_0000 -> PCIe BAR1 0x200_4080_0000 (256 KiB)',
+            mappingUpdates: [
+              {
+                entryId: 'gds-bar1-map-2',
+                status: 'remapped',
+                meta: 'cuFileRegisterBuffer Pinned -> BAR1 0x200_4080_0000',
+                mutated: true,
+              },
+            ],
+          },
+          {
+            targetEntityId: 'gpu-sm-tensor-cores',
+            kind: 'CellMatrix',
+            summary: 'SM2 Warps 0..1 marked waiting on scoreboard for GDS checkpoint tile',
+            cellUpdates: [
+              {
+                cellId: 'gpu-sm-cta-1-0',
+                state: 'hbm-wait',
+                label: 'CTA2 W0',
+                hex: 'GDS_W',
+                tooltip: 'Scoreboard stalled awaiting 256 KiB FP8 checkpoint tensor in HBM3e',
+                mutated: true,
+              },
+              {
+                cellId: 'gpu-sm-cta-1-1',
+                state: 'hbm-wait',
+                label: 'CTA2 W1',
+                hex: 'GDS_W',
+                tooltip: 'Scoreboard stalled awaiting 256 KiB FP8 checkpoint tensor in HBM3e',
+                mutated: true,
+              },
+            ],
+          },
+        ],
+        branches: [
+          {
+            label: 'Zero-Copy BAR1 P2P Path',
+            condition: 'triggerPath == p2p-bar1-zero-copy',
+            targetStepId: 'step-gds-p2pdma-nvme-sgl',
+          },
+          {
+            label: 'CPU DDR5 Bounce Buffer Path',
+            condition: 'triggerPath == cpu-dram-bounce-buffer',
+            targetStepId: 'step-bounce-dram-stage',
+          },
+        ],
+        specOverlays: [
+          {
+            specName: 'PCI Express Base Specification, Revision 6.0',
+            sectionRef: 'Section 7.5.1.2 (64-bit Prefetchable BAR) & Appendix A.1 (Peer-to-Peer)',
+            requirementLevel: 'conditional',
+            fieldsOrRegisters: [
+              {
+                name: 'GPU 64-bit Prefetchable BAR1 Aperture',
+                offset: 'PCI Cfg 18h..1Fh',
+                bits: '63:0',
+                description:
+                  'Exposes pinned HBM3e physical pages directly in 64-bit PCIe fabric memory space for peer-to-peer endpoint writes.',
+              },
+            ],
+            notes:
+              'Avoids allocating host DDR5 page frames or traversing the Linux Unified Page Cache.',
+            sourceCitation:
+              'pcie-base-6.0 Appendix A.1 Fig. A-1 (p. 1521); book-pcie-tech Ch. 1 Fig. 1-12 (p. 28)',
+          },
+        ],
+        sourceCitation:
+          'pcie-base-6.0 Appendix A.1 (p. 1521); book-hennessy-patterson-5e Ch. 4 Sec. 4.4 (pp. 293-301)',
+      },
+      {
+        id: 'step-gds-p2pdma-nvme-sgl',
+        title: 'nvidia-fs & nvme.ko Build 64B Read SQE with BAR1 SGL Target',
+        explanation:
+          'Via Linux PCI P2PDMA, nvidia-fs passes the 64-bit GPU BAR1 bus address (0x200_4080_0000) directly into nvme.ko. The NVMe driver writes a 64-byte NVM Read SQE (OPC=02h, PSDT=01b SGL, CID=0x06D5) into IOSQ1 whose 16-byte SGL Data Block (Type 0h) points straight to GPU BAR1 rather than Host DDR5.',
+        focusEntityId: 'host-nvme-driver',
+        activeEntityIds: [
+          'host-user-app',
+          'gpu-dma-p2p-gds',
+          'host-nvme-driver',
+          'host-dram-memory',
+        ],
+        activeLinkIds: ['bus-app-cufile-to-gds', 'bus-nvme-drv-to-dram'],
+        stateVisualPatches: [
+          {
+            targetEntityId: 'host-nvme-driver',
+            kind: 'BitfieldStrip',
+            summary: 'NVMe Read SQE CDW0 built with OPC=0x02, PSDT=01b (SGL P2P), CID=0x06D5',
+            bitfieldUpdates: [
+              { fieldId: 'nvme-drv-cdw0-cid', valueHex: '0x06D5', mutated: true },
+              { fieldId: 'nvme-drv-cdw0-psdt', valueHex: '0x1', valueBin: '01', mutated: true },
+              { fieldId: 'nvme-drv-cdw0-opc', valueHex: '0x02', mutated: true },
+            ],
+          },
+          {
+            targetEntityId: 'host-dram-memory',
+            kind: 'CellMatrix',
+            summary: '64B Read SQE queued in IOSQ1; SGLS0 points to GPU BAR1 0x200_4080_0000',
+            cellUpdates: [
+              {
+                cellId: 'dram-page-0-2',
+                state: 'queue',
+                label: 'IOSQ1',
+                hex: '0x80010',
+                tooltip: 'GDS Read SQE (CID=0x06D5, PSDT=01b) enqueued',
+                mutated: true,
+              },
+              {
+                cellId: 'dram-page-1-1',
+                state: 'descriptor',
+                label: 'SGL_P2P',
+                hex: '0x20040',
+                tooltip: '16B SGL Data Block targeting GPU BAR1 0x200_4080_0000 (zero DDR5 payload)',
+                mutated: true,
+              },
+            ],
+          },
+        ],
+        branches: [
+          {
+            label: 'Ring SQ1TDBL Doorbell',
+            condition: 'SGL P2P descriptor staged',
+            targetStepId: 'step-gds-doorbell-sq-fetch',
+          },
+        ],
+        whenTriggerPaths: ['p2p-bar1-zero-copy'],
+        specOverlays: [
+          {
+            specName: 'NVM Express Base Specification, Revision 2.4',
+            sectionRef: 'Section 4.3.2 (SGL Data Block Descriptor — Type 0h)',
+            requirementLevel: 'mandatory',
+            fieldsOrRegisters: [
+              {
+                name: 'SGL Data Block (ADDR[63:0] + LEN[31:0])',
+                offset: 'SQE 39:24',
+                size: '16 B',
+                description:
+                  'Encodes 64-bit PCIe BAR1 address 0x200_4080_0000 and transfer byte length with SGLID Type 0h.',
+              },
+            ],
+            notes:
+              'OCP DSSD NVMe-IO-15/16 mandates SGL Data Block support on all I/O commands with MDTS >= 256 KiB.',
+            sourceCitation:
+              'nvme-base-2.4 Sec. 4.3.2 (pp. 185-189); ocp-dssd-2.8 Sec. 4.3 & 4.5 (pp. 9, 17)',
+          },
+        ],
+        sourceCitation:
+          'nvme-base-2.4 Sec. 4.3.2 (pp. 185-189); ocp-dssd-2.8 Sec. 4.5 (p. 17)',
+      },
+      {
+        id: 'step-bounce-dram-stage',
+        title: 'Fallback Bounce Path: Pin Host DDR5 Buffer & Build PRP List',
+        explanation:
+          'Without GPUDirect Storage P2P, user space allocates an intermediate bounce buffer (DMA0) in Host DDR5 DRAM, submits a standard O_DIRECT read through blk-mq, and forces nvme.ko to target Host DDR5 first before scheduling a second CUDA H2D Copy Engine transfer.',
+        focusEntityId: 'host-dram-memory',
+        activeEntityIds: [
+          'host-user-app',
+          'host-blk-mq',
+          'host-nvme-driver',
+          'host-imc-ddr5',
+          'host-dram-memory',
+          'gpu-dma-p2p-gds',
+        ],
+        activeLinkIds: [
+          'bus-app-to-iouring-blkmq',
+          'bus-blkmq-to-nvme-drv',
+          'bus-nvme-drv-to-dram',
+          'bus-imc-to-dram-ddr5',
+        ],
+        stateVisualPatches: [
+          {
+            targetEntityId: 'host-dram-memory',
+            kind: 'CellMatrix',
+            summary: 'Host DDR5 bounce buffer DMA0 and PRPL0 allocated for two-hop staging',
+            cellUpdates: [
+              {
+                cellId: 'dram-page-1-0',
+                state: 'descriptor',
+                label: 'PRPL0',
+                hex: '0x81000',
+                tooltip: 'PRP List pointing to Host DDR5 bounce pages',
+                mutated: true,
+              },
+              {
+                cellId: 'dram-page-2-0',
+                state: 'payload',
+                label: 'BOUNCE0',
+                hex: '0x104000',
+                tooltip: 'Pinned Host DDR5 staging buffer incurring extra memory & PCIe hops',
+                mutated: true,
+              },
+            ],
+          },
+          {
+            targetEntityId: 'gpu-dma-p2p-gds',
+            kind: 'MappingTable',
+            summary: 'Copy Engine CE0 armed to copy from Host DDR5 after NVMe read finishes',
+            mappingUpdates: [
+              {
+                entryId: 'gds-bar1-map-3',
+                status: 'pending',
+                meta: 'Waiting on NVMe -> DDR5 Read before CE0 H2D DMA',
+                mutated: true,
+              },
+            ],
+          },
+        ],
+        branches: [
+          {
+            label: 'Ring SQ1TDBL Doorbell',
+            condition: 'Bounce PRP staged',
+            targetStepId: 'step-gds-doorbell-sq-fetch',
+          },
+        ],
+        whenTriggerPaths: ['cpu-dram-bounce-buffer'],
+        specOverlays: [
+          {
+            specName: 'Systems Performance, Second Edition',
+            sectionRef: 'Chapter 8 Sec. 8.3.8 & Chapter 9 Sec. 9.4',
+            requirementLevel: 'informative',
+            fieldsOrRegisters: [
+              {
+                name: 'Host DRAM Bounce Buffer Staging',
+                description:
+                  'Stages storage payloads in CPU DRAM when PCIe P2P BAR apertures or ACS topology prevent direct device-to-device DMA.',
+              },
+            ],
+            notes:
+              'Doubles PCIe Root Complex traffic and consumes 2× DDR5 memory controller read/write bandwidth.',
+            sourceCitation: 'book-systems-perf-2e Ch. 8 Sec. 8.3.8 (p. 405), Ch. 9 Sec. 9.4 (p. 488)',
+          },
+        ],
+        sourceCitation: 'book-systems-perf-2e Ch. 8 Sec. 8.3.8 (p. 405)',
+      },
+      {
+        id: 'step-gds-doorbell-sq-fetch',
+        title: 'Uncacheable BAR0 Doorbell & NVMe Controller SQE Fetch',
+        explanation:
+          'After a write memory barrier drains the 64B SQE, nvme.ko writes SQ1TDBL (BAR0+1008h). The NVMe controller arbitrates SQ1, fetches the 64B Read SQE (CID=0x06D5), reads the requested LBA range from flash, and prepares 64-bit Posted MWr64 data TLPs.',
+        focusEntityId: 'nvme-io-sq',
+        activeEntityIds: [
+          'host-nvme-driver',
+          'host-root-complex',
+          'rc-root-ports',
+          'pcie-switch-domain',
+          'pcie-transaction-layer',
+          'nvme-bar0-registers',
+          'nvme-io-sq',
+        ],
+        activeLinkIds: [
+          'bus-nvme-drv-to-rc',
+          'bus-rc-to-pcie-switch',
+          'bus-pcie-tl-to-bar0',
+          'bus-bar0-to-ctrl',
+        ],
+        stateVisualPatches: [
+          {
+            targetEntityId: 'nvme-io-sq',
+            kind: 'RingBuffer',
+            summary: 'SQ1TDBL advances to 7; slot 6 active executing Read (02h) CID=06D5',
+            pointerUpdates: [{ pointerId: 'iosq-tail', index: 7 }],
+            slotUpdates: [
+              {
+                index: 6,
+                label: 'Read GDS (02h)',
+                hex: '0x02',
+                state: 'active',
+                meta: 'CID=06D5 SGL Burst Active',
+                mutated: true,
+              },
+            ],
+          },
+        ],
+        branches: [
+          {
+            label: 'ACS Direct Translated P2P (AT=10b)',
+            condition: 'triggerPath == p2p-bar1-zero-copy && acsDirectTranslated == true',
+            targetStepId: 'step-gds-p2p-switch-direct',
+          },
+          {
+            label: 'ACS P2P Redirect via RC IOMMU',
+            condition: 'triggerPath == p2p-bar1-zero-copy && acsDirectTranslated == false',
+            targetStepId: 'step-gds-p2p-rc-redirect',
+          },
+          {
+            label: 'DDR5 Bounce + Copy Engine Hop',
+            condition: 'triggerPath == cpu-dram-bounce-buffer',
+            targetStepId: 'step-bounce-cpu-dram-copy',
+          },
+        ],
+        specOverlays: [
+          {
+            specName: 'NVMe over PCIe Transport Specification, Revision 1.4',
+            sectionRef: 'Section 3.1.2 (SQyTDBL) & Section 3.4.1 (Command Processing)',
+            requirementLevel: 'mandatory',
+            fieldsOrRegisters: [
+              {
+                name: 'SQ1TDBL',
+                offset: 'BAR0 + 1008h',
+                bits: '15:0',
+                value: '0x0007',
+                description: 'Triggers SQ1 arbitration and 64B SQE DMA fetch by the NVMe controller.',
+              },
+            ],
+            notes:
+              'Control plane (SQ/CQ/Doorbell) remains lightweight in Host DRAM while bulk 256 KiB data follows the P2P BAR1 path.',
+            sourceCitation: 'nvme-pcie-transport Sec. 3.1.2 & 3.4.1 (pp. 10-12)',
+          },
+        ],
+        sourceCitation: 'nvme-pcie-transport Sec. 3.1.2 & 3.4.1 (pp. 10-12)',
+      },
+      {
+        id: 'step-gds-p2p-switch-direct',
+        title: 'PCIe 6.0 ACS Direct Translated P2P Streams MWr64 Straight to GPU BAR1',
+        explanation:
+          'With ACS Direct Translated P2P enabled (ACS_DT=1b, AT=10b), the PCIe 6.0 Switch / Root Port routes the NVMe controller 512B Posted MWr64 Flits (RO=1) directly across the 128 GB/s x16 link into GPU BAR1 (0x200_4080_0000), completely bypassing the CPU Host Bridge, LLC, and DDR5 IMC.',
+        focusEntityId: 'rc-root-ports',
+        activeEntityIds: [
+          'nvme-prp-sgl-dma',
+          'pcie-transaction-layer',
+          'pcie-switch-domain',
+          'rc-root-ports',
+          'gpu-dma-p2p-gds',
+        ],
+        activeLinkIds: [
+          'bus-prp-dma-to-pcie-tl',
+          'bus-gpu-p2p-to-pcie-switch',
+          'bus-rc-to-pcie-switch',
+          'bus-gpu-gds-to-rc-ports',
+        ],
+        stateVisualPatches: [
+          {
+            targetEntityId: 'nvme-prp-sgl-dma',
+            kind: 'MappingTable',
+            summary: 'NVMe DMA engine emits 64-bit MWr64 burst directly to GPU BAR1 0x200_4080_0000',
+            mappingUpdates: [
+              {
+                entryId: 'sgl-data-block',
+                targetValue: 'BAR1 0x200_4080_0000 + 256 KiB',
+                status: 'hit',
+                meta: 'Zero-Copy P2P MWr64 (RO=1, AT=10b)',
+                mutated: true,
+              },
+            ],
+          },
+          {
+            targetEntityId: 'rc-root-ports',
+            kind: 'BitfieldStrip',
+            summary: 'ACS Direct Translated P2P (ACS_DT=1, ACS_RR=0) forwards P2P without CPU bounce',
+            bitfieldUpdates: [
+              { fieldId: 'rp-acs-dt', valueHex: '0x1', valueBin: '1', mutated: true },
+              { fieldId: 'rp-acs-rr', valueHex: '0x0', valueBin: '0', mutated: true },
+            ],
+          },
+          {
+            targetEntityId: 'pcie-switch-domain',
+            kind: 'MappingTable',
+            summary: 'PCIe 6.0 Switch routes AT=10b P2P MWr64 directly to GPU endpoint port',
+            mappingUpdates: [
+              {
+                entryId: 'sw-acs-p2p',
+                targetValue: 'Direct P2P -> GPU BAR1 (AT=10b)',
+                status: 'hit',
+                meta: 'ACS Direct Translated P2P Bypass Active',
+                mutated: true,
+              },
+            ],
+          },
+        ],
+        branches: [
+          {
+            label: 'Commit into 8-Hi HBM3e',
+            condition: 'P2P BAR1 MWr64 burst complete',
+            targetStepId: 'step-gds-hbm3e-tensor-consume',
+          },
+        ],
+        whenTriggerPaths: ['p2p-bar1-zero-copy'],
+        whenParams: { acsDirectTranslated: true },
+        specOverlays: [
+          {
+            specName: 'PCI Express Base Specification, Revision 6.0',
+            sectionRef: 'Section 6.12.3 & Section 7.7.11.2 (ACS Direct Translated P2P)',
+            requirementLevel: 'conditional',
+            fieldsOrRegisters: [
+              {
+                name: 'ACS Direct Translated P2P Enable (ACS + 06h Bit 6)',
+                bits: '6',
+                value: '1b',
+                description:
+                  'Permits Peer-to-Peer Memory Requests with AT=10b (Translated) to route directly between Switch/Root Ports even when P2P Redirect is armed.',
+              },
+            ],
+            notes:
+              'Delivers full 128 GB/s PCIe 6.0 x16 line rate with minimal fabric latency and zero CPU memory traffic.',
+            sourceCitation:
+              'pcie-base-6.0 Sec. 6.12 (pp. 751-758), Sec. 7.7.11 Table 7-117/118 (pp. 1085-1086)',
+          },
+        ],
+        sourceCitation:
+          'pcie-base-6.0 Sec. 6.12 & 7.7.11 (pp. 751-758, 1085-1086)',
+      },
+      {
+        id: 'step-gds-p2p-rc-redirect',
+        title: 'ACS P2P Request Redirect Validates BAR1 P2P Through Root Port IOMMU',
+        explanation:
+          'When untranslated P2P undergoes strict ACS P2P Request Redirect (ACS_RR=1b), the Switch / Root Port redirects the NVMe MWr64 upstream to the Root Complex IOMMU to verify BDF 03:00.0 -> GPU BAR1 permissions before re-egressing downstream to the GPU—still avoiding any DDR5 DRAM copy.',
+        focusEntityId: 'rc-root-ports',
+        activeEntityIds: [
+          'nvme-prp-sgl-dma',
+          'pcie-switch-domain',
+          'rc-root-ports',
+          'host-iommu',
+          'gpu-dma-p2p-gds',
+        ],
+        activeLinkIds: [
+          'bus-rc-to-pcie-switch',
+          'bus-iommu-to-rc-root-ports',
+          'bus-gpu-gds-to-rc-ports',
+        ],
+        stateVisualPatches: [
+          {
+            targetEntityId: 'rc-root-ports',
+            kind: 'BitfieldStrip',
+            summary: 'ACS_RR=1 & ACS_UF=1 redirect untranslated P2P upstream for IOMMU check',
+            bitfieldUpdates: [
+              { fieldId: 'rp-acs-dt', valueHex: '0x0', valueBin: '0', mutated: true },
+              { fieldId: 'rp-acs-rr', valueHex: '0x1', valueBin: '1', mutated: true },
+              { fieldId: 'rp-acs-uf', valueHex: '0x1', valueBin: '1', mutated: true },
+            ],
+          },
+          {
+            targetEntityId: 'host-iommu',
+            kind: 'MappingTable',
+            summary: 'IOMMU validates redirected P2P IOVA -> GPU BAR1 0x200_4080_0000',
+            mappingUpdates: [
+              {
+                entryId: 'iommu-iotlb-entry-2',
+                targetValue: 'BAR1 0x200_4080_0000',
+                status: 'hit',
+                meta: 'ACS Redirect Validated -> Re-Egress to GPU RP',
+                mutated: true,
+              },
+            ],
+          },
+        ],
+        branches: [
+          {
+            label: 'Commit into 8-Hi HBM3e',
+            condition: 'Redirected BAR1 P2P validated',
+            targetStepId: 'step-gds-hbm3e-tensor-consume',
+          },
+        ],
+        whenTriggerPaths: ['p2p-bar1-zero-copy'],
+        whenParams: { acsDirectTranslated: false },
+        specOverlays: [
+          {
+            specName: 'PCI Express Base Specification, Revision 6.0',
+            sectionRef: 'Section 6.12.2 (ACS P2P Request Redirect & Upstream Forwarding)',
+            requirementLevel: 'conditional',
+            fieldsOrRegisters: [
+              {
+                name: 'ACS P2P Request Redirect (Bit 2) & Upstream Forwarding (Bit 4)',
+                offset: 'ACS + 06h',
+                bits: '4, 2',
+                description:
+                  'Forces peer-to-peer memory writes through Root Complex IOMMU permission checks before forwarding to target peer.',
+              },
+            ],
+            notes:
+              'Maintains zero DDR5 memory copy while enforcing hypervisor IOMMU access control.',
+            sourceCitation: 'pcie-base-6.0 Sec. 6.12.2-6.12.3 (pp. 752-757)',
+          },
+        ],
+        sourceCitation: 'pcie-base-6.0 Sec. 6.12.2-6.12.3 (pp. 752-757)',
+      },
+      {
+        id: 'step-bounce-cpu-dram-copy',
+        title: 'Bounce Penalty: NVMe Writes DDR5 DRAM, Then GPU CE0 Re-Reads DDR5',
+        explanation:
+          'On the fallback bounce path, NVMe DMA writes 256 KiB through the IOMMU and DDR5-6400 IMC into Host DRAM (BOUNCE0). Only after CQE completion can CUDA launch Copy Engine CE0 to issue PCIe MRd64 reads back from Host DDR5 across the Root Complex into GPU HBM3e—doubling PCIe and DDR5 traffic.',
+        focusEntityId: 'host-imc-ddr5',
+        activeEntityIds: [
+          'nvme-prp-sgl-dma',
+          'host-iommu',
+          'host-imc-ddr5',
+          'host-dram-memory',
+          'rc-root-ports',
+          'gpu-dma-p2p-gds',
+        ],
+        activeLinkIds: [
+          'bus-iommu-to-dram',
+          'bus-imc-to-dram-ddr5',
+          'bus-iommu-to-rc-root-ports',
+          'bus-gpu-gds-to-rc-ports',
+        ],
+        stateVisualPatches: [
+          {
+            targetEntityId: 'host-imc-ddr5',
+            kind: 'BitfieldStrip',
+            summary: 'DDR5-6400 IMC taxed twice: NVMe WR_BL16 write followed by GPU CE0 RD_BL16 read',
+            bitfieldUpdates: [
+              { fieldId: 'imc-cmd-fsm', valueHex: '0x3', valueBin: '0011', mutated: true },
+              { fieldId: 'imc-subch-sel', valueHex: '0x3', valueBin: '11', mutated: true },
+            ],
+          },
+          {
+            targetEntityId: 'gpu-dma-p2p-gds',
+            kind: 'MappingTable',
+            summary: 'GPU Copy Engine CE0 executes extra Host-to-Device DMA read from DDR5',
+            mappingUpdates: [
+              {
+                entryId: 'gds-bar1-map-3',
+                status: 'hit',
+                meta: '2x PCIe + 2x DDR5 Tax: CE0 Copying BOUNCE0 -> HBM3e',
+                mutated: true,
+              },
+            ],
+          },
+        ],
+        branches: [
+          {
+            label: 'Land in HBM3e',
+            condition: 'CE0 H2D copy finished',
+            targetStepId: 'step-gds-hbm3e-tensor-consume',
+          },
+        ],
+        whenTriggerPaths: ['cpu-dram-bounce-buffer'],
+        specOverlays: [
+          {
+            specName: 'Computer Architecture: A Quantitative Approach, 5th Ed.',
+            sectionRef: 'Chapter 2 Sec. 2.3 (DRAM Bandwidth) & Chapter 4 Sec. 4.4 (Host-Device Transfers)',
+            requirementLevel: 'informative',
+            fieldsOrRegisters: [
+              {
+                name: 'DDR5 Bounce Bandwidth Amplification (2× Memory + 2× PCIe)',
+                description:
+                  'Consumes 256 GB/s of DDR5 read+write bandwidth to feed a single 128 GB/s GPU stream.',
+              },
+            ],
+            notes:
+              'Explains why multi-GPU AI servers saturate CPU DDR5 channels unless GPUDirect Storage P2P is active.',
+            sourceCitation:
+              'book-hennessy-patterson-5e Ch. 2 Sec. 2.3 (pp. 98-101), Ch. 4 Sec. 4.4 (p. 288)',
+          },
+        ],
+        sourceCitation:
+          'book-hennessy-patterson-5e Ch. 2 Sec. 2.3 (pp. 98-101), Ch. 4 Sec. 4.4 (p. 288)',
+      },
+      {
+        id: 'step-gds-hbm3e-tensor-consume',
+        title: 'Tensor Lands in 8-Hi HBM3e (4.8 TB/s CoWoS) & Unblocks GPU Tensor Cores',
+        explanation:
+          'Once all payload MWr64 TLPs commit across the GPU crossbar into 8-Hi HBM3e Stack 2 and the NVMe controller posts its strongly ordered 16B CQE (RO=0), cuFile completes the async read. The SM Warp Scoreboard immediately transitions CTA2 Warps 0..1 to active FP8/BF16 Tensor Core MMA execution at 4.8 TB/s HBM3e bandwidth.',
+        focusEntityId: 'gpu-hbm3e-stacks',
+        activeEntityIds: [
+          'gpu-dma-p2p-gds',
+          'gpu-hbm3e-stacks',
+          'gpu-sm-tensor-cores',
+          'nvme-io-cq',
+        ],
+        activeLinkIds: [
+          'bus-gpu-hbm3e-to-gds',
+          'bus-gpu-sm-to-hbm3e',
+          'bus-ctrl-to-iocq',
+        ],
+        stateVisualPatches: [
+          {
+            targetEntityId: 'gpu-dma-p2p-gds',
+            kind: 'MappingTable',
+            summary: 'BAR1 P2P DMA transfer committed and ordered by RO=0 NVMe CQE',
+            mappingUpdates: [
+              {
+                entryId: 'gds-bar1-map-2',
+                status: 'hit',
+                meta: 'Committed in HBM3e Stk2 PC1 (RO=0 Fence Verified)',
+                mutated: true,
+              },
+            ],
+          },
+          {
+            targetEntityId: 'gpu-hbm3e-stacks',
+            kind: 'CellMatrix',
+            summary: '8-Hi HBM3e Stack 2 Pseudo-Channels populated with checkpoint tensor tiles',
+            cellUpdates: [
+              {
+                cellId: 'hbm3e-pch-1-0',
+                state: 'gds-p2p-rx',
+                label: 'STK2 PC0',
+                hex: 'TENS_0',
+                tooltip: 'GDS P2P tensor tile 0 ready on 5120-bit CoWoS interposer',
+                mutated: true,
+              },
+              {
+                cellId: 'hbm3e-pch-1-1',
+                state: 'gds-p2p-rx',
+                label: 'STK2 PC1',
+                hex: 'TENS_1',
+                tooltip: 'GDS P2P tensor tile 1 committed at 128 GB/s PCIe 6.0 -> 4.8 TB/s HBM3e',
+                mutated: true,
+              },
+            ],
+          },
+          {
+            targetEntityId: 'gpu-sm-tensor-cores',
+            kind: 'CellMatrix',
+            summary: 'SM2 Warps 0..1 unblocked on scoreboard -> executing FP8 Tensor Core MMA',
+            cellUpdates: [
+              {
+                cellId: 'gpu-sm-cta-1-0',
+                state: 'tensor-mma',
+                label: 'CTA2 W0',
+                hex: 'HMMA',
+                tooltip: 'TMA loaded tile to 256KB SMEM -> Tensor Core WGMMA active',
+                mutated: true,
+              },
+              {
+                cellId: 'gpu-sm-cta-1-1',
+                state: 'tensor-mma',
+                label: 'CTA2 W1',
+                hex: 'HMMA',
+                tooltip: 'TMA loaded tile to 256KB SMEM -> Tensor Core WGMMA active',
+                mutated: true,
+              },
+            ],
+          },
+          {
+            targetEntityId: 'nvme-io-cq',
+            kind: 'RingBuffer',
+            summary: 'CQ1 slot 4 posted (CID=06D5, P=1, Status=00h) after BAR1 writes drain',
+            pointerUpdates: [{ pointerId: 'iocq-tail', index: 5 }],
+            slotUpdates: [
+              {
+                index: 4,
+                label: 'SQ1 CID=06D5',
+                hex: '0x0000',
+                state: 'completed',
+                meta: 'P=1 GDS Read Complete',
+                mutated: true,
+              },
+            ],
+          },
+        ],
+        branches: [],
+        specOverlays: [
+          {
+            specName: 'OCP Datacenter NVMe SSD Specification, Version 2.8',
+            sectionRef: 'Section 5 (PCI-15: RO=0 on CQE Ordering Fence)',
+            requirementLevel: 'mandatory',
+            fieldsOrRegisters: [
+              {
+                name: 'CQE RO=0 Producer-Consumer Fence',
+                bits: 'Attr[1] = 0b',
+                value: '0b',
+                description:
+                  'Guarantees all prior P2P MWr64 payload Flits push ahead of the CQE write across PCIe switches and GPU BAR1 queues.',
+              },
+            ],
+            notes:
+              'Prevents GPU kernels from reading partially written HBM3e tensor tiles upon CQE notification.',
+            sourceCitation:
+              'ocp-dssd-2.8 Sec. 5 (p. 212 PCI-15); book-hennessy-patterson-5e Ch. 4 Sec. 4.4 (pp. 299-304)',
+          },
+        ],
+        sourceCitation:
+          'ocp-dssd-2.8 Sec. 5 (p. 212); book-hennessy-patterson-5e Ch. 4 Sec. 4.4 (pp. 299-304)',
+      },
+    ],
+    sourceCitation:
+      'pcie-base-6.0 Sec. 6.12, 7.7.11 & Appendix A.1 (pp. 751-758, 1085-1086, 1521); nvme-base-2.4 Sec. 4.3.2 (pp. 185-189); book-hennessy-patterson-5e Ch. 4 Sec. 4.4 (pp. 288-305)',
+  },
+  {
+    id: 'flow-root-complex-iommu-ats-msix',
+    title: 'Root Complex Deep Path: Host Bridge DDIO Snoop, IOMMU IOTLB & MSI-X Interrupt Remapping',
+    domain: 'host-os-compute',
+    summary:
+      'Internal silicon traversal across the 6-engine PCIe 6.0 Root Complex tracing Type 1 Root Port ACS Source Validation, IOMMU IOTLB lookup, Host Bridge DDIO/TPH cache-way allocation into the shared LLC directory, and IRTE-verified MSI-X delivery.',
+    triggerPaths: ['ddio-tph-llc-inject', 'non-allocating-dram-write'],
+    parameters: [
+      {
+        id: 'tphSteeringHit',
+        label: 'PCIe TPH Steering Tag Match',
+        type: 'boolean',
+        defaultValue: true,
+      },
+      {
+        id: 'irteSpoofCheck',
+        label: 'Inject Spoofed MSI-X BDF',
+        type: 'boolean',
+        defaultValue: false,
+      },
+    ],
+    steps: [
+      {
+        id: 'step-rc-rp-acs-source-check',
+        title: 'Root Port Type 1 Bridge & ACS Source Validation Check',
+        explanation:
+          'An upstream PCIe 6.0 Posted MWr64 TLP (carrying 16B NVMe CQE or 4 KiB metadata with PASID 0x0012 and optional TPH Steering Tag) enters Root Port RP0. RP0 checks its Type 1 Bridge bus window [SEC_BUS=01h..SUB_BUS=08h] under ACS Source Validation (ACS_SV=1b) to confirm Requester BDF 03:00.0 belongs to this hierarchy before forwarding internally.',
+        focusEntityId: 'rc-root-ports',
+        activeEntityIds: [
+          'pcie-transaction-layer',
+          'pcie-switch-domain',
+          'host-root-complex',
+          'rc-root-ports',
+          'host-dma-engine',
+        ],
+        activeLinkIds: ['bus-prp-dma-to-pcie-tl', 'bus-rc-to-pcie-switch'],
+        stateVisualPatches: [
+          {
+            targetEntityId: 'rc-root-ports',
+            kind: 'BitfieldStrip',
+            summary: 'RP0 ACS Source Validation confirms BDF 03:00.0 is inside [SEC=01h..SUB=08h]',
+            bitfieldUpdates: [
+              { fieldId: 'rp-sec-bus', valueHex: '0x01', mutated: true },
+              { fieldId: 'rp-sub-bus', valueHex: '0x08', mutated: true },
+              { fieldId: 'rp-acs-tb-sv', valueHex: '0x3', valueBin: '11', mutated: true },
+            ],
+          },
+          {
+            targetEntityId: 'host-dma-engine',
+            kind: 'BitfieldStrip',
+            summary: 'RC DMA Engine extracts Requester BDF 03:00.0 + 20-bit PASID 0x00012',
+            bitfieldUpdates: [
+              { fieldId: 'dma-pasid-val', valueHex: '0x00012', mutated: true },
+            ],
+          },
+        ],
+        branches: [
+          {
+            label: 'Proceed to IOMMU IOTLB',
+            condition: 'ACS Source Validation passed',
+            targetStepId: 'step-rc-iommu-iotlb-lookup',
+          },
+        ],
+        specOverlays: [
+          {
+            specName: 'PCI Express Base Specification, Revision 6.0',
+            sectionRef: 'Section 6.12.1 & Table 7-118 (ACS Source Validation Enable)',
+            requirementLevel: 'mandatory',
+            fieldsOrRegisters: [
+              {
+                name: 'ACS Source Validation Enable (ACS + 06h Bit 0)',
+                bits: '0',
+                value: '1b',
+                description:
+                  'Validates the Bus Number in the Requester ID of Upstream Requests against Type 1 Secondary/Subordinate Bus Numbers.',
+              },
+            ],
+            notes:
+              'Prevents downstream endpoints from spoofing another bus BDF to bypass IOMMU or IRTE domains.',
+            sourceCitation:
+              'pcie-base-6.0 Sec. 7.7.11.3 Table 7-118 (p. 1086); book-pcie-tech Ch. 1 Fig. 1-12 (p. 28)',
+          },
+        ],
+        sourceCitation:
+          'pcie-base-6.0 Sec. 7.7.11.3 (p. 1086); book-pcie-tech Ch. 1 Fig. 1-12 (p. 28)',
+      },
+      {
+        id: 'step-rc-iommu-iotlb-lookup',
+        title: 'IOMMU IOTLB Translates BDF + IOVA to 52-bit HPA',
+        explanation:
+          'The Root Port forwards the validated TLP across the 128 GB/s internal RC fabric to the IOMMU. The IOMMU probes its associative IOTLB using BDF 03:00.0 + IOVA 0xFFFF_1000, hits with Read/Write permissions, and outputs Host Physical Address HPA 0x0_8001_1000 toward the Host Bridge.',
+        focusEntityId: 'host-iommu',
+        activeEntityIds: [
+          'rc-root-ports',
+          'host-dma-engine',
+          'host-iommu',
+          'rc-host-bridge',
+        ],
+        activeLinkIds: [
+          'bus-iommu-to-rc-root-ports',
+          'bus-dma-to-iommu',
+          'bus-rc-host-bridge-to-iommu',
+        ],
+        stateVisualPatches: [
+          {
+            targetEntityId: 'host-iommu',
+            kind: 'MappingTable',
+            summary: 'IOTLB Hit translates 03:00.0 IOVA 0xFFFF_1000 -> HPA 0x0_8001_1000 [IOCQ1]',
+            mappingUpdates: [
+              {
+                entryId: 'iommu-iotlb-entry-1',
+                status: 'hit',
+                meta: 'SVT Pass -> RW Coherent HPA 0x80011000 [IOCQ1]',
+                mutated: true,
+              },
+            ],
+          },
+        ],
+        branches: [
+          {
+            label: 'DDIO / TPH Direct LLC Inject',
+            condition: 'triggerPath == ddio-tph-llc-inject',
+            targetStepId: 'step-rc-hb-ddio-llc-alloc',
+          },
+          {
+            label: 'Non-Allocating Bulk DDR5 Stream',
+            condition: 'triggerPath == non-allocating-dram-write',
+            targetStepId: 'step-rc-hb-snoop-dram-drain',
+          },
+        ],
+        specOverlays: [
+          {
+            specName: 'PCI Express Base Specification, Revision 6.0',
+            sectionRef: 'Section 10.1 (IOMMU Translation Agent & IOTLB)',
+            requirementLevel: 'conditional',
+            fieldsOrRegisters: [
+              {
+                name: 'Context Entry & IOTLB Translation',
+                description:
+                  'Maps per-BDF IOVA page numbers to 52-bit HPA while enforcing domain read/write permissions.',
+              },
+            ],
+            notes:
+              'Single-cycle IOTLB hits keep internal Root Complex translation latency under a few nanoseconds.',
+            sourceCitation: 'pcie-base-6.0 Sec. 10.1 (pp. 1469-1471)',
+          },
+        ],
+        sourceCitation: 'pcie-base-6.0 Sec. 10.1 (pp. 1469-1471)',
+      },
+      {
+        id: 'step-rc-hb-ddio-llc-alloc',
+        title: 'Host Bridge DDIO & TPH Steering Inject Directly into CPU LLC Ways',
+        explanation:
+          'Observing PCIe TPH Processing Hint PH=10b (Device-Writes-Host-Reads-Soon) and Steering Tag ST=0x01, the Host Bridge issues an Allocating Write onto the 512 GB/s coherent mesh. The Shared LLC Directory invalidates any stale core copies and allocates the 64B CQE cache line directly into DDIO Way 0 (W0 DDIO)—completely avoiding a DDR5 DRAM write!',
+        focusEntityId: 'host-cpu-cache-llc',
+        activeEntityIds: ['rc-host-bridge', 'host-cpu-cache-llc', 'host-cpu-core'],
+        activeLinkIds: [
+          'bus-rc-host-bridge-to-iommu',
+          'bus-llc-to-rc-host-bridge',
+          'bus-cpu-core-to-llc',
+        ],
+        stateVisualPatches: [
+          {
+            targetEntityId: 'rc-host-bridge',
+            kind: 'BitfieldStrip',
+            summary: 'Host Bridge enables TPH ST Hit (0x7) & Directory Allocating Write (0x3)',
+            bitfieldUpdates: [
+              { fieldId: 'hb-ddio-tph-mode', valueHex: '0x7', valueBin: '111', mutated: true },
+              { fieldId: 'hb-snoop-state', valueHex: '0x3', valueBin: '011', mutated: true },
+            ],
+          },
+          {
+            targetEntityId: 'host-cpu-cache-llc',
+            kind: 'CellMatrix',
+            summary: '64B CQE injected directly into LLC DDIO Way 0; stale BUF0 invalidated via directory',
+            cellUpdates: [
+              {
+                cellId: 'llc-dir-way-0-0',
+                state: 'ddio-alloc',
+                label: 'W0 DDIO',
+                hex: 'CQE1',
+                tooltip: 'Allocated directly into Core 1 LLC slice via DDIO + TPH ST=0x01 (zero DDR5 write)',
+                mutated: true,
+              },
+              {
+                cellId: 'llc-dir-way-1-0',
+                state: 'invalid',
+                label: 'W4 [I]',
+                hex: 'BUF0',
+                tooltip: 'Directory bit-vector targeted snoop invalidated stale core copy',
+                mutated: true,
+              },
+            ],
+          },
+        ],
+        branches: [
+          {
+            label: 'RO=0 Fence & MSI-X Remap',
+            condition: 'DDIO LLC line coherent',
+            targetStepId: 'step-rc-ro0-fence-irte-check',
+          },
+        ],
+        whenTriggerPaths: ['ddio-tph-llc-inject'],
+        specOverlays: [
+          {
+            specName: 'PCI Express Base Specification, Revision 6.0',
+            sectionRef: 'Section 6.17.1-6.17.2 (TPH PH=10b DWHR & MSI-X Steering Tags)',
+            requirementLevel: 'optional',
+            fieldsOrRegisters: [
+              {
+                name: 'TPH PH[1:0]=10b & Steering Tag (MSI-X Vector Control[31:16])',
+                bits: 'PH[1:0] + 16-bit ST',
+                description:
+                  'Directs the Root Complex Host Bridge to inject the inbound TLP cache line into the target CPU LLC slice.',
+              },
+            ],
+            notes:
+              'Restricting untagged DDIO allocation to 2 associative ways prevents large scans from evicting hot CPU code/data.',
+            sourceCitation:
+              'pcie-base-6.0 Sec. 6.17 Table 6-13 (pp. 778-780); book-hennessy-patterson-5e Ch. 5 Sec. 5.4 (pp. 378-382)',
+          },
+        ],
+        sourceCitation:
+          'pcie-base-6.0 Sec. 6.17 (pp. 778-780); book-hennessy-patterson-5e Ch. 5 Sec. 5.4 (pp. 378-382)',
+      },
+      {
+        id: 'step-rc-hb-snoop-dram-drain',
+        title: 'Non-Allocating Bulk DMA Snoops LLC Directory & Writes DDR5-6400 IMC',
+        explanation:
+          'For large streaming reads exceeding DDIO way capacity (or non-temporal hints), the Host Bridge probes the LLC Coherency Directory to invalidate any stale cached copies (W10 [I]) without allocating in LLC, streaming 64B BL16 bursts directly to the 8-channel DDR5-6400 IMC with SECDED ECC generation.',
+        focusEntityId: 'rc-host-bridge',
+        activeEntityIds: [
+          'rc-host-bridge',
+          'host-cpu-cache-llc',
+          'host-imc-ddr5',
+          'host-dram-memory',
+        ],
+        activeLinkIds: [
+          'bus-llc-to-rc-host-bridge',
+          'bus-llc-to-imc-ddr5',
+          'bus-imc-to-dram-ddr5',
+        ],
+        stateVisualPatches: [
+          {
+            targetEntityId: 'rc-host-bridge',
+            kind: 'BitfieldStrip',
+            summary: 'Host Bridge selects Non-Allocating Stream (0x1) + Directory Invalidate Probe (0x2)',
+            bitfieldUpdates: [
+              { fieldId: 'hb-ddio-tph-mode', valueHex: '0x1', valueBin: '001', mutated: true },
+              { fieldId: 'hb-snoop-state', valueHex: '0x2', valueBin: '010', mutated: true },
+            ],
+          },
+          {
+            targetEntityId: 'host-cpu-cache-llc',
+            kind: 'CellMatrix',
+            summary: 'LLC Directory invalidates W10 stale sharers while preserving hot CPU ways',
+            cellUpdates: [
+              {
+                cellId: 'llc-dir-way-2-2',
+                state: 'invalid',
+                label: 'W10 [I]',
+                hex: 'DMA2',
+                tooltip: 'Invalidated by directory snoop; payload bypasses LLC straight to DDR5',
+                mutated: true,
+              },
+            ],
+          },
+          {
+            targetEntityId: 'host-imc-ddr5',
+            kind: 'BitfieldStrip',
+            summary: 'DDR5-6400 IMC schedules WR_BL16 (0x2) with clean 8-bit SECDED ECC syndrome',
+            bitfieldUpdates: [
+              { fieldId: 'imc-cmd-fsm', valueHex: '0x2', valueBin: '0010', mutated: true },
+              { fieldId: 'imc-ecc-syndrome', valueHex: '0x00', mutated: true },
+            ],
+          },
+          {
+            targetEntityId: 'host-dram-memory',
+            kind: 'CellMatrix',
+            summary: 'Bulk DMA payload committed to DDR5 page DMA2 (0x104002)',
+            cellUpdates: [
+              {
+                cellId: 'dram-page-2-2',
+                state: 'payload',
+                label: 'DMA2',
+                hex: '0x104002',
+                tooltip: 'Written via 8-channel DDR5-6400 IMC with SECDED ECC',
+                mutated: true,
+              },
+            ],
+          },
+        ],
+        branches: [
+          {
+            label: 'RO=0 Fence & MSI-X Remap',
+            condition: 'DDR5 write committed',
+            targetStepId: 'step-rc-ro0-fence-irte-check',
+          },
+        ],
+        whenTriggerPaths: ['non-allocating-dram-write'],
+        specOverlays: [
+          {
+            specName: 'Computer Architecture: A Quantitative Approach, 5th Ed.',
+            sectionRef: 'Chapter 2 Sec. 2.3 & Sec. 2.6 (DMA Input Invalidation & DRAM ECC)',
+            requirementLevel: 'informative',
+            fieldsOrRegisters: [
+              {
+                name: 'Non-Allocating Coherent Write + DDR5 SECDED',
+                description:
+                  'Invalidates stale cache copies via directory lookup and writes full 64B cache blocks to DDR5 with SECDED ECC.',
+              },
+            ],
+            notes:
+              'Avoids LLC thrashing on multi-megabyte sequential NVMe scans.',
+            sourceCitation:
+              'book-hennessy-patterson-5e Ch. 2 Sec. 2.3 & 2.6 (pp. 98-105, 142)',
+          },
+        ],
+        sourceCitation:
+          'book-hennessy-patterson-5e Ch. 2 Sec. 2.3 & 2.6 (pp. 98-105, 142)',
+      },
+      {
+        id: 'step-rc-ro0-fence-irte-check',
+        title: 'Host Bridge Flushes Posted Buffers & IRTE Verifies 0xFEE0_xxxx MSI-X',
+        explanation:
+          'Next, the NVMe endpoint emits a 1-DW Posted MSI-X MWr TLP (RO=0, NS=0) targeting 0xFEE0_1000 (Handle 0x0001). Per PCIe Rule A2a, the Host Bridge drains all prior Posted DMA writes to global coherence before the RCEC / MSI-X Interrupt Remapping Unit looks up IRTE Handle 0x0001 and checks Requester BDF against SVT.',
+        focusEntityId: 'rc-msix-router',
+        activeEntityIds: [
+          'pcie-msix-table',
+          'rc-root-ports',
+          'rc-host-bridge',
+          'rc-msix-router',
+        ],
+        activeLinkIds: ['bus-tl-to-msix', 'bus-rc-ports-to-msix-router'],
+        stateVisualPatches: [
+          {
+            targetEntityId: 'rc-host-bridge',
+            kind: 'BitfieldStrip',
+            summary: 'RO0_FENCE (0x0F) confirms all prior Posted CQE/payload writes are globally visible',
+            bitfieldUpdates: [
+              { fieldId: 'hb-cpl-drain', valueHex: '0x0F', mutated: true },
+            ],
+          },
+          {
+            targetEntityId: 'rc-msix-router',
+            kind: 'MappingTable',
+            summary: 'MSI-X 0xFEE0_1000 intercepted and probed against IRTE Handle 0x0001',
+            mappingUpdates: [
+              {
+                entryId: 'irte-entry-1',
+                status: 'hit',
+                meta: 'RO=0 Fence OK · Checking SVT BDF 03:00.0',
+                mutated: true,
+              },
+            ],
+          },
+        ],
+        branches: [
+          {
+            label: 'SVT Verified -> x2APIC Delivery',
+            condition: 'irteSpoofCheck == false',
+            targetStepId: 'step-rc-lapic-core-wakeup',
+          },
+          {
+            label: 'Spoofed BDF -> IRTE Drop & RCEC Alert',
+            condition: 'irteSpoofCheck == true',
+            targetStepId: 'step-rc-irte-spoof-blocked',
+          },
+        ],
+        specOverlays: [
+          {
+            specName: 'PCI Express Base Specification, Revision 6.0',
+            sectionRef: 'Section 2.4.1 (Rule A2a) & Section 6.1.4.4 (MSI-X)',
+            requirementLevel: 'mandatory',
+            fieldsOrRegisters: [
+              {
+                name: 'MSI-X Posted Write to 0xFEE0_xxxx (RO=0, NS=0)',
+                size: '1 DWORD',
+                description:
+                  'Pushes all prior Posted DMA writes to visibility before triggering IRTE interrupt translation.',
+              },
+            ],
+            notes:
+              'Guarantees the CPU ISR never wakes up before the 16B CQE Phase Tag flip is observable.',
+            sourceCitation:
+              'pcie-base-6.0 Sec. 2.4.1 (pp. 222-223), Sec. 6.1.4.4 (p. 664); ocp-dssd-2.8 Sec. 5 (p. 212 PCI-15)',
+          },
+        ],
+        sourceCitation:
+          'pcie-base-6.0 Sec. 2.4.1 & 6.1.4.4 (pp. 222-223, 664); ocp-dssd-2.8 Sec. 5 (p. 212)',
+      },
+      {
+        id: 'step-rc-irte-spoof-blocked',
+        title: 'IRTE Drops Spoofed MSI-X Write & PCH Relays Fault to BMC via eSPI',
+        explanation:
+          'When a rogue or misconfigured function (BDF 09:00.0) attempts to spoof MSI-X Handle 0x0001 owned by NVMe BDF 03:00.0, IRTE Source-ID Verification fails! The MSI-X Router drops the forged interrupt, logs an interrupt-remapping/RCEC fault, and signals an out-of-band eSPI platform alert through the PCH Southbridge to the Host BMC.',
+        focusEntityId: 'rc-msix-router',
+        activeEntityIds: [
+          'rc-root-ports',
+          'rc-msix-router',
+          'rc-pch-southbridge',
+          'host-bmc',
+        ],
+        activeLinkIds: [
+          'bus-rc-ports-to-msix-router',
+          'bus-rc-bridge-to-pch',
+          'bus-pch-to-bmc-espi',
+        ],
+        stateVisualPatches: [
+          {
+            targetEntityId: 'rc-msix-router',
+            kind: 'MappingTable',
+            summary: 'Spoofed BDF 09:00.0 != SVT 03:00.0 blocked; RCEC fault logged',
+            mappingUpdates: [
+              {
+                entryId: 'irte-entry-4',
+                targetValue: 'DROPPED (IRTE SID Fault)',
+                status: 'invalidated',
+                meta: 'Spoof BDF 09:00.0 Blocked -> RCEC Alert',
+                mutated: true,
+              },
+            ],
+          },
+          {
+            targetEntityId: 'rc-pch-southbridge',
+            kind: 'BitfieldStrip',
+            summary: 'PCH Southbridge signals eSPI OOB Alert# channel (0x3F) to Host BMC',
+            bitfieldUpdates: [
+              { fieldId: 'pch-espi-ch-sts', valueHex: '0x3F', mutated: true },
+            ],
+          },
+        ],
+        branches: [],
+        whenParams: { irteSpoofCheck: true },
+        specOverlays: [
+          {
+            specName: 'PCI Express Base Specification, Revision 6.0',
+            sectionRef: 'Section 7.9.10 (RCEC ExtCap 0007h) & Interrupt Remapping Isolation',
+            requirementLevel: 'conditional',
+            fieldsOrRegisters: [
+              {
+                name: 'IRTE Source Validation Type (SVT) & SID',
+                description:
+                  'Compares Requester BDF of inbound 0xFEE0_xxxx writes against the authorized BDF recorded in the IRTE.',
+              },
+            ],
+            notes:
+              'Prevents cross-VM or cross-device denial-of-service via spoofed APIC interrupts.',
+            sourceCitation:
+              'pcie-base-6.0 Sec. 7.9.10 (pp. 1227-1229); book-pcie-tech Ch. 17 (pp. 799-801)',
+          },
+        ],
+        sourceCitation:
+          'pcie-base-6.0 Sec. 7.9.10 (pp. 1227-1229); book-pcie-tech Ch. 17 (pp. 799-801)',
+      },
+      {
+        id: 'step-rc-lapic-core-wakeup',
+        title: 'x2APIC Wakes CPU Core 1 & ISR Harvests Hot CQE from LLC (Zero DRAM Miss)',
+        explanation:
+          'With SVT verified, the MSI-X Router sends x2APIC Vector 0x32 across the coherent mesh to CPU Core 1. Core 1 enters nvme_irq() and reads IOCQ1: when DDIO injected the CQE into Way 0, the directory transitions W0 to MESIF Forward/Shared and serves the 16B CQE in ~12 ns directly from on-die LLC with zero DDR5 DRAM read!',
+        focusEntityId: 'host-cpu-core',
+        activeEntityIds: ['rc-msix-router', 'host-cpu-core', 'host-cpu-cache-llc'],
+        activeLinkIds: ['bus-msix-router-to-cpu-core', 'bus-cpu-core-to-llc'],
+        stateVisualPatches: [
+          {
+            targetEntityId: 'host-cpu-cache-llc',
+            kind: 'CellMatrix',
+            summary: 'LLC Way 0 serves hot CQE1 to Core 1 ISR and transitions to MESIF Forward (F)',
+            cellUpdates: [
+              {
+                cellId: 'llc-dir-way-0-0',
+                state: 'forward-owned',
+                label: 'W0 [F]',
+                hex: 'CQE1',
+                tooltip: 'Zero-DDR5-miss LLC hit on DDIO-injected CQE1 [Dir=0x0002]',
+                mutated: true,
+              },
+            ],
+          },
+          {
+            targetEntityId: 'host-cpu-core',
+            kind: 'CellMatrix',
+            summary: 'Core 1 x2APIC Vec 0x32 ISR hits CQE1 hot in coherent cache',
+            cellUpdates: [
+              {
+                cellId: 'cpu-llc-line-0-2',
+                state: 'shared',
+                label: 'LLC1(HIT)',
+                hex: 'CQE1',
+                tooltip: 'Harvested 16B CQE1 (P=1) from DDIO-warmed LLC without DRAM stall',
+                mutated: true,
+              },
+            ],
+          },
+        ],
+        branches: [],
+        whenParams: { irteSpoofCheck: false },
+        specOverlays: [
+          {
+            specName: 'Computer Architecture: A Quantitative Approach, 5th Ed.',
+            sectionRef: 'Chapter 5 Sec. 5.4 (Directory Coherence) & PCIe 6.0 Sec. 6.17 (TPH)',
+            requirementLevel: 'informative',
+            fieldsOrRegisters: [
+              {
+                name: 'DDIO LLC Hit + x2APIC Core Affinity',
+                description:
+                  'Aligning MSI-X IRTE target core with TPH Steering Tag LLC slice eliminates off-chip DRAM latency on completion.',
+              },
+            ],
+            notes:
+              'Shaves ~70-90 ns of DDR5 access latency off every interrupt-driven NVMe I/O completion.',
+            sourceCitation:
+              'book-hennessy-patterson-5e Ch. 5 Sec. 5.4 (pp. 378-384); pcie-base-6.0 Sec. 6.17.2 (p. 779)',
+          },
+        ],
+        sourceCitation:
+          'book-hennessy-patterson-5e Ch. 5 Sec. 5.4 (pp. 378-384); pcie-base-6.0 Sec. 6.17.2 (p. 779)',
+      },
+    ],
+    sourceCitation:
+      'pcie-base-6.0 Sec. 2.4.1, 6.1.4.4, 6.12, 6.17, 7.7.11, 7.9.10 & 10.1 (pp. 222-223, 664, 751-758, 778-780, 1083-1086, 1227-1229, 1469-1474); book-hennessy-patterson-5e Ch. 2 Sec. 2.3 & Ch. 5 Sec. 5.4 (pp. 98-105, 378-385); book-pcie-tech Ch. 1, 2 & 17 (pp. 28, 106-111, 799-801)',
+  },
 ];

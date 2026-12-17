@@ -326,6 +326,43 @@ describe('validateAtlasDataset', () => {
     expect(result).toEqual({ ok: true, errors: [] });
   });
 
+  it('accepts optional Entity hardware/layout fields and BusLink interconnect metadata', () => {
+    const dataset = makeValidDataset();
+    dataset.entities[0] = {
+      ...dataset.entities[0],
+      specs: [
+        { label: 'Host Interface', value: 'PCIe 6.0 x16 Flit' },
+        { label: 'Max Queues', value: '64K I/O SQ/CQ pairs' },
+      ],
+      layoutTier: 2,
+      visualArchetype: 'controller-asic',
+    };
+    dataset.entities[3] = {
+      ...dataset.entities[3],
+      specs: [{ label: 'Interface', value: 'ONFI 5.1 2400 MT/s' }],
+      layoutTier: 6,
+      visualArchetype: 'nand-3d-stack',
+    };
+    dataset.buses[0] = {
+      ...dataset.buses[0],
+      interconnectType: 'PCIe 6.0 x16 Flit',
+      bandwidth: '128 GB/s',
+      lanesOrWidth: 'x16 SerDes',
+      medium: 'serdes-lanes',
+    };
+
+    const result = validateAtlasDataset(dataset);
+    expect(result).toEqual({ ok: true, errors: [] });
+
+    const invalidTierDataset = makeValidDataset();
+    invalidTierDataset.entities[0].layoutTier = 9;
+    expect(validateAtlasDataset(invalidTierDataset).ok).toBe(false);
+
+    const manifest = makeValidManifest();
+    manifest.busDomains[0].buses[0].interconnectType = 'PCIe 6.0 x16 Flit';
+    expect(validateManifest(manifest)).toEqual({ ok: true, errors: [] });
+  });
+
   it('rejects self-cycles and multi-node parentId cycles', () => {
     const selfCycle = makeValidDataset();
     selfCycle.entities[0].parentId = 'nvme-controller';

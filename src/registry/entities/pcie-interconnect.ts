@@ -115,6 +115,14 @@ export const entities: Entity[] = [
       'High-speed PCI Express 6.0 serial interconnect fabric connecting Root Complex to NVMe PCIe SSD endpoints',
     deepDetails:
       'Layered point-to-point full-duplex serial interconnect operating up to 64.0 GT/s per lane using PAM4 signaling, 1b/1b encoding, and fixed 256-byte Flit Mode framing. Enforces split-transaction ordering, credit-based flow control, link-level Ack/Nak replay, AER fault containment, SR-IOV virtualization, DOE object exchange, and IDE TLP cryptography.',
+    layoutTier: 1,
+    visualArchetype: 'switch-fabric',
+    specs: [
+      { label: 'Line Rate', value: '64.0 GT/s PAM4 (1b/1b)' },
+      { label: 'Encoding', value: '256B Flit + 3-Way FEC' },
+      { label: 'Peak x16 BW', value: '128 GB/s / dir (256 GB/s Duplex)' },
+      { label: 'Active PM', value: 'L0p Width Scale · L1 Substates' },
+    ],
     specOverlays: [
       {
         specName: 'PCI Express Base Specification, Revision 6.0',
@@ -174,6 +182,13 @@ export const entities: Entity[] = [
       'PCIe Root Port, Downstream/Upstream Switch Ports, P2P routing, ACS, and L0/L1 retimers',
     deepDetails:
       'Routes TLPs across PCIe hierarchy domains using Bus/Device/Function (ID routing) for Configuration and Completion TLPs and 32/64-bit BAR memory apertures for Memory TLPs. Access Control Services (ACS) enforces peer-to-peer isolation, Request/Completion redirection, and egress blocking. Retimers instantiate two Pseudo Ports (Upstream/Downstream) that recover clock/data, execute independent Link Equalization per segment, and remain transparent to Data Link and Transaction Layers while forbidding L0s.',
+    visualArchetype: 'switch-fabric',
+    specs: [
+      { label: 'Port Topology', value: 'x16 USP <-> Multi-Port x4/x16 DSP' },
+      { label: 'TLP Routing', value: '64-bit BAR Addr & BDF ID Routing' },
+      { label: 'P2P Isolation', value: 'ACS ExtCap 000Dh (Redirect / Direct)' },
+      { label: 'IDE Security', value: 'Flow-Through Selective IDE Streams' },
+    ],
     defaultStateVisual: {
       kind: 'MappingTable',
       title: 'Switch Routing, ACS Policy & Retimer Segment Table',
@@ -297,6 +312,360 @@ export const entities: Entity[] = [
       'PCI Express Base Specification, Revision 6.0, Section 4.3 & 6.12, pp. 564-566, 751-754',
   },
   {
+    id: 'pcie-retimer-phy',
+    name: 'PCIe 6.0 64 GT/s PAM4 Signal Retimer',
+    shortLabel: 'PAM4 Retimer',
+    category: 'phy-retimer',
+    planeTags: ['in-band-data', 'control-admin', 'mutation-fault'],
+    parentId: 'pcie-interconnect-root',
+    zoneColor: '#0284c7',
+    iconType: 'radio',
+    summary:
+      'Protocol-transparent 64.0 GT/s PAM4 SerDes retimer with dual Pseudo Ports, 6-pole CTLE + 16-tap DFE equalization, and 36 dB reach extension',
+    deepDetails:
+      'Extends PCIe 6.0 physical channel reach across server motherboards, risers, and EDSFF backplanes up to a 36 dB total two-segment loss budget at 16 GHz Nyquist. Implements dynamic Upstream and Downstream Pseudo Ports that participate in LTSSM Execution Mode during Phase 2/3 Link Equalization and Polling.Compliance, then switch to low-latency Forwarding Mode for 256B Flits and 1b/1b Control SKP Ordered Sets (including Lane Margining payloads via ExtCap 0027h and 64.0 GT/s PHY ExtCap 0031h). Incorporates 6-pole/3-zero CTLE (-5 to -15 dB ADC), PAM4 Precoding, and a 16-tap Decision Feedback Equalizer (|d1/h0| < 0.55) while forbidding L0s.',
+    visualArchetype: 'connector-phy',
+    specs: [
+      { label: 'SerDes EQ', value: '6-Pole CTLE + 16-Tap PAM4 DFE' },
+      { label: 'Reach Budget', value: 'Up to 36 dB Loss @ 16 GHz Nyquist' },
+      { label: 'Pseudo-Ports', value: 'Dual USP/DSP LTSSM Exec & Fwd' },
+      { label: 'Margining', value: 'ExtCap 0027h & 64 GT/s Cap 0031h' },
+    ],
+    defaultStateVisual: {
+      kind: 'BitfieldStrip',
+      title: 'Retimer Lane Margining (0027h) & 64.0 GT/s EQ Control (0031h)',
+      subtitle: 'Per-lane PAM4 eye margining, TX precoding & 16-tap DFE status across Segment A/B',
+      bitWidth: 32,
+      fields: [
+        {
+          id: 'rt-rx-num',
+          name: 'Rx Number[2:0]',
+          msb: 2,
+          lsb: 0,
+          valueHex: '0x3',
+          valueBin: '011',
+          description: 'Margining Lane Control[2:0]: 010b/011b targets Retimer Upstream/Downstream Pseudo Port Receiver',
+        },
+        {
+          id: 'rt-margin-type',
+          name: 'Margin Type[2:0]',
+          msb: 5,
+          lsb: 3,
+          valueHex: '0x4',
+          valueBin: '100',
+          description: 'Bits[5:3]: 011b Timing Margining, 100b Voltage Margining (3 PAM4 vertical eyes)',
+        },
+        {
+          id: 'rt-usage-model',
+          name: 'Usage Model',
+          msb: 6,
+          lsb: 6,
+          valueHex: '0x0',
+          valueBin: '0',
+          description: 'Bit[6]: 0b Precise Eye Margin Reporting via 1b/1b Control SKP Margin Payload',
+        },
+        {
+          id: 'rt-precode-on',
+          name: 'TX Precode On',
+          msb: 7,
+          lsb: 7,
+          valueHex: '0x1',
+          valueBin: '1',
+          description: ' PAM4 2-bit Gray/Precoding enabled to bound DFE burst errors to single symbol edges',
+        },
+        {
+          id: 'rt-margin-payload',
+          name: 'Margin Payload[7:0]',
+          msb: 15,
+          lsb: 8,
+          valueHex: '0x24',
+          description: 'Margining step offset & error-count threshold in UI / mV increments',
+        },
+        {
+          id: 'rt-eq-p123',
+          name: 'G6 EQ Complete',
+          msb: 19,
+          lsb: 16,
+          valueHex: '0xF',
+          valueBin: '1111',
+          description: '64.0 GT/s Status (0031h +0Ch): EQ 64 GT/s Complete, Phase 1/2/3 Successful',
+        },
+        {
+          id: 'rt-ctle-adc',
+          name: 'CTLE DC Gain',
+          msb: 23,
+          lsb: 20,
+          valueHex: '0x9',
+          valueBin: '1001',
+          description: '6-Pole/3-Zero CTLE ADC step (-9 dB selected across -5 to -15 dB range)',
+        },
+        {
+          id: 'rt-dfe-taps',
+          name: '16-Tap DFE Ratio',
+          msb: 31,
+          lsb: 24,
+          valueHex: '0x3A',
+          description: 'Weighted 16-tap PAM4 DFE sum < 0.85 and |d1/h0| < 0.55 locked in Forwarding Mode',
+        },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: '4.3, 4.3.2 & 8.4.1.9–8.4.1.10',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'Retimer Pseudo Ports (Execution vs Forwarding Mode)',
+            description:
+              'Executes Phase 2/3 Link Equalization independently on each Link segment, captures Flit Mode Supported during Polling/Configuration, and forwards 256B Flits and SKP Ordered Sets.',
+          },
+          {
+            name: '64.0 GT/s Behavioral CTLE & 16-Tap PAM4 DFE',
+            value: '|d1/h0| < 0.55, Weighted Sum < 0.85',
+            description:
+              '6-pole/3-zero CTLE (-5 to -15 dB in 1 dB steps) paired with 16-tap PAM4 DFE (-1, -1/3, +1/3, +1 levels) and TX/RX Precoding.',
+          },
+        ],
+        notes:
+          'Up to two Retimers may sit on a PCIe 6.0 Link; L0s must remain disabled while L0p and L1/L1 PM Substates are supported.',
+        sourceCitation:
+          'PCI Express Base Specification, Revision 6.0, Section 4.3.1-4.3.2 & 8.4.1.9-8.4.1.10, pp. 564-567, 1372-1375',
+      },
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: '7.7.7 (0031h) & 7.7.10 (0027h)',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'Physical Layer 64.0 GT/s Extended Capability (0031h)',
+            offset: '+00h..+20h',
+            description:
+              '64.0 GT/s Capabilities, Control, Status (EQ Complete, Phase 1/2/3 Success), and Per-Lane Equalization Control (TX Preset / RX Preset Hint).',
+          },
+          {
+            name: 'Lane Margining at the Receiver Extended Capability (0027h)',
+            offset: '+08h / +0Ah per Lane',
+            description:
+              'Per-lane Margining Lane Control and Status registers addressing End Ports and Retimer Pseudo-Port Receivers via Control SKP Margin Payloads.',
+          },
+        ],
+        notes:
+          'Mandatory on all Ports supporting >= 16.0 GT/s including Retimer-connected 64.0 GT/s links.',
+        sourceCitation:
+          'PCI Express Base Specification, Revision 6.0, Section 7.7.7 & 7.7.10, pp. 1056-1061, 1080-1083',
+      },
+    ],
+    sourceCitation:
+      'PCI Express Base Specification, Revision 6.0, Section 4.3, 7.7.7, 7.7.10 & 8.4.1.10, pp. 564-567, 1056-1083, 1372-1375',
+  },
+  {
+    id: 'pcie-edsff-connector',
+    name: 'EDSFF E3.S / SFF-TA-1002 x4/x8/x16 Edge Connector',
+    shortLabel: 'EDSFF SFF-TA-1002',
+    category: 'physical-connector',
+    planeTags: ['in-band-data', 'control-admin', 'oob-management', 'mutation-fault'],
+    parentId: 'pcie-interconnect-root',
+    zoneColor: '#0e7490',
+    iconType: 'plug',
+    summary:
+      'Hot-swappable SFF-TA-1002 (1C/2C/4C) card-edge bay carrying 64 GT/s differential lanes, 12V/3.3Vaux rails, PERST#, 100 MHz REFCLK, PWRBRK#, and SMBus',
+    deepDetails:
+      'Enterprise & Datacenter Standard Form Factor (EDSFF E3.S / E1.S per SFF-TA-1008, SFF-TA-1006, and SFF-TA-1009 pinout over SFF-TA-1002 high-speed orthogonal/straddle connectors). Scales modularly across 1C (x4, 56-pin), 2C (x8, 84-pin), and 4C (x16, 140-pin) bays with staggered hot-plug pre-charge grounds, 12V main power (up to 70W) + 3.3Vaux, 100 MHz differential REFCLK (Common Clock or SRIS per FFE3-3), PERST# fundamental reset, PWRDIS power cycle, PWRBRK# emergency power-brake notification, 3.3V SMBus 3.2 (SMCLK/SMDAT for NVMe-MI MCTP), and DualPortEn#.',
+    visualArchetype: 'connector-phy',
+    specs: [
+      { label: 'Connector Std', value: 'SFF-TA-1002 1C (x4) / 2C (x8) / 4C (x16)' },
+      { label: 'Diff Impedance', value: '85 Ohm High-Speed Pairs @ 64.0 GT/s' },
+      { label: 'Power Delivery', value: '12V Main (25W–70W) + 3.3Vaux + PWRDIS' },
+      { label: 'Control & OOB', value: 'PERST# · 100MHz SRIS · PWRBRK# · SMBus' },
+    ],
+    defaultStateVisual: {
+      kind: 'CellMatrix',
+      title: 'SFF-TA-1002 / SFF-TA-1009 EDSFF E3.S Edge Connector Pin Bay Map',
+      subtitle: 'Modular Power/Sideband Bay + 1C (x4) / 2C (x8) / 4C (x16) 64 GT/s Differential Bays',
+      columns: 4,
+      rows: 4,
+      legend: [
+        { state: 'power', label: '12V / 3.3Vaux / PWRDIS', color: '#d97706' },
+        { state: 'clock-rst', label: '100MHz REFCLK / PERST#', color: '#0284c7' },
+        { state: 'sideband', label: 'SMBus / PWRBRK# / LED', color: '#7c3aed' },
+        { state: 'serdes', label: '64 GT/s PAM4 Diff Lanes', color: '#059669' },
+      ],
+      cells: [
+        {
+          id: 'edsff-p12v',
+          row: 0,
+          col: 0,
+          label: '12V Rail',
+          hex: '12.0V',
+          state: 'power',
+          tooltip: '12V Main Power Pins + Pre-charge GND: supplies up to 70W sustained MAP (OCP PCM-1)',
+        },
+        {
+          id: 'edsff-vaux',
+          row: 0,
+          col: 1,
+          label: '3.3Vaux',
+          hex: '3.3V',
+          state: 'power',
+          tooltip: '3.3Vaux Standby Rail powering BMC/FRU VPD & Amber Fault LED independent of 12V/PWRDIS',
+        },
+        {
+          id: 'edsff-pwrdis',
+          row: 0,
+          col: 2,
+          label: 'PWRDIS',
+          hex: '0b (On)',
+          state: 'power',
+          tooltip: 'Power Disable Pin (FFE3-2 / FFE1S-9): asserting High cycles internal SSD power domain',
+        },
+        {
+          id: 'edsff-pwrbrk',
+          row: 0,
+          col: 3,
+          label: 'PWRBRK#',
+          hex: '1b (Idle)',
+          state: 'sideband',
+          tooltip: 'Emergency Power Brake (Active Low): triggers immediate throttling / PLP prepare on PSU fault',
+        },
+        {
+          id: 'edsff-refclk0',
+          row: 1,
+          col: 0,
+          label: 'REFCLK0±',
+          hex: '100MHz',
+          state: 'clock-rst',
+          tooltip: '100 MHz Differential Reference Clock Port 0 (supports Common Clock & SRIS per FFE3-3)',
+        },
+        {
+          id: 'edsff-perst0',
+          row: 1,
+          col: 1,
+          label: 'PERST0#',
+          hex: '1b (Run)',
+          state: 'clock-rst',
+          tooltip: 'PCIe Fundamental Hardware Reset (Active Low): recovers even hung controller FW (OCP PCI-5)',
+        },
+        {
+          id: 'edsff-smbus',
+          row: 1,
+          col: 2,
+          label: 'SMCLK/DAT',
+          hex: '400kHz',
+          state: 'sideband',
+          tooltip: '3.3V SMBus v3.2 2-wire OOB bus carrying MCTP / NVMe-MI health & thermal polling',
+        },
+        {
+          id: 'edsff-prsnt-led',
+          row: 1,
+          col: 3,
+          label: 'PRSNT#/LED',
+          hex: '1C/2C',
+          state: 'sideband',
+          tooltip: 'PRSNT0# hot-plug detect, DUALPORTEN#, Green Activity LED & Amber Fault LED',
+        },
+        {
+          id: 'edsff-lane-0-1',
+          row: 2,
+          col: 0,
+          label: 'PET/R 0..1',
+          hex: '1C Bay',
+          state: 'serdes',
+          tooltip: '1C Connector Lanes 0..1 (PETp0/n0, PERp0/n0..1): 64.0 GT/s PAM4 Port A primary lanes',
+        },
+        {
+          id: 'edsff-lane-2-3',
+          row: 2,
+          col: 1,
+          label: 'PET/R 2..3',
+          hex: '1C (x4)',
+          state: 'serdes',
+          tooltip: '1C Connector Lanes 2..3: completes x4 32 GB/s EDSFF E3.S / E1.S link (or 2x2 Dual-Port)',
+        },
+        {
+          id: 'edsff-lane-4-5',
+          row: 2,
+          col: 2,
+          label: 'PET/R 4..5',
+          hex: '2C Bay',
+          state: 'serdes',
+          tooltip: '2C Extension Bay Lanes 4..5 + REFCLK1± / PERST1# for x8 or Dual-Port 2x4 configurations',
+        },
+        {
+          id: 'edsff-lane-6-7',
+          row: 2,
+          col: 3,
+          label: 'PET/R 6..7',
+          hex: '2C (x8)',
+          state: 'serdes',
+          tooltip: '2C Extension Bay Lanes 6..7: completes x8 64 GB/s link bandwidth',
+        },
+        {
+          id: 'edsff-lane-8-9',
+          row: 3,
+          col: 0,
+          label: 'PET/R 8..9',
+          hex: '4C Bay',
+          state: 'serdes',
+          tooltip: '4C Orthogonal Bay Lanes 8..9 for high-bandwidth x16 AI/HBF storage endpoints',
+        },
+        {
+          id: 'edsff-lane-10-11',
+          row: 3,
+          col: 1,
+          label: 'PET/R 10..11',
+          hex: '4C Bay',
+          state: 'serdes',
+          tooltip: '4C Orthogonal Bay Lanes 10..11 (85-Ohm differential stripline)',
+        },
+        {
+          id: 'edsff-lane-12-13',
+          row: 3,
+          col: 2,
+          label: 'PET/R 12..13',
+          hex: '4C Bay',
+          state: 'serdes',
+          tooltip: '4C Orthogonal Bay Lanes 12..13 (64.0 GT/s PAM4)',
+        },
+        {
+          id: 'edsff-lane-14-15',
+          row: 3,
+          col: 3,
+          label: 'PET/R 14..15',
+          hex: '4C (x16)',
+          state: 'serdes',
+          tooltip: '4C Orthogonal Bay Lanes 14..15: completes full x16 128 GB/s unidirectional link',
+        },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'OCP Datacenter NVMe SSD Specification v2.8',
+        sectionRef: 'Section 10.1–10.7 (GFF-3..5, PCM-1..3, FFE1S-1..12, FFE3-1..6)',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'SFF-TA-1002 / SFF-TA-1008 / SFF-TA-1009 Compliance',
+            value: '1C (x4) / 2C (x8) / 4C (x16)',
+            description:
+              'Adheres to EDSFF E3/E1 mechanical & pin specifications with hot-swap (GFF-5), full/partial lane reversal (GFF-3), and x1/x2/x4 negotiation (GFF-4).',
+          },
+          {
+            name: 'SRIS & PERST# / PWRDIS / SMBus v3.2',
+            description:
+              'Supports Common Clock <-> SRIS switching on PERST# or power cycle (FFE3-3), PWRDIS cycling, 3.3V SMBus v3.2 (Vih max 3.465V), and Amber LED independence from 12V/PWRDIS.',
+          },
+        ],
+        notes:
+          'OCP PCM-1..3 bound sustained Max Average Power over 1 s windows (<= 2 ms sampling) and 100 us peak power windows (<= 1.3x–1.5x MAP).',
+        sourceCitation:
+          'OCP Datacenter NVMe SSD Specification v2.8, Section 10.1-10.7, pp. 232-238',
+      },
+    ],
+    sourceCitation:
+      'OCP Datacenter NVMe SSD Specification v2.8, Section 10.1-10.7 (FFE3-1..6, PCM-1..4), pp. 232-238; SFF-TA-1002 & SFF-TA-1009',
+  },
+  {
     id: 'pcie-endpoint-interface',
     name: 'PCIe Endpoint Function Interface (PF/VF)',
     shortLabel: 'Endpoint PF/VF',
@@ -309,6 +678,13 @@ export const entities: Entity[] = [
       'Physical/Virtual Function PCIe device interface exposing BAR0/BAR2, SR-IOV, and MSI-X',
     deepDetails:
       'Top-level PCI Express Endpoint Upstream Port container hosting Physical Functions (PFs) and SR-IOV Virtual Functions (VFs). Integrates Type 0 Configuration Space, 64-bit BAR0/BAR1 register windows, MSI-X Interrupt Table/PBA, AER fault logging, Transaction/Data Link/Physical Flit layers, DOE mailbox, and IDE encryption engine. Supports Function Level Reset (FLR) and up to 14-bit Tag Requester IDs.',
+    visualArchetype: 'connector-phy',
+    specs: [
+      { label: 'Link Width', value: 'PCIe 6.0 x4 (32 GB/s) / x16 (128 GB/s)' },
+      { label: 'Function Scale', value: 'PF0 + Up to 64 SR-IOV VFs (ARI)' },
+      { label: 'Requester Tags', value: '10-Bit / 14-Bit Extended Tags' },
+      { label: 'Reset & RBER', value: 'PXDCAP.FLRC=1b · RER=1b Mandatory' },
+    ],
     defaultStateVisual: {
       kind: 'BitfieldStrip',
       title: 'Endpoint Link Status & SR-IOV Control Summary',
@@ -475,6 +851,134 @@ export const entities: Entity[] = [
       'PCI Express Base Specification, Revision 6.0, Section 9.3.3, pp. 1450-1456; NVM Express over PCIe Transport Specification, Revision 1.4, Section 3.8.5, pp. 25-27',
   },
   {
+    id: 'pcie-sriov-vf-array',
+    name: 'SR-IOV Physical & Virtual Functions (PF0 + VF1..VF64)',
+    shortLabel: 'SR-IOV PF0/VF1..64',
+    category: 'virtualization-fabric',
+    planeTags: ['in-band-data', 'control-admin', 'security-crypto'],
+    parentId: 'pcie-endpoint-interface',
+    zoneColor: '#2563eb',
+    iconType: 'git-branch',
+    summary:
+      'Hardware SR-IOV PF0 + VF1..VF64 demultiplexer mapping ARI Requester IDs and strided VF BAR0 doorbell apertures to NVMe Primary/Secondary controllers',
+    deepDetails:
+      'Governed by the SR-IOV Extended Capability (ID 0010h, Ver 1h) in PF0 Type 0 Configuration Space. Programs TotalVFs/InitialVFs (up to 64 VFs), NumVFs (+10h), System Page Size (+20h), and VF BAR0/BAR1 (+24h/+28h), allocating each VFv an isolated MMIO aperture at VFBAR0 + (v - 1) * ApertureSize and an ARI 8-bit Function ID (First VF Offset + (v - 1) * VF Stride). Pairs directly with NVMe Virtualization Management (Admin Opcode 1Ch, Identify CNS 15h Secondary Controller List) to assign Flexible Resources—Virtual Queues (VQ) and Virtual Interrupts (VI)—before transitioning Secondary Controllers Online.',
+    visualArchetype: 'switch-fabric',
+    specs: [
+      { label: 'ExtCap ID', value: '0010h (SR-IOV v1 · ARI Hierarchy)' },
+      { label: 'VF Scaling', value: 'PF0 + VF1..VF64 (Offset=1, Stride=1)' },
+      { label: 'VF BAR0 Slice', value: 'VFBAR0 + (v-1) * PageSize Doorbells' },
+      { label: 'NVMe Binding', value: 'Opcode 1Ch Secondary Ctrl VQ/VI' },
+    ],
+    defaultStateVisual: {
+      kind: 'MappingTable',
+      title: 'SR-IOV PF0 / VF1..VF64 Requester ID, VF BAR0 & NVMe VQ/VI Map',
+      subtitle: 'ExtCap 0010h (NumVFs=64, ARI=1b) + NVMe Secondary Controller List (CNS 15h)',
+      sourceColumnLabel: 'PCIe Function (ARI RID)',
+      targetColumnLabel: 'BAR0 Aperture & NVMe Ctrl',
+      metaColumnLabel: 'Assigned VQ / VI & State',
+      entries: [
+        {
+          id: 'sriov-pf0',
+          sourceKey: 'PF0 (BDF 03:00.0)',
+          sourceHex: '0x0300',
+          targetValue: 'MLBAR 0xF800_0000 -> Primary CNTLID 0001h',
+          targetHex: '16 KiB',
+          meta: 'Virt Mgmt (1Ch) · VQ/VI Pool Owner',
+          status: 'valid',
+        },
+        {
+          id: 'sriov-vf1',
+          sourceKey: 'VF1 (ARI 03:00.1)',
+          sourceHex: '0x0301',
+          targetValue: 'VFBAR0 + 0x00_0000 -> Sec CNTLID 0011h',
+          targetHex: '16 KiB',
+          meta: '16 VQs / 16 VIs · Online (Guest VM 1)',
+          status: 'valid',
+        },
+        {
+          id: 'sriov-vf2',
+          sourceKey: 'VF2 (ARI 03:00.2)',
+          sourceHex: '0x0302',
+          targetValue: 'VFBAR0 + 0x00_4000 -> Sec CNTLID 0012h',
+          targetHex: '16 KiB',
+          meta: '16 VQs / 16 VIs · Online (Guest VM 2)',
+          status: 'valid',
+        },
+        {
+          id: 'sriov-vf3',
+          sourceKey: 'VF3 (ARI 03:00.3)',
+          sourceHex: '0x0303',
+          targetValue: 'VFBAR0 + 0x00_8000 -> Sec CNTLID 0013h',
+          targetHex: '16 KiB',
+          meta: '8 VQs / 8 VIs · Online (Container Pod)',
+          status: 'valid',
+        },
+        {
+          id: 'sriov-vf64',
+          sourceKey: 'VF64 (ARI 03:08.0)',
+          sourceHex: '0x0340',
+          targetValue: 'VFBAR0 + 0x0F_C000 -> Sec CNTLID 0050h',
+          targetHex: '16 KiB',
+          meta: '4 VQs / 4 VIs · Offline (Provisioned)',
+          status: 'pending',
+        },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: '9.3.3.1–9.3.3.14 (SR-IOV Extended Capability 0010h)',
+        requirementLevel: 'optional',
+        fieldsOrRegisters: [
+          {
+            name: 'InitialVFs / TotalVFs / NumVFs',
+            offset: '0Ch / 0Eh / 10h',
+            bits: '15:0',
+            access: 'RO / RW',
+            description: 'Configures active VF count <= TotalVFs while VF Enable (08h[0]) is 0b.',
+          },
+          {
+            name: 'First VF Offset / VF Stride',
+            offset: '14h / 16h',
+            bits: '15:0',
+            access: 'RO',
+            description: 'Computes 16-bit Routing ID for each VFv relative to PF0 Routing ID.',
+          },
+          {
+            name: 'System Page Size & VF BAR0..VF BAR5',
+            offset: '20h & 24h..38h',
+            access: 'RW',
+            description: 'Aligns per-VF BAR apertures to host page boundaries for zero-trap guest MMIO doorbells.',
+          },
+        ],
+        notes:
+          'Each VF supports independent Function Level Reset (FLR) without disturbing PF0 or sibling VFs.',
+        sourceCitation:
+          'PCI Express Base Specification, Revision 6.0, Section 9.3.3, pp. 1450-1463',
+      },
+      {
+        specName: 'NVM Express Base Specification, Revision 2.4',
+        sectionRef: 'Section 5.2.31 Virtualization Management (Opcode 1Ch) & Section 8.2.4',
+        requirementLevel: 'optional',
+        fieldsOrRegisters: [
+          {
+            name: 'Virtualization Management CDW10 (ACT / RT / CNTLID)',
+            bits: '31:0',
+            description:
+              'ACT=001b Primary Flexible Alloc, 011b/111b Secondary VQ/VI Assignment, 1000b/1001b Secondary Offline/Online.',
+          },
+        ],
+        notes:
+          'Secondary controllers bound to VFs remain Offline until PF0 assigns VQ/VI resources and enables Online state.',
+        sourceCitation:
+          'NVM Express Base Specification, Revision 2.4, Section 5.2.31 & 8.2.4, pp. 549-552, 770-771',
+      },
+    ],
+    sourceCitation:
+      'PCI Express Base Specification, Revision 6.0, Section 9.3.3, pp. 1450-1463; NVM Express Base Specification, Revision 2.4, Section 8.2.4, pp. 770-771',
+  },
+  {
     id: 'pcie-config-space',
     name: 'PCIe Type 0 Config Space & Extended Caps',
     shortLabel: 'Config Space',
@@ -487,6 +991,13 @@ export const entities: Entity[] = [
       '4 KiB PCIe config space: Device/Command/Status, PM, MSI-X, PCIe Cap, AER, SR-IOV, PASID, DOE, IDE',
     deepDetails:
       '4 KiB per-Function Configuration Space partitioned into PCI-compatible Type 0 Header (00h–3Fh), PCI Capabilities linked list (40h–FFh via CAP at 34h: PM 01h, MSI 05h, PCIe 10h, MSI-X 11h), and PCIe Extended Capabilities (100h–FFFh: AER 0001h, ACS 000Dh, SR-IOV 0010h, PASID 001Bh, DOE 002Eh, IDE 0030h). Defines MLBAR/MUBAR (BAR0/BAR1 at 10h–17h) mapping the NVMe Controller Properties and Doorbells as non-prefetchable 64-bit MMIO.',
+    visualArchetype: 'register-bank',
+    specs: [
+      { label: 'Space Size', value: '4 KiB ECAM / Function (000h–FFFh)' },
+      { label: 'BAR0 / BAR1', value: 'MLBAR/MUBAR 10h–17h (64-bit NP)' },
+      { label: 'Class Code', value: '01h / 08h / 02h (NVMe PCIe)' },
+      { label: 'ExtCap Chain', value: 'AER 0001h · SR-IOV 0010h · DOE 002Eh · IDE 0030h' },
+    ],
     defaultStateVisual: {
       kind: 'MappingTable',
       title: 'PCIe Type 0 Config Space & Extended Capability Map (000h–FFFh)',
@@ -665,6 +1176,13 @@ export const entities: Entity[] = [
       'Per-CQ interrupt address/data/mask entries and PBA enabling lockless per-core completion signaling',
     deepDetails:
       'Discovered via MSI-X Capability (Capability ID 11h) which specifies Table Size N-1 (up to 2048 vectors), MSI-X Enable (bit 15), Function Mask (bit 14), Table BIR/Offset (MTAB +04h), and PBA BIR/Offset (MPBA +08h). Each 16-byte Table Entry k at Table_base + k*16 holds Message Address (32b), Message Upper Address (32b), Message Data (32b), and Vector Control (bit 0 = Mask Bit, plus optional TPH Steering Tag). Pending Bit k sits at PBA_base + (k div 64)*8 bit (k mod 64).',
+    visualArchetype: 'register-bank',
+    specs: [
+      { label: 'Capability ID', value: 'MSIXCAP 11h (Table & PBA in BAR0)' },
+      { label: 'Max Vectors', value: 'Up to 2,048 Vectors (16B / Entry)' },
+      { label: 'Interrupt TLP', value: '1-DW Posted MWr (BE=1111b, RO=0b)' },
+      { label: 'ISR Masking', value: 'Per-Vector Mask[0] + 64-bit PBA' },
+    ],
     defaultStateVisual: {
       kind: 'MappingTable',
       title: 'MSI-X Vector Table (16B/Entry) & Pending Bit Array (PBA)',
@@ -805,6 +1323,13 @@ export const entities: Entity[] = [
       'Correctable (RxErr, Bad TLP/DLLP, Replay) and Uncorrectable (CTO, Poisoned TLP, ECRC) AER registers',
     deepDetails:
       'Advanced Error Reporting Extended Capability (ID 0001h, Capability Version 3h for Flit Mode). Separates Correctable errors (offset +10h: Receiver Error [0], Bad TLP [6], Bad DLLP [7], REPLAY_NUM Rollover [8], Replay Timer Timeout [12], Advisory Non-Fatal [13], Corrected Internal [14], Header Log Overflow [15]) from Uncorrectable errors (offset +04h: Data Link Protocol [4], Surprise Down [5], Poisoned TLP [12], FC Protocol [13], Completion Timeout [14], Completer Abort [15], Unexpected Cpl [16], Rx Overflow [17], Malformed TLP [18], ECRC [19], Unsupported Request [20], ACS Violation [21], IDE Check Failed [28], Misrouted IDE [29], PCRC Check Failed [30], TLP Translation Blocked [31]). Captures up to 14 DWs of Header Log in Flit Mode.',
+    visualArchetype: 'register-bank',
+    specs: [
+      { label: 'ExtCap ID', value: '0001h Version 3h (Flit Mode AER)' },
+      { label: 'Header Log', value: '14-DW TLP + OHC Capture (1Ch–5Ch)' },
+      { label: 'Sticky Masks', value: 'RW1CS Status · Survives FLR/Hot Reset' },
+      { label: 'OCP Mapping', value: 'Feeds Log C0h SMART-14 & SMART-53' },
+    ],
     defaultStateVisual: {
       kind: 'BitfieldStrip',
       title: 'AER Uncorrectable Error Status Register (AERCAP + 04h)',
@@ -1067,6 +1592,13 @@ export const entities: Entity[] = [
       'Generates/parses MRd/MWr/CplD/Msg TLPs, enforces Producer-Consumer ordering and Posted/Non-Posted/Cpl FC credits',
     deepDetails:
       'Constructs and consumes Transaction Layer Packets (TLPs) for Memory (MRd/MWr/DMWr/AtomicOp), I/O, Configuration (CfgRd0/CfgWr0), Messages (Msg/MsgD), and Completions (Cpl/CplD). In Flit Mode, TLPs use a 1DW-aligned Header Base with Type[7:0], TC[2:0], OHC[4:0] (consolidating Byte Enables, PASID, Steering Tags, IDE OHC-C), TS[2:0] (Trailer Size for ECRC/IDE MAC/PCRC), Attr[2:0], and Length[9:0] (up to 1024 DW). Gates transmissions on point-to-point Posted (PR), Non-Posted (NPR), and Completion (CPL) Flow Control credits, including Flit Mode Shared/Merged FC.',
+    visualArchetype: 'controller-asic',
+    specs: [
+      { label: 'Header Layout', value: '1DW-Aligned Flit Base + OHC-A/B/C/E' },
+      { label: 'Max Payload', value: 'MPS 512B – 4096B (Up to 1024 DW)' },
+      { label: 'Flow Control', value: 'Shared & Merged VC Credits (PR/NPR/CPL)' },
+      { label: 'Ordering', value: 'Producer-Consumer · RO=0b CQE/MSI-X' },
+    ],
     defaultStateVisual: {
       kind: 'BitfieldStrip',
       title: 'Flit Mode TLP Header Base DW0 (Byte 0..3)',
@@ -1219,6 +1751,13 @@ export const entities: Entity[] = [
       'Manages DL_Init, UpdateFC DLLPs, sequence numbers, LCRC, and Ack/Nak replay buffer',
     deepDetails:
       'Ensures reliable link-level packet delivery between adjacent PCIe Ports. In Flit Mode, DLLP payloads and Flit-level Ack/Nak are packed directly into the 6-byte DLP field (DLP0..DLP5) of each 256B Flit: DLP0[7:6] Flit Usage, DLP0[3:2] Replay Command (00b=Explicit SeqNum, 01b=Ack, 10b=Standard Nak, 11b=Selective Nak), 10-bit Flit Sequence Number across DLP0[1:0]+DLP1[7:0], and 32-bit DLP2..5 carrying either regular DLLPs (InitFC1/2, UpdateFC, PM, Link Management L0p), Optimized_Update_FC (shared NPRH+PRH+PRD credits), or Flit_Marker (Nullified/Poisoned Flit_Status & PTM). Tracks TX Retry Buffer (LLRB) for Standard/Selective Replay; DLP bytes themselves are never replayed from LLRB.',
+    visualArchetype: 'queue-ring',
+    specs: [
+      { label: 'DLP Field', value: '6 Bytes / Flit (Flit Bytes 236..241)' },
+      { label: 'Sequence Space', value: '10-Bit Flit SeqNum (1..1023) in LLRB' },
+      { label: 'Nak Replay', value: 'Selective Nak (11b) & Standard Nak (10b)' },
+      { label: 'DLP2..5 Modes', value: 'DLLP · Optimized_Update_FC · Flit_Marker' },
+    ],
     defaultStateVisual: {
       kind: 'RingBuffer',
       title: 'Flit Mode TX Link Layer Retry Buffer (LLRB)',
@@ -1376,6 +1915,13 @@ export const entities: Entity[] = [
       'LTSSM state machine, 64.0 GT/s PAM4 signaling, 256-byte Flit framing, lightweight FEC, and ASPM L1',
     deepDetails:
       'Implements 1b/1b encoding at 64.0 GT/s using Gray-coded 4-level Pulse Amplitude Modulation (PAM4, 2 bits per UI) with precoding and scrambling. Frames fixed 256-byte Flits containing 236B TLP payload, 6B DLP, 8B CRC (covering Bytes 0..241), and 6B 3-way interleaved FEC ECC (Bytes 250..255: ECC0/ECC1/ECC2, each correcting 1-byte errors across 3 interleaved groups to survive up to 16-bit burst errors per lane). Runs the LTSSM (Detect, Polling, Configuration, Recovery, L0, L0p dynamic width scaling via Link Management DLLP, L1/L1 PM Substates; L0s forbidden in Flit Mode).',
+    visualArchetype: 'connector-phy',
+    specs: [
+      { label: 'Modulation', value: '64.0 GT/s Gray-Coded PAM4 (2b/UI)' },
+      { label: 'Flit Integrity', value: '8B Flit CRC + 6B 3-Way Interleaved FEC' },
+      { label: 'FEC Tolerance', value: '1B/Group ECC (16-bit Lane Burst Safe)' },
+      { label: 'LTSSM States', value: 'L0 · L0p Dynamic Width · L1 Substates' },
+    ],
     defaultStateVisual: {
       kind: 'CellMatrix',
       title: 'PCIe 6.0 256-Byte Flit Layout (x16 Interleaved View, Table 4-10)',
@@ -1469,6 +2015,13 @@ export const entities: Entity[] = [
       'Config-space DOE protocol mailbox carrying CMA/SPDM attestation and IDE_KM key-management objects',
     deepDetails:
       'PCIe Extended Capability (ID 002Eh, Version 1h) providing a config-space request/response mailbox over CfgRd0/CfgWr0 transactions. System firmware/software writes 2DW..256KDW Data Objects (Header DW0: Vendor ID [15:0] + Data Object Type [23:16]; Header DW1: Length [17:0]) DW-by-DW into DOE Write Data Mailbox (+10h), sets DOE Go (+08h[31]), monitors DOE Busy (+0Ch[0]) and Data Object Ready (+0Ch[31]) or optional MSI/MSI-X interrupt, and drains responses via DOE Read Data Mailbox (+14h). Carries DOE Discovery, CMA/SPDM attestation, and IDE_KM key-programming payloads.',
+    visualArchetype: 'security-hsm',
+    specs: [
+      { label: 'ExtCap ID', value: '002Eh Version 1h (Config Mailbox)' },
+      { label: 'Object Size', value: '2 DW – 256K DW (Up to 1 MiB)' },
+      { label: 'Mailbox Ports', value: 'Write Data +10h · Read Data +14h' },
+      { label: 'Payloads', value: 'DOE Discovery · CMA/SPDM · IDE_KM' },
+    ],
     defaultStateVisual: {
       kind: 'BitfieldStrip',
       title: 'DOE Status (+0Ch) & Control (+08h) Mailbox State (Ext Cap 002Eh)',
@@ -1623,6 +2176,13 @@ export const entities: Entity[] = [
       'AES-GCM link/selective stream encryption and MAC integrity protection on PCIe TLP/Flit traffic',
     deepDetails:
       'PCIe Extended Capability (ID 0030h, Version 1h) providing inline AES-GCM-256 confidentiality, integrity, and replay protection over Link IDE Streams (0..8 per-TC) and Selective IDE Streams (0..255 RID/Address-associated, traversing Switches). Secures TLP Data Payloads as AES-GCM plaintext, authenticates TLP Header/prefixes as Additional Authenticated Data (AAD), and appends a 96-bit (3DW) MAC trailer (plus optional 1DW PCRC). In Flit Mode, IDE metadata (K key-set bit, T TEE bit, Stream_ID, Sub-Stream, PR_Sent_Counter) is carried in OHC-C with Trailer Size TS=101b/110b; keys are provisioned and rotated via IDE_KM over DOE or Secured MCTP.',
+    visualArchetype: 'security-hsm',
+    specs: [
+      { label: 'ExtCap ID', value: '0030h Version 1h (Link & Selective)' },
+      { label: 'Cipher Suite', value: 'AES-GCM-256 + Header AAD' },
+      { label: 'Auth Trailer', value: '96-Bit (3DW) MAC + Optional 1DW PCRC' },
+      { label: 'Flit Prefix', value: 'OHC-C (Key Toggle K · Anti-Replay)' },
+    ],
     defaultStateVisual: {
       kind: 'BitfieldStrip',
       title: 'Selective IDE Stream Control Register (Ext Cap 0030h)',

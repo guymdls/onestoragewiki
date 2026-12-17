@@ -10,10 +10,18 @@ export const entities: Entity[] = [
     parentId: null,
     zoneColor: '#0EA5E9',
     iconType: 'server',
+    layoutTier: 0,
+    visualArchetype: 'cpu-socket',
+    specs: [
+      { label: 'Compute Complex', value: 'Multi-Core xPU + AI GPU' },
+      { label: 'Memory Subsystem', value: '8-Ch DDR5-6400 + 8-Hi HBM3e' },
+      { label: 'I/O Root Fabric', value: 'PCIe 6.0 x16 Flit (64.0 GT/s)' },
+      { label: 'OOB Management', value: 'BMC MCTP (SMBus / VDM / eSPI)' },
+    ],
     summary:
-      'Top-level datacenter server platform hosting user-space applications, OS storage stack, xPU/CPU cores, DRAM, PCIe Root Complex, and BMC.',
+      'Top-level datacenter server platform hosting user-space applications, OS storage stack, xPU/CPU cores, DDR5 IMC/DIMMs, AI GPU + HBM3e + GPUDirect Storage, multi-engine PCIe 6.0 Root Complex, and BMC.',
     deepDetails:
-      'Hierarchical compute-and-I/O server architecture integrating high-speed processor-memory interconnects with a PCIe Root Complex for NVMe storage endpoints and an out-of-band Management Controller (BMC) connected via 2-Wire (SMBus/I2C/I3C) and PCIe VDM MCTP links.',
+      'Hierarchical compute-and-I/O datacenter server architecture integrating directory-coherent multi-core processors and 8-channel DDR5-6400 memory with an AI GPU / HBM3e accelerator complex, a 6-engine PCIe 6.0 Root Complex (Host Bridge, IOMMU, Root Ports with ACS P2P, DMA Engine, RCEC/MSI-X Interrupt Remapping, and PCH Southbridge), and an out-of-band Baseboard Management Controller (BMC).',
     specOverlays: [
       {
         specName: 'Operating Systems: Three Easy Pieces (OSTEP)',
@@ -23,12 +31,12 @@ export const entities: Entity[] = [
           {
             name: 'Memory Bus',
             description:
-              'Short, high-bandwidth proprietary interconnect linking CPU cores directly to system DRAM.',
+              'Short, high-bandwidth coherent memory interconnect linking CPU cores and IMC directly to system DDR5 DRAM.',
           },
           {
             name: 'General I/O Bus (PCI / PCIe)',
             description:
-              'Hierarchical I/O fabric bridged by the Root Complex for high-throughput NVMe storage endpoints.',
+              'Hierarchical split-transaction PCIe fabric bridged by the Root Complex for high-throughput NVMe storage and peer-to-peer GPU endpoints.',
           },
         ],
         notes:
@@ -41,13 +49,13 @@ export const entities: Entity[] = [
         requirementLevel: 'informative',
         fieldsOrRegisters: [
           {
-            name: 'Kernel-to-Device Stack',
+            name: 'Kernel-to-Device & P2P Stack',
             description:
-              'User applications -> VFS/Page Cache or io_uring -> blk-mq -> NVMe PCIe driver -> PCIe Root Complex -> NVMe SSD.',
+              'User applications / CUDA cuFile -> VFS/Page Cache or io_uring -> blk-mq -> NVMe PCIe driver -> PCIe 6.0 Root Complex -> NVMe SSD.',
           },
         ],
         notes:
-          'End-to-end host storage latency combines software submission overhead, memory translation, and PCIe DMA transport.',
+          'End-to-end host storage latency combines software submission overhead, virtual/IOVA address translation, and PCIe DMA transport.',
         sourceCitation: 'book-systems-perf-2e Ch. 3 Sec. 3.3 (p. 150), Ch. 9 Sec. 9.4 (pp. 481-488)',
       },
     ],
@@ -55,17 +63,24 @@ export const entities: Entity[] = [
   },
   {
     id: 'host-user-app',
-    name: 'User-Space Application & io_uring Engine',
+    name: 'User-Space Application & io_uring / cuFile Engine',
     shortLabel: 'User App / io_uring',
     category: 'software-layer',
-    planeTags: ['in-band-data'],
+    planeTags: ['in-band-data', 'control-admin'],
     parentId: 'host-system',
     zoneColor: '#38BDF8',
     iconType: 'terminal',
+    visualArchetype: 'software-stack',
+    specs: [
+      { label: 'Async Ring IPC', value: 'Linux io_uring SQ/CQ mmap' },
+      { label: 'Direct I/O Modes', value: 'O_DIRECT / URING_CMD / GDS' },
+      { label: 'Submission Model', value: 'io_uring_enter(2) / SQPOLL' },
+      { label: 'Zero-Copy Path', value: 'Fixed Buffers & BAR1 P2P' },
+    ],
     summary:
-      'User-space workload submitting buffered POSIX I/O or lockless async I/O via shared io_uring Submission/Completion ring buffers.',
+      'User-space workload submitting buffered POSIX I/O, lockless async I/O via shared io_uring rings, or GPUDirect Storage cuFile P2P reads.',
     deepDetails:
-      'Introduced in Linux 5.1, io_uring maps a pair of shared ring buffers (Submission Queue and Completion Queue) between user space and kernel space via mmap(2). Applications enqueue SQEs and reap CQEs in user memory, amortizing or eliminating per-I/O syscall and context-switch overhead via io_uring_enter(2) or kernel SQPOLL.',
+      'Introduced in Linux 5.1, io_uring maps a pair of shared ring buffers (Submission Queue and Completion Queue) between user space and kernel space via mmap(2). Applications enqueue SQEs and reap CQEs in user memory, amortizing or eliminating per-I/O syscall and context-switch overhead via io_uring_enter(2) or kernel SQPOLL, and coordinate CUDA cuFile (GPUDirect Storage) zero-copy BAR1 P2P transfers for AI training and checkpoint workloads.',
     defaultStateVisual: {
       kind: 'RingBuffer',
       title: 'io_uring Shared Submission / Completion Ring',
@@ -195,10 +210,17 @@ export const entities: Entity[] = [
     parentId: 'host-system',
     zoneColor: '#0284C7',
     iconType: 'layers',
+    visualArchetype: 'software-stack',
+    specs: [
+      { label: 'Storage Stack', value: 'VFS -> blk-mq -> nvme.ko' },
+      { label: 'Page Granularity', value: '4 KiB / 2 MiB HugePages' },
+      { label: 'DMA Subsystem', value: 'IOMMU IOVA & PCI P2PDMA' },
+      { label: 'Completion Model', value: 'Per-Core MSI-X & IOPOLL' },
+    ],
     summary:
-      'Linux kernel virtual memory, VFS/file system, blk-mq multi-queue block layer, and NVMe PCIe host driver stack.',
+      'Linux kernel virtual memory, VFS/file system, blk-mq multi-queue block layer, PCI P2PDMA, and NVMe PCIe host driver stack.',
     deepDetails:
-      'Encapsulates privileged device control, filesystem-to-block abstraction, virtual memory page management, and protocol-specific NVMe submission/completion handling. Keeps higher OS layers device-neutral above the generic block layer while exposing O_DIRECT and io_uring fast paths.',
+      'Encapsulates privileged device control, filesystem-to-block abstraction, virtual memory page management, PCI peer-to-peer DMA (pci_p2pdma / nvidia-fs), and protocol-specific NVMe submission/completion handling. Keeps higher OS layers device-neutral above the generic block layer while exposing O_DIRECT, io_uring, and GPUDirect Storage fast paths.',
     specOverlays: [
       {
         specName: 'Operating Systems: Three Easy Pieces (OSTEP)',
@@ -227,8 +249,15 @@ export const entities: Entity[] = [
     parentId: 'host-os-kernel',
     zoneColor: '#06B6D4',
     iconType: 'folder',
+    visualArchetype: 'software-stack',
+    specs: [
+      { label: 'Cache Granularity', value: '4 KiB Page Frames (xarray)' },
+      { label: 'Direct Bypass', value: 'O_DIRECT (Extent-Mapped)' },
+      { label: 'Persistence Sync', value: 'fsync(2) / O_SYNC / FUA' },
+      { label: 'Writeback Policy', value: 'Dirty Ratio / Background Flush' },
+    ],
     summary:
-      'Virtual File System, inode/extent/journal metadata, and unified Page Cache bypassed by O_DIRECT.',
+      'Virtual File System, inode/extent/journal metadata, and unified Page Cache bypassed by O_DIRECT and GPUDirect Storage.',
     deepDetails:
       'In Linux, the unified Page Cache absorbs the legacy block buffer cache and caches file data in 4 KiB pages. Reads hit RAM when cached; buffered writes mark pages dirty for deferred write-back flushing or synchronous commit via fsync(2)/O_SYNC. Opening with O_DIRECT bypasses page caching and write buffering while still resolving file-to-disk extent mappings.',
     defaultStateVisual: {
@@ -299,6 +328,13 @@ export const entities: Entity[] = [
     parentId: 'host-os-kernel',
     zoneColor: '#0EA5E9',
     iconType: 'list-ordered',
+    visualArchetype: 'queue-ring',
+    specs: [
+      { label: 'Staging Queues', value: 'Per-CPU Lockless ctx' },
+      { label: 'Hardware Queues', value: '1:1 hctx <-> NVMe I/O SQ' },
+      { label: 'Tag Allocation', value: 'sbitmap Hardware Tag Ring' },
+      { label: 'I/O Schedulers', value: 'none / kyber / mq-deadline' },
+    ],
     summary:
       'Per-CPU software staging queues mapped to hardware dispatch queues with tag allocation and I/O merging.',
     deepDetails:
@@ -367,10 +403,17 @@ export const entities: Entity[] = [
     parentId: 'host-os-kernel',
     zoneColor: '#2563EB',
     iconType: 'file-code',
+    visualArchetype: 'software-stack',
+    specs: [
+      { label: 'SQE / CQE Format', value: '64B Command / 16B CQE' },
+      { label: 'DMA Descriptors', value: 'PRP1/PRP2 Lists & 16B SGLs' },
+      { label: 'Doorbell Aperture', value: 'BAR0 + 1000h (4B Stride)' },
+      { label: 'P2P DMA Support', value: 'PCI P2PDMA & GPU BAR1 SGL' },
+    ],
     summary:
-      'Builds 64B SQEs, PRP/SGL descriptor chains, writes SQ tail / Shadow Doorbells, and handles MSI-X IRQs or iopoll.',
+      'Builds 64B SQEs, PRP/SGL descriptor chains (Host DRAM or GPU BAR1 P2P), writes SQ tail / Shadow Doorbells, and handles MSI-X IRQs or iopoll.',
     deepDetails:
-      'The host NVMe PCIe driver (nvme.ko) translates blk-mq tagged requests into 64-byte NVMe Submission Queue Entries (SQEs) in host DRAM, constructs Physical Region Page (PRP1/PRP2 + PRP Lists) or Scatter Gather List (SGL) DMA descriptors, rings SQyTDBL (or updates Shadow Doorbell/EventIdx), and harvests 16-byte CQEs via MSI-X IRQ handlers or polling before advancing CQyHDBL.',
+      'The host NVMe PCIe driver (nvme.ko) translates blk-mq tagged requests and GPUDirect Storage P2P requests into 64-byte NVMe Submission Queue Entries (SQEs) in host DRAM, constructs Physical Region Page (PRP1/PRP2 + PRP Lists) or Scatter Gather List (SGL) DMA descriptors targeting either Host DRAM IOVAs or GPU BAR1 PCIe physical addresses, rings SQyTDBL (or updates Shadow Doorbell/EventIdx), and harvests 16-byte CQEs via MSI-X IRQ handlers or polling before advancing CQyHDBL.',
     defaultStateVisual: {
       kind: 'BitfieldStrip',
       title: 'NVMe SQE Command Dword 0 (CDW0) Builder',
@@ -395,7 +438,7 @@ export const entities: Entity[] = [
           description: 'PRP or SGL for Data Transfer (00b=PRPs, 01b=SGLs MPTR Addr, 10b=SGLs MPTR Segment).',
           enumOptions: [
             { label: 'PRPs Used', value: '00b', hex: '0x0', notes: 'Mandatory for Admin commands over PCIe' },
-            { label: 'SGLs MPTR Addr', value: '01b', hex: '0x1', notes: 'Contiguous metadata buffer' },
+            { label: 'SGLs MPTR Addr', value: '01b', hex: '0x1', notes: 'Contiguous metadata / P2P SGL' },
             { label: 'SGLs MPTR Seg', value: '10b', hex: '0x2', notes: 'Qword-aligned single SGL segment' },
           ],
         },
@@ -451,17 +494,17 @@ export const entities: Entity[] = [
               'CDW0 (OPC/FUSE/PSDT/CID), NSID, CDW2-3, MPTR, PRP1/PRP2 or SGL1 (Bytes 24..39), CDW10..CDW15.',
           },
           {
-            name: 'PRP Entry & PRP List',
+            name: 'PRP Entry & SGL Data Block',
             bits: '63:00',
-            size: '8 bytes per entry',
+            size: '8B PRP / 16B SGL',
             description:
-              'Page Base Address + Offset (sized by CC.MPS, dword aligned); PRPs mandatory for Admin commands on PCIe.',
+              'Page Base Address + Offset (PRPs) or arbitrary 64-bit PCIe DMA address + 32-bit length (SGL Type 0h).',
           },
         ],
         notes:
           'Host writes SQyTDBL at BAR0+1000h+(2y*(4<<CAP.DSTRD)) after placing SQEs in DRAM.',
         sourceCitation:
-          'nvme-base-2.4 Sec. 4.1.1 Fig. 92-93 (pp. 165-167), Sec. 4.3.1 (pp. 184-185); nvme-pcie-transport Sec. 3.1.2 & Annex A (pp. 9-10, 47-48)',
+          'nvme-base-2.4 Sec. 4.1.1 Fig. 92-93 (pp. 165-167), Sec. 4.3.1-4.3.2 (pp. 184-189); nvme-pcie-transport Sec. 3.1.2 & Annex A (pp. 9-10, 47-48)',
       },
     ],
     sourceCitation:
@@ -469,17 +512,24 @@ export const entities: Entity[] = [
   },
   {
     id: 'host-cpu-complex',
-    name: 'Host CPU / xPU Complex',
+    name: 'Host CPU / xPU Socket Complex',
     shortLabel: 'CPU Complex',
     category: 'compute-hardware',
     planeTags: ['in-band-data', 'control-admin'],
     parentId: 'host-system',
     zoneColor: '#6366F1',
     iconType: 'cpu',
+    visualArchetype: 'cpu-socket',
+    specs: [
+      { label: 'On-Die Mesh / UPI', value: '2D Coherent Mesh · 512 GB/s' },
+      { label: 'Cache Hierarchy', value: 'L1d 48KB · L2 2MB · LLC 128MB' },
+      { label: 'Memory Channels', value: '8-Ch DDR5-6400 (409.6 GB/s)' },
+      { label: 'Direct Cache I/O', value: 'DDIO / DCA + PCIe TPH ST' },
+    ],
     summary:
-      'Multi-core processor / xPU complex with coherent L1/L2/L3 cache hierarchy, MMU/TLBs, and memory controllers.',
+      'Server CPU socket complex integrating out-of-order cores, MMU/TLBs, MESIF/MOESI shared LLC coherency directory with DDIO, and 8-channel DDR5-6400 IMC.',
     deepDetails:
-      'Connects execution cores, translation lookaside buffers, shared last-level cache (LLC), and DRAM memory controllers via high-speed point-to-point coherent interconnects. Coordinates snooping/directory coherence when PCIe Root Complex DMA writes/reads DRAM or injects directly into LLC.',
+      'Connects superscalar execution cores, multi-level TLBs, distributed shared last-level cache (LLC) slices with directory-based coherence (MESIF/MOESI), and integrated DDR5-6400 memory controllers over a 512 GB/s 2D coherent mesh. Coordinates hardware cache snooping and Data Direct I/O (DDIO / PCIe TPH Steering Tag) cache-way allocation when PCIe 6.0 DMA writes/reads traverse the Root Complex.',
     specOverlays: [
       {
         specName: "Computer Systems: A Programmer's Perspective, 3rd Ed.",
@@ -487,9 +537,9 @@ export const entities: Entity[] = [
         requirementLevel: 'informative',
         fieldsOrRegisters: [
           {
-            name: 'Shared L3 Cache & Memory Controller',
+            name: 'Shared L3 Cache & Integrated Memory Controller',
             description:
-              '16-way set-associative 64B-line shared LLC and integrated DDR memory controller bridging cores and I/O bridge.',
+              '16-way set-associative 64B-line shared LLC and integrated DDR memory controller bridging cores and high-speed I/O bridge.',
           },
         ],
         notes:
@@ -498,24 +548,31 @@ export const entities: Entity[] = [
       },
     ],
     sourceCitation:
-      'book-csapp-3e Ch. 9 Sec. 9.7 Fig. 9.21 (p. 862); book-hennessy-patterson-5e Ch. 5 Sec. 5.1-5.2 (pp. 378-382)',
+      'book-csapp-3e Ch. 9 Sec. 9.7 Fig. 9.21 (p. 862); book-hennessy-patterson-5e Ch. 5 Sec. 5.1-5.4 (pp. 355-385)',
   },
   {
     id: 'host-cpu-core',
-    name: 'CPU Core, L1/L2/L3 Cache & Store Buffer',
-    shortLabel: 'CPU Core & LLC',
+    name: 'CPU Core, Private L1/L2 Cache & Store Buffer',
+    shortLabel: 'CPU Core & SB',
     category: 'processor-unit',
     planeTags: ['in-band-data', 'control-admin'],
     parentId: 'host-cpu-complex',
     zoneColor: '#818CF8',
     iconType: 'microchip',
+    visualArchetype: 'cpu-socket',
+    specs: [
+      { label: 'Execution Engine', value: 'Out-of-Order Superscalar + AVX' },
+      { label: 'Private Caches', value: 'L1i 32KB · L1d 48KB · L2 2MiB' },
+      { label: 'Store Buffer', value: 'FIFO Write-Buffer (wmb Drain)' },
+      { label: 'Interrupt Target', value: 'Local x2APIC Vector ISR' },
+    ],
     summary:
-      'Execution pipeline, store buffer, and MESI/directory-coherent L1/L2/LLC hierarchy interacting with PCIe DMA.',
+      'Execution pipeline, FIFO store buffer, Local x2APIC, and coherent L1/L2 cache hierarchy interacting with LLC and PCIe DMA.',
     deepDetails:
-      'Stores buffer effective addresses and values in the store buffer before committing to the L1 data cache and draining toward L2/LLC. Cache coherence protocols serialize writes per cache line so DMA completions, CQE phase-tag polling, and MSI-X ISR reads observe consistent memory.',
+      'Stores buffer effective addresses and values in the per-core Store Buffer before committing to the L1 data cache and draining toward L2/LLC. Memory barriers (wmb/sfence) drain SQE/PRP descriptor writes ahead of uncacheable MMIO doorbells, while x2APIC vector delivery wakes per-core completion ISRs to harvest DDIO-warmed CQEs.',
     defaultStateVisual: {
       kind: 'CellMatrix',
-      title: 'CPU Store Buffer & Coherent LLC 64B Cache Lines',
+      title: 'CPU Store Buffer & Core Cache 64B Lines',
       subtitle: 'MESI/Directory coherence state across SQE/CQE/DMA cache lines',
       columns: 4,
       rows: 2,
@@ -564,6 +621,95 @@ export const entities: Entity[] = [
       'book-hennessy-patterson-5e Ch. 3 (pp. 202-204), Ch. 5 Sec. 5.2 (pp. 381-382); book-csapp-3e Ch. 9 Sec. 9.7 (p. 862)',
   },
   {
+    id: 'host-cpu-cache-llc',
+    name: 'L1/L2 Cache & Shared LLC Coherency Directory (MESIF/MOESI & DDIO)',
+    shortLabel: 'LLC & Directory',
+    category: 'cache-hierarchy',
+    planeTags: ['in-band-data', 'control-admin'],
+    parentId: 'host-cpu-complex',
+    zoneColor: '#6366F1',
+    iconType: 'grid-3x3',
+    visualArchetype: 'cpu-socket',
+    specs: [
+      { label: 'LLC Capacity', value: '128 MiB 16-Way (64B Lines)' },
+      { label: 'Directory Protocol', value: 'MESIF / MOESI Sharer Vector' },
+      { label: 'DDIO / DCA Ways', value: '2 Ways + PCIe TPH Steering' },
+      { label: 'Mesh Bandwidth', value: '512 GB/s Non-Blocking Ring/2D' },
+    ],
+    summary:
+      'Distributed shared Last-Level Cache (LLC) slices with MESIF/MOESI directory bit-vectors and PCIe DDIO/DCA direct cache-way injection.',
+    deepDetails:
+      'Eliminates broadcast snooping bottlenecks across high-core-count sockets by tracking per-64B-line sharer bit-vectors and exclusive/forward/owned states in distributed LLC slice directories. Implements Data Direct I/O (DDIO / Direct Cache Access) paired with PCIe 6.0 TLP Processing Hints (TPH PH=10b DWHR and 16-bit Steering Tags), allocating up to 2 associative LLC ways for inbound PCIe DMA writes (such as 16B NVMe CQEs and hot 4 KiB descriptors) so target CPU cores consume completions with zero DDR5 round-trip latency.',
+    defaultStateVisual: {
+      kind: 'CellMatrix',
+      title: '16-Way Shared LLC Slice, Coherency Directory & PCIe DDIO Ways',
+      subtitle: 'Way [0..1] DDIO / TPH I/O Allocation · Way [2..15] MESIF/MOESI Core Sharer Directory',
+      columns: 4,
+      rows: 4,
+      legend: [
+        { state: 'ddio-alloc', label: 'DDIO / TPH Way', color: '#06B6D4' },
+        { state: 'modified', label: 'Modified (M)', color: '#F59E0B' },
+        { state: 'forward-owned', label: 'Forward / Owned (F/O)', color: '#10B981' },
+        { state: 'shared', label: 'Shared (S)', color: '#3B82F6' },
+        { state: 'invalid', label: 'Invalid (I)', color: '#64748B' },
+      ],
+      cells: [
+        { id: 'llc-dir-way-0-0', row: 0, col: 0, label: 'W0 DDIO', hex: 'CQE1', state: 'ddio-alloc', tooltip: 'Way 0 (DDIO/TPH ST=0x01): Inbound 16B NVMe CQE allocated directly in LLC' },
+        { id: 'llc-dir-way-0-1', row: 0, col: 1, label: 'W1 DDIO', hex: 'META', state: 'ddio-alloc', tooltip: 'Way 1 (DDIO/TPH): Hot PCIe DMA descriptor cache line' },
+        { id: 'llc-dir-way-0-2', row: 0, col: 2, label: 'W2 [M]', hex: 'SQE1', state: 'modified', tooltip: 'Way 2: Dirty 64B SQE owned by Core 1 [Dir=0x0002]' },
+        { id: 'llc-dir-way-0-3', row: 0, col: 3, label: 'W3 [F]', hex: 'PRPL', state: 'forward-owned', tooltip: 'Way 3: MESIF Forward responder for clean shared PRP List [Dir=0x0006]' },
+        { id: 'llc-dir-way-1-0', row: 1, col: 0, label: 'W4 [S]', hex: 'BUF0', state: 'shared', tooltip: 'Way 4: Clean shared user buffer line [Dir=0x0003]' },
+        { id: 'llc-dir-way-1-1', row: 1, col: 1, label: 'W5 [O]', hex: 'SHDB', state: 'forward-owned', tooltip: 'Way 5: MOESI Owned dirty Shadow Doorbell shared without DRAM flush' },
+        { id: 'llc-dir-way-1-2', row: 1, col: 2, label: 'W6 [S]', hex: 'RING', state: 'shared', tooltip: 'Way 6: io_uring SQ/CQ pointers [Dir=0x0005]' },
+        { id: 'llc-dir-way-1-3', row: 1, col: 3, label: 'W7 [M]', hex: 'HCTX', state: 'modified', tooltip: 'Way 7: blk-mq hctx0 sbitmap tag word [Dir=0x0002]' },
+        { id: 'llc-dir-way-2-0', row: 2, col: 0, label: 'W8 [S]', hex: 'PTE4', state: 'shared', tooltip: 'Way 8: Cached CR3 L4 PTE block [Dir=0x000F]' },
+        { id: 'llc-dir-way-2-1', row: 2, col: 1, label: 'W9 [F]', hex: 'ATPT', state: 'forward-owned', tooltip: 'Way 9: IOMMU root/context table line cached in LLC' },
+        { id: 'llc-dir-way-2-2', row: 2, col: 2, label: 'W10 [I]', hex: 'DMA2', state: 'invalid', tooltip: 'Way 10: Invalidated after non-allocating inbound bulk DMA write' },
+        { id: 'llc-dir-way-2-3', row: 2, col: 3, label: 'W11 [S]', hex: 'CODE', state: 'shared', tooltip: 'Way 11: nvme_irq() text cache line [Dir=0x00FF]' },
+        { id: 'llc-dir-way-3-0', row: 3, col: 0, label: 'W12 [M]', hex: 'BIO0', state: 'modified', tooltip: 'Way 12: Kernel struct bio slab object [Dir=0x0002]' },
+        { id: 'llc-dir-way-3-1', row: 3, col: 1, label: 'W13 [S]', hex: 'INOD', state: 'shared', tooltip: 'Way 13: VFS extent status tree node' },
+        { id: 'llc-dir-way-3-2', row: 3, col: 2, label: 'W14 [I]', hex: 'FREE', state: 'invalid', tooltip: 'Way 14: Evicted clean victim way' },
+        { id: 'llc-dir-way-3-3', row: 3, col: 3, label: 'W15 [I]', hex: 'FREE', state: 'invalid', tooltip: 'Way 15: Available associative replacement way' },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'Computer Architecture: A Quantitative Approach, 5th Ed.',
+        sectionRef: 'Chapter 5, Section 5.4 (Directory-Based Coherence, pp. 378-385)',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'LLC Directory Sharer Bit-Vector',
+            size: '1 bit per core + state',
+            description:
+              'Tracks exact caching cores and owner for every 64B cache block to replace broadcast snoops with targeted invalidations/forwards.',
+          },
+        ],
+        notes:
+          'Scales cache coherence bandwidth across multi-core and multi-socket server meshes.',
+        sourceCitation: 'book-hennessy-patterson-5e Ch. 5 Sec. 5.4 (pp. 378-385)',
+      },
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: 'Section 6.17 (TLP Processing Hints — TPH & Steering Tags)',
+        requirementLevel: 'optional',
+        fieldsOrRegisters: [
+          {
+            name: 'PH[1:0] = 10b (Target: DWHR) & Steering Tag (ST)',
+            bits: 'PH[1:0] + 8/16-bit ST',
+            description:
+              'Signals Device-Writes-Host-Reads-Soon usage with per-MSI-X-vector Steering Tag so Root Complex DDIO injects TLPs into the target LLC slice.',
+          },
+        ],
+        notes:
+          'Caps non-temporal I/O allocation to dedicated DDIO ways (typically 2 ways) to prevent bulk storage reads from thrashing hot CPU working sets.',
+        sourceCitation: 'pcie-base-6.0 Sec. 6.17.1-6.17.2 Table 6-13 (pp. 778-780)',
+      },
+    ],
+    sourceCitation:
+      'book-hennessy-patterson-5e Ch. 5 Sec. 5.4 (pp. 378-385); pcie-base-6.0 Sec. 6.17 (pp. 778-780); book-csapp-3e Ch. 9 Sec. 9.7 (p. 862)',
+  },
+  {
     id: 'host-mmu-tlb',
     name: 'CPU MMU & Multi-Level TLB',
     shortLabel: 'MMU & TLB',
@@ -572,10 +718,17 @@ export const entities: Entity[] = [
     parentId: 'host-cpu-complex',
     zoneColor: '#7C3AED',
     iconType: 'table',
+    visualArchetype: 'register-bank',
+    specs: [
+      { label: 'VA -> HPA Width', value: '48/57-bit VA -> 52-bit HPA' },
+      { label: 'TLB Hierarchy', value: '64-Ent L1 d-TLB · 2K L2 sTLB' },
+      { label: 'Page Granularity', value: '4 KiB / 2 MiB / 1 GiB' },
+      { label: 'Hardware Walker', value: 'CR3 4/5-Level Radix Walk' },
+    ],
     summary:
       'Translates user/kernel virtual addresses (VA) to host physical addresses (HPA) via TLB lookups and multi-level page table walks.',
     deepDetails:
-      'On every load/store, the MMU splits the 48-bit VA into 36-bit VPN and 12-bit VPO (for 4 KiB pages) and probes the L1 d-TLB / L2 unified TLB. On a TLB miss, hardware walks the 4-level page table rooted at CR3 (VPN1..VPN4) to resolve the PPN and cache the PTE.',
+      'On every load/store, the MMU splits the 48-bit (or 57-bit LA57) VA into VPN and 12-bit VPO (for 4 KiB pages) and probes the L1 d-TLB / L2 unified TLB. On a TLB miss, hardware walks the 4/5-level page table rooted at CR3 to resolve the PPN and cache the PTE, enforcing Page Cache Disable (PCD=1) on uncacheable BAR0 MMIO mappings.',
     defaultStateVisual: {
       kind: 'MappingTable',
       title: 'CPU MMU TLB & 4-Level Page Table Translations',
@@ -659,21 +812,150 @@ export const entities: Entity[] = [
       'book-csapp-3e Ch. 9 Sec. 9.7.1 Fig. 9.22 (pp. 862-863); book-ostep Ch. 19-20 (pp. 209-226)',
   },
   {
+    id: 'host-imc-ddr5',
+    name: 'Integrated DDR5-6400 Memory Controller (IMC)',
+    shortLabel: 'DDR5-6400 IMC',
+    category: 'memory-controller',
+    planeTags: ['in-band-data', 'control-admin', 'mutation-fault'],
+    parentId: 'host-cpu-complex',
+    zoneColor: '#4338CA',
+    iconType: 'sliders',
+    visualArchetype: 'controller-asic',
+    specs: [
+      { label: 'Channels / Socket', value: '8-Ch × Dual 40b Sub-Ch' },
+      { label: 'Transfer Rate', value: '6400 MT/s · 409.6 GB/s' },
+      { label: 'Bank Parallelism', value: '8 Bank Groups × 4 Banks' },
+      { label: 'Error Protection', value: 'SECDED / Chipkill ECC + Patrol' },
+    ],
+    summary:
+      '8-channel DDR5-6400 memory scheduler managing dual 40-bit sub-channels, 32-bank FR-FCFS interleaving, Same-Bank Refresh, and SECDED/Chipkill ECC.',
+    deepDetails:
+      'Translates 52-bit Host Physical Addresses from LLC misses and non-allocating PCIe DMA streams into DDR5 channel, rank, bank-group, bank, row (ACT/RAS), and column (RD/WR/CAS) commands across 8 channels (409.6 GB/s peak per socket). Each DDR5 RDIMM splits into two independent 40-bit sub-channels (32-bit data + 8-bit ECC) operating at burst length BL16 (64B cache line per sub-channel burst) with SECDED/Chipkill syndrome checking and Same-Bank Refresh (REFsb) keeping refresh overhead below 5%.',
+    defaultStateVisual: {
+      kind: 'BitfieldStrip',
+      title: 'IMC DDR5-6400 Scheduler, Bank-Group Interleave & ECC Status Register',
+      subtitle: '8-Channel FR-FCFS Command FSM, Dual 40b Sub-Channel Hash & SECDED Syndrome [31:00]',
+      bitWidth: 32,
+      fields: [
+        {
+          id: 'imc-ecc-syndrome',
+          name: 'ECC_SYND',
+          msb: 31,
+          lsb: 24,
+          valueHex: '0x00',
+          description: '8-bit SECDED / Chipkill ECC syndrome across 40-bit DDR5 sub-channel burst (00h = Zero Error).',
+        },
+        {
+          id: 'imc-subch-sel',
+          name: 'SUB_CH',
+          msb: 23,
+          lsb: 22,
+          valueHex: '0x2',
+          valueBin: '10',
+          description: 'Active 40-bit (32b+8b ECC) DDR5 Sub-Channel select: 01b=SubCh A, 10b=SubCh B, 11b=Dual-SubCh.',
+        },
+        {
+          id: 'imc-bg-interleave',
+          name: 'BG_HASH',
+          msb: 21,
+          lsb: 18,
+          valueHex: '0x7',
+          valueBin: '0111',
+          description: 'XOR Bank-Group interleave index across BG0..BG7 hiding tCCD_L / tRRD_L latency.',
+        },
+        {
+          id: 'imc-bank-act',
+          name: 'BANK_ID',
+          msb: 17,
+          lsb: 14,
+          valueHex: '0x3',
+          valueBin: '0011',
+          description: 'Open row-buffer bank index within Bank Group (32 banks total per DDR5 die).',
+        },
+        {
+          id: 'imc-cmd-fsm',
+          name: 'CMD_FSM',
+          msb: 13,
+          lsb: 10,
+          valueHex: '0x1',
+          valueBin: '0001',
+          description: 'Scheduled JEDEC DDR5 bus command (0h=IDLE, 1h=RD_BL16, 2h=WR_BL16, 3h=RMW_BOUNCE, 4h=ACT, 5h=REFsb).',
+          enumOptions: [
+            { label: 'RD_BL16 (64B)', value: 'rd', hex: '0x1' },
+            { label: 'WR_BL16 (64B)', value: 'wr', hex: '0x2' },
+            { label: 'Bounce R+W', value: 'bounce', hex: '0x3' },
+            { label: 'REFsb Refresh', value: 'refsb', hex: '0x5' },
+          ],
+        },
+        {
+          id: 'imc-cas-lat',
+          name: 'CL_TIMING',
+          msb: 9,
+          lsb: 4,
+          valueHex: '0x2E',
+          description: 'Configured Column Address Strobe latency (0x2E = CL46 @ DDR5-6400, ~14.3 ns CAS).',
+        },
+        {
+          id: 'imc-secded-en',
+          name: 'ECC_MODE',
+          msb: 3,
+          lsb: 0,
+          valueHex: '0x5',
+          valueBin: '0101',
+          description: 'Bit 0 Host SECDED/Chipkill Enable, Bit 2 Patrol Scrub Active, Bit 3 Link CRC Enable.',
+        },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'Computer Architecture: A Quantitative Approach, 5th Ed.',
+        sectionRef: 'Chapter 2, Section 2.3 (DRAM Technology & Chipkill ECC, pp. 98-105)',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'PRE / ACT (RAS) / RD-WR (CAS) & Periodic Refresh',
+            description:
+              'Multiplexed row activation into sense-amplifier row buffers followed by high-speed column bursts and <5% periodic row refresh.',
+          },
+          {
+            name: 'SECDED & Chipkill Memory ECC',
+            size: '8 ECC bits per 64b / 40b sub-ch',
+            description:
+              'Corrects single-bit/device symbol errors and detects double-bit errors across server RDIMMs.',
+          },
+        ],
+        notes:
+          'Multiple bank groups overlap precharge and row-rewrite intervals to sustain near-peak data bus utilization.',
+        sourceCitation:
+          'book-hennessy-patterson-5e Ch. 2 Sec. 2.3 Fig. 2.12-2.13 (pp. 98-105)',
+      },
+    ],
+    sourceCitation:
+      'book-hennessy-patterson-5e Ch. 2 Sec. 2.3 (pp. 98-105); book-csapp-3e Ch. 9 Sec. 9.7 (p. 862)',
+  },
+  {
     id: 'host-dram-memory',
-    name: 'Host System DRAM',
-    shortLabel: 'Host DRAM',
+    name: 'Host System DDR5-6400 ECC RDIMMs',
+    shortLabel: 'DDR5 RDIMMs',
     category: 'memory-hardware',
     planeTags: ['in-band-data', 'control-admin'],
     parentId: 'host-cpu-complex',
     zoneColor: '#4F46E5',
     iconType: 'memory-stick',
+    visualArchetype: 'dram-dimm',
+    specs: [
+      { label: 'Module Type', value: 'DDR5-6400 ECC RDIMM (1.1V)' },
+      { label: 'Sub-Channels', value: '2× 40-bit (BL16 = 64B Line)' },
+      { label: 'Aggregate BW', value: '409.6 GB/s (8-Channel)' },
+      { label: 'Resident Rings', value: 'ASQ/IOSQ, IOCQ, PRP/SGL, HMB' },
+    ],
     summary:
-      'Hosts NVMe SQ/CQ ring buffers, Shadow Doorbell/EventIdx buffers, PRP/SGL lists, DMA payload buffers, and HMB.',
+      '8-channel DDR5-6400 ECC RDIMMs hosting NVMe SQ/CQ ring buffers, Shadow Doorbell/EventIdx buffers, PRP/SGL lists, DMA payload buffers, and HMB.',
     deepDetails:
-      'Physical host DRAM backs both CPU-visible structures (io_uring rings, Page Cache, kernel bio pages) and device-DMA-accessible NVMe structures: Admin/I/O Submission and Completion Queues, PRP Lists / SGL segments, Shadow Doorbell & EventIdx pages, user DMA payload buffers, and optional exclusive Host Memory Buffer (HMB) regions.',
+      'Physical host DDR5 RDIMMs back both CPU-visible structures (io_uring rings, Page Cache, kernel bio pages, 4/5-level page tables) and device-DMA-accessible NVMe structures: Admin/I/O Submission and Completion Queues, PRP Lists / SGL segments, Shadow Doorbell & EventIdx pages, user DMA payload/bounce buffers, and optional exclusive Host Memory Buffer (HMB) regions.',
     defaultStateVisual: {
       kind: 'CellMatrix',
-      title: 'Host Physical DRAM NVMe & DMA Regions (4 KiB Pages)',
+      title: 'Host Physical DDR5 DRAM NVMe & DMA Regions (4 KiB Pages)',
       subtitle: 'Coherent physical memory backing queues, descriptors, payloads, and HMB',
       columns: 4,
       rows: 4,
@@ -727,39 +1009,508 @@ export const entities: Entity[] = [
       },
     ],
     sourceCitation:
-      'nvme-base-2.4 Sec. 4.3 (pp. 184-189), Sec. 5.2.30.2.3 (pp. 541-544), Sec. 5.3.5 (pp. 558-559)',
+      'nvme-base-2.4 Sec. 4.3 (pp. 184-189), Sec. 5.2.30.2.3 (pp. 541-544), Sec. 5.3.5 (pp. 558-559); book-hennessy-patterson-5e Ch. 2 Sec. 2.3 (pp. 98-105)',
   },
   {
-    id: 'host-root-complex',
-    name: 'PCIe Root Complex',
-    shortLabel: 'Root Complex',
-    category: 'interconnect-root',
+    id: 'host-gpu-complex',
+    name: 'AI GPU & HBM3e Accelerator Complex',
+    shortLabel: 'AI GPU Complex',
+    category: 'accelerator-complex',
     planeTags: ['in-band-data', 'control-admin'],
     parentId: 'host-system',
-    zoneColor: '#14B8A6',
-    iconType: 'router',
+    zoneColor: '#10B981',
+    iconType: 'cpu',
+    visualArchetype: 'gpu-accelerator',
+    specs: [
+      { label: 'Compute Engine', value: '132 SMs · FP8/BF16 Tensor Cores' },
+      { label: 'Package Memory', value: '141 GiB 8-Hi HBM3e (4.8 TB/s)' },
+      { label: 'PCIe Interface', value: 'PCIe 6.0 x16 (128 GB/s BAR1)' },
+      { label: 'Direct Storage', value: 'GPUDirect Storage (cuFile P2P)' },
+    ],
     summary:
-      'Bridges CPU/DRAM coherent fabric to PCIe 6.0 Root Ports, routing MMIO/Config downstream and DMA/MSI-X upstream.',
+      'PCIe 6.0 x16 AI GPU package integrating Streaming Multiprocessors (SMs), 6× 8-Hi HBM3e stacks on a 2.5D CoWoS interposer, and a GPUDirect Storage BAR1 P2P DMA aperture.',
     deepDetails:
-      'Sits at the root of the PCIe inverted tree topology, integrating host bridges, internal bus 0, PCI-to-PCI bridge Root Ports, and coherent memory interfaces. Converts CPU MMIO stores (e.g., NVMe SQxTDBL doorbell writes) into outbound PCIe MWr TLPs and routes inbound endpoint DMA MRd/MWr and MSI-X TLPs.',
+      'Combines massive SIMT/Tensor Core data-level parallelism (thousands of concurrent warps across 132 Streaming Multiprocessors) with 4.8 TB/s of on-package 8-Hi HBM3e memory over a 5120-bit 2.5D silicon interposer. Exposes a 64-bit prefetchable PCIe BAR1 physical aperture so NVMe PCIe 6.0 SSDs can execute zero-copy Peer-to-Peer (P2P) DMA reads/writes directly into HBM3e via GPUDirect Storage (GDS / cuFile), eliminating CPU bounce buffers and DDR5 memory bottlenecks.',
+    defaultStateVisual: {
+      kind: 'BitfieldStrip',
+      title: 'AI GPU Host Interface, BAR1 P2P Aperture & Power Control Register',
+      subtitle: 'PCIe 6.0 x16 Endpoint Function 0 — BAR1 GDS Window & L2/HBM3e Coherency State',
+      bitWidth: 32,
+      fields: [
+        {
+          id: 'gpu-p2p-bar1-en',
+          name: 'BAR1_P2P',
+          msb: 31,
+          lsb: 28,
+          valueHex: '0x9',
+          valueBin: '1001',
+          description: '64-bit Prefetchable BAR1 (256 GiB) P2P Aperture Enabled & ATS AT=10b Ready.',
+        },
+        {
+          id: 'gpu-gds-mode',
+          name: 'GDS_MODE',
+          msb: 27,
+          lsb: 24,
+          valueHex: '0x3',
+          valueBin: '0011',
+          description: 'GPUDirect Storage mode: 0011b = Zero-Copy PCIe P2P SGL active (nvidia-fs + nvme.ko).',
+        },
+        {
+          id: 'gpu-l2-persist',
+          name: 'L2_PERSIST',
+          msb: 23,
+          lsb: 16,
+          valueHex: '0x28',
+          description: 'Unified L2 Cache persistence window (40 MiB of 60 MiB pinned for incoming GDS tensors).',
+        },
+        {
+          id: 'gpu-active-sms',
+          name: 'SM_ACTIVE',
+          msb: 15,
+          lsb: 8,
+          valueHex: '0x84',
+          description: 'Active Streaming Multiprocessors executing CUDA/Tensor Thread Blocks (0x84 = 132 SMs).',
+        },
+        {
+          id: 'gpu-pstate-tdp',
+          name: 'PSTATE',
+          msb: 7,
+          lsb: 0,
+          valueHex: '0x00',
+          description: 'Performance State P0 (Max Boost Clock & 4.8 TB/s HBM3e state active).',
+        },
+      ],
+    },
     specOverlays: [
       {
-        specName: 'PCI Express Technology (MindShare)',
-        sectionRef: 'Chapter 2 (Root Complex & Topology Example)',
+        specName: 'Computer Architecture: A Quantitative Approach, 5th Ed.',
+        sectionRef: 'Chapter 4, Section 4.4 (Graphics Processing Units, pp. 288-308)',
         requirementLevel: 'informative',
         fieldsOrRegisters: [
           {
-            name: 'Internal Bus 0 & Root Ports',
+            name: 'SIMT Grid / Thread Blocks & GPU Memory Hierarchy',
             description:
-              'Appears to enumeration software as PCI bus 0 containing PCI-to-PCI bridge Root Ports.',
+              'Partitions compute grids across multithreaded SIMD Processors (SMs) backed by shared L2 cache and high-bandwidth package DRAM/HBM.',
           },
         ],
         notes:
-          'Acts on behalf of the CPU to generate configuration cycles, MMIO writes, and inbound DMA routing.',
+          'Shifting Roofline memory bandwidth upward to multi-TB/s HBM3e requires matching high-throughput PCIe 6.0 P2P storage ingest.',
+        sourceCitation:
+          'book-hennessy-patterson-5e Ch. 4 Sec. 4.3-4.4 Fig. 4.11 (pp. 287-305)',
+      },
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: 'Section 6.12 (ACS Peer-to-Peer) & Appendix A.1 (Endpoint-to-Endpoint P2P)',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'Peer-to-Peer (Endpoint-to-Endpoint) Memory Write',
+            description:
+              'NVMe Endpoint issues 64-bit Posted MWr TLPs directly targeting the GPU 64-bit Prefetchable BAR1 address range.',
+          },
+        ],
+        notes:
+          'Permits direct NVMe-to-GPU payload transfers across PCIe switches or Root Ports under ACS Direct Translated P2P.',
+        sourceCitation: 'pcie-base-6.0 Sec. 6.12 (pp. 751-754), Appendix A.1 Fig. A-1 (p. 1521)',
+      },
+    ],
+    sourceCitation:
+      'book-hennessy-patterson-5e Ch. 4 Sec. 4.4 (pp. 288-308); pcie-base-6.0 Sec. 6.12 & Appendix A.1 (pp. 751-754, 1521)',
+  },
+  {
+    id: 'gpu-sm-tensor-cores',
+    name: 'GPU Streaming Multiprocessors (SM) & Tensor Cores',
+    shortLabel: 'GPU SMs & Tensor',
+    category: 'accelerator-core',
+    planeTags: ['in-band-data'],
+    parentId: 'host-gpu-complex',
+    zoneColor: '#059669',
+    iconType: 'grid-3x3',
+    visualArchetype: 'gpu-accelerator',
+    specs: [
+      { label: 'SIMT Warp Engine', value: '32-Thread Warps · 48-Warp Sched' },
+      { label: 'Register File / SM', value: '65,536 × 32-bit (256 KiB)' },
+      { label: 'Tensor / Shared', value: '4× Tensor Cores · 256 KiB SMEM' },
+      { label: 'Unified L2 Cache', value: '60 MiB Coherent Crossbar L2' },
+    ],
+    summary:
+      'SIMT Streaming Multiprocessors executing 32-thread warps, 48-warp hardware scoreboards, Tensor Memory Accelerator (TMA) loads, and FP8/BF16 matrix multiply-accumulate.',
+    deepDetails:
+      'Each Streaming Multiprocessor (multithreaded SIMD Processor) schedules Cooperative Thread Arrays (CTAs / Thread Blocks) partitioned into 32-thread warps. A hardware Warp Scheduler and Scoreboard track up to 48..64 resident warps per SM to hide HBM3e and PCIe GDS latency, feeding 4th/5th-generation Tensor Cores from a 256 KiB per-SM Scratchpad/Shared Memory and 60 MiB Unified L2 Cache.',
+    defaultStateVisual: {
+      kind: 'CellMatrix',
+      title: 'GPU SM Warp Scoreboard & Tensor Core CTA Execution Grid',
+      subtitle: '32-Thread SIMT Warps, TMA Shared-Memory Async Loads & FP8/BF16 Tensor MMA Status',
+      columns: 4,
+      rows: 4,
+      legend: [
+        { state: 'tensor-mma', label: 'Tensor MMA Active', color: '#10B981' },
+        { state: 'smem-tma', label: 'TMA Async HBM->SMEM', color: '#06B6D4' },
+        { state: 'ready-warp', label: 'Scoreboard Ready', color: '#3B82F6' },
+        { state: 'hbm-wait', label: 'Waiting on GDS/HBM', color: '#F59E0B' },
+        { state: 'idle', label: 'Free CTA Slot', color: '#64748B' },
+      ],
+      cells: [
+        { id: 'gpu-sm-cta-0-0', row: 0, col: 0, label: 'CTA0 W0', hex: 'HMMA', state: 'tensor-mma', tooltip: 'SM0 Warp 0: Executing FP8/BF16 Tensor Core WGMMA' },
+        { id: 'gpu-sm-cta-0-1', row: 0, col: 1, label: 'CTA0 W1', hex: 'HMMA', state: 'tensor-mma', tooltip: 'SM0 Warp 1: Executing FP8/BF16 Tensor Core WGMMA' },
+        { id: 'gpu-sm-cta-0-2', row: 0, col: 2, label: 'CTA1 W0', hex: 'TMA0', state: 'smem-tma', tooltip: 'SM1 Warp 0: Tensor Memory Accelerator bulk copy HBM3e -> 256KB SMEM' },
+        { id: 'gpu-sm-cta-0-3', row: 0, col: 3, label: 'CTA1 W1', hex: 'RDY', state: 'ready-warp', tooltip: 'SM1 Warp 1: Operands resident in 64K 32-bit registers; ready on scoreboard' },
+        { id: 'gpu-sm-cta-1-0', row: 1, col: 0, label: 'CTA2 W0', hex: 'WAIT', state: 'hbm-wait', tooltip: 'SM2 Warp 0: Scoreboard stalled awaiting GPUDirect Storage checkpoint tensor' },
+        { id: 'gpu-sm-cta-1-1', row: 1, col: 1, label: 'CTA2 W1', hex: 'WAIT', state: 'hbm-wait', tooltip: 'SM2 Warp 1: Scoreboard stalled awaiting GPUDirect Storage checkpoint tensor' },
+        { id: 'gpu-sm-cta-1-2', row: 1, col: 2, label: 'CTA3 W0', hex: 'HMMA', state: 'tensor-mma', tooltip: 'SM3 Warp 0: Attention Q*K^T matrix multiply active' },
+        { id: 'gpu-sm-cta-1-3', row: 1, col: 3, label: 'CTA3 W1', hex: 'SOFT', state: 'ready-warp', tooltip: 'SM3 Warp 1: Online Softmax SFU pipeline ready' },
+        { id: 'gpu-sm-cta-2-0', row: 2, col: 0, label: 'CTA4 W0', hex: 'TMA1', state: 'smem-tma', tooltip: 'SM4 Warp 0: Prefetching next layer KV tile from HBM3e' },
+        { id: 'gpu-sm-cta-2-1', row: 2, col: 1, label: 'CTA4 W1', hex: 'HMMA', state: 'tensor-mma', tooltip: 'SM4 Warp 1: MLP SwiGLU GEMM active' },
+        { id: 'gpu-sm-cta-2-2', row: 2, col: 2, label: 'CTA5 W0', hex: 'RDY', state: 'ready-warp', tooltip: 'SM5 Warp 0: Zero-overhead warp switch candidate' },
+        { id: 'gpu-sm-cta-2-3', row: 2, col: 3, label: 'CTA5 W1', hex: 'HMMA', state: 'tensor-mma', tooltip: 'SM5 Warp 1: FP8 Tensor Core accumulation' },
+        { id: 'gpu-sm-cta-3-0', row: 3, col: 0, label: 'CTA6 W0', hex: 'TMA2', state: 'smem-tma', tooltip: 'SM6 Warp 0: Writing checkpoint gradient tile to HBM3e' },
+        { id: 'gpu-sm-cta-3-1', row: 3, col: 1, label: 'CTA6 W1', hex: 'RDY', state: 'ready-warp', tooltip: 'SM6 Warp 1: Reduction barrier complete' },
+        { id: 'gpu-sm-cta-3-2', row: 3, col: 2, label: 'SLOT7', hex: 'IDLE', state: 'idle', tooltip: 'Available CTA scheduling slot' },
+        { id: 'gpu-sm-cta-3-3', row: 3, col: 3, label: 'SLOT8', hex: 'IDLE', state: 'idle', tooltip: 'Available CTA scheduling slot' },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'Computer Architecture: A Quantitative Approach, 5th Ed.',
+        sectionRef: 'Chapter 4, Section 4.4 (Multithreaded SIMD Processor & Warp Scheduler, pp. 293-304)',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'SIMD Thread (32-Thread Warp) & Scoreboard',
+            size: '32 threads / up to 48-64 warps',
+            description:
+              'Hardware warp scheduler uses a per-warp scoreboard to issue ready SIMD instructions out-of-order across independent warps.',
+          },
+          {
+            name: 'Per-SM Register File & Local Shared Memory',
+            size: '32K-64K × 32b regs + Scratchpad',
+            description:
+              'Partitioned across SIMD lanes to eliminate context-switch save/restore overhead while hiding external memory latency.',
+          },
+        ],
+        notes:
+          'Fast GPUDirect Storage fills into HBM3e directly reduce CTA stall cycles when streaming terabyte-scale LLM checkpoints and datasets.',
+        sourceCitation:
+          'book-hennessy-patterson-5e Ch. 4 Sec. 4.4 Fig. 4.14-4.16 (pp. 293-304)',
+      },
+    ],
+    sourceCitation:
+      'book-hennessy-patterson-5e Ch. 4 Sec. 4.4 (pp. 289-304)',
+  },
+  {
+    id: 'gpu-hbm3e-stacks',
+    name: '8-Hi HBM3e 3D Memory Stacks & CoWoS Interposer',
+    shortLabel: 'HBM3e 3D Stacks',
+    category: 'accelerator-memory',
+    planeTags: ['in-band-data'],
+    parentId: 'host-gpu-complex',
+    zoneColor: '#0D9488',
+    iconType: 'layers',
+    visualArchetype: 'hbf-cube',
+    specs: [
+      { label: '3D Stack Geometry', value: '6× 8-Hi TSV DRAM + Logic Base' },
+      { label: 'Interposer Bus', value: '5120-bit 2.5D CoWoS (9.6 Gbps)' },
+      { label: 'Aggregate BW', value: '4.8 TB/s (96 Pseudo-Channels)' },
+      { label: 'Reliability', value: 'On-Die ECC + Sub-Ch Severing' },
+    ],
+    summary:
+      '6× 8-Hi HBM3e 3D TSV-stacked memory cubes mounted on a 2.5D CoWoS silicon interposer delivering 4.8 TB/s across 5120 I/O pins.',
+    deepDetails:
+      'Vertically stacks eight HBM3e core DRAM dies atop a high-speed logic base die interconnected via thousands of Through-Silicon Vias (TSVs) and micro-bumps across a 2.5D Chip-on-Wafer-on-Substrate (CoWoS) silicon interposer. Each 1024-bit HBM3e stack divides into 16 independent 64-bit channels (32× 32-bit pseudo-channels), enabling concurrent 4.8 TB/s Tensor Core reads and inbound 128 GB/s PCIe 6.0 GPUDirect Storage BAR1 P2P DMA writes with on-die + link ECC.',
+    defaultStateVisual: {
+      kind: 'CellMatrix',
+      title: '8-Hi HBM3e Stack Pseudo-Channel & CoWoS Interposer Allocation Grid',
+      subtitle: '5120-bit 2.5D Silicon Interposer (4.8 TB/s) — Tensor Weights, KV Cache & GDS BAR1 Buffers',
+      columns: 4,
+      rows: 4,
+      legend: [
+        { state: 'tensor-weights', label: 'FP8/BF16 Weights', color: '#3B82F6' },
+        { state: 'gds-p2p-rx', label: 'GDS BAR1 P2P Rx', color: '#10B981' },
+        { state: 'kv-cache', label: 'Attention KV Cache', color: '#8B5CF6' },
+        { state: 'refresh-ecc', label: 'TSV Scrub / Refresh', color: '#F59E0B' },
+        { state: 'free', label: 'Free HBM3e Region', color: '#64748B' },
+      ],
+      cells: [
+        { id: 'hbm3e-pch-0-0', row: 0, col: 0, label: 'STK0 PC0', hex: 'W_L00', state: 'tensor-weights', tooltip: 'Stack 0 Pseudo-Ch 0: Transformer Layer 0 FP8 weights (800 GB/s stack)' },
+        { id: 'hbm3e-pch-0-1', row: 0, col: 1, label: 'STK0 PC1', hex: 'W_L01', state: 'tensor-weights', tooltip: 'Stack 0 Pseudo-Ch 1: Transformer Layer 1 FP8 weights' },
+        { id: 'hbm3e-pch-0-2', row: 0, col: 2, label: 'STK1 PC0', hex: 'W_L02', state: 'tensor-weights', tooltip: 'Stack 1 Pseudo-Ch 0: Transformer Layer 2 FP8 weights' },
+        { id: 'hbm3e-pch-0-3', row: 0, col: 3, label: 'STK1 PC1', hex: 'W_L03', state: 'tensor-weights', tooltip: 'Stack 1 Pseudo-Ch 1: Transformer Layer 3 FP8 weights' },
+        { id: 'hbm3e-pch-1-0', row: 1, col: 0, label: 'STK2 PC0', hex: 'BAR1_0', state: 'gds-p2p-rx', tooltip: 'Stack 2 Pseudo-Ch 0: Mapped into PCIe BAR1 for GPUDirect Storage DMA' },
+        { id: 'hbm3e-pch-1-1', row: 1, col: 1, label: 'STK2 PC1', hex: 'BAR1_1', state: 'free', tooltip: 'Stack 2 Pseudo-Ch 1: Registered cuFile target page awaiting NVMe P2P MWr64' },
+        { id: 'hbm3e-pch-1-2', row: 1, col: 2, label: 'STK3 PC0', hex: 'KV_00', state: 'kv-cache', tooltip: 'Stack 3 Pseudo-Ch 0: PagedAttention KV Cache block 0' },
+        { id: 'hbm3e-pch-1-3', row: 1, col: 3, label: 'STK3 PC1', hex: 'KV_01', state: 'kv-cache', tooltip: 'Stack 3 Pseudo-Ch 1: PagedAttention KV Cache block 1' },
+        { id: 'hbm3e-pch-2-0', row: 2, col: 0, label: 'STK4 PC0', hex: 'KV_02', state: 'kv-cache', tooltip: 'Stack 4 Pseudo-Ch 0: Context KV Cache offload window' },
+        { id: 'hbm3e-pch-2-1', row: 2, col: 1, label: 'STK4 PC1', hex: 'ECC_SB', state: 'refresh-ecc', tooltip: 'Stack 4 Pseudo-Ch 1: Per-bank refresh & On-Die ECC scrub' },
+        { id: 'hbm3e-pch-2-2', row: 2, col: 2, label: 'STK5 PC0', hex: 'GRAD0', state: 'tensor-weights', tooltip: 'Stack 5 Pseudo-Ch 0: Optimizer FP32 master weights / gradients' },
+        { id: 'hbm3e-pch-2-3', row: 2, col: 3, label: 'STK5 PC1', hex: 'BAR1_2', state: 'gds-p2p-rx', tooltip: 'Stack 5 Pseudo-Ch 1: Outbound GDS checkpoint flush buffer' },
+        { id: 'hbm3e-pch-3-0', row: 3, col: 0, label: 'BASE_D0', hex: 'PHY0', state: 'tensor-weights', tooltip: 'HBM3e Base Logic Die 0: 9.6 Gbps/pin CoWoS PHY active' },
+        { id: 'hbm3e-pch-3-1', row: 3, col: 1, label: 'BASE_D1', hex: 'PHY1', state: 'gds-p2p-rx', tooltip: 'HBM3e Base Logic Die 1: Concurrent BAR1 DMA + SM read arbitration' },
+        { id: 'hbm3e-pch-3-2', row: 3, col: 2, label: 'FREE_A', hex: '0x000', state: 'free', tooltip: 'Unallocated 2 MiB HBM3e physical page' },
+        { id: 'hbm3e-pch-3-3', row: 3, col: 3, label: 'FREE_B', hex: '0x000', state: 'free', tooltip: 'Unallocated 2 MiB HBM3e physical page' },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'Computer Architecture: A Quantitative Approach, 5th Ed.',
+        sectionRef: 'Chapter 2 Sec. 2.3 (DRAM Banks/ECC) & Chapter 4 Sec. 4.3-4.4 (GPU Memory BW)',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'Wide Multi-Channel / Pseudo-Channel DRAM Interconnect',
+            size: '5120-bit aggregate CoWoS bus',
+            description:
+              'Trades narrow high-voltage board traces for ultra-wide 2.5D silicon interposer wiring and 3D TSV bank parallelism to achieve 4.8 TB/s.',
+          },
+        ],
+        notes:
+          'At 4.8 TB/s internal HBM3e bandwidth, avoiding 2x DDR5 bounce copies via GPUDirect Storage preserves host memory bandwidth for CPU tasks.',
+        sourceCitation:
+          'book-hennessy-patterson-5e Ch. 2 Sec. 2.3 (pp. 98-105), Ch. 4 Sec. 4.3-4.4 (pp. 286-305)',
+      },
+    ],
+    sourceCitation:
+      'book-hennessy-patterson-5e Ch. 2 Sec. 2.3 (pp. 98-105), Ch. 4 Sec. 4.3-4.4 (pp. 286-305)',
+  },
+  {
+    id: 'gpu-dma-p2p-gds',
+    name: 'GPUDirect Storage (GDS / cuFile) BAR1 P2P Aperture & Copy Engine',
+    shortLabel: 'GDS BAR1 & Copy Eng',
+    category: 'dma-engine',
+    planeTags: ['in-band-data', 'control-admin'],
+    parentId: 'host-gpu-complex',
+    zoneColor: '#14B8A6',
+    iconType: 'arrow-left-right',
+    visualArchetype: 'controller-asic',
+    specs: [
+      { label: 'BAR1 P2P Window', value: '64-bit Prefetchable 256 GiB' },
+      { label: 'GDS Software Bind', value: 'cuFileRegisterBuffer / nvidia-fs' },
+      { label: 'Async Copy Engines', value: 'Dual Hardware CE0 / CE1 DMA' },
+      { label: 'PCIe Link Rate', value: 'PCIe 6.0 x16 (128 GB/s P2P)' },
+    ],
+    summary:
+      'Exposes GPU HBM3e virtual buffers as 64-bit PCIe BAR1 physical P2P DMA addresses for direct NVMe SGL transfers alongside async Copy Engines.',
+    deepDetails:
+      'Implements the GPU PCIe Bus Interface Unit, BAR1 Page Tables, and dual asynchronous Copy Engines (CE0/CE1). When an AI workload invokes cuFileRegisterBuffer() and cuFileRead(), nvidia-fs pins the target HBM3e pages in the GPU MMU BAR1 aperture and hands 64-bit PCIe BAR1 physical addresses to nvme.ko, which encodes them directly into NVMe SGL Data Block descriptors. The NVMe SSD then DMAs 64-bit Posted MWr TLPs straight into BAR1 -> HBM3e without touching CPU caches or DDR5.',
+    defaultStateVisual: {
+      kind: 'MappingTable',
+      title: 'GPUDirect Storage (cuFile) GPU Virtual -> PCIe BAR1 P2P Mapping Table',
+      subtitle: '64-bit Prefetchable BAR1 Aperture (0x200_4000_0000+) & Fallback Copy Engine Map',
+      sourceColumnLabel: 'GPU HBM Virtual (CUdeviceptr)',
+      targetColumnLabel: 'PCIe BAR1 Physical / Bus Addr',
+      metaColumnLabel: 'GDS / NVMe SGL Status',
+      entries: [
+        {
+          id: 'gds-bar1-map-0',
+          sourceKey: 'CUptr 0x7F00_0000_0000',
+          sourceHex: 'HBM Stk2 PC0',
+          targetValue: 'BAR1 0x200_4000_0000',
+          targetHex: 'LEN 64 KiB',
+          meta: 'cuFile Registered -> NVMe SGL0 Ready',
+          status: 'valid',
+        },
+        {
+          id: 'gds-bar1-map-1',
+          sourceKey: 'CUptr 0x7F00_0001_0000',
+          sourceHex: 'HBM Stk2 PC0',
+          targetValue: 'BAR1 0x200_4001_0000',
+          targetHex: 'LEN 64 KiB',
+          meta: 'cuFile Registered -> NVMe SGL1 Hit',
+          status: 'hit',
+        },
+        {
+          id: 'gds-bar1-map-2',
+          sourceKey: 'CUptr 0x7F00_0080_0000',
+          sourceHex: 'HBM Stk2 PC1',
+          targetValue: 'BAR1 0x200_4080_0000',
+          targetHex: 'LEN 256 KiB',
+          meta: 'Checkpoint Tensor Tile (Awaiting Pin)',
+          status: 'pending',
+        },
+        {
+          id: 'gds-bar1-map-3',
+          sourceKey: 'Bounce HPA 0x1_0400_0000',
+          sourceHex: 'Host DDR5',
+          targetValue: 'CE0 H2D -> HBM 0x7F00_0100',
+          targetHex: '2x PCIe Hop',
+          meta: 'Fallback CPU Bounce Buffer Copy Path',
+          status: 'valid',
+        },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: 'Section 6.12 (ACS Direct Translated P2P) & Section 7.5.1.2 (64-bit Prefetchable BAR)',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: '64-bit Prefetchable Memory BAR1',
+            offset: 'PCI Cfg 18h..1Fh',
+            bits: '63:0',
+            description:
+              'Maps GPU HBM3e pages into 64-bit host/fabric PCIe memory space without read side-effects.',
+          },
+          {
+            name: 'ACS Direct Translated P2P (AT=10b)',
+            offset: 'ACS ExtCap 000Dh + 06h',
+            bits: '6',
+            description:
+              'Allows ATS-translated peer-to-peer NVMe MWr64 TLPs to route directly to GPU BAR1 without Root Complex bounce.',
+          },
+        ],
+        notes:
+          'NVMe Base 2.4 SGL Data Block descriptors (Type 0h) accept any 64-bit PCIe bus address in ADDR[63:0], enabling direct BAR1 targeting.',
+        sourceCitation:
+          'pcie-base-6.0 Sec. 6.12 (pp. 751-754), Sec. 7.7.11 (pp. 1085-1086); nvme-base-2.4 Sec. 4.3.2 (pp. 185-189)',
+      },
+    ],
+    sourceCitation:
+      'pcie-base-6.0 Sec. 6.12 & 7.7.11 (pp. 751-754, 1085-1086); nvme-base-2.4 Sec. 4.3.2 (pp. 185-189); book-pcie-tech Ch. 1 Fig. 1-12 (p. 28)',
+  },
+  {
+    id: 'host-root-complex',
+    name: 'PCIe 6.0 Multi-Engine Root Complex',
+    shortLabel: 'Root Complex',
+    category: 'interconnect-root',
+    planeTags: ['in-band-data', 'control-admin', 'oob-management', 'security-crypto'],
+    parentId: 'host-system',
+    zoneColor: '#14B8A6',
+    iconType: 'router',
+    visualArchetype: 'root-complex',
+    specs: [
+      { label: 'Silicon Engines', value: 'Host Bridge · IOMMU · 4× RPs' },
+      { label: 'PCIe Fabric Rate', value: '64 Lanes PCIe 6.0 (64.0 GT/s)' },
+      { label: 'Coherency & IRQ', value: 'DDIO/TPH + RCEC/IRTE MSI-X' },
+      { label: 'Platform Sideband', value: 'PCH Southbridge (eSPI/SMBus)' },
+    ],
+    summary:
+      '6-engine silicon I/O hub integrating Host Bridge, IOMMU/IOTLB, Root Port DMA Engine, PCIe 6.0 Root Ports with ACS P2P, RCEC/MSI-X Interrupt Remapping, and PCH Southbridge.',
+    deepDetails:
+      'Sits at the apex of the PCIe 6.0 inverted tree topology, bridging the 512 GB/s CPU coherent mesh to internal PCI Bus 0, Type 1 Root Ports (RP0..RP3), and platform sideband controllers. Converts CPU ECAM/MMIO stores (e.g., NVMe SQyTDBL doorbell writes) into outbound PCIe Flit TLPs, enforces IOMMU IOVA/PASID and ACS P2P policies, injects DDIO/TPH writes into CPU LLC ways, remaps MSI-X `0xFEE0_xxxx` writes via IRTE to Local x2APICs, and links OOB management via the PCH Southbridge.',
+    specOverlays: [
+      {
+        specName: 'PCI Express Technology (MindShare)',
+        sectionRef: 'Chapter 2 (Root Complex, Host Bridge, Internal Bus 0 & Root Ports)',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'Host Bridge, Internal Bus 0, RCEC & Root Ports',
+            description:
+              'Appears to enumeration software as PCI Bus 0 hosting RCiEPs, RCEC, and Type 1 PCI-to-PCI bridge Root Ports.',
+          },
+        ],
+        notes:
+          'Acts on behalf of the CPU to generate ECAM configuration cycles, BAR MMIO writes, coherent DMA snoops, and interrupt routing.',
         sourceCitation: 'book-pcie-tech Ch. 2 (pp. 106-111, Fig. 2-6 to 2-9)',
       },
     ],
-    sourceCitation: 'book-pcie-tech Ch. 2 (pp. 106-111); pcie-base-6.0 Sec. 6.20.1 (p. 792)',
+    sourceCitation:
+      'book-pcie-tech Ch. 2 (pp. 106-111); pcie-base-6.0 Sec. 1.3.2 & 1.3.4 (pp. 105-108)',
+  },
+  {
+    id: 'rc-host-bridge',
+    name: 'Host Bridge & Coherent Mesh-to-PCIe Adapter',
+    shortLabel: 'RC Host Bridge',
+    category: 'interconnect-bridge',
+    planeTags: ['in-band-data', 'control-admin'],
+    parentId: 'host-root-complex',
+    zoneColor: '#0D9488',
+    iconType: 'git-branch',
+    visualArchetype: 'root-complex',
+    specs: [
+      { label: 'Mesh Interface', value: '512 GB/s Coherent Snoop + DDIO' },
+      { label: 'ECAM Aperture', value: '256 MiB MMCFG (Buses 00h..FFh)' },
+      { label: 'Split Queues', value: 'Posted / Non-Posted / Cpl FIFOs' },
+      { label: 'Ordering Engine', value: 'PCIe Rule A2a/A2b RO=0 Fence' },
+    ],
+    summary:
+      'Adapts coherent CPU mesh transactions to PCIe Bus 0 split-transaction Posted/Non-Posted/Completion credit queues with DDIO/TPH snoop filtering.',
+    deepDetails:
+      'Translates uncacheable CPU MMIO and 256 MiB ECAM stores into PCIe Memory and Type 0/Type 1 Configuration TLPs on Internal Bus 0. On inbound endpoint DMA traffic, maintains Posted, Non-Posted, and Completion credit FIFOs, enforces PCIe Producer-Consumer write-buffer flushing (ensuring prior Posted payload writes drain to coherent visibility before RO=0 CQE or MSI-X writes), and steers TPH/DDIO cache-line writes directly into the CPU LLC directory.',
+    defaultStateVisual: {
+      kind: 'BitfieldStrip',
+      title: 'Host Bridge Coherent Snoop, DDIO & Credit Queue Control Register',
+      subtitle: 'Mesh-to-PCIe Split-Transaction Adapter & Producer-Consumer Ordering Fence [31:00]',
+      bitWidth: 32,
+      fields: [
+        {
+          id: 'hb-ecam-en',
+          name: 'ECAM_BUS0',
+          msb: 31,
+          lsb: 30,
+          valueHex: '0x3',
+          valueBin: '11',
+          description: '256 MiB ECAM MMCFG decode enabled & Internal Bus 00h enumeration active.',
+        },
+        {
+          id: 'hb-ddio-tph-mode',
+          name: 'DDIO_TPH',
+          msb: 29,
+          lsb: 27,
+          valueHex: '0x5',
+          valueBin: '101',
+          description: 'TPH Completer & DDIO Policy: 101b = Allocate 2 LLC Ways on Inbound MWr, 111b = ST Hit, 001b = Non-Alloc.',
+        },
+        {
+          id: 'hb-snoop-state',
+          name: 'SNOOP_DIR',
+          msb: 26,
+          lsb: 24,
+          valueHex: '0x2',
+          valueBin: '010',
+          description: 'Coherent Mesh Snoop Filter: 010b = Directory Probe, 011b = Allocating Write, 000b = NS=1 Bypass.',
+        },
+        {
+          id: 'hb-pr-credits',
+          name: 'PR_CREDITS',
+          msb: 23,
+          lsb: 16,
+          valueHex: '0x40',
+          description: 'Available Inbound Posted Request (MWr/Msg) queue credits (64 entries).',
+        },
+        {
+          id: 'hb-npr-credits',
+          name: 'NPR_CREDITS',
+          msb: 15,
+          lsb: 8,
+          valueHex: '0x20',
+          description: 'Available Inbound Non-Posted Request (MRd/ATS) queue credits (32 entries).',
+        },
+        {
+          id: 'hb-cpl-drain',
+          name: 'RO0_FENCE',
+          msb: 7,
+          lsb: 0,
+          valueHex: '0x01',
+          description: 'Posted Write-Buffer Drain Fence status (0x0F = Flushed ahead of RO=0 CQE/MSI-X).',
+        },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: 'Section 1.3.2 (Root Complex), Section 2.4.1 (Ordering) & Section 6.17.4 (TPH Completer)',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'Posted / Non-Posted / Completion Ordering (Table 2-42)',
+            description:
+              'Host Bridge flushes prior Posted DMA payload buffers before allowing RO=0 CQE or MSI-X Posted writes to become globally visible.',
+          },
+          {
+            name: 'TPH Completer Capability (PXDCAP2)',
+            description:
+              'Processes TLP Processing Hints (PH[1:0]) and Steering Tags to target specific CPU LLC slices via DDIO.',
+          },
+        ],
+        notes:
+          'Bridges the cache-coherent CPU mesh protocol to non-coherent/split-transaction PCIe 6.0 Flit domains.',
+        sourceCitation:
+          'pcie-base-6.0 Sec. 1.3.2 (p. 105), Sec. 2.4.1 (pp. 222-223), Sec. 6.17.4 (p. 780); book-pcie-tech Ch. 2 (pp. 106-111)',
+      },
+    ],
+    sourceCitation:
+      'book-pcie-tech Ch. 2 (pp. 106-111); pcie-base-6.0 Sec. 1.3.2, 2.4.1 & 6.17.4 (pp. 105, 222-223, 780)',
   },
   {
     id: 'host-iommu',
@@ -770,10 +1521,17 @@ export const entities: Entity[] = [
     parentId: 'host-root-complex',
     zoneColor: '#0D9488',
     iconType: 'shield',
+    visualArchetype: 'security-hsm',
+    specs: [
+      { label: 'Remap Architecture', value: '2-Stage ATPT (IOVA -> HPA)' },
+      { label: 'PASID & ATS', value: '20-bit PASID + AT[1:0] TA' },
+      { label: 'IOTLB Geometry', value: '4K / 2M / 1G Multi-Context' },
+      { label: 'Protection Scope', value: 'Per-BDF Domain Isolation' },
+    ],
     summary:
-      'Translates device IOVA/PASID DMA requests to HPA, caches translations in IOTLB/ATS, and enforces device isolation.',
+      'Translates device IOVA/PASID DMA requests to HPA, services ATS Translation Requests, caches mappings in IOTLB, and blocks rogue DMA.',
     deepDetails:
-      'Processes I/O device DMA addresses as handles/IOVAs (optionally qualified with a 20-bit PASID) to translate into host physical addresses (HPA), enforce Read/Write access permissions, isolate misprogrammed endpoints, and redirect MSI-X interrupts. Caches mappings in an IOTLB and supports PCIe Address Translation Services (ATS).',
+      'Processes I/O device DMA addresses as handles/IOVAs (optionally qualified with a 20-bit PASID) to translate into host physical addresses (HPA) or validated P2P BAR apertures, enforce Read/Write access permissions, and isolate misprogrammed endpoints. Caches hot translations in a multi-page-size IOTLB and acts as the PCIe Address Translation Services (ATS) Translation Agent (TA).',
     defaultStateVisual: {
       kind: 'MappingTable',
       title: 'IOMMU / IOTLB & PASID DMA Remapping Table',
@@ -840,7 +1598,7 @@ export const entities: Entity[] = [
           },
         ],
         notes:
-          'Limits destructiveness of misprogrammed DMA Functions, enables scatter/gather, virtualization, and MSI-X interrupt remapping.',
+          'Limits destructiveness of misprogrammed DMA Functions, enables scatter/gather, virtualization, and P2P validation.',
         sourceCitation:
           'pcie-base-6.0 Sec. 10.1 (p. 1469), Sec. 6.20 (pp. 791-793); book-pcie-tech (p. 237)',
       },
@@ -849,20 +1607,27 @@ export const entities: Entity[] = [
   },
   {
     id: 'host-dma-engine',
-    name: 'Root Port DMA & MSI-X Interrupt Dispatcher',
-    shortLabel: 'RC DMA & MSI-X',
+    name: 'Root Port DMA & TLP Prefix Dispatcher',
+    shortLabel: 'RC DMA Engine',
     category: 'interconnect-unit',
     planeTags: ['in-band-data', 'control-admin'],
     parentId: 'host-root-complex',
     zoneColor: '#10B981',
     iconType: 'arrow-left-right',
+    visualArchetype: 'controller-asic',
+    specs: [
+      { label: 'TLP Operations', value: '64b MRd / MWr / CplD / Msg' },
+      { label: 'MPS / MRRS', value: '512B Payload / 4 KiB Read Req' },
+      { label: 'Requester Tags', value: '10-bit / 14-bit Extended Tags' },
+      { label: 'PASID Encoding', value: 'Prefix 0x91 / Flit OHC-A1' },
+    ],
     summary:
-      'Routes inbound DMA MRd/MWr TLPs to DRAM/LLC after IOMMU translation and dispatches MSI-X interrupts to target APIC/CPU cores.',
+      'Parses inbound DMA MRd/MWr/PASID TLPs from Root Ports toward IOMMU/LLC and dispatches MSI-X memory writes toward interrupt remapping.',
     deepDetails:
-      'Handles upstream PCIe Memory Read (MRd), Memory Write (MWr), and optional PASID-prefixed TLPs from NVMe endpoints, coordinates coherent LLC/DRAM transactions, and intercepts MSI-X DWORD Memory Write TLPs destined for APIC/CPU interrupt vectors.',
+      'Handles upstream PCIe Memory Read (MRd), Memory Write (MWr), and optional PASID/TPH-qualified TLPs arriving from NVMe and GPU endpoints, extracts Requester BDF + 20-bit PASID metadata for IOMMU lookup, and steers `0xFEE0_xxxx` DWORD MSI-X writes to the interrupt remapping pipeline.',
     defaultStateVisual: {
       kind: 'BitfieldStrip',
-      title: 'PCIe Inbound DMA PASID TLP Prefix (Non-Flit Mode)',
+      title: 'PCIe Inbound DMA PASID TLP Prefix (Non-Flit / OHC-A1)',
       subtitle: 'PCIe 6.0 Figure 6-20 / Table 6-15 End-End TLP Prefix [31:00]',
       bitWidth: 32,
       fields: [
@@ -941,6 +1706,378 @@ export const entities: Entity[] = [
       'pcie-base-6.0 Sec. 6.1.4.4 (p. 664), Sec. 6.20.2.1 (pp. 792-793); book-ostep Ch. 36 Sec. 36.5 (p. 415)',
   },
   {
+    id: 'rc-msix-router',
+    name: 'RCEC & MSI-X Interrupt Remapping Unit (IRTE -> LAPIC)',
+    shortLabel: 'RCEC & MSI-X Router',
+    category: 'interrupt-controller',
+    planeTags: ['control-admin', 'security-crypto', 'mutation-fault'],
+    parentId: 'host-root-complex',
+    zoneColor: '#0891B2',
+    iconType: 'radio',
+    visualArchetype: 'register-bank',
+    specs: [
+      { label: 'MSI-X Window', value: 'Posted MWr to 0xFEE0_xxxx' },
+      { label: 'IRTE Capacity', value: '64K Entries + SVT BDF Verify' },
+      { label: 'Event Collector', value: 'RCEC ExtCap 0007h (AER / PME)' },
+      { label: 'CPU Delivery', value: 'x2APIC Physical / Logical IRQ' },
+    ],
+    summary:
+      'Intercepts PCIe Posted MWr TLPs to 0xFEE0_xxxx, verifies Source-ID against 64K IRTE entries, collects RCiEP AER/PME events via RCEC, and signals CPU Local x2APICs.',
+    deepDetails:
+      'Combines the Interrupt Remapping Unit (IRTE lookup + Source Validation Type checking on Requester BDF) with the PCIe Root Complex Event Collector (RCEC, Extended Capability ID 0007h). Translates inbound 1-DW Posted MSI-X writes (`0xFEE0_xxxx`, RO=0, NS=0) into target CPU core Local x2APIC interrupt vectors (or Posted-Interrupt descriptors for VMs), dropping spoofed BDF interrupt writes while aggregating RCiEP error/PME messages.',
+    defaultStateVisual: {
+      kind: 'MappingTable',
+      title: 'Interrupt Remapping Table (IRTE) & RCEC Event Collector Map',
+      subtitle: 'Inbound PCIe MSI-X 0xFEE0_xxxx + RCEC ExtCap 0007h -> Validated CPU x2APIC Vectors',
+      sourceColumnLabel: 'MSI-X Addr / Handle / RCEC',
+      targetColumnLabel: 'Target LAPIC & Vector',
+      metaColumnLabel: 'SVT BDF Verification',
+      entries: [
+        {
+          id: 'irte-entry-0',
+          sourceKey: '0xFEE0_0000 | Handle 0x0000',
+          sourceHex: 'BDF 03:00.0',
+          targetValue: 'LAPIC 0x00 · Vec 0x31',
+          targetHex: 'Core 0 ISR',
+          meta: 'SVT Exact Match (NVMe Admin CQ0)',
+          status: 'valid',
+        },
+        {
+          id: 'irte-entry-1',
+          sourceKey: '0xFEE0_1000 | Handle 0x0001',
+          sourceHex: 'BDF 03:00.0',
+          targetValue: 'LAPIC 0x01 · Vec 0x32',
+          targetHex: 'Core 1 ISR',
+          meta: 'SVT Exact Match (NVMe I/O CQ1)',
+          status: 'hit',
+        },
+        {
+          id: 'irte-entry-2',
+          sourceKey: '0xFEE0_2000 | Handle 0x0002',
+          sourceHex: 'BDF 05:00.0',
+          targetValue: 'LAPIC 0x08 · Vec 0x41',
+          targetHex: 'Core 8 ISR',
+          meta: 'SVT Exact Match (GPU GDS Copy Done)',
+          status: 'valid',
+        },
+        {
+          id: 'irte-entry-3',
+          sourceKey: 'RCEC ExtCap 0007h (Bus 00h)',
+          sourceHex: 'RCiEP Bitmap',
+          targetValue: 'LAPIC 0x00 · Vec 0xE1',
+          targetHex: 'AER / PME',
+          meta: 'RCiEP ERR_COR / ERR_NONFATAL Collector',
+          status: 'valid',
+        },
+        {
+          id: 'irte-entry-4',
+          sourceKey: '0xFEE0_1000 | Spoof 09:00.0',
+          sourceHex: 'SID FAULT',
+          targetValue: 'BLOCKED (IRTE SVT)',
+          targetHex: 'Dropped',
+          meta: 'BDF Mismatch != 03:00.0 — IRQ Blocked',
+          status: 'invalidated',
+        },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: 'Section 1.3.4, Section 6.1.4.4 (MSI-X) & Section 7.9.10 (RCEC ExtCap 0007h)',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'MSI-X 1-DW Posted Memory Write (0xFEE0_xxxx)',
+            size: '4 B Data, Byte Enables=1111b',
+            description:
+              'Carries interrupt handle/vector data with RO=0b and NS=0b to order strictly behind prior CQE and data DMA writes.',
+          },
+          {
+            name: 'RCEC Endpoint Association (ExtCap 0007h)',
+            offset: '04h..0Ch',
+            description:
+              'Associates Bus 0 RCiEPs (and RCEC Next/Last Bus ranges) for centralized AER error and PME interrupt delivery.',
+          },
+        ],
+        notes:
+          'Hardware Source-ID validation in IRTE prevents compromised PCIe endpoints from injecting forged APIC interrupts.',
+        sourceCitation:
+          'pcie-base-6.0 Sec. 1.3.4 (p. 108), Sec. 6.1.4.4 (p. 664), Sec. 7.9.10 Fig. 7-269..271 (pp. 1227-1229); book-pcie-tech Ch. 17 Fig. 17-4 (pp. 799-801)',
+      },
+    ],
+    sourceCitation:
+      'pcie-base-6.0 Sec. 1.3.4, 6.1.4.4 & 7.9.10 (pp. 108, 664, 1227-1229); book-pcie-tech Ch. 17 (pp. 799-801)',
+  },
+  {
+    id: 'rc-root-ports',
+    name: 'PCIe 6.0 Root Ports (RP0..RP3) & ACS P2P Router',
+    shortLabel: 'PCIe 6.0 Root Ports',
+    category: 'interconnect-port',
+    planeTags: ['in-band-data', 'control-admin', 'security-crypto', 'mutation-fault'],
+    parentId: 'host-root-complex',
+    zoneColor: '#14B8A6',
+    iconType: 'router',
+    visualArchetype: 'switch-fabric',
+    specs: [
+      { label: 'Bridge Header', value: '4× x16 Type 1 PCI-PCI Bridges' },
+      { label: 'Bus Routing', value: 'Pri=00h · Sec/Sub Bus Windows' },
+      { label: 'ACS Capability', value: 'ExtCap 000Dh (SV/TB/RR/CR/DT)' },
+      { label: 'Containment', value: 'Hot-Plug + DPC Fault Isolation' },
+    ],
+    summary:
+      'Type 1 PCI-to-PCI bridge Root Ports (RP0..RP3) implementing Secondary/Subordinate bus routing, 64-bit BAR apertures, and ACS P2P Redirect/Direct control.',
+    deepDetails:
+      'Each Root Port instantiates a Type 1 PCI Configuration Space Header on Internal Bus 0 (Primary Bus = 00h), defining a downstream hierarchy segment bounded by Secondary and Subordinate Bus Numbers and Non-Prefetchable / 64-bit Prefetchable Memory Base-Limit windows. Implements Access Control Services (ACS Extended Capability 000Dh) to validate upstream Requester BDFs (Source Validation) and either redirect Peer-to-Peer requests through the IOMMU (`ACS_RR=1`) or permit high-speed Direct Translated P2P (`ACS_DT=1`, `AT=10b`) between NVMe SSDs and AI GPU BAR1.',
+    defaultStateVisual: {
+      kind: 'BitfieldStrip',
+      title: 'Root Port Type 1 Bus Numbers (18h) & ACS Control (ExtCap 000Dh + 06h)',
+      subtitle: 'RP0 Hierarchy Window [Pri=00h, Sec=01h..Sub=08h] & Peer-to-Peer ACS Policy Bits',
+      bitWidth: 32,
+      fields: [
+        {
+          id: 'rp-sub-bus',
+          name: 'SUB_BUS',
+          msb: 31,
+          lsb: 24,
+          valueHex: '0x08',
+          description: 'Type 1 Offset 1Ah: Highest downstream Subordinate Bus Number claimed by RP0 (08h).',
+        },
+        {
+          id: 'rp-sec-bus',
+          name: 'SEC_BUS',
+          msb: 23,
+          lsb: 16,
+          valueHex: '0x01',
+          description: 'Type 1 Offset 19h: Immediate downstream Secondary Bus Number below RP0 (01h).',
+        },
+        {
+          id: 'rp-pri-bus',
+          name: 'PRI_BUS',
+          msb: 15,
+          lsb: 8,
+          valueHex: '0x00',
+          description: 'Type 1 Offset 18h: Root Complex Internal Bus Number (00h).',
+        },
+        {
+          id: 'rp-acs-rsvd',
+          name: 'IO_BLK',
+          msb: 7,
+          lsb: 7,
+          valueHex: '0x0',
+          valueBin: '0',
+          description: 'ACS Control[7]: ACS I/O Request Blocking Enable.',
+        },
+        {
+          id: 'rp-acs-dt',
+          name: 'ACS_DT',
+          msb: 6,
+          lsb: 6,
+          valueHex: '0x1',
+          valueBin: '1',
+          description: 'ACS Control[6]: Direct Translated P2P Enable (1b routes AT=10b GDS P2P directly without IOMMU bounce).',
+        },
+        {
+          id: 'rp-acs-ec',
+          name: 'ACS_EC',
+          msb: 5,
+          lsb: 5,
+          valueHex: '0x0',
+          valueBin: '0',
+          description: 'ACS Control[5]: P2P Egress Control Enable.',
+        },
+        {
+          id: 'rp-acs-uf',
+          name: 'ACS_UF',
+          msb: 4,
+          lsb: 4,
+          valueHex: '0x1',
+          valueBin: '1',
+          description: 'ACS Control[4]: Upstream Forwarding Enable for redirected P2P validation.',
+        },
+        {
+          id: 'rp-acs-cr',
+          name: 'ACS_CR',
+          msb: 3,
+          lsb: 3,
+          valueHex: '0x1',
+          valueBin: '1',
+          description: 'ACS Control[3]: P2P Completion Redirect Enable (prevents RO=0 Cpl passing redirected Req).',
+        },
+        {
+          id: 'rp-acs-rr',
+          name: 'ACS_RR',
+          msb: 2,
+          lsb: 2,
+          valueHex: '0x0',
+          valueBin: '0',
+          description: 'ACS Control[2]: P2P Request Redirect Enable (0b = Direct P2P allowed, 1b = Force IOMMU Redirect).',
+        },
+        {
+          id: 'rp-acs-tb-sv',
+          name: 'TB_SV',
+          msb: 1,
+          lsb: 0,
+          valueHex: '0x3',
+          valueBin: '11',
+          description: 'ACS Control[1:0]: Bit 1 Translation Blocking + Bit 0 Source Validation (checks BDF in [SEC..SUB]).',
+        },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'PCI Express Technology (MindShare)',
+        sectionRef: 'Chapter 1, Figure 1-12 (PCI Configuration Header Type 1 — Bridge, p. 28)',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'Primary / Secondary / Subordinate Bus & Memory Base/Limit',
+            offset: '18h..2Ch',
+            description:
+              'Defines ID-routing bus range [Secondary..Subordinate] and 32/64-bit Memory Base/Limit windows decoded by each Root Port.',
+          },
+        ],
+        notes:
+          'Converts Type 1 Configuration Requests into Type 0 Requests when target Bus == Secondary Bus.',
+        sourceCitation: 'book-pcie-tech Ch. 1 Fig. 1-12 (pp. 27-28), Ch. 3 (pp. 100-104)',
+      },
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: 'Section 6.12 & Section 7.7.11 (ACS Extended Capability 000Dh)',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'ACS Control Register (SV, TB, RR, CR, UF, EC, DT)',
+            offset: 'ACS + 06h',
+            bits: '6:0',
+            access: 'RW',
+            description:
+              'Governs Root Port source bus verification, P2P request/completion redirection to IOMMU, and AT=10b Direct Translated P2P.',
+          },
+        ],
+        notes:
+          'Critical for balancing strict multi-tenant IOMMU security with full-rate 128 GB/s GPUDirect Storage P2P transfers.',
+        sourceCitation: 'pcie-base-6.0 Sec. 6.12 (pp. 751-758), Sec. 7.7.11 Fig. 7-133..134 (pp. 1083-1086)',
+      },
+    ],
+    sourceCitation:
+      'book-pcie-tech Ch. 1 Fig. 1-12 (pp. 27-28); pcie-base-6.0 Sec. 6.12 & 7.7.11 (pp. 751-758, 1083-1086)',
+  },
+  {
+    id: 'rc-pch-southbridge',
+    name: 'Platform Controller Hub (PCH) / Southbridge Sideband I/O',
+    shortLabel: 'PCH / Southbridge',
+    category: 'sideband-hub',
+    planeTags: ['oob-management', 'control-admin', 'security-crypto'],
+    parentId: 'host-root-complex',
+    zoneColor: '#F59E0B',
+    iconType: 'circuit-board',
+    visualArchetype: 'bmc-module',
+    specs: [
+      { label: 'RC Uplink', value: 'DMI 4.0 x8 (16 GB/s Internal)' },
+      { label: '2-Wire Sideband', value: 'SMBus / I2C Master (400 kHz)' },
+      { label: 'BMC Link', value: 'eSPI 66 MHz Quad-I/O + OOB' },
+      { label: 'Boot Firmware', value: 'Dual-QSPI UEFI BIOS Flash' },
+    ],
+    summary:
+      'Platform Southbridge / PCH integrating SMBus/I2C sideband master, Dual-SPI UEFI boot flash controller, slot PERST#/PWRBRK# GPIOs, and eSPI link to the BMC.',
+    deepDetails:
+      'Aggregates platform low-speed management, boot, and sideband interfaces off the Root Complex: a 66 MHz Enhanced SPI (eSPI) tunnel carrying Virtual Wires, OOB MCTP frames, and Flash Access to the Baseboard Management Controller (BMC); a 400 kHz 2-Wire SMBus/I2C master with CRC-8 PEC reaching NVMe SSD management endpoints; write-protected SPI NOR flash storing UEFI EDKII firmware; and platform PERST#/PWRBRK# reset/power-loss sequencing.',
+    defaultStateVisual: {
+      kind: 'BitfieldStrip',
+      title: 'PCH Southbridge Sideband Status: SPI BIOS Lock, eSPI & SMBus Master',
+      subtitle: 'Platform Controller Hub OOB Tunnel, SMBus PEC & Slot Reset Control [31:00]',
+      bitWidth: 32,
+      fields: [
+        {
+          id: 'pch-spi-bios-lock',
+          name: 'BIOS_WP',
+          msb: 31,
+          lsb: 28,
+          valueHex: '0x9',
+          valueBin: '1001',
+          description: 'SPI UEFI Flash Write-Protect & SMM BIOS Lock Enable (prevents unauthorized runtime flash writes).',
+        },
+        {
+          id: 'pch-espi-ch-sts',
+          name: 'ESPI_CH',
+          msb: 27,
+          lsb: 20,
+          valueHex: '0x1F',
+          description: 'Active 66 MHz eSPI channels to BMC (Peripheral, Virtual Wire, OOB MCTP, Flash Access, Alert#).',
+        },
+        {
+          id: 'pch-smbus-clk',
+          name: 'SMB_FREQ',
+          msb: 19,
+          lsb: 16,
+          valueHex: '0x4',
+          valueBin: '0100',
+          description: '2-Wire SMBus / I2C Host Controller clock rate (4h = 400 kHz Fast Mode; 1h = 100 kHz).',
+        },
+        {
+          id: 'pch-smbus-pec',
+          name: 'SMB_PEC',
+          msb: 15,
+          lsb: 12,
+          valueHex: '0x1',
+          valueBin: '0001',
+          description: 'Hardware SMBus CRC-8 Packet Error Checking (PEC) appended on MCTP/VPD frames.',
+        },
+        {
+          id: 'pch-perst-gpio',
+          name: 'PERST_N',
+          msb: 11,
+          lsb: 8,
+          valueHex: '0xF',
+          valueBin: '1111',
+          description: 'EDSFF Bay PERST# Deasserted (1111b = Slots Active) & PWRBRK# emergency power-break armed.',
+        },
+        {
+          id: 'pch-rtc-tco-wdt',
+          name: 'TCO_WDT',
+          msb: 7,
+          lsb: 0,
+          valueHex: '0x01',
+          description: 'Total Cost of Ownership (TCO) hang watchdog & ACPI 24-bit PM timer active.',
+        },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'PCI Express Technology (MindShare)',
+        sectionRef: 'Chapter 1 (South Bridge / ICH Evolution, pp. 12-14) & Chapter 2 (Root Complex, pp. 106-109)',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'PCH / Southbridge Low-Speed I/O Aggregation',
+            description:
+              'Bridges SPI boot ROM, SMBus/I2C sideband, system management interrupts, and BMC management buses into the Root Complex.',
+          },
+        ],
+        notes:
+          'Decouples 3.3V/1.8V sideband and boot peripherals from the 64.0 GT/s PAM4 CPU Root Ports.',
+        sourceCitation: 'book-pcie-tech Ch. 1 (pp. 12-14), Ch. 2 (pp. 106-109)',
+      },
+      {
+        specName: 'NVM Express Management Interface Specification, Revision 2.2',
+        sectionRef: 'Section 1.3.1 (Out-of-Band 2-Wire SMBus/I2C) & Section 3.2 (MCTP)',
+        requirementLevel: 'optional',
+        fieldsOrRegisters: [
+          {
+            name: '2-Wire SMBus / I2C Sideband Port (100/400 kHz)',
+            description:
+              'Carries MCTP-over-SMBus and Appendix A Basic Management frames to NVMe drive bays independently of PCIe link state.',
+          },
+        ],
+        notes:
+          'Coordinates SMBus arbitration and eSPI OOB tunneling with the Baseboard Management Controller.',
+        sourceCitation: 'nvme-mi Sec. 1.3.1 (pp. 14-16), Sec. 3.2 (pp. 45-48)',
+      },
+    ],
+    sourceCitation:
+      'book-pcie-tech Ch. 1-2 (pp. 12-14, 106-109); nvme-mi Sec. 1.3.1 & 3.2 (pp. 14-16, 45-48)',
+  },
+  {
     id: 'host-bmc',
     name: 'Baseboard Management Controller (BMC)',
     shortLabel: 'Host BMC',
@@ -949,10 +2086,17 @@ export const entities: Entity[] = [
     parentId: 'host-system',
     zoneColor: '#F59E0B',
     iconType: 'activity',
+    visualArchetype: 'bmc-module',
+    specs: [
+      { label: 'Service SoC', value: 'Autonomous ARM RoT + Dedicated NIC' },
+      { label: 'MCTP Bindings', value: 'SMBus 400 kHz / I3C / PCIe VDM' },
+      { label: 'PCH Uplink', value: 'eSPI 66 MHz Quad-I/O + Alert#' },
+      { label: 'Fleet Protocols', value: 'NVMe-MI 2.2 · SPDM · Redfish' },
+    ],
     summary:
-      'Out-of-band server management controller polling NVMe-MI / SMBus / PCIe VDM / VPD telemetry and health.',
+      'Out-of-band server management controller connected to PCH via eSPI and to NVMe bays via SMBus/I2C & PCIe VDM for NVMe-MI telemetry, VPD, and SPDM.',
     deepDetails:
-      'Operates independently of the host CPU and OS kernel as an NVMe-MI Management Controller. Sends MCTP Request Messages over 2-Wire (SMBus/I2C/I3C) or PCIe VDM to NVMe Management Endpoints (ME), handles Asynchronous Event Messages (AEM), and reads SMBus Appendix A Basic Management health (address D4h) and VPD/FRU inventory.',
+      'Operates independently of the host CPU and OS kernel on auxiliary standby power (3.3Vaux) as an NVMe-MI Management Controller and platform Root-of-Trust partner. Interfaces with the PCH Southbridge over 66 MHz eSPI, sends MCTP Request Messages over 2-Wire (SMBus/I2C/I3C) or PCIe VDM to NVMe Management Endpoints (ME), handles Asynchronous Event Messages (AEM), and reads SMBus Appendix A Basic Management health (address D4h) and VPD/FRU inventory.',
     defaultStateVisual: {
       kind: 'MappingTable',
       title: 'BMC Out-of-Band NVMe-MI & SMBus Polling Table',

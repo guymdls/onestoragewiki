@@ -1,8 +1,14 @@
 import React from 'react';
-import { ArrowLeftRight, ArrowRight, Layers, X } from 'lucide-react';
+import { ArrowLeftRight, ArrowRight, Cpu, Layers, X } from 'lucide-react';
 import type { IsoLayoutEdge, IsoLayoutNode } from '../../layout/elkIsoLayout';
 import type { Entity, PlaneId } from '../../schema/atlas';
-import { CANVAS_PALETTE, PLANE_THEME, hexToRgba } from './isoMath';
+import {
+  CANVAS_PALETTE,
+  INTERCONNECT_MEDIUM_LABELS,
+  PLANE_THEME,
+  hexToRgba,
+  resolveBusMedium,
+} from './isoMath';
 
 interface AnchorPos {
   x: number;
@@ -44,15 +50,28 @@ export const IsoNodeTooltip: React.FC<IsoNodeTooltipProps> = ({
   viewport,
   theme,
 }) => {
-  const { entity, directChildCount, totalDescendantCount, internalLinkCount } = node;
+  const {
+    entity,
+    directChildCount,
+    totalDescendantCount,
+    internalLinkCount,
+    previewChildren,
+  } = node;
   const palette = CANVAS_PALETTE[theme];
   const accent = entity.zoneColor || '#3B82F6';
-  const pos = clampOverlayPosition(anchor, viewport, 272, 160);
+  const specs = (entity.specs ?? []).slice(0, 4);
+  const shownChildren = previewChildren.slice(0, 6);
+  const extraChildren = Math.max(0, previewChildren.length - shownChildren.length);
+  const estH =
+    152 +
+    (specs.length > 0 ? Math.ceil(specs.length / 2) * 28 : 0) +
+    (shownChildren.length > 0 ? 54 : 0);
+  const pos = clampOverlayPosition(anchor, viewport, 304, estH);
 
   return (
     <div
       data-iso-ui="tooltip"
-      className="pointer-events-none absolute z-20 w-[272px] rounded-xl border px-3 py-2.5 shadow-xl backdrop-blur-md"
+      className="pointer-events-none absolute z-20 w-[304px] rounded-xl border px-3 py-2.5 shadow-xl backdrop-blur-md"
       style={{
         left: pos.left,
         top: pos.top,
@@ -97,6 +116,67 @@ export const IsoNodeTooltip: React.FC<IsoNodeTooltipProps> = ({
         </div>
       </div>
 
+      {/* Hardware specs 2-col quick sheet */}
+      {specs.length > 0 && (
+        <div
+          className="mt-2 grid grid-cols-2 gap-1 rounded-lg border p-1.5 font-mono text-[9.5px]"
+          style={{
+            borderColor: palette.surfaceBorder,
+            backgroundColor:
+              theme === 'dark' ? 'rgba(15, 23, 42, 0.55)' : 'rgba(241, 245, 249, 0.75)',
+          }}
+        >
+          {specs.map((sp, idx) => (
+            <div key={idx} className="min-w-0">
+              <div className="truncate text-[8.5px] uppercase opacity-65">{sp.label}</div>
+              <div className="truncate font-semibold tabular-nums">{sp.value}</div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Inside This Block preview chips */}
+      {shownChildren.length > 0 && (
+        <div className="mt-2 border-t pt-1.5" style={{ borderColor: palette.surfaceBorder }}>
+          <div
+            className="mb-1 flex items-center gap-1 font-mono text-[9px] font-semibold uppercase tracking-wider"
+            style={{ color: palette.mutedText }}
+          >
+            <Cpu size={10} />
+            <span>Inside This Block ({previewChildren.length})</span>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {shownChildren.map((ch) => (
+              <span
+                key={ch.id}
+                className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9.5px]"
+                style={{
+                  borderColor: hexToRgba(ch.color || accent, 0.45),
+                  backgroundColor: hexToRgba(
+                    ch.color || accent,
+                    theme === 'dark' ? 0.16 : 0.08,
+                  ),
+                }}
+              >
+                <span
+                  className="inline-block h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: ch.color || accent }}
+                />
+                <span className="max-w-[116px] truncate">{ch.label}</span>
+              </span>
+            ))}
+            {extraChildren > 0 && (
+              <span
+                className="rounded px-1.5 py-0.5 font-mono text-[9.5px]"
+                style={{ color: palette.mutedText }}
+              >
+                +{extraChildren} more
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
       {entity.planeTags.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-1">
           {entity.planeTags.map((plane) => {
@@ -137,7 +217,7 @@ export const IsoNodeTooltip: React.FC<IsoNodeTooltipProps> = ({
           style={{ borderColor: palette.surfaceBorder, color: palette.mutedText }}
         >
           <Layers size={10} />
-          <span>Double-click to drill into nested topology</span>
+          <span>Double-click to drill into 3D hardware chassis</span>
         </div>
       )}
     </div>
@@ -163,16 +243,17 @@ export const IsoEdgeTooltip: React.FC<IsoEdgeTooltipProps> = ({
   const dominant = PLANE_THEME[edge.dominantPlane] ?? PLANE_THEME[edge.bus.plane];
   const srcName = entityById.get(edge.sourceVisibleId)?.shortLabel ?? edge.sourceVisibleId;
   const tgtName = entityById.get(edge.targetVisibleId)?.shortLabel ?? edge.targetVisibleId;
+  const primaryMedium = edge.medium ?? resolveBusMedium(edge.bus);
   const maxPreview = 5;
   const previewBuses = edge.buses.slice(0, maxPreview);
   const remaining = edge.count - previewBuses.length;
-  const estH = edge.count > 1 ? 110 + previewBuses.length * 22 : 112;
-  const pos = clampOverlayPosition(anchor, viewport, 288, estH);
+  const estH = edge.count > 1 ? 136 + previewBuses.length * 26 : 138;
+  const pos = clampOverlayPosition(anchor, viewport, 312, estH);
 
   return (
     <div
       data-iso-ui="tooltip"
-      className="pointer-events-none absolute z-20 w-[288px] rounded-xl border px-3 py-2.5 shadow-xl backdrop-blur-md"
+      className="pointer-events-none absolute z-20 w-[312px] rounded-xl border px-3 py-2.5 shadow-xl backdrop-blur-md"
       style={{
         left: pos.left,
         top: pos.top,
@@ -188,7 +269,7 @@ export const IsoEdgeTooltip: React.FC<IsoEdgeTooltipProps> = ({
             style={{ backgroundColor: dominant.color }}
           />
           <span className="truncate">
-            {edge.count > 1 ? `${edge.count} Aggregated Buses` : edge.bus.label}
+            {edge.bus.interconnectType ?? edge.bus.label}
           </span>
         </div>
         {edge.count > 1 && (
@@ -196,7 +277,7 @@ export const IsoEdgeTooltip: React.FC<IsoEdgeTooltipProps> = ({
             className="shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold text-white tabular-nums"
             style={{ backgroundColor: dominant.color }}
           >
-            ×{edge.count}
+            +{edge.count - 1} more
           </span>
         )}
       </div>
@@ -214,32 +295,64 @@ export const IsoEdgeTooltip: React.FC<IsoEdgeTooltipProps> = ({
         <span className="truncate font-medium">{tgtName}</span>
       </div>
 
+      {/* Explicit hardware medium, lanes/width, and bandwidth pills */}
+      <div className="mt-1.5 flex flex-wrap items-center gap-1 font-mono text-[9.5px]">
+        <span
+          className="rounded border px-1.5 py-0.5 font-medium"
+          style={{
+            borderColor: hexToRgba(dominant.color, 0.45),
+            backgroundColor: hexToRgba(dominant.color, theme === 'dark' ? 0.18 : 0.09),
+            color: theme === 'dark' ? '#E2E8F0' : dominant.color,
+          }}
+        >
+          {INTERCONNECT_MEDIUM_LABELS[primaryMedium]}
+        </span>
+        {edge.bus.lanesOrWidth && (
+          <span
+            className="rounded px-1.5 py-0.5 font-semibold"
+            style={{
+              backgroundColor:
+                theme === 'dark' ? 'rgba(148, 163, 184, 0.16)' : 'rgba(15, 23, 42, 0.07)',
+            }}
+          >
+            {edge.bus.lanesOrWidth}
+          </span>
+        )}
+        {edge.bus.bandwidth && (
+          <span
+            className="rounded px-1.5 py-0.5 font-semibold"
+            style={{
+              backgroundColor:
+                theme === 'dark' ? 'rgba(56, 189, 248, 0.16)' : 'rgba(37, 99, 235, 0.09)',
+              color: theme === 'dark' ? '#7DD3FC' : '#1D4ED8',
+            }}
+          >
+            {edge.bus.bandwidth}
+          </span>
+        )}
+      </div>
+
       {edge.count === 1 ? (
         <>
-          <div className="mt-1.5 flex flex-wrap items-center gap-1">
-            <span
-              className="inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 font-mono text-[9.5px] font-medium"
-              style={{
-                borderColor: hexToRgba(dominant.color, 0.45),
-                backgroundColor: hexToRgba(dominant.color, theme === 'dark' ? 0.18 : 0.09),
-                color: theme === 'dark' ? '#E2E8F0' : dominant.color,
-              }}
-            >
-              {dominant.label}
-            </span>
-            {edge.bus.protocolLayers.slice(0, 3).map((layer) => (
-              <span
-                key={layer}
-                className="rounded px-1.5 py-0.5 font-mono text-[9.5px]"
-                style={{
-                  backgroundColor: theme === 'dark' ? 'rgba(148, 163, 184, 0.14)' : 'rgba(15, 23, 42, 0.06)',
-                  color: palette.mutedText,
-                }}
-              >
-                {layer}
-              </span>
-            ))}
-          </div>
+          {edge.bus.protocolLayers.length > 0 && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1">
+              {edge.bus.protocolLayers.slice(0, 3).map((layer) => (
+                <span
+                  key={layer}
+                  className="rounded px-1.5 py-0.5 font-mono text-[9px]"
+                  style={{
+                    backgroundColor:
+                      theme === 'dark'
+                        ? 'rgba(148, 163, 184, 0.12)'
+                        : 'rgba(15, 23, 42, 0.05)',
+                    color: palette.mutedText,
+                  }}
+                >
+                  {layer}
+                </span>
+              ))}
+            </div>
+          )}
           {edge.bus.summary && (
             <p
               className="mt-1.5 line-clamp-2 text-[11px] leading-snug"
@@ -259,7 +372,7 @@ export const IsoEdgeTooltip: React.FC<IsoEdgeTooltipProps> = ({
               return (
                 <span
                   key={plane}
-                  className="inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 font-mono text-[9.5px] font-medium tabular-nums"
+                  className="inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 font-mono text-[9px] font-medium tabular-nums"
                   style={{
                     borderColor: hexToRgba(info.color, 0.45),
                     backgroundColor: hexToRgba(info.color, theme === 'dark' ? 0.18 : 0.09),
@@ -276,26 +389,39 @@ export const IsoEdgeTooltip: React.FC<IsoEdgeTooltipProps> = ({
             })}
           </div>
 
-          {/* Preview list of constituent buses */}
+          {/* Preview list of constituent buses with explicit interconnectType */}
           <ul
             className="mt-2 space-y-1 border-t pt-1.5 text-[11px]"
             style={{ borderColor: palette.surfaceBorder }}
           >
             {previewBuses.map((b) => {
               const p = PLANE_THEME[b.plane];
+              const spec = b.bandwidth ?? b.lanesOrWidth;
               return (
-                <li key={b.id} className="flex items-center gap-1.5">
-                  <span
-                    className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: p.color }}
-                  />
-                  <span className="truncate">{b.label}</span>
+                <li key={b.id} className="flex items-center justify-between gap-1.5">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span
+                      className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: p.color }}
+                    />
+                    <span className="truncate font-medium">
+                      {b.interconnectType ?? b.label}
+                    </span>
+                  </div>
+                  {spec && (
+                    <span
+                      className="shrink-0 font-mono text-[9.5px] tabular-nums"
+                      style={{ color: palette.mutedText }}
+                    >
+                      {spec}
+                    </span>
+                  )}
                 </li>
               );
             })}
             {remaining > 0 && (
               <li className="font-mono text-[10px]" style={{ color: palette.mutedText }}>
-                +{remaining} more…
+                +{remaining} more interconnects…
               </li>
             )}
           </ul>
@@ -304,7 +430,7 @@ export const IsoEdgeTooltip: React.FC<IsoEdgeTooltipProps> = ({
             className="mt-1.5 border-t pt-1 font-mono text-[9.5px]"
             style={{ borderColor: palette.surfaceBorder, color: palette.mutedText }}
           >
-            Click edge to pick any individual bus
+            Click ribbon to inspect any individual interconnect
           </div>
         </>
       )}
@@ -338,17 +464,17 @@ export const IsoEdgeBundlePopover: React.FC<IsoEdgeBundlePopoverProps> = ({
   const srcName = entityById.get(edge.sourceVisibleId)?.shortLabel ?? edge.sourceVisibleId;
   const tgtName = entityById.get(edge.targetVisibleId)?.shortLabel ?? edge.targetVisibleId;
 
-  const estH = Math.min(320, 76 + edge.buses.length * 44);
-  const pos = clampOverlayPosition(anchor, viewport, 316, estH, 10);
+  const estH = Math.min(340, 80 + edge.buses.length * 56);
+  const pos = clampOverlayPosition(anchor, viewport, 340, estH, 10);
 
   return (
     <div
       data-iso-ui="bundle-popover"
-      className="pointer-events-auto absolute z-30 flex w-[316px] flex-col overflow-hidden rounded-xl border shadow-2xl backdrop-blur-md"
+      className="pointer-events-auto absolute z-30 flex w-[340px] flex-col overflow-hidden rounded-xl border shadow-2xl backdrop-blur-md"
       style={{
         left: pos.left,
         top: pos.top,
-        maxHeight: Math.min(340, Math.max(160, viewport.height - 32)),
+        maxHeight: Math.min(360, Math.max(180, viewport.height - 32)),
         backgroundColor: palette.surface,
         borderColor: palette.surfaceBorder,
         color: palette.text,
@@ -367,9 +493,9 @@ export const IsoEdgeBundlePopover: React.FC<IsoEdgeBundlePopoverProps> = ({
               className="rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold text-white tabular-nums"
               style={{ backgroundColor: dominant.color }}
             >
-              ×{edge.count}
+              {edge.count}
             </span>
-            <span className="truncate">Bundled Buses</span>
+            <span className="truncate">Parallel Interconnects</span>
           </div>
           <div
             className="mt-0.5 flex items-center gap-1 font-mono text-[10px]"
@@ -400,6 +526,7 @@ export const IsoEdgeBundlePopover: React.FC<IsoEdgeBundlePopoverProps> = ({
           const isSel = selectedLinkId === b.id;
           const fromLabel = entityById.get(b.fromEntityId)?.shortLabel ?? b.fromEntityId;
           const toLabel = entityById.get(b.toEntityId)?.shortLabel ?? b.toEntityId;
+          const med = resolveBusMedium(b);
 
           return (
             <button
@@ -419,9 +546,58 @@ export const IsoEdgeBundlePopover: React.FC<IsoEdgeBundlePopoverProps> = ({
                 style={{ backgroundColor: p.color }}
               />
               <div className="min-w-0 flex-1">
-                <div className="truncate text-xs font-medium leading-snug">{b.label}</div>
+                <div className="truncate text-xs font-semibold leading-snug">
+                  {b.interconnectType ?? b.label}
+                </div>
+                {b.interconnectType && b.interconnectType !== b.label && (
+                  <div
+                    className="truncate text-[10.5px] leading-tight"
+                    style={{ color: palette.mutedText }}
+                  >
+                    {b.label}
+                  </div>
+                )}
+                <div className="mt-1 flex flex-wrap items-center gap-1 font-mono text-[9.5px]">
+                  <span
+                    className="rounded px-1 py-0.5"
+                    style={{
+                      backgroundColor: hexToRgba(p.color, theme === 'dark' ? 0.2 : 0.1),
+                      color: theme === 'dark' ? '#E2E8F0' : p.color,
+                    }}
+                  >
+                    {INTERCONNECT_MEDIUM_LABELS[med]}
+                  </span>
+                  {b.lanesOrWidth && (
+                    <span
+                      className="rounded px-1 py-0.5"
+                      style={{
+                        backgroundColor:
+                          theme === 'dark'
+                            ? 'rgba(148, 163, 184, 0.14)'
+                            : 'rgba(15, 23, 42, 0.06)',
+                        color: palette.mutedText,
+                      }}
+                    >
+                      {b.lanesOrWidth}
+                    </span>
+                  )}
+                  {b.bandwidth && (
+                    <span
+                      className="rounded px-1 py-0.5 font-semibold"
+                      style={{
+                        backgroundColor:
+                          theme === 'dark'
+                            ? 'rgba(56, 189, 248, 0.14)'
+                            : 'rgba(37, 99, 235, 0.08)',
+                        color: theme === 'dark' ? '#7DD3FC' : '#1D4ED8',
+                      }}
+                    >
+                      {b.bandwidth}
+                    </span>
+                  )}
+                </div>
                 <div
-                  className="mt-0.5 flex items-center gap-1 font-mono text-[10px]"
+                  className="mt-0.5 flex items-center gap-1 font-mono text-[9.5px]"
                   style={{ color: palette.mutedText }}
                 >
                   <span className="truncate">{fromLabel}</span>
@@ -429,15 +605,6 @@ export const IsoEdgeBundlePopover: React.FC<IsoEdgeBundlePopoverProps> = ({
                   <span className="truncate">{toLabel}</span>
                 </div>
               </div>
-              <span
-                className="mt-0.5 shrink-0 rounded px-1 py-0.5 font-mono text-[9px]"
-                style={{
-                  backgroundColor: hexToRgba(p.color, theme === 'dark' ? 0.2 : 0.1),
-                  color: theme === 'dark' ? '#E2E8F0' : p.color,
-                }}
-              >
-                {p.label.split(' ')[0]}
-              </span>
             </button>
           );
         })}

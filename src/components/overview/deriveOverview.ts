@@ -1,4 +1,11 @@
-import type { BusLink, Entity, Flow, PlaneId, SpecOverlay } from '../../schema/atlas';
+import type {
+  BusLink,
+  Entity,
+  Flow,
+  InterconnectMedium,
+  PlaneId,
+  SpecOverlay,
+} from '../../schema/atlas';
 
 export interface DomainCard {
   entity: Entity;
@@ -24,8 +31,35 @@ export interface StarterFlow {
   branchCount: number;
 }
 
+export interface InterconnectSummary {
+  /** Most frequent display name for this interconnect type. */
+  interconnectType: string;
+  /** True when derived from explicit `bus.interconnectType` metadata. */
+  hasExplicitType: boolean;
+  /** Physical interconnect medium token when available. */
+  medium?: InterconnectMedium;
+  /** Representative bandwidth specification when available. */
+  bandwidth?: string;
+  /** Representative lanes or bus-width specification when available. */
+  lanesOrWidth?: string;
+  /** Dominant semantic plane among links of this type. */
+  primaryPlane: PlaneId;
+  /** Distinct semantic planes touched by links of this type. */
+  planes: PlaneId[];
+  /** Number of links in the loaded dataset sharing this interconnect type. */
+  busCount: number;
+  /** Representative bus link id to open in the Bus Inspector on click. */
+  representativeBusId: string;
+  /** Endpoints of the representative bus link. */
+  sampleEndpoints: {
+    fromId: string;
+    toId: string;
+  };
+}
+
 export interface OverviewData {
   domains: DomainCard[];
+  interconnects: InterconnectSummary[];
   specs: SpecSummary[];
   starters: StarterFlow[];
   totals: {
@@ -71,6 +105,10 @@ export function normalizeSpecName(name: string): string {
     .replace(/\bv\s+(?=\d)/g, 'v')
     .replace(/[^a-z0-9.]+/g, ' ')
     .trim();
+}
+
+function normalizeInterconnectKey(raw: string): string {
+  return raw.toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
 function collectOverlays(entities: Entity[], buses: BusLink[], flows: Flow[]): SpecOverlay[] {
@@ -141,6 +179,97 @@ export function deriveOverview(
       planes: Array.from(domainPlanes.get(entity.id) ?? []),
     }));
 
+  // ---- Interconnect Types & Fabrics ----
+  const hasExplicitInterconnects = buses.some((b) => Boolean(b.interconnectType?.trim()));
+  const interconnectGroups = new Map<
+    string,
+    {
+      spellings: Map<string, number>;
+      hasExplicitType: boolean;
+      members: BusLink[];
+    }
+  >();
+
+  for (const bus of buses) {
+    const explicit = bus.interconnectType?.trim();
+    if (hasExplicitInterconnects && !explicit) continue;
+    const rawName = explicit || bus.protocolLayers[0]?.trim() || bus.label.trim();
+    if (!rawName) continue;
+
+    const key = normalizeInterconnectKey(rawName);
+    const existing = interconnectGroups.get(key) ?? {
+      spellings: new Map<string, number>(),
+      hasExplicitType: Boolean(explicit),
+      members: [],
+    };
+    existing.spellings.set(rawName, (existing.spellings.get(rawName) ?? 0) + 1);
+    existing.hasExplicitType = existing.hasExplicitType || Boolean(explicit);
+    existing.members.push(bus);
+    interconnectGroups.set(key, existing);
+  }
+
+  const interconnects: InterconnectSummary[] = Array.from(interconnectGroups.values())
+    .map((group) => {
+      const topSpelling =
+        Array.from(group.spellings.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ??
+        group.members[0].label;
+
+      const planeCounts = new Map<PlaneId, number>();
+      for (const m of group.members) {
+        planeCounts.set(m.plane, (planeCounts.get(m.plane) ?? 0) + 1);
+      }
+      const sortedPlanes = Array.from(planeCounts.entries()).sort((a, b) => b[1] - a[1]);
+      const primaryPlane = sortedPlanes[0]?.[0] ?? group.members[0].plane;
+      const planes = sortedPlanes.map(([p]) => p);
+
+      const scoreBusRichness = (b: BusLink): number => {
+        const crossDomain = rootOf(b.fromEntityId) !== rootOf(b.toEntityId) ? 1 : 0;
+        return (
+          (b.bandwidth ? 4 : 0) +
+          (b.lanesOrWidth ? 4 : 0) +
+          (b.medium ? 3 : 0) +
+          (b.specOverlays.length > 0 ? 2 : 0) +
+          crossDomain
+        );
+      };
+
+      const rankedMembers = [...group.members].sort(
+        (a, b) => scoreBusRichness(b) - scoreBusRichness(a),
+      );
+      const representative = rankedMembers[0];
+
+      const medium =
+        representative.medium ?? group.members.find((m) => Boolean(m.medium))?.medium;
+      const bandwidth =
+        representative.bandwidth ?? group.members.find((m) => Boolean(m.bandwidth))?.bandwidth;
+      const lanesOrWidth =
+        representative.lanesOrWidth ??
+        group.members.find((m) => Boolean(m.lanesOrWidth))?.lanesOrWidth;
+
+      return {
+        interconnectType: topSpelling,
+        hasExplicitType: group.hasExplicitType,
+        medium,
+        bandwidth,
+        lanesOrWidth,
+        primaryPlane,
+        planes,
+        busCount: group.members.length,
+        representativeBusId: representative.id,
+        sampleEndpoints: {
+          fromId: representative.fromEntityId,
+          toId: representative.toEntityId,
+        },
+      };
+    })
+    .sort(
+      (a, b) =>
+        b.busCount - a.busCount ||
+        Number(Boolean(b.bandwidth || b.lanesOrWidth)) -
+          Number(Boolean(a.bandwidth || a.lanesOrWidth)) ||
+        a.interconnectType.localeCompare(b.interconnectType),
+    );
+
   // ---- Specs covered ----
   const overlays = collectOverlays(entities, buses, flows);
   const specGroups = new Map<string, Map<string, number>>();
@@ -197,6 +326,7 @@ export function deriveOverview(
 
   return {
     domains,
+    interconnects,
     specs,
     starters,
     totals: {

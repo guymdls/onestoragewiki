@@ -3,6 +3,7 @@ export {
   deriveOverview,
   normalizeSpecName,
   type DomainCard,
+  type InterconnectSummary,
   type OverviewData,
   type SpecSummary,
   type StarterFlow,

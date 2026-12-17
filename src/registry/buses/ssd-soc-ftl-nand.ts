@@ -8,6 +8,10 @@ export const buses: BusLink[] = [
     plane: 'in-band-data',
     label: 'Validated 4K+Meta I/O -> FTL Write/Read Path',
     protocolLayers: ['NVMe NVM Command Set', 'T10 DIF/DIX PI', 'FTL I/O Request'],
+    interconnectType: 'AXI4-Stream T10 PI Datapath',
+    bandwidth: '32 GB/s',
+    lanesOrWidth: '512b + 64b Metadata',
+    medium: 'on-die-crossbar',
     summary:
       'Delivers logical block payloads and verified 8B/16B/64B Protection Information metadata (Guard CRC, App Tag, Ref/Storage Tag) to the FTL.',
     specOverlays: [
@@ -39,6 +43,10 @@ export const buses: BusLink[] = [
     plane: 'control-admin',
     label: 'FDP Reclaim Unit -> Physical Block Allocation Constraint',
     protocolLayers: ['NVMe Base 2.4 FDP', 'RUH / Placement Handle', 'FTL Allocator'],
+    interconnectType: 'FTL Placement Control Bus',
+    bandwidth: '10M Cmds/s',
+    lanesOrWidth: '64-bit RUH Descriptor',
+    medium: 'on-die-crossbar',
     summary:
       'Constrains FTL physical block allocation so writes targeting a Placement Handle (DSPEC PID) land inside the assigned Reclaim Unit.',
     specOverlays: [
@@ -69,6 +77,10 @@ export const buses: BusLink[] = [
     plane: 'in-band-data',
     label: 'LBA -> Physical Block/Page Lookup & Update',
     protocolLayers: ['FTL Firmware', 'L2P Indirection Table', 'Bad Block Table'],
+    interconnectType: 'TCM / MPECC L2P Lookup Bus',
+    bandwidth: '51.2 GB/s',
+    lanesOrWidth: '64-bit Dual-Ch Lookup',
+    medium: 'memory-bus',
     summary:
       'Resolves host NSID+LBA to physical Channel/Die/Plane/Block/Page on reads and atomically updates L2P + invalidates old pages on out-of-place writes.',
     specOverlays: [
@@ -99,6 +111,10 @@ export const buses: BusLink[] = [
     plane: 'in-band-data',
     label: 'Write Coalescing & L2P Indirection Cache Access',
     protocolLayers: ['FTL Firmware', 'DRAM Manager', 'MPECC Protected DRAM'],
+    interconnectType: 'LPDDR5-6400 Controller Bus',
+    bandwidth: '51.2 GB/s',
+    lanesOrWidth: '64-bit Dual-Ch ECC',
+    medium: 'memory-bus',
     summary:
       'Stages coalesced host write buffers, hot L2P table entries, and FTL journal deltas in PLP-backed, MPECC-protected controller DRAM.',
     specOverlays: [
@@ -129,6 +145,10 @@ export const buses: BusLink[] = [
     plane: 'mutation-fault',
     label: 'Victim Block Relocation, Wear Leveling & Refresh',
     protocolLayers: ['GC Compaction', 'Dual-Pool WL', 'Background Refresh'],
+    interconnectType: 'FTL Background Relocation IPC',
+    bandwidth: '8 GB/s Internal',
+    lanesOrWidth: 'Superblock Descriptor Q',
+    medium: 'on-die-crossbar',
     summary:
       'Issues valid-page migration, block erase reclamation, cold-data wear-leveling swaps, and temperature-adaptive retention/read-disturb refresh to the FTL.',
     specOverlays: [
@@ -159,6 +179,10 @@ export const buses: BusLink[] = [
     plane: 'security-crypto',
     label: 'Inline AES-XTS-256 Encryption/Decryption Stream',
     protocolLayers: ['MPECC Check', 'LFSR Scrambler', 'AES-XTS-256 SED'],
+    interconnectType: 'AES-XTS-512 Inline Cipher Pipe',
+    bandwidth: '32 GB/s Line-Rate',
+    lanesOrWidth: '512-bit Keystream',
+    medium: 'on-die-crossbar',
     summary:
       'Streams MPECC-verified plaintext/scrambled pages from DRAM to inline AES-XTS-256 hardware for per-band or Key-Per-I/O encryption.',
     specOverlays: [
@@ -189,6 +213,10 @@ export const buses: BusLink[] = [
     plane: 'in-band-data',
     label: 'Ciphertext <-> LDPC/BCH Parity Encode & Decode',
     protocolLayers: ['AES-XTS Ciphertext', 'Systematic QC-LDPC', 'Superpage XOR Parity'],
+    interconnectType: 'AXI4-Stream Cipher-to-ECC Pipe',
+    bandwidth: '32 GB/s Line-Rate',
+    lanesOrWidth: '512-bit Codeword Stream',
+    medium: 'on-die-crossbar',
     summary:
       'Passes encrypted payload chunks to systematic LDPC/BCH encoding (appending n-k parity bits) on writes, and returns ECC-corrected ciphertext on reads.',
     specOverlays: [
@@ -219,6 +247,10 @@ export const buses: BusLink[] = [
     plane: 'in-band-data',
     label: 'Codeword Transfer & Soft-Read Retry LLR Feedback',
     protocolLayers: ['NAND FIFO CRC', 'LDPC Hard/Soft Control', 'Read-Retry Vref Loop'],
+    interconnectType: 'NAND FIFO Codeword & LLR Bus',
+    bandwidth: '25.6 GB/s',
+    lanesOrWidth: '16-Ch Codeword + CRC',
+    medium: 'on-die-crossbar',
     summary:
       'Transfers CRC-checked codewords to the DDR flash channel on program, and triggers Read-Retry / multi-level Vref shifts on decode failure to gather soft LLR bins.',
     specOverlays: [
@@ -249,6 +281,10 @@ export const buses: BusLink[] = [
     plane: 'in-band-data',
     label: 'ONFI / Toggle DDR Channel Bus (CLE/ALE/DQ)',
     protocolLayers: ['ONFI / Toggle DDR PHY', 'CE# Die Interleave', 'CLE/ALE/DQS'],
+    interconnectType: 'ONFI 5.1 / Toggle 5.0 Flash Bus',
+    bandwidth: '19.2 GB/s Agg',
+    lanesOrWidth: '8-Ch × 2400 MT/s',
+    medium: 'flash-channel',
     summary:
       'Transmits commands, addresses, and double-data-rate payloads over 8-bit/16-bit DQ[7:0] + DQS channels to CE#-selected NAND dies.',
     specOverlays: [
@@ -280,6 +316,10 @@ export const buses: BusLink[] = [
     plane: 'in-band-data',
     label: 'Multi-Plane Page Register Transfer',
     protocolLayers: ['Die Command Interface', 'DP_UP/DP_DW Pipeline', 'Plane Page/Cache Reg'],
+    interconnectType: 'On-Die Pipelined Page Bus',
+    bandwidth: '4.8 GB/s / Die',
+    lanesOrWidth: '4-Plane DP_UP/DP_DW',
+    medium: 'flash-channel',
     summary:
       'Routes pipelined die datapath transfers into per-plane Page Buffers and Cache Registers for concurrent multi-plane read/program/erase.',
     specOverlays: [
@@ -310,6 +350,10 @@ export const buses: BusLink[] = [
     plane: 'in-band-data',
     label: 'Block Erase & Wordline String Selection',
     protocolLayers: ['Plane Row/Col Control', 'HV P-Well Erase', 'SSL/GSL String Select'],
+    interconnectType: 'HV Bitline & P-Well Array Bus',
+    bandwidth: '16 KiB × 4 Planes',
+    lanesOrWidth: '131K Bitlines + 23V P-Well',
+    medium: 'flash-channel',
     summary:
       'Drives block-wide p-well Verase pulses (~23 V) and selects target NAND blocks and vertical bitline strings via SSL/BLS and GSL/SLS gates.',
     specOverlays: [
@@ -341,6 +385,10 @@ export const buses: BusLink[] = [
     plane: 'in-band-data',
     label: 'Wordline Decoder & Sense Amplifier Vt Read/Program',
     protocolLayers: ['WL Row Decoder', 'ISPP / Foggy-Fine Bias', 'ABL Sense Amplifier'],
+    interconnectType: 'Wordline Row & ABL Sense Bus',
+    bandwidth: 'tR 45 µs / tPROG 650 µs',
+    lanesOrWidth: '16 KiB + 2 KiB OOB SA',
+    medium: 'flash-channel',
     summary:
       'Applies VREAD/VPASS or ISPP Vprogram/Vverify onto the selected wordline and senses cell Vth states across all bitlines in the page.',
     specOverlays: [
@@ -368,5 +416,268 @@ export const buses: BusLink[] = [
     ],
     sourceCitation:
       'Inside Solid State Drives (2nd Ed.), Sec. 6.5-6.6 (pp. 167-181), Sec. 6.10 (pp. 190-192), & Sec. 9.2.3-9.2.4 (pp. 267-270)',
+  },
+  {
+    id: 'bus-prp-dma-to-hfe',
+    fromEntityId: 'nvme-prp-sgl-dma',
+    toEntityId: 'ssd-host-frontend',
+    plane: 'in-band-data',
+    label: 'PRP/SGL Scatter-Gather Payload -> Host Front-End HFIFO',
+    protocolLayers: ['NVMe PRP1/PRP2 & SGL', 'T10 DIF/DIX Strip/Insert', 'HFIFO SRAM Parity'],
+    interconnectType: 'AXI4 512-bit Host DMA Ingress',
+    bandwidth: '32 GB/s',
+    lanesOrWidth: '512-bit + HFIFO Parity',
+    medium: 'on-die-crossbar',
+    summary:
+      'Streams scatter-gather DMA data beats from the NVMe PRP/SGL engine into the SoC Host Front-End (HFE), appending HFIFO SRAM parity and DRAM MPECC tags.',
+    specOverlays: [
+      {
+        specName: 'Inside Solid State Drives (2nd Ed.)',
+        sectionRef: 'Sec. 1.5 & Sec. 9.1.3.8 (Fig. 9.3)',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'Host Interface -> HFIFO Ingress',
+            description:
+              'Protects incoming DMA beats with HFIFO SRAM parity and MPECC check bits before crossbar traversal.',
+          },
+        ],
+        notes: 'Logged under OCP DSSD Log C0h SMART-8 end-to-end correction counters.',
+        sourceCitation:
+          'Inside Solid State Drives (2nd Ed.), Sec. 1.5 p. 27 & Sec. 9.1.3.8 pp. 258-259',
+      },
+    ],
+    sourceCitation:
+      'Inside Solid State Drives (2nd Ed.), Sec. 1.5 (p. 27) & Sec. 9.1.3.8 (pp. 258-259)',
+  },
+  {
+    id: 'bus-hfe-to-axi-noc',
+    fromEntityId: 'ssd-host-frontend',
+    toEntityId: 'ssd-axi-noc-crossbar',
+    plane: 'in-band-data',
+    label: 'HFE Parity-Checked DMA Beats <-> Coherent AXI4/NoC Matrix',
+    protocolLayers: ['HFIFO Parity Verify', '512-bit AXI4 Read/Write', 'QoS Ingress Arbiter'],
+    interconnectType: 'AXI4 512-bit SoC Crossbar',
+    bandwidth: '64 GB/s',
+    lanesOrWidth: '512-bit Multi-Master',
+    medium: 'on-die-crossbar',
+    summary:
+      'Connects the Host Front-End (HFE) scatter-gather DMA bridge to the central 512-bit AXI4/NoC crossbar for full-duplex host read completions and write buffering.',
+    specOverlays: [
+      {
+        specName: 'Inside Solid State Drives (2nd Ed.)',
+        sectionRef: 'Sec. 9.1.3.8 (Fig. 9.3)',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'HFIFO Parity Check & AXI4 Burst',
+            description:
+              'Verifies and strips HFIFO parity at FIFO head while preserving MPECC tags across the AXI4 crossbar.',
+          },
+        ],
+        notes: 'Urgent QoS class guarantees low tail latency on host read CplD completions.',
+        sourceCitation: 'Inside Solid State Drives (2nd Ed.), Sec. 9.1.3.8 pp. 258-259',
+      },
+    ],
+    sourceCitation: 'Inside Solid State Drives (2nd Ed.), Sec. 9.1.3.8 (pp. 258-259)',
+  },
+  {
+    id: 'bus-cores-to-axi-noc',
+    fromEntityId: 'ssd-embedded-cores',
+    toEntityId: 'ssd-axi-noc-crossbar',
+    plane: 'control-admin',
+    label: 'FE/FTL/BE Firmware Core Control & Metadata NoC Port',
+    protocolLayers: ['ARM/RISC-V AXI4 Master', 'MPECC Metadata Access', 'Per-Die TCQ Dispatch'],
+    interconnectType: 'AXI4 256-bit Coherent Control Port',
+    bandwidth: '16 GB/s',
+    lanesOrWidth: '256-bit CPU Cluster Port',
+    medium: 'on-die-crossbar',
+    summary:
+      'Links the multi-core FE/FTL/BE firmware processors to the SoC AXI4/NoC matrix for MPECC-protected DRAM L2P lookups, crypto/LDPC CSR control, and per-die TCQ scheduling.',
+    specOverlays: [
+      {
+        specName: 'Inside Solid State Drives (2nd Ed.)',
+        sectionRef: 'Sec. 7.3.1 & Sec. 9.1.3.8',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'Firmware Metadata Path (MPECC)',
+            description:
+              'All L2P indirection and block metadata transfers between firmware cores and DRAM carry MPECC protection.',
+          },
+        ],
+        notes: 'Also carries CRASH-5 watchdog heartbeats and TCQ doorbell dispatches.',
+        sourceCitation:
+          'Inside Solid State Drives (2nd Ed.), Sec. 7.3.1 p. 205 & Sec. 9.1.3.8 p. 259',
+      },
+    ],
+    sourceCitation:
+      'Inside Solid State Drives (2nd Ed.), Sec. 7.3.1 (p. 205) & Sec. 9.1.3.8 (p. 259)',
+  },
+  {
+    id: 'bus-axi-noc-to-dram',
+    fromEntityId: 'ssd-axi-noc-crossbar',
+    toEntityId: 'ssd-dram-write-buffer',
+    plane: 'in-band-data',
+    label: 'AXI4/NoC <-> LPDDR5-6400 Write Buffer & L2P Cache',
+    protocolLayers: ['AXI4 Memory Port', 'DRAM Manager & MPECC', 'LPDDR5-6400 Dual-Ch PHY'],
+    interconnectType: 'LPDDR5-6400 Controller Bus',
+    bandwidth: '51.2 GB/s',
+    lanesOrWidth: '64-bit Dual-Ch ECC',
+    medium: 'memory-bus',
+    summary:
+      'High-bandwidth LPDDR5-6400 memory interface connecting the SoC AXI4/NoC crossbar to PLP-backed DRAM write coalescing slots, hot L2P tables, and FTL journals.',
+    specOverlays: [
+      {
+        specName: 'Inside Solid State Drives (2nd Ed.)',
+        sectionRef: 'Sec. 7.3 (Tables 7.2-7.3) & Sec. 9.1.3.8',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'LPDDR5 MPECC Dual-Channel Bus',
+            description:
+              'Sustains concurrent host write buffering, superpage drain to XTS/LDPC, and low-latency FTL L2P lookups.',
+          },
+        ],
+        notes: 'DRAM/SRAM bit errors detected/corrected by MPECC increment OCP Log C0h SMART-8.',
+        sourceCitation:
+          'Inside Solid State Drives (2nd Ed.), Sec. 7.3 pp. 208-209 & Sec. 9.1.3.8 pp. 258-259',
+      },
+    ],
+    sourceCitation:
+      'Inside Solid State Drives (2nd Ed.), Sec. 7.3 (pp. 208-209) & Sec. 9.1.3.8 (pp. 258-259)',
+  },
+  {
+    id: 'bus-axi-noc-to-ldpc',
+    fromEntityId: 'ssd-axi-noc-crossbar',
+    toEntityId: 'ssd-ecc-ldpc-engine',
+    plane: 'in-band-data',
+    label: 'AXI4/NoC <-> QC-LDPC Codec & Superpage XOR Engine',
+    protocolLayers: ['512-bit AXI4-Stream', 'QC-LDPC Min-Sum Codec', 'Superpage XOR RAID'],
+    interconnectType: 'AXI4 512-bit SoC Crossbar',
+    bandwidth: '64 GB/s',
+    lanesOrWidth: '512-bit Multi-Master',
+    medium: 'on-die-crossbar',
+    summary:
+      'Routes high-priority read codewords, superpage XOR parity stripes, and GC relocation blocks between the 512-bit AXI4/NoC matrix and the hardware QC-LDPC engine.',
+    specOverlays: [
+      {
+        specName: 'Inside Solid State Drives (2nd Ed.)',
+        sectionRef: 'Sec. 9.1.3.8, Sec. 9.1.3.10 & Sec. 9.5',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'Codeword & XOR Parity NoC Port',
+            description:
+              'Feeds systematic LDPC encode/decode pipelines and accumulates cross-die superpage XOR parity without stalling host reads.',
+          },
+        ],
+        notes: 'Supports UBER < 1e-18 under OCP DSSD v2.8 UBER-1.',
+        sourceCitation:
+          'Inside Solid State Drives (2nd Ed.), Sec. 9.1.3.10 pp. 260-261 & Sec. 9.5 pp. 308-318',
+      },
+    ],
+    sourceCitation:
+      'Inside Solid State Drives (2nd Ed.), Sec. 9.1.3.10 (pp. 260-261) & Sec. 9.5 (pp. 308-318)',
+  },
+  {
+    id: 'bus-axi-noc-to-nandctrl',
+    fromEntityId: 'ssd-axi-noc-crossbar',
+    toEntityId: 'ssd-nand-channel-ctrl',
+    plane: 'in-band-data',
+    label: 'AXI4/NoC <-> Multi-Channel ONFI/Toggle Backend DMA',
+    protocolLayers: ['AXI4 Backend DMA', 'Per-Die TCQ Sequencer', 'NAND FIFO CRC'],
+    interconnectType: 'AXI4 512-bit SoC Crossbar',
+    bandwidth: '32 GB/s',
+    lanesOrWidth: '512-bit 8/16-Ch Mux',
+    medium: 'on-die-crossbar',
+    summary:
+      'Multiplexes per-die Target Command Queue (TCQ) descriptors, read-retry Vref commands, and CRC-protected NAND FIFO transfers between the SoC crossbar and 8–16 ONFI/Toggle channel controllers.',
+    specOverlays: [
+      {
+        specName: 'Inside Solid State Drives (2nd Ed.)',
+        sectionRef: 'Sec. 7.3.1, Sec. 9.1.2 & Sec. 9.1.3.8',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'NFIFO CRC & Multi-Channel DMA',
+            description:
+              'Verifies codeword CRC at NAND FIFO head before dispatching interleaved DDR bursts across parallel flash channels.',
+          },
+        ],
+        notes: 'Maximizes parallel die utilization across Nc channels x Nd dies.',
+        sourceCitation:
+          'Inside Solid State Drives (2nd Ed.), Sec. 7.3.1 p. 205, Sec. 9.1.2 p. 252, Sec. 9.1.3.8 p. 259',
+      },
+    ],
+    sourceCitation:
+      'Inside Solid State Drives (2nd Ed.), Sec. 7.3.1 (p. 205) & Sec. 9.1.3.8 (p. 259)',
+  },
+  {
+    id: 'bus-pmic-plp-to-dram',
+    fromEntityId: 'ssd-pmic-plp-hw',
+    toEntityId: 'ssd-dram-write-buffer',
+    plane: 'mutation-fault',
+    label: '35V Tantalum PLP Hold-Up Buck Rail & PWRBRK# Flush Trigger',
+    protocolLayers: ['35V -> 1.2V/2.5V Hold-Up Buck', 'PFAIL_N / PWRBRK# Monitor', 'Emergency SLC Flush'],
+    interconnectType: 'PLP 35V->1.2V Hold-Up Power & IRQ',
+    bandwidth: '~60 mJ Hold-Up (< 15 ms)',
+    lanesOrWidth: 'Multi-Phase Buck + PFAIL_N',
+    medium: 'sideband-oob',
+    summary:
+      'Delivers regulated hold-up power from the 35V Polymer Tantalum capacitor array on 12V UVLO and asserts PFAIL_N / PWRBRK# triggers to flush volatile LPDDR5 write buffers and FTL metadata to NAND.',
+    specOverlays: [
+      {
+        specName: 'OCP Datacenter NVMe SSD Specification v2.8',
+        sectionRef: 'Sec. 4.8.6 (SMART-19/24) & Sec. 7.8 (PLP-1..9)',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'PLP-1 Hold-Up & SMART-24 Trigger',
+            offset: 'Log C0h Bytes 129:128 & 175:160',
+            description:
+              'Guarantees 100% flush of acknowledged volatile data/metadata during abrupt power loss; increments SMART-24 PLP Start Count.',
+          },
+        ],
+        notes: '15-minute ADC discharge check updates SMART-19 Capacitor Health %.',
+        sourceCitation: 'OCP DSSD v2.8 FINAL, Sec. 4.8.6 (pp. 34-36) & Sec. 7.8 (pp. 225-226)',
+      },
+    ],
+    sourceCitation:
+      'OCP DSSD v2.8 FINAL, Sec. 4.8.6 & 7.8 (pp. 34-36, 225-226); PCIe Base 6.0 Sec. 6.24 (pp. 812-815)',
+  },
+  {
+    id: 'bus-nor-spi-to-cores',
+    fromEntityId: 'ssd-nor-spi-boot',
+    toEntityId: 'ssd-embedded-cores',
+    plane: 'security-crypto',
+    label: 'QSPI NOR Stage-1 Bootloader, Signed FW & Panic Header Fetch',
+    protocolLayers: ['x4 Quad-SPI 133 MHz', 'Mask ROM CRTM Verify', 'CNSA 2.0 / ML-DSA-87'],
+    interconnectType: 'QSPI 133 MHz Firmware Bus',
+    bandwidth: '66 MB/s',
+    lanesOrWidth: 'x4 Quad-SPI',
+    medium: 'sideband-oob',
+    summary:
+      'Streams stage-1 signed bootloader slots (CNSA 1.0 + ML-DSA-87), DICE identity manifests, and CRASH-2 safe-mode rescue headers from on-board QSPI NOR flash into the embedded processor cluster.',
+    specOverlays: [
+      {
+        specName: 'OCP Datacenter NVMe SSD Specification v2.8',
+        sectionRef: 'Sec. 4.11 (FWUP-8), Sec. 7.3 (TTR-1), Sec. 7.4 (CRASH-2) & Sec. 12.2 (SBT-1..5)',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'QSPI CRTM Boot & Anti-Rollback',
+            value: 'Identify <= 1 s | SVN Enforced',
+            description:
+              'Enables instant-on ROM verification prior to NAND FTL mount and safe-mode Log C1h readout after firmware panic.',
+          },
+        ],
+        notes: 'Rejects tampered or rolled-back images with SC=13h without bricking active slot.',
+        sourceCitation:
+          'OCP DSSD v2.8 FINAL, Sec. 4.11 (p. 159), Sec. 7.3-7.4 (pp. 222-223), Sec. 12.2 (pp. 254-255)',
+      },
+    ],
+    sourceCitation:
+      'OCP DSSD v2.8 FINAL, Sec. 4.11, 7.3-7.4 & 12.2 (pp. 159, 222-223, 254-255)',
   },
 ];

@@ -14,6 +14,14 @@ export const entities: Entity[] = [
       'Hyperscale datacenter SSD compliance layer extending NVMe over PCIe with telemetry, latency monitor, error recovery, and PLP.',
     deepDetails:
       'The OCP Datacenter NVMe SSD Specification (v2.7 and v2.8 FINAL) layers hyperscale observability, fault-recovery contracts, power-loss protection, thermal throttling, and security attestation atop NVMe Base 2.4. It binds vendor-specific Log Pages (C0h–CBh) and Set/Get Features (C0h–CDh) to the canonical OCP DSSD UUID C194D55BE0944794A21D29998F56BE6Fh (UUID-1..6), defines Data Center Device Profiles A/B (DP-CFG-1..14), standardizes DSSD Asynchronous Events (Error Reporting AEN -> Log C1h, Media Ready AEN), and mandates compatibility with the Linux/Windows nvme-cli OCP plugin (v2.16+).',
+    layoutTier: 2,
+    visualArchetype: 'bmc-module',
+    specs: [
+      { label: 'Spec Profile', value: 'OCP DSSD v2.8 / v2.7' },
+      { label: 'Vendor UUID', value: 'C194D55B...BE6Fh' },
+      { label: 'Logs & Features', value: 'LID C0h–CBh · FID C0h–CDh' },
+      { label: 'Ready Budget', value: 'Identify <= 1 s · I/O <= 20 s' },
+    ],
     defaultStateVisual: {
       kind: 'MappingTable',
       title: 'OCP DSSD Compliance & UUID Binding Matrix',
@@ -97,6 +105,13 @@ export const entities: Entity[] = [
     iconType: 'activity',
     summary:
       'Structures host/controller-initiated telemetry into Data Areas 1–4 (including OCP 2.8 human-readable Areas 3–4) with Profiles & Reason ID.',
+    visualArchetype: 'controller-asic',
+    specs: [
+      { label: 'Logs & Control', value: 'Log 07h / 08h · FID C8h' },
+      { label: 'Data Area 1', value: '32 KiB (040h) · < 5 ms' },
+      { label: 'Format Version', value: 'v0004h (DA1–DA4 TVDFHR)' },
+      { label: 'Reason Header', value: '128B Persistent TELRI' },
+    ],
     deepDetails:
       'Built atop NVMe Base 2.4 Log Pages 07h (Host-Initiated, CTHID/MCDA) and 08h (Controller-Initiated, TCDA/TCDGN), the OCP Telemetry Engine partitions debug captures across four Data Areas. Data Area 1 is fixed at 32,768 bytes (64 blocks, Last Block 040h, <1 ms typical / <5 ms max I/O latency impact), carrying the OCP Telemetry Data Format header (Major 0004h in v2.8 vs 0003h in v2.7, Minor 0001h, GUID BA560A9C3043424CBC73719D87E64EFAh), a 512B copy of SMART Log 02h (bytes 1023:512), and a 512B copy of SMART Extended Log C0h (bytes 1535:1024). Data Area 2 holds latency-impacting statistics and event FIFOs. In OCP DSSD v2.8 (TELDF-69 & Feature C8h Telemetry Management), Data Areas 3 and 4 expand from proprietary vendor-unique blobs into optional Fully Human Readable (TVDFHR, bit 1) or Partially Human Readable (TVDPHR, bit 0) decodable regions controlled by Feature C8h (TDFHRSF/TDFHRSFV) and advertised in Log C4h (DCLP-15), extending beyond the 32 MiB DA1–DA3 cap when DA4S is enabled. Bytes 511:384 of the NVMe 512B header carry the Reason Identifier (TELRI-1..7: Error ID, File ID, Line Number, Valid Flags, VU Extension).',
     defaultStateVisual: {
@@ -216,6 +231,13 @@ export const entities: Entity[] = [
     iconType: 'table',
     summary:
       'Standardized Statistic Descriptors (STATI), Context Descriptors (FDP, Queue, Namespace, Controller), and Log C9h string decode mappings.',
+    visualArchetype: 'register-bank',
+    specs: [
+      { label: 'Descriptor Hdr', value: '8B STATF (ID + Info + NSID)' },
+      { label: 'Standard STATI', value: '0001h–0083h (133 Metrics)' },
+      { label: 'Context Scopes', value: '6Dh NS · 6Eh Ctlr · 6Fh Q · 71h RUH' },
+      { label: 'VU String Map', value: '8000h–FFFFh -> Log C9h' },
+    ],
     deepDetails:
       'Each Telemetry Data Area contains a Statistic Buffer located via Data Area 1–4 Statistic Start and Size Dword fields (TELDF-13..17, TELDF-70..72). Each entry uses an 8-byte Statistic Descriptor Header (STATF-1..5: 2B Statistic Identifier, 1B Statistic Information with Context Index bit 6, Host Hint Type bits 5:4, Behavior Type bits 3:0, 1B Namespace Info, 2B Statistic Data Size in Dwords, 2B NSID[15:0]) followed by Statistic Specific Data (STATF-6). Standard identifiers STATI-2..134 (0001h–0083h) expose queue depths, WAF/GC/read-disturb/retention writes, SRAM/DRAM/XOR/ECC errors, SMART C0h mirrors, and PCIe AER error counts. Context Statistic Descriptors (6Dh Namespace, 6Eh Controller, 6Fh Queue, 71h FDP Reclaim Unit Handle) encapsulate per-scope child descriptors. Vendor-unique Statistic IDs (8000h–FFFFh) map to human-readable ASCII labels in Telemetry String Log Page C9h.',
     defaultStateVisual: {
@@ -307,6 +329,13 @@ export const entities: Entity[] = [
     iconType: 'list-ordered',
     summary:
       'Ordered FIFO event rings across Event Classes paired with ASCII decode tables in Log Page C9h.',
+    visualArchetype: 'queue-ring',
+    specs: [
+      { label: 'Event Rings', value: 'Up to 16 Independent FIFOs' },
+      { label: 'Event Header', value: '4B EVENTD (Class + ID + DW)' },
+      { label: 'Debug Classes', value: '01h–0Dh Std · 80h–FFh VU' },
+      { label: 'String Decode', value: 'Log C9h v01h ASCII Tables' },
+    ],
     deepDetails:
       'Up to 16 independent Event FIFOs (Event FIFO 1–16) are indexed in Telemetry Data Area 1 (TELDF-18..65: 1B Data Area selector 01h–04h, 8B Dword Start, 8B Dword Size) and named by 16-byte ASCII strings in Telemetry String Log Page C9h (TELSTR-LOG-14..29, bytes 383:128). The oldest complete Event Descriptor sits at the Event FIFO Start Address with zero gaps (EVF-1..3). Each Event Descriptor begins with a 4-byte header (EVENTD-1..4: 1B Debug Event Class Type, 2B Event Identifier, 1B Event Data Size in Dwords) covering standardized Debug Event Classes 01h–0Dh (Timestamp, PCIe, NVMe, Reset, Boot Sequence, Firmware Assert, Temperature, Media, Media Wear, Statistic Snapshot, Virtual FIFO, SMBus/I2C/I3C, MCTP) and Vendor Unique Classes 80h–FFh, whose strings resolve via Log C9h Event/VU Event String Tables.',
     defaultStateVisual: {
@@ -406,6 +435,13 @@ export const entities: Entity[] = [
     iconType: 'gauge',
     summary:
       'Measures SQ-fetch-to-CQ-post command latency outliers across 4 programmable threshold buckets.',
+    visualArchetype: 'controller-asic',
+    specs: [
+      { label: 'Control & Logs', value: 'FID C5h · Log C3h / CAh' },
+      { label: 'Tracked Ops', value: 'Read 02h · Write 01h · DSM 09h' },
+      { label: 'Thresholds A–D', value: '5 ms Step (05h/13h/1Eh/2Eh)' },
+      { label: 'Rollover Timer', value: '07E0h (7 Days · 5-min Step)' },
+    ],
     deepDetails:
       'Configured via Set Features FID C5h with a 4096-byte PRP payload (LMDS-1..12), the OCP Latency Monitor tracks Read (02h), Write (01h), and Dataset Management Deallocate (09h, AD=1) latencies from Submission Queue fetch to Completion Queue post. Four ordered thresholds A < B < C < D (5 ms increments, 00h=5 ms..FFh=1.280 s; factory defaults 05h, 13h, 1Eh, 2Eh) classify outliers into Buckets 0–3. Active Bucket Timer Threshold (default 07E0h in 5-minute increments = 10,080 min = 7 days) controls periodic rollover to Static Buckets, while ALCALM1S/AMLS mode selects first-hit vs largest-latency capture and Active Latency Minimum Window (default 0Ah = 1.0 s) rate-limits stamp updates. OCP v2.8 adds LMDFHRE/LMDPHRE in LMDATA-1 (configured via LMDS-12 bits 1:0) for human-readable Log CAh debug telemetry.',
     defaultStateVisual: {
@@ -530,6 +566,13 @@ export const entities: Entity[] = [
     iconType: 'grid',
     summary:
       'Real-time saturating Read/Write/Deallocate counters with Measured Latency & Timestamp per bucket.',
+    visualArchetype: 'register-bank',
+    specs: [
+      { label: 'Counter Matrix', value: '4 Buckets × 3 Ops (32b Sat)' },
+      { label: 'Log C3h Region', value: 'Bytes 95:32 + Stamps 191:96' },
+      { label: 'Stamp Granularity', value: '1 ms / LSB (12 × 2B)' },
+      { label: 'Min Window', value: '0Ah (1.0 s Rate Limit)' },
+    ],
     deepDetails:
       'Active Buckets 0–3 (Log C3h bytes 95:32, LMDATA-12..15) accumulate saturating 32-bit counters for Read (02h), Write (01h), and Deallocate/TRIM (09h AD=1) commands whose SQ-fetch-to-CQ-post duration falls in [A,B), [B,C), [C,D), or >=D. Paired 16-byte-aligned arrays store 12 Active Latency Stamps (bytes 191:96, LMDATA-16, FFFFFFFF_FFFFFFFFh invalid), 12 Active Measured Latencies in 1 ms units (bytes 215:192, LMDATA-17, 0000h invalid), and 12 Active Latency Stamp Units bits (bytes 217:216, LMDATA-18: 1b = NVMe Timestamp Feature 0Eh, 0b = Power-On Hours). Active Measured Latency and Latency Stamp update atomically.',
     defaultStateVisual: {
@@ -596,6 +639,13 @@ export const entities: Entity[] = [
     iconType: 'database',
     summary:
       'Timer-latched snapshot buckets read via Log C3h alongside human-readable Latency Monitor Debug Telemetry Log CAh.',
+    visualArchetype: 'register-bank',
+    specs: [
+      { label: 'Static Region', value: 'Log C3h Bytes 425:240' },
+      { label: 'Log Version', value: 'Log C3h v0006h (4 KiB)' },
+      { label: 'Debug Capture', value: 'Log CAh (TELDF DA1–DA4)' },
+      { label: 'Trigger Mask', value: '12-Bit Bucket/Op Bitmap' },
+    ],
     deepDetails:
       'When the Active Bucket Timer reaches the Active Bucket Timer Threshold, all Active Bucket Counters (0–3), Active Latency Stamps, Active Measured Latencies, and Active Latency Stamp Units are atomically copied to the Static Buckets (Log C3h bytes 425:240, LMDATA-20..26), and the Active Buckets and Timer clear to restart accumulation. Log C3h bytes 464:436 also expose Debug Log Trigger Enable (bits 11:0), Debug Log Measured Latency, Debug Log Latency Stamp, Debug Log Pointer (CAh), Debug Counter Trigger Source, and Debug Telemetry Log Size. When a debug trigger fires, Log Page CAh (Latency Monitor Debug Telemetry) captures root-cause debug data—formatted in v2.8 as Telemetry Data Areas 1–4 when LMDPHRE or LMDFHRE is set (LMDLOG-1..10), with no TEL-5 32 KiB limit (LMDLOG-3).',
     defaultStateVisual: {
@@ -668,6 +718,13 @@ export const entities: Entity[] = [
     iconType: 'layers',
     summary:
       'Collection of mandatory OCP DSSD diagnostic, capability, component, and audit log pages.',
+    visualArchetype: 'register-bank',
+    specs: [
+      { label: 'Vendor Log IDs', value: 'C0h–CBh (C2h Obsolete)' },
+      { label: 'Sanitize Access', value: 'C0h/C1h/C4h–C7h (GLP-ACC-1)' },
+      { label: 'Read Overhead', value: '<= 5 ms Max I/O Latency' },
+      { label: 'Persistence', value: 'Little-Endian NV Saturating' },
+    ],
     deepDetails:
       'Section 4.8.4 defines the vendor-specific OCP DSSD Log Identifiers C0h through CBh alongside mandatory standard NVMe log pages (01h Error Info, 02h SMART/Health, 03h Firmware Slot Info, 05h Commands Supported & Effects, 07h/08h Telemetry, 0Dh Persistent Event Log). Log C0h and C3h are Controller-scoped, while C1h, C4h, C5h, C6h, C7h, C9h, CAh, and CBh are NVM-subsystem-scoped. Log C2h (legacy FW Activation History) is marked Obsolete in OCP DSSD v2.7 and v2.8, superseded by Persistent Event Log 0Dh Firmware Commit events (02h) and Log 03h. Under GLP-ACC-1, Logs C0h, C1h, C4h, C5h, C6h, and C7h remain accessible even during Format NVM and Sanitize operations (overriding NVMe Base restrictions).',
     defaultStateVisual: {
@@ -765,6 +822,13 @@ export const entities: Entity[] = [
     iconType: 'hard-drive',
     summary:
       '512B OCP health log: Media Units, Bad NAND Blocks, PCIe Corr/Uncorr errors, PLP Capacitor Health, Thermal Throttling.',
+    visualArchetype: 'register-bank',
+    specs: [
+      { label: 'Size & Version', value: '512 Bytes · Version 0007h' },
+      { label: 'Refresh Rate', value: '<= 10 min Background' },
+      { label: 'Core Telemetry', value: 'Media R/W · ECC · PCIe · PLP %' },
+      { label: 'DSSD Version', value: '02.0008.0000.00 (103:98)' },
+    ],
     deepDetails:
       'Log Page C0h is a 512-byte controller-scoped health snapshot updated in the background at least every 10 minutes (SLOG-7) and readable with <=5 ms I/O latency impact (SLOG-6, SLOG-15). It carries 53 defined requirements (SMART-1..53): Physical Media Units Written (15:0) and Read (31:16) for WAF computation, Bad User/System/Dies-In-Use NAND Blocks (39:32, 47:40, 365:358), XOR Recovery (55:48), Uncorrectable Read Error (63:56), Soft ECC Error (71:64), End-to-End SRAM/DRAM Correction Counts (79:72), System Data % Used (80), Refresh Counts (87:81), User Data Erase Min/Max (95:88), Thermal Throttling Status & Count (97:96), DSSD Spec Version (103:98 = 02.0008.0000.00), PCIe Correctable (111:104) & Uncorrectable (373:366) Error Counts, Incomplete Shutdowns (115:112), % Free Blocks (120), Capacitor Health (129:128), Security Version (151:144), Total NUSE (159:152), PLP Start Count (175:160), Endurance Estimate (191:176), PCIe Link Retraining (199:192), Power State Change Count (207:200), Lowest Permitted FW Revision (215:208), Media Die metrics (221:216), Power metrics (269:260), FW Revision/Build UUID/Label (357:270), Version 0007h (495:494), and GUID AFD514C97C6F4F9CA4F2BFEA2810AFC5h (511:496).',
     defaultStateVisual: {
@@ -860,6 +924,13 @@ export const entities: Entity[] = [
     iconType: 'alert-triangle',
     summary:
       'Drives host-initiated Admin/I/O Error Recovery Tests and reports Panic/Assert Reset Actions & Core Dump status.',
+    visualArchetype: 'register-bank',
+    specs: [
+      { label: 'Size & Version', value: '512 Bytes · Version 0004h' },
+      { label: 'Hang Watchdog', value: '< 2.0 s Timeout (CRASH-5)' },
+      { label: 'Fault Signal', value: 'DSSD-AEN-1 (C1h) or CSTS.CFS' },
+      { label: 'Error History', value: 'Active ID + 4 Prior Error IDs' },
+    ],
     deepDetails:
       'Log Page C1h (512 bytes, Version 0004h, GUID 5A1983BA3DFD4DABAE3430FE2131D944h) orchestrates automatic host-driven recovery after firmware hang, watchdog expiry (<2 s per CRASH-5), or assert via two workflows: AEN-based (DSSD-AEN-1, LID C1h, AEI 01h, AET 111b) or CSTS.CFS-based. Upon fault, the device saves Error ID (bytes 11:4; 00000000_00000001h reserved for PLP flush failure/data loss), Device Recovery Actions 1 & 2, and Telemetry Log 08h debug data. The host waits Error Reset Wait Time (bytes 1:0, ms), executes resets in Error Reset Action (byte 2, preferred order: bit 0 NVMe Controller Reset -> bit 1 NVM Subsystem Reset -> bit 2 FLR -> bit 5 PCIe Hot Reset -> bit 3 PERST# -> bit 4 Main Power Cycle), then runs the Admin Command Recovery Test (EREC-FUNC-2: Identify CNS=1, Log 03h, FW Commit CA=011b, Short Self-Test, Log C1h) and I/O Command Recovery Test (EREC-FUNC-3: check SC=06h/SCT=00h). If Device Recovery Action 1 (byte 3) requests Format NVM/Vendor Cmd/Sanitize or indicates User Data Loss (bit 6 -> populate LBA Status Log 0Eh), the host applies Action 1 + Action 2 (byte 29) and finally reads Log C1h with RAE=0 to shift Error ID into the 4-entry Previous Error IDs history (bytes 63:32).',
     defaultStateVisual: {
@@ -987,6 +1058,13 @@ export const entities: Entity[] = [
     iconType: 'chip',
     summary:
       'Reports DSSD capabilities (C4h), Unsupported Reqs (C5h), ASIC/PMIC/DRAM/NAND lot IDs (C6h), TCG Config (C7h), Admin Cmd History (CBh).',
+    visualArchetype: 'register-bank',
+    specs: [
+      { label: 'Capability Logs', value: 'C4h Caps (4K) · C5h Unsupp' },
+      { label: 'Lot Traceability', value: 'C6h ASIC/DRAM/NAND/PMIC/Cap' },
+      { label: 'Security State', value: 'C7h TCG Opal Config (512B)' },
+      { label: 'Admin Audit', value: 'CBh 126 × 32B Ring (FID CCh)' },
+    ],
     deepDetails:
       'This diagnostic & audit cluster exposes five NVM-subsystem-scoped OCP logs: (1) Log C4h Device Capabilities (4096B, v0003h, GUID B7053C914B58495D98C9E1D10D054297h) reports PCIe ports, OOB Mgmt, Write Zeroes, Sanitize, DSM, Write Uncorrectable, Fused ops, DSSD Power States (bytes 143:16), FIPS 140 status (145:144), Injectable Event Support Bitmap (273:146, bits 0..38), and v2.8 Telemetry/LM Human-Readable Support (DCLP-15 bytes 275:274). (2) Log C5h Unsupported Requirements (4096B, v0001h, GUID C7BB98B7D0324863BB2C23990E9C722Fh) lists up to 253 sorted 16B ASCII Requirement IDs. (3) Log C6h Hardware Component (v0002h, GUID BCB6821F30CD4ED0B76B31B99F0F57DCh) enumerates packed Component Descriptors from byte 64 for Controller ASIC (0001h), NAND (0002h), DRAM (0003h), PMIC (0004h), PCB (0005h), Capacitor (0006h), Resistor (0007h), Case (0008h), Serial Number (0009h), Country of Origin (000Ah), Global HW Rev (000Bh), and Born on Date (000Ch) with Manufacturer/Revision/Date-Lot codes. (4) Log C7h TCG Configuration (512B, v0003h, GUID 54E02A9DFA5447C083E6E07EBD244006h) tracks Opal Locking SP state, revert counts, locked/unlocked ranges, and SID tries. (5) v2.8 Log CBh Admin Command History (v0001h, paired with Feature CCh) holds 32B descriptors (default limit 7Eh=126) newest-first recording CNTID, CDW0, CDW10, Fetch Timestamp, CQE Status, and completion latency in ms.',
     defaultStateVisual: {
@@ -1091,6 +1169,13 @@ export const entities: Entity[] = [
     iconType: 'shield-check',
     summary:
       'Enforces UBER/AFR, holdup energy, thermal limits, and form-factor power envelopes (M.2, E1.S, E1.L, E3, U.2/U.3, E2).',
+    visualArchetype: 'capacitor-pmic',
+    specs: [
+      { label: 'UBER & AFR', value: '< 1e-18 · <= 0.35% AFR (50°C)' },
+      { label: 'Idle Power', value: '<= 5.0 W Auto Lot-9 (PWR-6)' },
+      { label: 'Form Factors', value: 'E1.S · E1.L · E3 · E2 · M.2 · U.3' },
+      { label: 'Touch Limit', value: '<= 80°C Case Envelope' },
+    ],
     deepDetails:
       'Governs physical reliability, endurance, power envelopes, and form-factor compliance across OCP DSSD Sections 7–10. Reliability targets mandate UBER < 1 sector per 10^18 bits read (tested to < 1 per 10^17 per JESD218B, UBER-1), MTBF 2.5M hours / AFR <= 0.35% at 0–50°C (REL-1) and 2.0M hours / AFR <= 0.44% at 0–55°C (REL-2) across a 5-year service life (with 7-year data disclosed), Time-to-Identify <= 1 s (TTR-1), Time-to-I/O-Ready <= 20 s (TTR-2), Normal Shutdown <= 10 s (TTR-5), metadata rebuild <= 120 s (TTR-12), continuous background data refresh (BKGND-1..3), and full-capacity wear leveling (WRL-1). Power envelopes follow European Lot 9 <= 5 W idle (PWR-6), DSSD Power State watt caps (Feature C7h), and form-factor rules for M.2 (8.25 W default max, 80°C touch), E1.S, E1.L, E3, SFF-8639 (U.2/U.3), and E2 (SFF-TA-1042, Gen5+ x4, air/liquid cold plate, 80°C touch).',
     defaultStateVisual: {
@@ -1170,6 +1255,13 @@ export const entities: Entity[] = [
     iconType: 'battery-charging',
     summary:
       'Monitors capacitor margin energy every 15 min; transitions to Write-Through or Read-Only mode on failure.',
+    visualArchetype: 'capacitor-pmic',
+    specs: [
+      { label: 'Check Cadence', value: '15 min Default (FID C6h 000Fh)' },
+      { label: 'Health Metric', value: 'SMART-19 True Energy Margin %' },
+      { label: 'Failure Policy', value: '01b ROM · 10b WTM · 11b Norm' },
+      { label: 'FUA Overhead', value: 'Zero Penalty (NV Write Cache)' },
+    ],
     deepDetails:
       'Enforces full Power Loss Protection for all acknowledged data and metadata (PLP-1) without impacting I/O latency (PLP-2) and while retaining enough reserve energy during self-test to survive an abrupt power loss (PLP-4). The controller executes a PLP circuitry health check at power-on prior to accepting writes and periodically at the interval configured by Feature C6h (PLP Health Check Interval, SPLPI-13 CDW11 bits 31:16, factory default 000Fh = 15 minutes per PLP-7/GPLPI-2). Rather than simple open/short checks, PLP-6 measures true capacitor holdup energy margin and updates Capacitor Health in Log C0h bytes 129:128 (SMART-19: >=100% factory, 1% minimum reliable). On confirmed PLP failure (with glitch safeguards per PLP-5), the device flushes volatile user data and metadata to NAND, sends a SMART/Health Status AEN (PLP-9), and transitions according to Feature C2h (EOL/PLP Failure Mode, SROWTM-13 CDW11 bits 31:30): 01b Read-Only Mode (ROM, factory default ROWTM-1), 10b Write-Through Mode (WTM on PLP failure, ROM at EOL), or 11b Normal Operation (ROM at EOL).',
     defaultStateVisual: {
@@ -1250,6 +1342,13 @@ export const entities: Entity[] = [
     iconType: 'thermometer',
     summary:
       'Tracks composite/ASIC/NAND temperatures against TMT1/TMT2 thresholds and triggers graceful throttling or thermal shutdown.',
+    visualArchetype: 'controller-asic',
+    specs: [
+      { label: 'Throttle Entry', value: 'WCTEMP 77°C (015Eh)' },
+      { label: 'Hysteresis Exit', value: '< 75°C Composite' },
+      { label: 'Thermal Cutoff', value: 'CCTEMP 85°C (0166h)' },
+      { label: 'Sensor Poll', value: '+/- 1°C @ >= 1 Hz (4 Zones)' },
+    ],
     deepDetails:
       'Monitors Composite Temperature (+/-1°C accuracy across SoC, DRAM, NAND, PMIC per TRPT-2..5) plus raw internal sensors (TRPT-1) at >=1 Hz (TTHROTTLE-1) with slew-rate immunity and glitch filtering (TTHROTTLE-4, 6). Identify Controller sets WCTEMP = 015Eh (77°C) and CCTEMP = 0166h (85°C) (TTHROTTLE-9, 10). Thermal throttling engages at 77°C composite (TTHROTTLE-5), sets SMART Log 02h Critical Warning bit 1, sends a SMART/Health Status AEN (TTHROTTLE-2), logs Warning Composite Temperature Time every minute (TTHROTTLE-11), and updates Log C0h byte 97 Current Throttling Status (01h–03h) and byte 96 event count (SMART-12) without ever entering Read-Only Mode (TTHROTTLE-13). Hysteresis exits throttling below 75°C (TTHROTTLE-7). If Composite Temperature reaches 85°C (THRMS-1), the device performs a data-preserving Thermal Shutdown (ceasing NVM I/O while keeping Admin/NVMe-MI/PCIe accessible if safe) and recovers only via main power cycle or PWRDIS toggle (THRMS-2, 3).',
     defaultStateVisual: {
@@ -1344,6 +1443,13 @@ export const entities: Entity[] = [
     iconType: 'zap',
     summary:
       'Injects deterministic media, PCIe, panic, PLP, and thermal faults with recovery/notification types for validation.',
+    visualArchetype: 'controller-asic',
+    specs: [
+      { label: 'Control FID', value: 'Set/Get Features C0h (4 KiB)' },
+      { label: 'Fault Catalog', value: '0001h–0029h (39 Event IDs)' },
+      { label: 'Descriptor', value: '32B ERRIE (Flags + Type + Arg)' },
+      { label: 'Exit Contract', value: 'Recovery 1–4 · Notif 0–3' },
+    ],
     deepDetails:
       'Set/Get Features FID C0h (NVMe subsystem scope, non-saveable per SERRI-10) injects deterministic simulated faults via a 4096-byte PRP payload carrying an Event Injection Entry Data Structure (ERRIE-1..4: Byte 0 Event Flags [bits 3:2 state 00b Not Reported / 01b Pending / 10b Active, bits 1:0 = 11b], Bytes 3:2 Event Injection Type 0001h–0029h, Bytes 31:4 Type-Specific Parameters such as NSID, LBA range, latency us, or affected I/O count). Supported events (EVTDEF-2..43, advertised in Log C4h DCLP-14 bits 0..38) include CPU/NAND Hang, PLP Defect (0003h), DRAM/SRAM/NAND/Metadata Corruption, Incomplete Shutdown, Latency Spike (000Eh), I/O & Admin Timeout/Failure, Thermal Throttle/Critical Temp (0013h/0015h), NAND Die Offline (0016h), PCIe Corr/Uncorr Errors, Secure Boot Failure (0027h/0028h), and TCDA=1 Trigger (0029h). Each event pairs an Event Recovery Type (EVTREC-1..4: self-clearing, reset-cleared, zero-injection+CLR/power-cycle, or event-specific exit) with a Notification Type (EVTNOT-1..4: None, Error Reporting AEN C1h, CSTS.CFS + AEN, or SMART 02h AEN).',
     defaultStateVisual: {
@@ -1446,6 +1552,13 @@ export const entities: Entity[] = [
     iconType: 'disc',
     summary:
       'Manages hitless Firmware Image Download/Commit (CA=0..3), Persistent Event Log FW history, and Factory Default restore.',
+    visualArchetype: 'register-bank',
+    specs: [
+      { label: 'Slot Capacity', value: '2–7 R/W Redundant Slots' },
+      { label: 'Hitless Commit', value: 'CA=011b · MTFA <= 1.0 s' },
+      { label: 'Anti-Rollback', value: 'SVN Enforced (SC=13h Reject)' },
+      { label: 'Audit Log', value: 'PEL 0Dh Event 02h + Log 03h' },
+    ],
     deepDetails:
       'Implements dual-to-seven read/write firmware slots (FWUP-6, >=2 slots) with multi-copy physical NVM redundancy per slot (FWUP-9) and Firmware Image Download / Commit supporting Commit Actions CA=000b (download only), 001b (download & activate on reset), 010b (activate on reset), and 011b (hitless activate immediately without reset within MTFA <= 1 s per FWUP-3, 7, 11, 30). Preserves Opal locking, Features, Timestamp, I/O queues, NVMe-MI/MCTP, and PCIe link state across CA=011b, and enforces anti-rollback via Security Version Number (SMART-22, FWUP-8, status 13h Firmware Activation Prohibited). Firmware activation history—replacing obsolete Log C2h—is recorded in Persistent Event Log 0Dh Event Type 02h (Firmware Commit: Old/New FW Rev, Commit Action, Slot, SCT/SC) alongside Log 03h (AFI/FRS1..7) and Log C0h SMART-49..51 (Major.Minor.Release, Build UUID, Build Label). Factory Default (FDEF-1..6) initializes all slots to latest production FW. Boot requirements prohibit Option ROMs (BOOT-2), mandate UEFI 2.0+ EDKII compatibility (BOOT-1), and align with NVMe Base 2.4 Boot Partitions (Log 15h, Feature 85h write protection, BAR0 BPINFO/BPRSEL/BPMBL at offsets 40h/44h/48h).',
     defaultStateVisual: {

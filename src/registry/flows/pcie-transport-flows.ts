@@ -335,13 +335,21 @@ export const flows: Flow[] = [
         title: 'Transmit Byte-Interleaved 64.0 GT/s PAM4 Stream Across Retimers',
         explanation:
           'At 64.0 GT/s (1b/1b encoding), each Flit Byte is transmitted as an 8-bit Symbol interleaved byte-by-byte across active Lanes (x1/x2/x4/x8/x16). Each Symbol is scrambled, Gray-coded onto 2-bit PAM4 UI voltage intervals (S1S0..S7S6), and precoded. Optional Retimer Pseudo Ports equalize per segment transparently to DLL/TL while L0s remains prohibited and L0p dynamic width scaling uses Link Management DLLP (Type 28h).',
-        focusEntityId: 'pcie-switch-domain',
+        focusEntityId: 'pcie-retimer-phy',
         activeEntityIds: [
           'pcie-phy-flit-64gt',
+          'pcie-edsff-connector',
+          'pcie-retimer-phy',
           'pcie-switch-domain',
           'host-root-complex',
         ],
-        activeLinkIds: ['bus-switch-to-phy', 'bus-rc-to-pcie-switch'],
+        activeLinkIds: [
+          'bus-edsff-to-endpoint',
+          'bus-retimer-to-edsff',
+          'bus-switch-to-retimer',
+          'bus-switch-to-phy',
+          'bus-rc-to-pcie-switch',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'pcie-switch-domain',
@@ -352,6 +360,44 @@ export const flows: Flow[] = [
                 entryId: 'sw-retimer-seg',
                 status: 'hit',
                 meta: '64.0 GT/s PAM4 1b/1b Active | L0p/L1 OK',
+              },
+            ],
+          },
+          {
+            targetEntityId: 'pcie-retimer-phy',
+            kind: 'BitfieldStrip',
+            summary: 'Retimer Pseudo Ports locked in 64.0 GT/s Forwarding Mode (TX Precode + 16-tap DFE)',
+            bitfieldUpdates: [
+              {
+                fieldId: 'rt-precode-on',
+                valueHex: '0x1',
+                valueBin: '1',
+                mutated: true,
+              },
+              {
+                fieldId: 'rt-eq-p123',
+                valueHex: '0xF',
+                valueBin: '1111',
+                mutated: true,
+              },
+            ],
+          },
+          {
+            targetEntityId: 'pcie-edsff-connector',
+            kind: 'CellMatrix',
+            summary: 'SFF-TA-1002 1C x4 differential lanes streaming 64.0 GT/s PAM4 symbols',
+            cellUpdates: [
+              {
+                cellId: 'edsff-lane-0-1',
+                hex: '64GT/s',
+                state: 'serdes',
+                mutated: true,
+              },
+              {
+                cellId: 'edsff-lane-2-3',
+                hex: '64GT/s',
+                state: 'serdes',
+                mutated: true,
               },
             ],
           },
@@ -1384,14 +1430,21 @@ export const flows: Flow[] = [
         title: 'Set VF Enable (08h[0]=1b) & Partition VF MSI-X Vector Tables',
         explanation:
           'Setting VF Enable=1b instantiates VF1..VFn in D0uninitialized state across the PCIe fabric (with optional 14-Bit Tag Requester Enable at bit 6). Each VF exposes its own Type 0-like Configuration Space, NVMe BAR0/BAR1 aperture, and isolated MSI-X Table/PBA (VFs shall not implement INTx). Hypervisor assigns VF1 (BDF 03:01.0) to a Guest System Image (SI).',
-        focusEntityId: 'pcie-msix-table',
+        focusEntityId: 'pcie-sriov-vf-array',
         activeEntityIds: [
           'pcie-endpoint-interface',
+          'pcie-sriov-vf-array',
+          'nvme-controller',
           'pcie-msix-table',
           'nvme-msix-coalescing',
           'pcie-switch-domain',
         ],
-        activeLinkIds: ['bus-tl-to-msix', 'bus-coalescing-to-msix'],
+        activeLinkIds: [
+          'bus-endpoint-to-sriov',
+          'bus-sriov-to-nvme-ctrl',
+          'bus-tl-to-msix',
+          'bus-coalescing-to-msix',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'pcie-endpoint-interface',
@@ -1409,6 +1462,19 @@ export const flows: Flow[] = [
                 valueHex: '0x1',
                 valueBin: '1',
                 description: 'SR-IOV Control[6] VF 14-Bit Tag Requester Enable=1b',
+              },
+            ],
+          },
+          {
+            targetEntityId: 'pcie-sriov-vf-array',
+            kind: 'MappingTable',
+            summary: 'VF1 (ARI 03:00.1) Secondary Controller CNTLID 0011h brought Online with 16 VQs / 16 VIs',
+            mappingUpdates: [
+              {
+                entryId: 'sriov-vf1',
+                status: 'hit',
+                meta: '16 VQs / 16 VIs · Online (Assigned to Guest)',
+                mutated: true,
               },
             ],
           },
