@@ -1,6 +1,29 @@
 export { IsoCanvas, type IsoCanvasProps, type CompareHighlight } from './IsoCanvas';
+export {
+  IsoLevelBar,
+  IsoBlockTypesKey,
+  type IsoLevelBarProps,
+  type IsoBlockTypesKeyProps,
+} from './IsoLevelBar';
+export { IsoCadControls, type IsoCadControlsProps } from './IsoCadControls';
+export {
+  IsoSvgDefs,
+  ISO_SHADER_IDS,
+  resolvePcbSubstrateMaterial,
+  type IsoSvgDefsProps,
+  type PcbBoardThemeKind,
+  type PcbBoardMaterial,
+} from './isoShaders';
 export { IsoZone, type IsoZoneProps } from './IsoZone';
-export { IsoBlock, type IsoBlockProps, type CompareRole, resolveEntityIcon } from './IsoBlock';
+export {
+  IsoBlock,
+  resolveEntityIcon,
+  resolveEntityVisualKind,
+  type IsoBlockProps,
+  type CompareRole,
+  type EntityVisualKind,
+  type EntityVisualKindMeta,
+} from './IsoBlock';
 export {
   IsoHardwareSculpture,
   resolveSculptureArchetype,
@@ -35,11 +58,13 @@ export {
   LOD_SUBTITLE_MIN_SCALE,
   PLANE_THEME,
   VERIFIED_MUTATION_COLOR,
+  extrudeFrontVRidgePath,
   extrudeLeftFace,
   extrudeRightFace,
   extrudeTopFace,
   formatBusInterconnectBadge,
   fromIso,
+  getCadCounterTransform,
   hexToRgba,
   lodLabelFactor,
   pointsToSvgPath,
@@ -49,6 +74,7 @@ export {
   toIso,
   truncateText,
   wrapLabel,
+  type CadViewPresetKind,
   type IsoPoint,
   type PlaneThemeEntry,
   type Rect2D,

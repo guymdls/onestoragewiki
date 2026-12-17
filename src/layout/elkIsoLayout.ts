@@ -14,15 +14,20 @@ import {
 import type { BusLink, Entity, InterconnectMedium, PlaneId } from '../schema/atlas';
 
 /**
- * Layout modes:
- *  - `overview`: tiered Cloudcraft architectural board at Root. Top-level entities are
- *    organized into structured architectural tiers with orthogonal bus corridors, and
- *    single-child wrapper zones auto-unwrap so inner sub-components are always visible.
- *  - `detailed`: hierarchical layout inside a drilled entity chassis with depth-2 default
- *    expansion, 2D multi-column architectural grid packing, and external boundary ports.
- *  - `auto`: overview at the root, detailed when drilled into a subtree.
+ * 3-Tier Semantic Layout Modes:
+ *  - `macro` (`L1 · System`): Top-level architectural domains rendered as large 3D Hero
+ *    Hardware Assembly Blocks (`268×184`, `z=28`) across structured `layoutTier` columns
+ *    with generous `130px` orthogonal interconnect highways. Default at Root (`zoomEntityId === null`).
+ *  - `overview` (`L2 · Subsystems`): Functional subsystem blocks. At Root, expands all top-level
+ *    domains into 3D zones containing their direct/unwrapped subsystem blocks. When drilled into
+ *    a Depth-1 domain, wraps the domain in `IsoDrilledChassis` and renders its major subsystems
+ *    as spacious `215×138` 3D cutaway blocks without exploding grandchildren prematurely.
+ *  - `detailed` (`L3 · Silicon`): Deep hierarchical layout expanding nested sub-zones, queues,
+ *    registers, and leaf silicon engines in place. Default when drilled into Depth-2+ subsystems.
+ *  - `auto`: `macro` (`L1`) at Root, `overview` (`L2`) at Depth-1 domains, `detailed` (`L3`) at Depth-2+.
  */
-export type IsoLayoutMode = 'auto' | 'overview' | 'detailed';
+export type IsoLayoutMode = 'auto' | 'macro' | 'overview' | 'detailed';
+export type ResolvedIsoLayoutMode = 'macro' | 'overview' | 'detailed';
 
 export interface ComputeIsoLayoutInput {
   entities: Entity[];
@@ -60,6 +65,8 @@ export interface IsoLayoutNode {
   visibleParentId: string | null;
   /** Immediate children summary so every colored block visibly displays what lives inside it. */
   previewChildren: IsoPreviewChild[];
+  /** True when this block is a top-level L1 Hero Hardware Assembly (`macro` mode). */
+  isMacroAssembly?: boolean;
   /** True when this zone is a top-level Root overview domain slab. */
   isOverviewZone?: boolean;
   /** Optional intermediate single-child wrapper labels auto-unwrapped into this zone in overview mode. */
@@ -157,7 +164,7 @@ export interface IsoLayoutBounds {
 }
 
 export interface IsoLayoutResult {
-  mode: 'overview' | 'detailed';
+  mode: ResolvedIsoLayoutMode;
   zones: IsoLayoutNode[];
   blocks: IsoLayoutNode[];
   nodesById: Record<string, IsoLayoutNode>;
@@ -182,17 +189,31 @@ const BLOCK_EXTRUDE_DEPTH = 20;
 const CHASSIS_EXTRUDE_DEPTH = 24;
 const EDGE_ELEVATION_Z = 8;
 
-// Root overview tile dimensions
-const OVERVIEW_TILE_W = 132;
-const OVERVIEW_TILE_H = 82;
-const OVERVIEW_CUTAWAY_TILE_H = 102;
-const OVERVIEW_DENSE_TILE_W = 110;
-const OVERVIEW_DENSE_TILE_H = 70;
-const OVERVIEW_DENSE_CUTAWAY_H = 86;
-const OVERVIEW_TILE_GAP = 11;
-const OVERVIEW_ZONE_PAD_TOP = 68;
-const OVERVIEW_ZONE_PAD_SIDE = 14;
-const OVERVIEW_ZONE_PAD_BOTTOM = 14;
+// L1 Macro Hero Hardware Assembly dimensions & crisp copper-trace highway corridors
+const MACRO_BLOCK_WIDTH = 256;
+const MACRO_BLOCK_HEIGHT = 176;
+const MACRO_BLOCK_EXTRUDE_DEPTH = 28;
+const MACRO_TIER_CORRIDOR_X = 112;
+const MACRO_TIER_GAP_Y = 52;
+const MACRO_MGMT_RAIL_CORRIDOR_Y = 94;
+
+// L2 Drilled Subsystem Cutaway Block dimensions
+const L2_CUTAWAY_BLOCK_WIDTH = 215;
+const L2_CUTAWAY_BLOCK_HEIGHT = 138;
+const L2_LEAF_BLOCK_WIDTH = 182;
+const L2_LEAF_BLOCK_HEIGHT = 104;
+
+// Root L2 Board overview tile dimensions & PCB mounting clearances
+const OVERVIEW_TILE_W = 136;
+const OVERVIEW_TILE_H = 84;
+const OVERVIEW_CUTAWAY_TILE_H = 104;
+const OVERVIEW_DENSE_TILE_W = 114;
+const OVERVIEW_DENSE_TILE_H = 72;
+const OVERVIEW_DENSE_CUTAWAY_H = 88;
+const OVERVIEW_TILE_GAP = 16;
+const OVERVIEW_ZONE_PAD_TOP = 72;
+const OVERVIEW_ZONE_PAD_SIDE = 18;
+const OVERVIEW_ZONE_PAD_BOTTOM = 18;
 const OVERVIEW_EMPTY_ZONE_WIDTH = 184;
 const OVERVIEW_EMPTY_ZONE_HEIGHT = 108;
 
@@ -278,10 +299,52 @@ function collectSubtreeIds(
   return set;
 }
 
+export function getEntityHierarchyDepth(
+  entityId: string | null,
+  entityById: Map<string, Entity>,
+): number {
+  if (entityId === null) return 0;
+  let depth = 0;
+  let cur: string | null = entityId;
+  const seen = new Set<string>();
+  while (cur !== null && !seen.has(cur)) {
+    const ent = entityById.get(cur);
+    if (!ent) break;
+    seen.add(cur);
+    depth += 1;
+    cur = ent.parentId;
+  }
+  return depth;
+}
+
+export function resolveEffectiveLayoutMode(
+  requestedMode: IsoLayoutMode,
+  zoomEntityId: string | null,
+  entitiesOrMap: Entity[] | Map<string, Entity>,
+): ResolvedIsoLayoutMode {
+  if (requestedMode !== 'auto') {
+    return requestedMode;
+  }
+  if (zoomEntityId === null) {
+    return 'macro';
+  }
+  const entityById =
+    entitiesOrMap instanceof Map
+      ? entitiesOrMap
+      : new Map(entitiesOrMap.map((e) => [e.id, e]));
+  const zoomDepth = getEntityHierarchyDepth(zoomEntityId, entityById);
+  if (zoomDepth <= 1) {
+    return 'overview';
+  }
+  return 'detailed';
+}
+
 /**
  * Inside `zoomEntityId`, expand depth 2 by default (revealing direct children + grandchildren).
  * When `zoomEntityId` has only 1 wrapper child (e.g. a single controller or domain wrapper),
  * unwrap extra single-child hops so drilling in always reveals 2 real architectural levels.
+ * At Root (`zoomEntityId === null`) in `detailed` (`L3`) mode, expand depth 3 so nested
+ * sub-zones and leaf engines expand in place.
  */
 function chooseEffectiveMaxDepth(
   rootIds: string[],
@@ -293,7 +356,7 @@ function chooseEffectiveMaxDepth(
     return explicitMaxDepth;
   }
   if (zoomEntityId === null) {
-    return 2;
+    return 3;
   }
 
   let depth = 2;
@@ -605,11 +668,24 @@ interface TieredZonePlacement {
   boardMaxY: number;
 }
 
+interface TieredPlacementOptions {
+  corridorX?: number;
+  zoneGapY?: number;
+  mgmtCorridorY?: number;
+  isMacro?: boolean;
+}
+
 function placeTieredOverviewZones(
   topEntities: Entity[],
   sizesById: Map<string, { width: number; height: number }>,
   edges: Array<{ source: string; target: string; dominantPlane: PlaneId }>,
+  options: TieredPlacementOptions = {},
 ): TieredZonePlacement {
+  const corridorX = options.corridorX ?? TIER_CORRIDOR_X;
+  const zoneGapY = options.zoneGapY ?? TIER_ZONE_GAP_Y;
+  const mgmtCorridorY = options.mgmtCorridorY ?? MGMT_RAIL_CORRIDOR_Y;
+  const isMacro = options.isMacro ?? false;
+
   const tierInfo = inferRootLayoutTiers(topEntities, edges);
 
   const dataTiers = new Map<number, Entity[]>();
@@ -658,7 +734,7 @@ function placeTieredOverviewZones(
         height: OVERVIEW_EMPTY_ZONE_HEIGHT,
       };
       maxW = Math.max(maxW, sz.width);
-      totalH += sz.height + (idx > 0 ? TIER_ZONE_GAP_Y : 0);
+      totalH += sz.height + (idx > 0 ? zoneGapY : 0);
     });
     colWidths.push(maxW);
     colHeights.push(totalH);
@@ -676,11 +752,18 @@ function placeTieredOverviewZones(
   orderedCols.forEach((colEnts, colIdx) => {
     const colW = colWidths[colIdx];
     const colH = colHeights[colIdx];
-    // Align upper spine gently so left tiers leave parallel bottom-left room for the management rail
-    const startY =
-      mgmtEntities.length > 0 && colIdx <= 1
-        ? Math.min(96, Math.max(24, (tallestDataCol - colH) * 0.16))
-        : Math.max(0, (tallestDataCol - colH) * 0.28);
+    const slack = Math.max(0, tallestDataCol - colH);
+    // In L1 macro mode, gently step Y along the isometric horizontal axis (small Y on left,
+    // mid-lower Y on right) so the projected 2:1 diamond fits widescreen at ~70%–88% zoom!
+    const startY = isMacro
+      ? colIdx === 0
+        ? 52
+        : colIdx === 1
+          ? 28
+          : slack * 0.44
+      : mgmtEntities.length > 0 && colIdx <= 1
+        ? Math.min(96, Math.max(24, slack * 0.16))
+        : slack * 0.28;
 
     let cursorY = startY;
     for (const ent of colEnts) {
@@ -695,14 +778,14 @@ function placeTieredOverviewZones(
       colByZoneId.set(ent.id, colIdx);
       boardMinY = Math.min(boardMinY, rect.y);
       boardMaxY = Math.max(boardMaxY, rect.y + rect.height);
-      cursorY += sz.height + TIER_ZONE_GAP_Y;
+      cursorY += sz.height + zoneGapY;
     }
 
     colBounds.push({ colIndex: colIdx, minX: cursorX, maxX: cursorX + colW });
-    cursorX += colW + TIER_CORRIDOR_X;
+    cursorX += colW + corridorX;
   });
 
-  // Place Parallel Management & Security Rail cleanly below Tier 1 (or Tier 0) with 88px corridor
+  // Place Parallel Management & Security Rail cleanly below Tier 1 (or Tier 0)
   if (mgmtEntities.length > 0) {
     const anchorColIdx = orderedCols.length > 1 ? 1 : 0;
     let mgmtX = colBounds[anchorColIdx]?.minX ?? 0;
@@ -718,7 +801,7 @@ function placeTieredOverviewZones(
         }
       }
 
-      const mgmtY = maxAboveBottom + MGMT_RAIL_CORRIDOR_Y;
+      const mgmtY = maxAboveBottom + mgmtCorridorY;
       const rect: Rect2D = {
         x: mgmtX,
         y: mgmtY,
@@ -738,7 +821,7 @@ function placeTieredOverviewZones(
       boardMinY = Math.min(boardMinY, rect.y);
       boardMaxY = Math.max(boardMaxY, rect.y + rect.height);
 
-      mgmtX += sz.width + TIER_CORRIDOR_X;
+      mgmtX += sz.width + corridorX;
     }
   }
 
@@ -976,8 +1059,22 @@ function routeTieredOverviewEdges<T extends { elkId: string; source: string; tar
     const laneX1 = allocateCorridorX(srcCorridorCol);
     const laneX2 = allocateCorridorX(tgtCorridorCol);
 
-    // Check if direct straight horizontal or 1-corridor L/Z bend is completely clear of intermediate zones
-    if (!segmentHitsAnyRect(laneX1, pEnd.y, pEnd.x, pEnd.y, allRects, sRect, tRect, 10) &&
+    // Prefer advancing X first before dropping Y (`laneX2` L-bend) when clear, preventing negative isoX overhang
+    if (!segmentHitsAnyRect(pStart.x, pStart.y, laneX2, pStart.y, allRects, sRect, tRect, 10) &&
+        !segmentHitsAnyRect(laneX2, pStart.y, laneX2, pEnd.y, allRects, sRect, tRect, 10)) {
+      routedById.set(edge.elkId, [
+        pStart,
+        { x: laneX2, y: pStart.y },
+        { x: laneX2, y: pEnd.y },
+        pEnd,
+      ]);
+      continue;
+    }
+
+    // Check if direct straight horizontal or 1-corridor L/Z bend via `laneX1` is clear (when not protruding left of board)
+    const protrudesLeft = pEnd.y > pStart.y + 160 && laneX1 < pEnd.x;
+    if (!protrudesLeft &&
+        !segmentHitsAnyRect(laneX1, pEnd.y, pEnd.x, pEnd.y, allRects, sRect, tRect, 10) &&
         !segmentHitsAnyRect(laneX1, pStart.y, laneX1, pEnd.y, allRects, sRect, tRect, 10)) {
       routedById.set(edge.elkId, [
         pStart,
@@ -1206,9 +1303,9 @@ function buildTopologicalGridElkCandidate(baseGraph: ElkNode): ElkNode {
   }));
   const cols = chooseBalancedGridCols(dims, 2, 4, 1.52);
   const rows = Math.ceil(ordered.length / cols);
-  const PAD = 22;
-  const GAP_X = 48;
-  const GAP_Y = 64;
+  const PAD = 26;
+  const GAP_X = 56;
+  const GAP_Y = 74;
 
   const colW = new Array<number>(cols).fill(0);
   const rowH = new Array<number>(rows).fill(0);
@@ -1514,6 +1611,8 @@ interface VisibleMeta {
   isCollapsed: boolean;
   visibleParentId: string | null;
   kind: 'zone' | 'block';
+  isMacroAssembly?: boolean;
+  extrudeDepth?: number;
   unwrappedWrappers?: string[];
 }
 
@@ -1583,33 +1682,64 @@ export async function computeIsoLayout({
     return emptyResult();
   }
 
-  const mode: 'overview' | 'detailed' =
-    requestedMode === 'auto'
-      ? zoomEntityId === null
-        ? 'overview'
-        : 'detailed'
-      : requestedMode;
+  const mode: ResolvedIsoLayoutMode = resolveEffectiveLayoutMode(
+    requestedMode,
+    zoomEntityId,
+    entityById,
+  );
+  const isRootTieredBoard = zoomEntityId === null && (mode === 'macro' || mode === 'overview');
 
   const activePlaneSet = new Set<PlaneId>(activePlanes);
 
-  // Pre-build immediate previewChildren for every entity (peeking through pure 1-child wrappers
-  // when needed so collapsed blocks always show meaningful inner component names!)
+  // Compute direct + subtree bus connectivity degree so previewChildren surfaces key hub modules first
+  const directBusDegree = new Map<string, number>();
+  for (const bus of buses) {
+    if (!activePlaneSet.has(bus.plane)) continue;
+    directBusDegree.set(bus.fromEntityId, (directBusDegree.get(bus.fromEntityId) ?? 0) + 1);
+    directBusDegree.set(bus.toEntityId, (directBusDegree.get(bus.toEntityId) ?? 0) + 1);
+  }
+  const subtreeImportanceScore = (entityId: string): number => {
+    const descCount = totalDescendantCountMap.get(entityId) ?? 0;
+    const directDeg = directBusDegree.get(entityId) ?? 0;
+    return descCount * 3 + directDeg;
+  };
+
+  // Pre-build immediate/unwrapped previewChildren for every entity (peeking through single-child
+  // wrapper chains up to 3 hops so collapsed L1/L2 blocks always list meaningful inner sub-modules!)
   const buildPreviewChildren = (entity: Entity): IsoPreviewChild[] => {
-    let direct = childrenByParent.get(entity.id) ?? [];
-    // If an entity has only 1 child and that child itself has >= 2 children, list the wrapper + grandchildren
-    if (direct.length === 1) {
-      const sole = direct[0];
-      const grand = childrenByParent.get(sole.id) ?? [];
-      if (grand.length >= 2) {
-        return grand.map((g) => ({
-          id: g.id,
-          label: g.shortLabel || g.name,
-          color: g.zoneColor || sole.zoneColor || entity.zoneColor || '#3B82F6',
-          childCount: totalDescendantCountMap.get(g.id) ?? 0,
-        }));
-      }
+    let candidates = childrenByParent.get(entity.id) ?? [];
+    let hops = 0;
+    while (candidates.length === 1 && hops < 3) {
+      const grand = childrenByParent.get(candidates[0].id) ?? [];
+      if (grand.length === 0) break;
+      candidates = grand;
+      hops += 1;
     }
-    return direct.map((ch) => ({
+
+    // For deep narrow hierarchies (e.g. 2 branches after unwrapping), include one more BFS tier up to 6 items
+    if (
+      candidates.length > 0 &&
+      candidates.length <= 2 &&
+      (totalDescendantCountMap.get(entity.id) ?? 0) > candidates.length
+    ) {
+      const expanded: Entity[] = [...candidates];
+      for (const item of candidates) {
+        for (const sub of childrenByParent.get(item.id) ?? []) {
+          if (expanded.length < 6) {
+            expanded.push(sub);
+          }
+        }
+      }
+      candidates = expanded;
+    }
+
+    const sorted = [...candidates].sort(
+      (a, b) =>
+        subtreeImportanceScore(b.id) - subtreeImportanceScore(a.id) ||
+        a.name.localeCompare(b.name),
+    );
+
+    return sorted.map((ch) => ({
       id: ch.id,
       label: ch.shortLabel || ch.name,
       color: ch.zoneColor || entity.zoneColor || '#3B82F6',
@@ -1636,7 +1766,27 @@ export async function computeIsoLayout({
 
   let elkChildren: ElkNode[] = [];
 
-  if (mode === 'overview') {
+  if (mode === 'macro' && zoomEntityId === null) {
+    /* --------------------------------------------------------------------- */
+    /* Tier L1 (`macro` at Root): 8 Large Hero 3D Hardware Assembly Blocks   */
+    /* --------------------------------------------------------------------- */
+    for (const entity of topLevelEntities) {
+      const totalDescendants = totalDescendantCountMap.get(entity.id) ?? 0;
+      visibleMeta.set(entity.id, {
+        entity,
+        depth: 1,
+        hasVisibleChildren: false,
+        isCollapsed: totalDescendants > 0,
+        visibleParentId: null,
+        kind: 'block',
+        isMacroAssembly: true,
+        extrudeDepth: MACRO_BLOCK_EXTRUDE_DEPTH,
+      });
+    }
+  } else if (mode === 'overview' && zoomEntityId === null) {
+    /* --------------------------------------------------------------------- */
+    /* Tier L2 at Root (`overview` at Root): 8 Zones + Direct Sub-Blocks     */
+    /* --------------------------------------------------------------------- */
     for (const entity of topLevelEntities) {
       let kids = childrenByParent.get(entity.id) ?? [];
       const unwrappedLabels: string[] = [];
@@ -1728,7 +1878,52 @@ export async function computeIsoLayout({
         height,
       });
     }
+  } else if (mode === 'overview' || mode === 'macro') {
+    /* --------------------------------------------------------------------- */
+    /* Tier L2 Drilled (`overview` inside a Domain): Spacious Cutaway Blocks */
+    /* --------------------------------------------------------------------- */
+    let l2Entities = topLevelEntities;
+    let unwrapHops = 0;
+    while (l2Entities.length === 1 && unwrapHops < 2) {
+      const sole = l2Entities[0];
+      const grandKids = childrenByParent.get(sole.id) ?? [];
+      if (grandKids.length === 0) break;
+      l2Entities = grandKids;
+      unwrapHops += 1;
+    }
+
+    const useMacroSizing = mode === 'macro';
+    elkChildren = l2Entities.map((entity) => {
+      const totalDescendants = totalDescendantCountMap.get(entity.id) ?? 0;
+      const isCompound = totalDescendants > 0;
+      visibleMeta.set(entity.id, {
+        entity,
+        depth: 1,
+        hasVisibleChildren: false,
+        isCollapsed: isCompound,
+        visibleParentId: null,
+        kind: 'block',
+        isMacroAssembly: useMacroSizing || undefined,
+        extrudeDepth: useMacroSizing ? MACRO_BLOCK_EXTRUDE_DEPTH : BLOCK_EXTRUDE_DEPTH,
+      });
+      return {
+        id: entity.id,
+        width: useMacroSizing
+          ? MACRO_BLOCK_WIDTH
+          : isCompound
+            ? L2_CUTAWAY_BLOCK_WIDTH
+            : L2_LEAF_BLOCK_WIDTH,
+        height: useMacroSizing
+          ? MACRO_BLOCK_HEIGHT
+          : isCompound
+            ? L2_CUTAWAY_BLOCK_HEIGHT
+            : L2_LEAF_BLOCK_HEIGHT,
+      };
+    });
   } else {
+    /* --------------------------------------------------------------------- */
+    /* Tier L3 (`detailed`): Deep Hierarchical Sub-Zones & Silicon Engines   */
+    /* --------------------------------------------------------------------- */
     const effectiveMaxDepth = chooseEffectiveMaxDepth(
       topLevelEntities.map((e) => e.id),
       childrenByParent,
@@ -2013,7 +2208,7 @@ export async function computeIsoLayout({
   const addLayoutNode = (meta: VisibleMeta, rect: Rect2D): void => {
     const totalDescendantCount = totalDescendantCountMap.get(meta.entity.id) ?? 0;
     const kind = meta.kind;
-    const zDepth = kind === 'block' ? BLOCK_EXTRUDE_DEPTH : 0;
+    const zDepth = kind === 'block' ? (meta.extrudeDepth ?? BLOCK_EXTRUDE_DEPTH) : 0;
 
     const isoTopFace = extrudeTopFace(rect, zDepth);
     const isoLeftFace = kind === 'block' ? extrudeLeftFace(rect, zDepth) : [];
@@ -2034,7 +2229,8 @@ export async function computeIsoLayout({
       isCollapsed: meta.isCollapsed,
       visibleParentId: meta.visibleParentId,
       previewChildren: buildPreviewChildren(meta.entity),
-      isOverviewZone: mode === 'overview' && kind === 'zone',
+      isMacroAssembly: meta.isMacroAssembly,
+      isOverviewZone: isRootTieredBoard && mode === 'overview' && kind === 'zone',
       unwrappedWrappers: meta.unwrappedWrappers,
       isoTopFace,
       isoLeftFace,
@@ -2056,50 +2252,70 @@ export async function computeIsoLayout({
   };
 
   /* ----------------------------------------------------------------------- */
-  /* Branch 1: Root Structured Tiered Architectural Board (`overview`)       */
+  /* Branch 1: Root Structured Tiered Architectural Board (`macro`/`overview`)*/
   /* ----------------------------------------------------------------------- */
-  if (mode === 'overview') {
+  if (isRootTieredBoard) {
     const sizesById = new Map<string, { width: number; height: number }>();
-    for (const [id, grid] of overviewZoneTileGrids) {
-      sizesById.set(id, { width: grid.width, height: grid.height });
+    if (mode === 'macro') {
+      for (const ent of topLevelEntities) {
+        sizesById.set(ent.id, { width: MACRO_BLOCK_WIDTH, height: MACRO_BLOCK_HEIGHT });
+      }
+    } else {
+      for (const [id, grid] of overviewZoneTileGrids) {
+        sizesById.set(id, { width: grid.width, height: grid.height });
+      }
     }
 
-    const placement = placeTieredOverviewZones(topLevelEntities, sizesById, prepared);
+    const placement = placeTieredOverviewZones(
+      topLevelEntities,
+      sizesById,
+      prepared,
+      mode === 'macro'
+        ? {
+            corridorX: MACRO_TIER_CORRIDOR_X,
+            zoneGapY: MACRO_TIER_GAP_Y,
+            mgmtCorridorY: MACRO_MGMT_RAIL_CORRIDOR_Y,
+            isMacro: true,
+          }
+        : undefined,
+    );
 
     for (const ent of topLevelEntities) {
-      const zoneRect = placement.rectsById.get(ent.id);
+      const topRect = placement.rectsById.get(ent.id);
       const meta = visibleMeta.get(ent.id);
-      const grid = overviewZoneTileGrids.get(ent.id);
-      if (!zoneRect || !meta || !grid) continue;
+      if (!topRect || !meta) continue;
 
-      absPosById.set(ent.id, zoneRect);
-      addLayoutNode(meta, zoneRect);
+      absPosById.set(ent.id, topRect);
+      addLayoutNode(meta, topRect);
 
-      if (grid.tiles.length > 0 && grid.cols > 0) {
-        const gridW = grid.cols * grid.tileW + (grid.cols - 1) * OVERVIEW_TILE_GAP;
-        const offsetX = Math.max(OVERVIEW_ZONE_PAD_SIDE, (zoneRect.width - gridW) * 0.5);
+      if (mode === 'overview') {
+        const grid = overviewZoneTileGrids.get(ent.id);
+        if (grid && grid.tiles.length > 0 && grid.cols > 0) {
+          const gridW = grid.cols * grid.tileW + (grid.cols - 1) * OVERVIEW_TILE_GAP;
+          const offsetX = Math.max(OVERVIEW_ZONE_PAD_SIDE, (topRect.width - gridW) * 0.5);
 
-        const rowStartY: number[] = [];
-        let ry = zoneRect.y + OVERVIEW_ZONE_PAD_TOP;
-        for (const rh of grid.rowHeights) {
-          rowStartY.push(ry);
-          ry += rh + OVERVIEW_TILE_GAP;
+          const rowStartY: number[] = [];
+          let ry = topRect.y + OVERVIEW_ZONE_PAD_TOP;
+          for (const rh of grid.rowHeights) {
+            rowStartY.push(ry);
+            ry += rh + OVERVIEW_TILE_GAP;
+          }
+
+          grid.tiles.forEach((tile, index) => {
+            const tileMeta = visibleMeta.get(tile.id);
+            if (!tileMeta) return;
+            const col = index % grid.cols;
+            const row = Math.floor(index / grid.cols);
+            const tileRect: Rect2D = {
+              x: topRect.x + offsetX + col * (grid.tileW + OVERVIEW_TILE_GAP),
+              y: rowStartY[row],
+              width: grid.tileW,
+              height: grid.rowHeights[row],
+            };
+            absPosById.set(tile.id, tileRect);
+            addLayoutNode(tileMeta, tileRect);
+          });
         }
-
-        grid.tiles.forEach((tile, index) => {
-          const tileMeta = visibleMeta.get(tile.id);
-          if (!tileMeta) return;
-          const col = index % grid.cols;
-          const row = Math.floor(index / grid.cols);
-          const tileRect: Rect2D = {
-            x: zoneRect.x + offsetX + col * (grid.tileW + OVERVIEW_TILE_GAP),
-            y: rowStartY[row],
-            width: grid.tileW,
-            height: grid.rowHeights[row],
-          };
-          absPosById.set(tile.id, tileRect);
-          addLayoutNode(tileMeta, tileRect);
-        });
       }
     }
 
@@ -2400,21 +2616,22 @@ export async function computeIsoLayout({
 
   const estEdgePillScale = 1.58;
 
-  // Full top-face + 3D sculpture bounding boxes for all blocks so edge pills avoid covering hardware blocks
+  // Full top-face + 3D CAD package + floating callout pill bounding boxes so edge pills avoid hardware blocks
   const blockBoxes: LabelBox[] = blocks.map((b) => {
-    const xs = b.isoTopFace.map((p) => p.x);
-    const ys = b.isoTopFace.map((p) => p.y);
+    const allPts = [...b.isoTopFace, ...b.isoLeftFace, ...b.isoRightFace];
+    const xs = allPts.map((p) => p.x);
+    const ys = allPts.map((p) => p.y);
     return {
-      minX: Math.min(...xs) + 8,
-      minY: Math.min(...ys) - 14,
-      maxX: Math.max(...xs) - 8,
+      minX: Math.min(...xs) + 4,
+      minY: Math.min(...ys) - (b.isMacroAssembly ? 36 : 26),
+      maxX: Math.max(...xs) - 4,
       maxY: Math.max(...ys) + 8,
     };
   });
 
   // In Root overview mode, penalize placing edge pills inside zone interiors so pills sit in open corridors
   const zoneInteriorBoxes: LabelBox[] =
-    mode === 'overview'
+    isRootTieredBoard && mode === 'overview'
       ? zones.map((z) => {
           const xs = z.isoTopFace.map((p) => p.x);
           const ys = z.isoTopFace.map((p) => p.y);
@@ -2485,7 +2702,7 @@ export async function computeIsoLayout({
       blockBoxes,
       zoneInteriorBoxes,
       estEdgePillScale,
-      mode === 'detailed',
+      !isRootTieredBoard,
     );
 
     const edgeId = count > 1 ? `agg:${info.source}->${info.target}` : representative.id;
@@ -2509,7 +2726,7 @@ export async function computeIsoLayout({
       pointsIso,
       svgPath,
       labelAnchorIso,
-      labelHiddenByCollision: mode === 'detailed' && hasHardCollision,
+      labelHiddenByCollision: !isRootTieredBoard && hasHardCollision,
     });
   }
 
@@ -2807,6 +3024,13 @@ export async function computeIsoLayout({
     for (const pt of node.isoTopFace) includePoint(pt);
     for (const pt of node.isoLeftFace) includePoint(pt);
     for (const pt of node.isoRightFace) includePoint(pt);
+    if (node.kind === 'block' && node.isoTopFace.length > 0) {
+      // Reserve top clearance for floating 3D CAD callout pills, tall DIMMs, and heatsinks
+      includePoint({
+        x: node.centerIso.x,
+        y: node.isoTopFace[0].y - (node.isMacroAssembly ? 32 : 24),
+      });
+    }
     if (node.kind === 'zone') {
       const topEdgeMid = toIso(
         node.rect.x + Math.min(node.rect.width * 0.36, 86),
@@ -2815,6 +3039,10 @@ export async function computeIsoLayout({
       );
       includePoint({ x: topEdgeMid.x - 115, y: topEdgeMid.y - 38 });
       includePoint({ x: topEdgeMid.x + 115, y: topEdgeMid.y + 10 });
+      if (node.isoTopFace[2]) {
+        // Reserve bottom clearance for 14-20px extruded 3D PCB slab bevel walls
+        includePoint({ x: node.isoTopFace[2].x, y: node.isoTopFace[2].y + 22 });
+      }
     }
   }
   for (const edge of edges) {
@@ -2844,7 +3072,7 @@ export async function computeIsoLayout({
     maxY = 200;
   }
 
-  const padding = mode === 'overview' ? 28 : 36;
+  const padding = mode === 'macro' ? 16 : isRootTieredBoard ? 24 : 32;
   minX -= padding;
   minY -= padding;
   maxX += padding;

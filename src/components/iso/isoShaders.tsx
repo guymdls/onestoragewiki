@@ -1,0 +1,549 @@
+import React from 'react';
+import type { Entity, InterconnectMedium, PlaneId } from '../../schema/atlas';
+
+/**
+ * Shared SVG gradient and filter IDs mounted once per `<svg>` via `<IsoSvgDefs theme={theme} />`.
+ * Every gradient reference supports instant solid hex fallback (`url(#id) #fallback`).
+ */
+export const ISO_SHADER_IDS = {
+  // Brushed Aluminum / Nickel Stepped IHS Lids (HOST CPU / FCBGA ASIC)
+  nickelTop: 'iso-shader-nickel-top',
+  nickelLeft: 'iso-shader-nickel-left',
+  nickelRight: 'iso-shader-nickel-right',
+
+  // Extruded Anodized Aluminum Longitudinal Heatsink Fins (kept for backward compatibility)
+  heatsinkTop: 'iso-shader-heatsink-top',
+  heatsinkLeft: 'iso-shader-heatsink-left',
+  heatsinkRight: 'iso-shader-heatsink-right',
+  heatsinkValley: 'iso-shader-heatsink-valley',
+
+  // IC Packages: Satin Slate-Titanium in Light Mode, Matte Molded Epoxy in Dark Mode
+  siliconTop: 'iso-shader-silicon-top',
+  siliconLeft: 'iso-shader-silicon-left',
+  siliconRight: 'iso-shader-silicon-right',
+  epoxyBlackTop: 'iso-shader-epoxy-black-top',
+  epoxyBlackLeft: 'iso-shader-epoxy-black-left',
+  epoxyBlackRight: 'iso-shader-epoxy-black-right',
+  icLightTop: 'iso-shader-ic-light-top',
+  icLightLeft: 'iso-shader-ic-light-left',
+  icLightRight: 'iso-shader-ic-light-right',
+  tensorDieTop: 'iso-shader-tensor-die-top',
+
+  // Dark-Theme Multi-Layer PCB Solder-Mask Substrates
+  pcbNavyTop: 'iso-shader-pcb-navy-top',
+  pcbNavyLeft: 'iso-shader-pcb-navy-left',
+  pcbNavyRight: 'iso-shader-pcb-navy-right',
+  pcbTop: 'iso-shader-pcb-top',
+  pcbLeft: 'iso-shader-pcb-left',
+  pcbRight: 'iso-shader-pcb-right',
+  pcbSlateTop: 'iso-shader-pcb-slate-top',
+
+  // Light-Theme Architectural CAD PCB Substrates (ZERO black bases!)
+  pcbLightTitaniumTop: 'iso-shader-pcb-light-titanium-top',
+  pcbLightTitaniumLeft: 'iso-shader-pcb-light-titanium-left',
+  pcbLightTitaniumRight: 'iso-shader-pcb-light-titanium-right',
+  pcbLightMintTop: 'iso-shader-pcb-light-mint-top',
+  pcbLightMintLeft: 'iso-shader-pcb-light-mint-left',
+  pcbLightMintRight: 'iso-shader-pcb-light-mint-right',
+  pcbLightLavenderTop: 'iso-shader-pcb-light-lavender-top',
+  pcbLightLavenderLeft: 'iso-shader-pcb-light-lavender-left',
+  pcbLightLavenderRight: 'iso-shader-pcb-light-lavender-right',
+
+  // Light-Theme Satin Emerald Chip Interposer
+  interposerLightGreenTop: 'iso-shader-interposer-light-green-top',
+
+  // 24K Gold Edge Fingers, Burnished Copper Microstrip Traces & Tantalum SMD Capacitors
+  goldTop: 'iso-shader-gold-top',
+  goldLeft: 'iso-shader-gold-left',
+  goldRight: 'iso-shader-gold-right',
+  copperTop: 'iso-shader-copper-top',
+  copperLeft: 'iso-shader-copper-left',
+  copperRight: 'iso-shader-copper-right',
+  amberCylinder: 'iso-shader-amber-cylinder',
+  tantalumTop: 'iso-shader-tantalum-top',
+  capSilverTop: 'iso-shader-cap-silver-top',
+  m3ScrewTop: 'iso-shader-m3-screw-top',
+
+  // X-Ray / Cutaway 3D Wafer-Glass & Studio Sheen
+  waferGlassTop: 'iso-shader-wafer-glass-top',
+  waferGlassLeft: 'iso-shader-wafer-glass-left',
+  waferGlassRight: 'iso-shader-wafer-glass-right',
+  waferActiveTop: 'iso-shader-wafer-active-top',
+  plinthSheen: 'iso-shader-plinth-sheen',
+  zoneBoardSheen: 'iso-shader-zone-board-sheen',
+  pedestalAo: 'iso-shader-pedestal-ao',
+  aoDropFilter: 'iso-filter-ao-drop',
+  ledGlowFilter: 'iso-filter-led-glow',
+} as const;
+
+export type PcbBoardThemeKind = 'navy-motherboard' | 'emerald-storage' | 'slate-mezzanine';
+
+export interface PcbBoardMaterial {
+  kind: PcbBoardThemeKind;
+  topFill: string;
+  subZoneTopFill: string;
+  leftWallFill: string;
+  rightWallFill: string;
+  wallStroke: string;
+  rimHighlight: string;
+  silkscreenStroke: string;
+  innerFloorFill: string;
+  screwCollarFill: string;
+  copperPlaneColor: string;
+  hasEdgeGoldFingers: boolean;
+}
+
+/**
+ * Strictly theme-aware, domain-agnostic 3D multi-layer PCB solder-mask resolver:
+ *  - When `theme === 'light'`: Crisp Light Architectural CAD PCBs (Light Brushed Titanium `#E8EFF7`,
+ *    Light Satin Mint-Emerald `#DCF7E8`, Light Satin Pewter-Lavender `#ECEAF9` — ZERO black bases!)
+ *  - When `theme === 'dark'`: Rich Dark Blueprint PCBs (Matte Navy `#1E2533`, Deep Emerald `#133E29`,
+ *    Dark Slate `#202634`).
+ */
+export function resolvePcbSubstrateMaterial(
+  entity: Pick<Entity, 'visualArchetype' | 'iconType' | 'category' | 'planeTags'>,
+  theme: 'light' | 'dark' = 'light',
+): PcbBoardMaterial {
+  const isDark = theme === 'dark';
+  const tokens = [entity.visualArchetype, entity.category, entity.iconType]
+    .filter(Boolean)
+    .map((s) => s!.trim().toLowerCase().replace(/[\s_]+/g, '-'))
+    .join(' ');
+
+  const isStoragePcb =
+    /\b(nand|hbf|media|storage|placement|namespace|soc-root|protocol-controller|flash|hard-drive|hard-disk|database|layers|square-stack|ecc|capacitor|power|thermal)\b/.test(
+      tokens,
+    );
+
+  if (isStoragePcb) {
+    if (!isDark) {
+      return {
+        kind: 'emerald-storage',
+        topFill: `url(#${ISO_SHADER_IDS.pcbLightMintTop}) #DCF7E8`,
+        subZoneTopFill: '#CBEFD9',
+        leftWallFill: `url(#${ISO_SHADER_IDS.pcbLightMintLeft}) #74CA9E`,
+        rightWallFill: `url(#${ISO_SHADER_IDS.pcbLightMintRight}) #49A678`,
+        wallStroke: '#3D9469',
+        rimHighlight: 'rgba(255, 255, 255, 0.85)',
+        silkscreenStroke: 'rgba(4, 120, 87, 0.24)',
+        innerFloorFill: 'rgba(16, 185, 129, 0.08)',
+        screwCollarFill: '#64748B',
+        copperPlaneColor: '#D97706',
+        hasEdgeGoldFingers: true,
+      };
+    }
+    return {
+      kind: 'emerald-storage',
+      topFill: `url(#${ISO_SHADER_IDS.pcbTop}) #133E29`,
+      subZoneTopFill: '#174A31',
+      leftWallFill: `url(#${ISO_SHADER_IDS.pcbLeft}) #0C2A1C`,
+      rightWallFill: `url(#${ISO_SHADER_IDS.pcbRight}) #071B12`,
+      wallStroke: 'rgba(15, 23, 42, 0.88)',
+      rimHighlight: 'rgba(110, 231, 183, 0.36)',
+      silkscreenStroke: 'rgba(110, 231, 183, 0.2)',
+      innerFloorFill: 'rgba(7, 26, 17, 0.28)',
+      screwCollarFill: '#090D14',
+      copperPlaneColor: '#D97706',
+      hasEdgeGoldFingers: true,
+    };
+  }
+
+  const isMezzaninePcb =
+    /\b(bmc|management|security|crypto|attestation|policy|session|shield|lock|key|radio|gauge)\b/.test(
+      tokens,
+    ) ||
+    (entity.planeTags.length === 1 &&
+      (entity.planeTags[0] === 'oob-management' || entity.planeTags[0] === 'security-crypto'));
+
+  if (isMezzaninePcb) {
+    if (!isDark) {
+      return {
+        kind: 'slate-mezzanine',
+        topFill: `url(#${ISO_SHADER_IDS.pcbLightLavenderTop}) #ECEAF9`,
+        subZoneTopFill: '#DFDCF5',
+        leftWallFill: `url(#${ISO_SHADER_IDS.pcbLightLavenderLeft}) #B0A6E3`,
+        rightWallFill: `url(#${ISO_SHADER_IDS.pcbLightLavenderRight}) #8B7EC9`,
+        wallStroke: '#7C6FBD',
+        rimHighlight: 'rgba(255, 255, 255, 0.85)',
+        silkscreenStroke: 'rgba(109, 40, 217, 0.2)',
+        innerFloorFill: 'rgba(139, 92, 246, 0.07)',
+        screwCollarFill: '#64748B',
+        copperPlaneColor: '#D97706',
+        hasEdgeGoldFingers: false,
+      };
+    }
+    return {
+      kind: 'slate-mezzanine',
+      topFill: `url(#${ISO_SHADER_IDS.pcbSlateTop}) #202634`,
+      subZoneTopFill: '#272F40',
+      leftWallFill: '#141923',
+      rightWallFill: '#0C0F17',
+      wallStroke: 'rgba(15, 23, 42, 0.88)',
+      rimHighlight: 'rgba(148, 163, 184, 0.38)',
+      silkscreenStroke: 'rgba(148, 163, 184, 0.2)',
+      innerFloorFill: 'rgba(8, 12, 20, 0.26)',
+      screwCollarFill: '#090D14',
+      copperPlaneColor: '#F59E0B',
+      hasEdgeGoldFingers: false,
+    };
+  }
+
+  if (!isDark) {
+    return {
+      kind: 'navy-motherboard',
+      topFill: `url(#${ISO_SHADER_IDS.pcbLightTitaniumTop}) #E8EFF7`,
+      subZoneTopFill: '#DCE6F2',
+      leftWallFill: `url(#${ISO_SHADER_IDS.pcbLightTitaniumLeft}) #B2C3D8`,
+      rightWallFill: `url(#${ISO_SHADER_IDS.pcbLightTitaniumRight}) #8CA2BD`,
+      wallStroke: '#7B93B0',
+      rimHighlight: 'rgba(255, 255, 255, 0.9)',
+      silkscreenStroke: 'rgba(71, 85, 105, 0.22)',
+      innerFloorFill: 'rgba(148, 163, 184, 0.14)',
+      screwCollarFill: '#64748B',
+      copperPlaneColor: '#D97706',
+      hasEdgeGoldFingers: false,
+    };
+  }
+
+  return {
+    kind: 'navy-motherboard',
+    topFill: `url(#${ISO_SHADER_IDS.pcbNavyTop}) #1E2533`,
+    subZoneTopFill: '#232B3B',
+    leftWallFill: `url(#${ISO_SHADER_IDS.pcbNavyLeft}) #131823`,
+    rightWallFill: `url(#${ISO_SHADER_IDS.pcbNavyRight}) #0C1018`,
+    wallStroke: 'rgba(15, 23, 42, 0.88)',
+    rimHighlight: 'rgba(148, 163, 184, 0.38)',
+    silkscreenStroke: 'rgba(148, 163, 184, 0.2)',
+    innerFloorFill: 'rgba(8, 12, 20, 0.26)',
+    screwCollarFill: '#090D14',
+    copperPlaneColor: '#D97706',
+    hasEdgeGoldFingers: false,
+  };
+}
+
+/**
+ * Semantic CAD callout dot & live packet dot color matching the CAD Studio LIVE DATA PATHS legend.
+ */
+export function resolveCadPacketColor(
+  plane: PlaneId,
+  medium?: InterconnectMedium,
+): { dot: string; core: string; glow: string } {
+  if (plane === 'oob-management' || medium === 'sideband-oob') {
+    return { dot: '#F59E0B', core: '#FEF08A', glow: 'rgba(245, 158, 11, 0.65)' };
+  }
+  if (plane === 'control-admin' || medium === 'software-ipc') {
+    return { dot: '#EC4899', core: '#FBCFE8', glow: 'rgba(236, 72, 153, 0.65)' };
+  }
+  if (plane === 'security-crypto') {
+    return { dot: '#8B5CF6', core: '#EDE9FE', glow: 'rgba(139, 92, 246, 0.65)' };
+  }
+  if (plane === 'mutation-fault') {
+    return { dot: '#F43F5E', core: '#FFE4E6', glow: 'rgba(244, 63, 94, 0.65)' };
+  }
+  if (medium === 'flash-channel') {
+    return { dot: '#10B981', core: '#D1FAE5', glow: 'rgba(16, 185, 129, 0.62)' };
+  }
+  return { dot: '#0EA5E9', core: '#E0F2FE', glow: 'rgba(14, 165, 233, 0.65)' };
+}
+
+export interface IsoSvgDefsProps {
+  theme: 'light' | 'dark';
+}
+
+export const IsoSvgDefs: React.FC<IsoSvgDefsProps> = React.memo(({ theme }) => {
+  const isDark = theme === 'dark';
+
+  return (
+    <defs data-iso-shaders={theme}>
+      {/* Brushed Aluminum / Nickel Stepped IHS Heatspreader (HOST CPU / FCBGA) */}
+      <linearGradient id={ISO_SHADER_IDS.nickelTop} x1="8%" y1="6%" x2="92%" y2="94%">
+        <stop offset="0%" stopColor={isDark ? '#E5EBF3' : '#F8FAFC'} />
+        <stop offset="38%" stopColor={isDark ? '#CBD5E1' : '#E2E8F0'} />
+        <stop offset="68%" stopColor={isDark ? '#D6DFE9' : '#EEF2F7'} />
+        <stop offset="100%" stopColor={isDark ? '#94A3B8' : '#CBD5E1'} />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.nickelLeft} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor={isDark ? '#B8C4D4' : '#CBD5E1'} />
+        <stop offset="100%" stopColor={isDark ? '#64748B' : '#94A3B8'} />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.nickelRight} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor={isDark ? '#8695A8' : '#94A3B8'} />
+        <stop offset="100%" stopColor={isDark ? '#475569' : '#64748B'} />
+      </linearGradient>
+
+      {/* Extruded Brushed Aluminum Fins */}
+      <linearGradient id={ISO_SHADER_IDS.heatsinkTop} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor={isDark ? '#CBD5E1' : '#F1F5F9'} />
+        <stop offset="52%" stopColor={isDark ? '#94A3B8' : '#CBD5E1'} />
+        <stop offset="100%" stopColor={isDark ? '#758599' : '#94A3B8'} />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.heatsinkLeft} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#94A3B8" />
+        <stop offset="100%" stopColor="#64748B" />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.heatsinkRight} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#64748B" />
+        <stop offset="100%" stopColor="#475569" />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.heatsinkValley} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor={isDark ? '#3E4A5B' : '#94A3B8'} />
+        <stop offset="100%" stopColor={isDark ? '#1E2633' : '#64748B'} />
+      </linearGradient>
+
+      {/* Light-Theme Satin Slate-Titanium / Gunmetal IC Package (ZERO pitch-black!) */}
+      <linearGradient id={ISO_SHADER_IDS.icLightTop} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#5B6B82" />
+        <stop offset="50%" stopColor="#475569" />
+        <stop offset="100%" stopColor="#384456" />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.icLightLeft} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#475569" />
+        <stop offset="100%" stopColor="#334155" />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.icLightRight} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#334155" />
+        <stop offset="100%" stopColor="#1E293B" />
+      </linearGradient>
+
+      {/* Dark-Theme Matte-Black Molded Epoxy BGA / QFN / 3D NAND IC Package */}
+      <linearGradient id={ISO_SHADER_IDS.epoxyBlackTop} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#262F3D" />
+        <stop offset="48%" stopColor="#171D27" />
+        <stop offset="100%" stopColor="#0E1219" />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.epoxyBlackLeft} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#19202B" />
+        <stop offset="100%" stopColor="#0B0E14" />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.epoxyBlackRight} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#10151D" />
+        <stop offset="100%" stopColor="#05070B" />
+      </linearGradient>
+
+      {/* Silicon & Tensor Die */}
+      <linearGradient id={ISO_SHADER_IDS.siliconTop} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor={isDark ? '#2A3444' : '#4E5E74'} />
+        <stop offset="50%" stopColor={isDark ? '#18202C' : '#3B485B'} />
+        <stop offset="100%" stopColor={isDark ? '#0E131B' : '#2C3748'} />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.siliconLeft} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor={isDark ? '#1A2230' : '#3E4C5F'} />
+        <stop offset="100%" stopColor={isDark ? '#090D14' : '#2A3444'} />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.siliconRight} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor={isDark ? '#101620' : '#303B4C'} />
+        <stop offset="100%" stopColor={isDark ? '#030509' : '#1E293B'} />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.tensorDieTop} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#334155" />
+        <stop offset="35%" stopColor="#1E293B" />
+        <stop offset="70%" stopColor="#1E3A8A" />
+        <stop offset="100%" stopColor="#172554" />
+      </linearGradient>
+
+      {/* Light-Theme Brushed Titanium / Ceramic-Slate Host Motherboard PCB */}
+      <linearGradient id={ISO_SHADER_IDS.pcbLightTitaniumTop} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#EDF3F9" />
+        <stop offset="52%" stopColor="#E4ECF5" />
+        <stop offset="100%" stopColor="#D6E1EE" />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.pcbLightTitaniumLeft} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#BDD0E4" />
+        <stop offset="100%" stopColor="#A6B9D0" />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.pcbLightTitaniumRight} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#98AEC8" />
+        <stop offset="100%" stopColor="#8298B3" />
+      </linearGradient>
+
+      {/* Light-Theme Satin Mint-Emerald Enterprise SSD / Storage PCB */}
+      <linearGradient id={ISO_SHADER_IDS.pcbLightMintTop} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#E3F9EE" />
+        <stop offset="52%" stopColor="#D1F3E0" />
+        <stop offset="100%" stopColor="#BBEAD1" />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.pcbLightMintLeft} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#82D3A8" />
+        <stop offset="100%" stopColor="#67C092" />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.pcbLightMintRight} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#58B486" />
+        <stop offset="100%" stopColor="#419B6E" />
+      </linearGradient>
+
+      {/* Light-Theme Satin Pewter-Lavender OOB / Security Mezzanine PCB */}
+      <linearGradient id={ISO_SHADER_IDS.pcbLightLavenderTop} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#F1EFFB" />
+        <stop offset="52%" stopColor="#E6E3F8" />
+        <stop offset="100%" stopColor="#D8D4F5" />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.pcbLightLavenderLeft} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#BCB3EA" />
+        <stop offset="100%" stopColor="#A499DD" />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.pcbLightLavenderRight} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#978BD3" />
+        <stop offset="100%" stopColor="#8073BE" />
+      </linearGradient>
+
+      {/* Light-Theme Satin Emerald Chip Package Interposer */}
+      <linearGradient id={ISO_SHADER_IDS.interposerLightGreenTop} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#3B9B72" />
+        <stop offset="100%" stopColor="#267352" />
+      </linearGradient>
+
+      {/* Dark-Theme Matte Navy-Charcoal Host Motherboard PCB */}
+      <linearGradient id={ISO_SHADER_IDS.pcbNavyTop} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#252D3D" />
+        <stop offset="52%" stopColor="#1D2432" />
+        <stop offset="100%" stopColor="#151B26" />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.pcbNavyLeft} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#171D29" />
+        <stop offset="100%" stopColor="#0E121B" />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.pcbNavyRight} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#10151E" />
+        <stop offset="100%" stopColor="#080B10" />
+      </linearGradient>
+
+      {/* Dark-Theme Deep Matte Emerald Solder-Mask Enterprise SSD / Storage PCB */}
+      <linearGradient id={ISO_SHADER_IDS.pcbTop} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor={isDark ? '#184C32' : '#358F68'} />
+        <stop offset="52%" stopColor={isDark ? '#133E29' : '#2A7A57'} />
+        <stop offset="100%" stopColor={isDark ? '#0D2D1D' : '#1F6345'} />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.pcbLeft} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor={isDark ? '#103623' : '#256E4E'} />
+        <stop offset="100%" stopColor={isDark ? '#092014' : '#1B553B'} />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.pcbRight} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor={isDark ? '#0B2618' : '#1D593E'} />
+        <stop offset="100%" stopColor={isDark ? '#05140C' : '#14422D'} />
+      </linearGradient>
+
+      {/* Dark-Theme Matte Slate Mezzanine PCB */}
+      <linearGradient id={ISO_SHADER_IDS.pcbSlateTop} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#283040" />
+        <stop offset="100%" stopColor="#191F2B" />
+      </linearGradient>
+
+      {/* 24K Gold Contact Fingers & Pins */}
+      <linearGradient id={ISO_SHADER_IDS.goldTop} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#FEF08A" />
+        <stop offset="45%" stopColor="#FBBF24" />
+        <stop offset="100%" stopColor="#D97706" />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.goldLeft} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#FCD34D" />
+        <stop offset="100%" stopColor="#B45309" />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.goldRight} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#D97706" />
+        <stop offset="100%" stopColor="#78350F" />
+      </linearGradient>
+
+      {/* Burnished Copper Microstrip & Heatpipes */}
+      <linearGradient id={ISO_SHADER_IDS.copperTop} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#FDBA74" />
+        <stop offset="45%" stopColor="#EA580C" />
+        <stop offset="100%" stopColor="#B45309" />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.copperLeft} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#EA580C" />
+        <stop offset="100%" stopColor="#9A3412" />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.copperRight} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#C2410C" />
+        <stop offset="100%" stopColor="#6C210A" />
+      </linearGradient>
+
+      {/* SMD Amber-Yellow Tantalum Capacitors & Cylindrical PLP */}
+      <linearGradient id={ISO_SHADER_IDS.tantalumTop} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#FDE047" />
+        <stop offset="50%" stopColor="#F59E0B" />
+        <stop offset="100%" stopColor="#D97706" />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.amberCylinder} x1="0%" y1="0%" x2="100%" y2="0%">
+        <stop offset="0%" stopColor="#92400E" />
+        <stop offset="28%" stopColor="#F59E0B" />
+        <stop offset="42%" stopColor="#FEF08A" />
+        <stop offset="72%" stopColor="#D97706" />
+        <stop offset="100%" stopColor="#78350F" />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.capSilverTop} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#FFFFFF" />
+        <stop offset="55%" stopColor="#CBD5E1" />
+        <stop offset="100%" stopColor="#94A3B8" />
+      </linearGradient>
+
+      {/* M3 Cylindrical Stainless Mounting Screw Head */}
+      <linearGradient id={ISO_SHADER_IDS.m3ScrewTop} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor={isDark ? '#94A3B8' : '#F8FAFC'} />
+        <stop offset="50%" stopColor={isDark ? '#64748B' : '#CBD5E1'} />
+        <stop offset="100%" stopColor={isDark ? '#334155' : '#94A3B8'} />
+      </linearGradient>
+
+      {/* Translucent 3D Wafer-Glass Cutaway Cube & Active Wordline Tier */}
+      <linearGradient id={ISO_SHADER_IDS.waferGlassTop} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#BAE6FD" stopOpacity={0.68} />
+        <stop offset="48%" stopColor="#38BDF8" stopOpacity={0.42} />
+        <stop offset="100%" stopColor="#0284C7" stopOpacity={0.48} />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.waferGlassLeft} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#38BDF8" stopOpacity={0.52} />
+        <stop offset="100%" stopColor="#0369A1" stopOpacity={0.58} />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.waferGlassRight} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#0284C7" stopOpacity={0.55} />
+        <stop offset="100%" stopColor="#1E3A8A" stopOpacity={0.65} />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.waferActiveTop} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#F0F9FF" stopOpacity={0.95} />
+        <stop offset="45%" stopColor="#38BDF8" stopOpacity={0.88} />
+        <stop offset="100%" stopColor="#0284C7" stopOpacity={0.85} />
+      </linearGradient>
+
+      {/* Subtle Directional CAD Studio Lighting Sheen */}
+      <linearGradient id={ISO_SHADER_IDS.plinthSheen} x1="10%" y1="4%" x2="88%" y2="94%">
+        <stop offset="0%" stopColor="#FFFFFF" stopOpacity={isDark ? 0.14 : 0.35} />
+        <stop offset="48%" stopColor="#FFFFFF" stopOpacity={isDark ? 0.03 : 0.08} />
+        <stop offset="100%" stopColor="#000000" stopOpacity={isDark ? 0.18 : 0.04} />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.zoneBoardSheen} x1="8%" y1="0%" x2="92%" y2="100%">
+        <stop offset="0%" stopColor="#FFFFFF" stopOpacity={isDark ? 0.08 : 0.38} />
+        <stop offset="50%" stopColor="#FFFFFF" stopOpacity={isDark ? 0.01 : 0.06} />
+        <stop offset="100%" stopColor="#0F172A" stopOpacity={isDark ? 0.22 : 0.04} />
+      </linearGradient>
+
+      {/* Soft Radial Ambient-Occlusion Contact Shadow on PCB Deck */}
+      <radialGradient id={ISO_SHADER_IDS.pedestalAo} cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stopColor="#0F172A" stopOpacity={isDark ? 0.65 : 0.2} />
+        <stop offset="60%" stopColor="#0F172A" stopOpacity={isDark ? 0.3 : 0.08} />
+        <stop offset="100%" stopColor="#0F172A" stopOpacity={0} />
+      </radialGradient>
+
+      {/* Crisp Ambient-Occlusion Shadow Filter */}
+      <filter id={ISO_SHADER_IDS.aoDropFilter} x="-18%" y="-18%" width="136%" height="142%">
+        <feDropShadow
+          dx="0"
+          dy={isDark ? '4' : '3'}
+          stdDeviation={isDark ? '3.5' : '2.6'}
+          floodColor="#0F172A"
+          floodOpacity={isDark ? '0.56' : '0.16'}
+        />
+      </filter>
+
+      {/* Neon Packet Dot Glow Filter */}
+      <filter id={ISO_SHADER_IDS.ledGlowFilter} x="-80%" y="-80%" width="260%" height="260%">
+        <feGaussianBlur stdDeviation="1.8" result="blur" />
+        <feMerge>
+          <feMergeNode in="blur" />
+          <feMergeNode in="SourceGraphic" />
+        </feMerge>
+      </filter>
+    </defs>
+  );
+});
+
+IsoSvgDefs.displayName = 'IsoSvgDefs';

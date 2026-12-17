@@ -23,6 +23,16 @@ export function persistTheme(theme: ThemeMode): void {
   }
 }
 
+export function readHashTheme(): ThemeMode | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const match = /(?:^#|[#&?])theme=(light|dark)(?:$|[&#])/.exec(window.location.hash);
+    return match && isThemeMode(match[1]) ? match[1] : null;
+  } catch {
+    return null;
+  }
+}
+
 export function getSystemTheme(): ThemeMode {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
     return 'light';
@@ -30,10 +40,15 @@ export function getSystemTheme(): ThemeMode {
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
-/** Explicit stored choice wins; otherwise follow the OS preference. */
+/**
+ * Resolve initial theme with strict priority:
+ * 1) `#theme=light|dark` in the URL hash (shared links)
+ * 2) Explicit user choice stored in `localStorage`
+ * 3) Clean Light Studio default (`'light'`)
+ */
 export function getInitialTheme(): ThemeMode {
   if (typeof window === 'undefined') return 'light';
-  return readStoredTheme() ?? getSystemTheme();
+  return readHashTheme() ?? readStoredTheme() ?? 'light';
 }
 
 export function applyDocumentTheme(theme: ThemeMode): void {
@@ -42,21 +57,16 @@ export function applyDocumentTheme(theme: ThemeMode): void {
   root.classList.toggle('dark', theme === 'dark');
   root.setAttribute('data-theme', theme);
   root.style.colorScheme = theme;
+  const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeColorMeta) {
+    themeColorMeta.setAttribute('content', theme === 'dark' ? '#0b1120' : '#f4f6f9');
+  }
 }
 
 /**
- * Follow live OS theme changes for visitors who never picked a theme explicitly.
- * Returns an unsubscribe function.
+ * Intentionally a no-op so OS dark-mode changes never override the Light Studio default.
+ * Users switch to Blueprint Dark explicitly via the Sun/Moon toggle.
  */
-export function watchSystemTheme(onChange: (theme: ThemeMode) => void): () => void {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-    return () => {};
-  }
-  const mql = window.matchMedia('(prefers-color-scheme: dark)');
-  const handler = (event: MediaQueryListEvent) => {
-    if (readStoredTheme() !== null) return;
-    onChange(event.matches ? 'dark' : 'light');
-  };
-  mql.addEventListener('change', handler);
-  return () => mql.removeEventListener('change', handler);
+export function watchSystemTheme(_onChange: (theme: ThemeMode) => void): () => void {
+  return () => {};
 }

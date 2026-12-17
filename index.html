@@ -9,28 +9,28 @@
     <meta property="og:description" content="__APP_TAGLINE__" />
     <meta property="og:type" content="website" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#0b1120" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f4f6f9" />
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M32 6 58 20 32 34 6 20Z' fill='%232563eb'/%3E%3Cpath d='M6 20v24l26 14V34Z' fill='%231e40af'/%3E%3Cpath d='M58 20v24L32 58V34Z' fill='%230891b2'/%3E%3C/svg%3E"
     />
     <script>
-      // Pre-paint theme: avoid a light flash for dark-mode visitors.
-      // Priority: #theme= in a shared link > saved choice > OS preference.
+      // Pre-paint theme: default cleanly to Light Studio (#F4F6F9 canvas, crisp #FFFFFF cards).
+      // Strict priority: 1) #theme=light|dark in URL hash > 2) saved localStorage choice > 3) 'light' default.
       (function () {
         try {
-          var m = /(?:^#|[#&?])theme=(light|dark)/.exec(location.hash);
+          var m = /(?:^#|[#&?])theme=(light|dark)(?:$|[&#])/.exec(location.hash);
           var stored = null;
           try { stored = localStorage.getItem(__THEME_STORAGE_KEY__); } catch (e) {}
           var theme = m ? m[1]
             : stored === 'light' || stored === 'dark' ? stored
-            : window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark'
             : 'light';
           var root = document.documentElement;
-          if (theme === 'dark') root.classList.add('dark');
+          root.classList.toggle('dark', theme === 'dark');
           root.setAttribute('data-theme', theme);
           root.style.colorScheme = theme;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', theme === 'dark' ? '#0b1120' : '#f4f6f9');
         } catch (e) {}
       })();
     </script>

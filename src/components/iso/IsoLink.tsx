@@ -1,19 +1,22 @@
 import React from 'react';
 import type { IsoLayoutEdge } from '../../layout/elkIsoLayout';
-import type { InterconnectMedium } from '../../schema/atlas';
+import type { InterconnectMedium, PlaneId } from '../../schema/atlas';
 import type { CompareRole } from './IsoBlock';
 import {
   CANVAS_PALETTE,
   COMPARE_THEME,
   LOD_EDGE_LABEL_MIN_SCALE,
-  PLANE_THEME,
   formatBusInterconnectBadge,
+  formatCompactCadTracePill,
+  getCadCounterTransform,
   hexToRgba,
   lodLabelFactor,
   resolveBusMedium,
   truncateText,
+  type CadViewPresetKind,
   type IsoPoint,
 } from './isoMath';
+import { resolveCadPacketColor } from './isoShaders';
 
 export interface IsoLinkProps {
   edge: IsoLayoutEdge;
@@ -28,6 +31,13 @@ export interface IsoLinkProps {
   renderPart?: 'both' | 'path' | 'label';
   /** Current camera scale; drives level-of-detail for labels and stroke widths. */
   zoomScale?: number;
+  /** CAD Studio optional controls. */
+  explodeFactor?: number;
+  showHeatsink?: boolean;
+  xrayMode?: boolean;
+  showCalloutLabels?: boolean;
+  livePacketsActive?: boolean;
+  cadViewPreset?: CadViewPresetKind;
   /** Called with the representative bus id when no `onEdgeClick` is supplied. */
   onSelect: (linkId: string) => void;
   /** Rich click handler (receives the whole, possibly aggregated, edge). */
@@ -39,239 +49,200 @@ export interface IsoLinkProps {
 export interface MediumTraceRenderOptions {
   svgPath: string;
   medium: InterconnectMedium;
+  dominantPlane?: PlaneId;
   strokeColor: string;
   coreBgColor: string;
   shadowColor: string;
   baseWidth: number;
   isHighlighted: boolean;
   isActive: boolean;
+  isDimmed?: boolean;
   hasCompare: boolean;
+  livePacketsActive?: boolean;
+  isDark?: boolean;
   screenComp: number;
 }
 
+function polylineLength(pts: IsoPoint[]): number {
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) {
+    total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+  }
+  return total;
+}
+
 /**
- * Renders medium-specific multi-rail hardware traces:
- *  - `serdes-lanes` / `die-interposer`: double-rail parallel SerDes differential ribbon
- *  - `memory-bus` / `flash-channel`: triple-line parallel memory/flash bus
- *  - `on-die-crossbar`: solid bold silicon NoC trace with inner highlight filament
- *  - `sideband-oob`: crisp dashed management/control trace
- *  - `software-ipc`: pill-dotted ring/IPC trace
+ * Renders exposed burnished copper PCB microstrip traces (parallel copper lanes for
+ * high-speed SerDes/memory/flash buses, crisp golden-amber copper microstrip for OOB/control)
+ * with bright glowing semantic Packet Dots streaming along active / live data paths!
  */
 export function renderMediumStyledTrace({
   svgPath,
   medium,
+  dominantPlane = 'in-band-data',
   strokeColor,
   coreBgColor,
   shadowColor,
   baseWidth,
   isHighlighted,
   isActive,
+  isDimmed = false,
   hasCompare,
+  livePacketsActive = true,
+  isDark = false,
   screenComp,
 }: MediumTraceRenderOptions): React.ReactNode {
-  const glowFilter =
-    isActive || isHighlighted
-      ? `drop-shadow(0 0 5px ${hexToRgba(strokeColor, isActive ? 0.72 : 0.4)})`
+  const pkt = resolveCadPacketColor(dominantPlane, medium);
+  const copperOuter = hasCompare ? strokeColor : isActive ? pkt.dot : '#D97706';
+  const copperBright = hasCompare ? strokeColor : isActive ? pkt.core : '#EA580C';
+
+  // ZERO black microstrip beds in Light theme — use crisp light dielectric separation!
+  const dielectricChannel = isDark ? '#171E2B' : coreBgColor;
+
+  const isMultiLane =
+    medium === 'serdes-lanes' ||
+    medium === 'die-interposer' ||
+    medium === 'memory-bus' ||
+    medium === 'flash-channel';
+
+  const shouldStreamPackets = isActive || (livePacketsActive && !isDimmed);
+  const dotScale = Math.min(1.48, Math.max(0.9, screenComp * (isActive ? 1.18 : 0.94)));
+  const animDur = isActive ? 1.25 : 2.15;
+  const packetOffsets = isMultiLane ? [0, animDur * 0.34, animDur * 0.68] : [0, animDur * 0.5];
+
+  const glowFilter = isActive
+    ? `drop-shadow(0 0 6px ${pkt.glow})`
+    : isHighlighted
+      ? `drop-shadow(0 0 4px ${hexToRgba(pkt.dot, 0.42)})`
       : undefined;
-  const opacity = isHighlighted ? 0.96 : 0.78;
 
   return (
     <>
-      {/* Subtle drop shadow under ribbon */}
+      {/* Subtle floor shadow under PCB trace ribbon */}
       <path
         d={svgPath}
         fill="none"
         stroke={shadowColor}
-        strokeWidth={
-          medium === 'memory-bus' || medium === 'flash-channel'
-            ? baseWidth * 2.5 + 1.6
-            : medium === 'serdes-lanes' || medium === 'die-interposer'
-              ? baseWidth * 2.1 + 1.4
-              : baseWidth + 1.6
-        }
+        strokeWidth={isMultiLane ? baseWidth * 3.4 + 1.2 : baseWidth * 1.6 + 1.0}
         strokeLinecap="round"
         strokeLinejoin="round"
-        transform="translate(0, 2)"
-        opacity={0.4}
+        transform="translate(0, 1.5)"
+        opacity={isDark ? 0.34 : 0.18}
       />
 
-      {(medium === 'serdes-lanes' || medium === 'die-interposer') && (
+      {isMultiLane ? (
         <g style={{ filter: glowFilter }}>
-          {/* Ambient SerDes ribbon bed */}
+          {/* Subtle copper-etch bed in Dark mode, soft amber-bronze rim in Light mode (never black!) */}
           <path
             d={svgPath}
             fill="none"
-            stroke={hexToRgba(strokeColor, 0.2)}
-            strokeWidth={baseWidth * 2.6}
+            stroke={isDark ? '#171E2B' : 'rgba(180, 83, 9, 0.24)'}
+            strokeWidth={baseWidth * 3.6}
             strokeLinecap="round"
             strokeLinejoin="round"
+            strokeOpacity={isDark ? 0.85 : 0.9}
           />
-          {/* Outer parallel rail pair */}
+          {/* Outer parallel copper microstrip lanes (rails 1 & 4) */}
           <path
             d={svgPath}
             fill="none"
-            stroke={strokeColor}
-            strokeWidth={baseWidth * 2.05}
+            stroke={copperOuter}
+            strokeWidth={baseWidth * 3.15}
             strokeLinecap="round"
             strokeLinejoin="round"
-            strokeOpacity={opacity}
+            strokeOpacity={isHighlighted ? 1 : 0.94}
           />
-          {/* Inner channel cutout creating crisp parallel double-rail SerDes lines */}
+          {/* Dielectric separation channel */}
           <path
             d={svgPath}
             fill="none"
-            stroke={coreBgColor}
-            strokeWidth={Math.max(1.1, baseWidth * 0.78)}
+            stroke={dielectricChannel}
+            strokeWidth={baseWidth * 2.02}
             strokeLinecap="round"
             strokeLinejoin="round"
-            strokeOpacity={0.92}
+            strokeOpacity={0.95}
           />
-          {/* Silicon micro-bump cadence ticks for 2.5D/3D die interposer links */}
-          {medium === 'die-interposer' && (
-            <path
-              d={svgPath}
-              fill="none"
-              stroke={strokeColor}
-              strokeWidth={Math.max(0.9, baseWidth * 0.55)}
-              strokeDasharray={`${(1.8 * screenComp).toFixed(1)} ${(4.2 * screenComp).toFixed(1)}`}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeOpacity={opacity}
-            />
-          )}
+          {/* Inner parallel copper microstrip lanes (rails 2 & 3) */}
+          <path
+            d={svgPath}
+            fill="none"
+            stroke={isActive ? copperBright : '#F59E0B'}
+            strokeWidth={baseWidth * 1.12}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeOpacity={isHighlighted ? 1 : 0.95}
+          />
+          {/* Center micro-gap creating 4 distinct parallel copper microstrip traces */}
+          <path
+            d={svgPath}
+            fill="none"
+            stroke={dielectricChannel}
+            strokeWidth={Math.max(0.7, baseWidth * 0.34)}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeOpacity={0.94}
+          />
         </g>
-      )}
-
-      {(medium === 'memory-bus' || medium === 'flash-channel') && (
+      ) : (
         <g style={{ filter: glowFilter }}>
-          {/* Outer rails (lines 1 & 3 of triple-line bus) */}
+          {/* Subtle bronze copper-etch border */}
           <path
             d={svgPath}
             fill="none"
-            stroke={strokeColor}
-            strokeWidth={baseWidth * 2.55}
+            stroke={isDark ? '#3E250B' : 'rgba(180, 83, 9, 0.28)'}
+            strokeWidth={baseWidth * 1.75}
             strokeLinecap="round"
             strokeLinejoin="round"
-            strokeOpacity={opacity}
+            strokeOpacity={0.7}
           />
-          {/* Dual channel cutout */}
+          {/* Crisp burnished golden-amber copper microstrip trace */}
           <path
             d={svgPath}
             fill="none"
-            stroke={coreBgColor}
-            strokeWidth={baseWidth * 1.48}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeOpacity={0.93}
-          />
-          {/* Center rail (line 2 of triple-line bus; clocked DQS cadence for flash-channel) */}
-          <path
-            d={svgPath}
-            fill="none"
-            stroke={strokeColor}
-            strokeWidth={Math.max(1.0, baseWidth * 0.56)}
+            stroke={
+              medium === 'sideband-oob' && !isActive && !hasCompare
+                ? '#F59E0B'
+                : isActive
+                  ? pkt.dot
+                  : '#EA580C'
+            }
+            strokeWidth={baseWidth * 1.2}
             strokeDasharray={
-              medium === 'flash-channel'
-                ? `${(5.5 * screenComp).toFixed(1)} ${(2.6 * screenComp).toFixed(1)}`
+              medium === 'software-ipc'
+                ? `${(3.2 * screenComp).toFixed(1)} ${(3.4 * screenComp).toFixed(1)}`
                 : undefined
             }
             strokeLinecap="round"
             strokeLinejoin="round"
-            strokeOpacity={opacity}
+            strokeOpacity={isHighlighted ? 1 : 0.94}
           />
         </g>
       )}
 
-      {medium === 'on-die-crossbar' && (
-        <g style={{ filter: glowFilter }}>
-          <path
-            d={svgPath}
-            fill="none"
-            stroke={strokeColor}
-            strokeWidth={baseWidth * 1.35}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeOpacity={opacity}
-          />
-          <path
-            d={svgPath}
-            fill="none"
-            stroke="#FFFFFF"
-            strokeWidth={Math.max(0.8, baseWidth * 0.36)}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeOpacity={0.38}
-          />
-        </g>
-      )}
-
-      {medium === 'sideband-oob' && (
-        <g style={{ filter: glowFilter }}>
-          {/* Faint continuous guide wire */}
-          <path
-            d={svgPath}
-            fill="none"
-            stroke={strokeColor}
-            strokeWidth={baseWidth * 0.85}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeOpacity={0.22}
-          />
-          {/* Crisp dashed OOB management control trace */}
-          <path
-            d={svgPath}
-            fill="none"
-            stroke={strokeColor}
-            strokeWidth={baseWidth * 1.15}
-            strokeDasharray={`${(6.5 * screenComp).toFixed(1)} ${(4.5 * screenComp).toFixed(1)}`}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeOpacity={opacity}
-          />
-        </g>
-      )}
-
-      {medium === 'software-ipc' && (
-        <g style={{ filter: glowFilter }}>
-          <path
-            d={svgPath}
-            fill="none"
-            stroke={strokeColor}
-            strokeWidth={baseWidth * 0.8}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeOpacity={0.2}
-          />
-          <path
-            d={svgPath}
-            fill="none"
-            stroke={strokeColor}
-            strokeWidth={baseWidth * 1.2}
-            strokeDasharray={`${(2.4 * screenComp).toFixed(1)} ${(4.2 * screenComp).toFixed(1)}`}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeOpacity={opacity}
-          />
-        </g>
-      )}
-
-      {/* Animated glowing packet pulse along active / compared links */}
-      {(isActive || hasCompare) && (
-        <path
-          d={svgPath}
-          fill="none"
-          stroke="#FFFFFF"
-          strokeWidth={(isActive ? 2.9 : 2.1) * screenComp}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          strokeDasharray="10 18"
-          className="iso-packet-pulse"
-          opacity={isActive ? 0.95 : 0.65}
-          style={{
-            filter: `drop-shadow(0 0 5px ${strokeColor})`,
-          }}
-        />
-      )}
+      {/* Bright Glowing Semantic Packet Dots Streaming Smoothly Along Copper Traces */}
+      {shouldStreamPackets &&
+        packetOffsets.map((delaySec, pIdx) => (
+          <g key={`pkt-dot-${pIdx}`} pointerEvents="none">
+            <g>
+              <circle cx={0} cy={0} r={5.2 * dotScale} fill={pkt.dot} opacity={0.32} />
+              <circle
+                cx={0}
+                cy={0}
+                r={3.1 * dotScale}
+                fill={pkt.dot}
+                stroke={pkt.core}
+                strokeWidth={0.75 * dotScale}
+              />
+              <circle cx={0} cy={0} r={1.2 * dotScale} fill="#FFFFFF" />
+              <animateMotion
+                path={svgPath}
+                dur={`${animDur.toFixed(2)}s`}
+                begin={`-${delaySec.toFixed(2)}s`}
+                repeatCount="indefinite"
+              />
+            </g>
+          </g>
+        ))}
     </>
   );
 }
@@ -302,6 +273,9 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
   compareRole = null,
   renderPart = 'both',
   zoomScale = 1,
+  showCalloutLabels = true,
+  livePacketsActive = true,
+  cadViewPreset = 'isometric',
   onSelect,
   onEdgeClick,
   onHoverChange,
@@ -310,40 +284,54 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
   if (!svgPath || pointsIso.length < 2) return null;
 
   const palette = CANVAS_PALETTE[theme];
-  const planeInfo = PLANE_THEME[dominantPlane] ?? PLANE_THEME[bus.plane];
-  const strokeColor = compareRole ? COMPARE_THEME[compareRole] : planeInfo.color;
+  const isDark = theme === 'dark';
   const medium = edge.medium ?? resolveBusMedium(bus);
+  const pkt = resolveCadPacketColor(dominantPlane, medium);
+  const strokeColor = compareRole ? COMPARE_THEME[compareRole] : pkt.dot;
   const isHighlighted =
     isActive || isSelected || isHovered || isConnectedHover || Boolean(compareRole);
   const isAggregated = count > 1;
 
-  const screenComp = Math.min(1.65, Math.max(1, 0.72 / Math.max(0.08, zoomScale)));
-  const bundleBonus = isAggregated ? Math.min(0.95, Math.log2(count) * 0.35) : 0;
-  const baseWidth = ((isHighlighted ? 2.25 : 1.65) + bundleBonus) * screenComp;
-  const arrowScale = Math.min(1.8, screenComp * (isAggregated ? 1.12 : 1));
+  const screenComp = Math.min(1.58, Math.max(1, 0.72 / Math.max(0.08, zoomScale)));
+  const bundleBonus = isAggregated ? Math.min(0.8, Math.log2(count) * 0.28) : 0;
+  const baseWidth = ((isActive ? 2.3 : isHighlighted ? 2.05 : 1.6) + bundleBonus) * screenComp;
+  const arrowScale = Math.min(1.72, screenComp * (isAggregated ? 1.1 : 1));
 
-  const endArrow = arrowTransformAt(pointsIso, true, arrowScale);
-  const startArrow = edge.bidirectional ? arrowTransformAt(pointsIso, false, arrowScale) : null;
+  const endArrow = isHighlighted ? arrowTransformAt(pointsIso, true, arrowScale) : null;
+  const startArrow =
+    isHighlighted && edge.bidirectional ? arrowTransformAt(pointsIso, false, arrowScale) : null;
   const startPt = pointsIso[0];
   const endPt = pointsIso[pointsIso.length - 1];
 
   const showPath = renderPart === 'both' || renderPart === 'path';
   const showLabel = renderPart === 'both' || renderPart === 'label';
 
-  // Always show explicit interconnect type pills at Root and all zoom levels >= 0.14 scale,
-  // hiding only dense colliding internal drilled-subzone pills until hovered/selected/active!
-  const showText =
-    (zoomScale >= LOD_EDGE_LABEL_MIN_SCALE && !edge.labelHiddenByCollision) || isHighlighted;
+  // Declutter resting link callouts: show resting pills ONLY on non-colliding primary highways
+  // (data highways, bundled trunks, or primary OOB SMBus trunks >= 72px long).
+  // Secondary single-wire CSR/cipher/control stubs stay unobstructed until hovered/selected/active!
+  const traceLen = polylineLength(pointsIso);
+  const isPrimaryHighway =
+    traceLen >= 72 &&
+    (count >= 2 || dominantPlane === 'in-band-data' || medium === 'sideband-oob');
 
-  const rawInterconnectText = edge.interconnectBadge || formatBusInterconnectBadge(bus, 23);
-  const labelText = truncateText(rawInterconnectText, 23);
-  // Show `+N` additional buses pill when `count > 1` (never hide interconnect name behind mute `×2`!)
+  const showText =
+    (showCalloutLabels &&
+      zoomScale >= LOD_EDGE_LABEL_MIN_SCALE &&
+      !edge.labelHiddenByCollision &&
+      isPrimaryHighway) ||
+    isHighlighted;
+
+  const rawLabelText = isHighlighted
+    ? truncateText(edge.interconnectBadge || formatBusInterconnectBadge(bus, 20), 20)
+    : formatCompactCadTracePill(bus, 15);
+  const labelText = rawLabelText.replace(/\b([A-Za-z0-9-]+)\s+\1\b/gi, '$1');
+
   const extraCountText = isAggregated ? `+${count - 1}` : '';
-  const countWidth = isAggregated ? Math.max(19, extraCountText.length * 5.9 + 8) : 0;
-  const textWidth = Math.min(126, Math.max(36, labelText.length * 5.2 + 5));
-  const pillHeight = 17.5;
-  const pillWidth = Math.min(148, 14 + textWidth + (isAggregated ? countWidth + 4 : 4));
-  const labelFactor = lodLabelFactor(zoomScale, 8.5, 1.56, 9.2);
+  const countWidth = isAggregated ? Math.max(17, extraCountText.length * 5.6 + 6) : 0;
+  const textWidth = Math.min(116, Math.max(32, labelText.length * 5.1 + 4));
+  const pillHeight = 17;
+  const pillWidth = Math.min(142, 14 + textWidth + (isAggregated ? countWidth + 4 : 4));
+  const labelFactor = lodLabelFactor(zoomScale, 8.3, 1.44, 9.0);
 
   const handleClick = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -360,9 +348,10 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
       data-edge-id={edge.id}
       data-edge-count={count}
       data-edge-medium={medium}
+      data-edge-active={isActive ? 'true' : undefined}
       style={{
         cursor: 'pointer',
-        opacity: isDimmed ? 0.35 : 1,
+        opacity: isDimmed ? 0.34 : 1,
         transition: 'opacity 220ms ease',
       }}
       onClick={handleClick}
@@ -371,76 +360,94 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
     >
       {showPath && (
         <>
-          {/* Wide invisible hit target for effortless hovering/clicking */}
           <path
             d={svgPath}
             fill="none"
             stroke="transparent"
-            strokeWidth={Math.max(15, baseWidth * 5)}
+            strokeWidth={Math.max(16, baseWidth * 5)}
             strokeLinecap="round"
             strokeLinejoin="round"
           />
 
-          {/* Hover halo for connected / hovered ribbons */}
-          {(isHovered || isConnectedHover) && !isActive && (
+          {(isHovered || isConnectedHover || isActive) && (
             <path
               d={svgPath}
               fill="none"
-              stroke={hexToRgba(strokeColor, 0.22)}
-              strokeWidth={baseWidth * 2.8 + 6}
+              stroke={hexToRgba(strokeColor, isActive ? 0.28 : 0.18)}
+              strokeWidth={baseWidth * 3.4 + 6}
               strokeLinecap="round"
               strokeLinejoin="round"
             />
           )}
 
-          {/* Hardware medium-styled ribbon trace */}
           {renderMediumStyledTrace({
             svgPath,
             medium,
+            dominantPlane,
             strokeColor,
             coreBgColor: palette.background,
             shadowColor: palette.shadow,
             baseWidth,
             isHighlighted,
             isActive,
+            isDimmed,
             hasCompare: Boolean(compareRole),
+            livePacketsActive,
+            isDark,
             screenComp,
           })}
 
-          {/* 3D Isometric Terminal Port Pads where traces meet blocks/zones */}
+          {/* Annular Copper/Gold PCB Solder Via Pads at Endpoints (bronze inner hole in Light mode!) */}
           {[startPt, endPt].map((pt, idx) => (
             <g
               key={idx}
-              transform={`translate(${pt.x.toFixed(2)}, ${pt.y.toFixed(2)}) scale(${Math.min(1.45, screenComp).toFixed(3)})`}
+              transform={`translate(${pt.x.toFixed(2)}, ${pt.y.toFixed(2)}) scale(${Math.min(1.38, screenComp).toFixed(3)})`}
               pointerEvents="none"
             >
-              <polygon
-                points="0,-4.4 7.4,0 0,4.4 -7.4,0"
-                fill={theme === 'dark' ? '#0F172A' : '#FFFFFF'}
-                stroke={strokeColor}
-                strokeWidth={1.35}
+              <ellipse
+                cx={0}
+                cy={0}
+                rx={4.8}
+                ry={2.85}
+                fill={isActive ? strokeColor : '#F59E0B'}
+                stroke="#92400E"
+                strokeWidth={0.8}
               />
-              <polygon
-                points="0,-2.1 3.5,0 0,2.1 -3.5,0"
-                fill={isHighlighted ? '#FBBF24' : strokeColor}
+              <ellipse
+                cx={0}
+                cy={0}
+                rx={1.9}
+                ry={1.15}
+                fill={isDark ? '#0F172A' : '#92400E'}
               />
             </g>
           ))}
 
-          {/* Directional arrowheads */}
           {endArrow && (
-            <polygon points="-7,-4 1,0 -7,4" fill={strokeColor} transform={endArrow} />
+            <polygon
+              points="-7,-4 1.4,0 -7,4"
+              fill={strokeColor}
+              stroke={isDark ? '#0F172A' : '#FFFFFF'}
+              strokeWidth={0.7}
+              transform={endArrow}
+            />
           )}
           {startArrow && (
-            <polygon points="-7,-4 1,0 -7,4" fill={strokeColor} transform={startArrow} />
+            <polygon
+              points="-7,-4 1.4,0 -7,4"
+              fill={strokeColor}
+              stroke={isDark ? '#0F172A' : '#FFFFFF'}
+              strokeWidth={0.7}
+              transform={startArrow}
+            />
           )}
         </>
       )}
 
-      {/* Explicit Interconnect Type + Bandwidth/Width Badge Pill (+N when bundled) */}
+      {/* Compact Counter-Transformed Floating White `• PCIe 6.0 x16` / `• OOB SMBus` Pill */}
       {showLabel && showText && (
         <g
-          transform={`translate(${labelAnchorIso.x.toFixed(1)}, ${labelAnchorIso.y.toFixed(1)}) scale(${labelFactor.toFixed(3)}) translate(${(-pillWidth * 0.5).toFixed(1)}, ${(-pillHeight * 0.5).toFixed(1)})`}
+          transform={`${getCadCounterTransform(labelAnchorIso.x, labelAnchorIso.y, cadViewPreset)} scale(${labelFactor.toFixed(3)}) translate(${(-pillWidth * 0.5).toFixed(1)}, ${(-pillHeight * 0.5).toFixed(1)})`}
         >
           <rect
             x={0}
@@ -448,58 +455,51 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
             width={pillWidth}
             height={pillHeight}
             rx={pillHeight * 0.5}
-            fill={palette.pillBg}
-            stroke={strokeColor}
-            strokeWidth={isHighlighted ? 1.55 : 1.1}
+            fill={isDark ? 'rgba(15, 23, 42, 0.96)' : '#FFFFFF'}
+            stroke={
+              isActive || isSelected || isHovered
+                ? strokeColor
+                : isDark
+                  ? '#334155'
+                  : '#CBD5E1'
+            }
+            strokeWidth={isActive ? 1.8 : isHighlighted ? 1.4 : 1.05}
             style={{
-              filter: isHighlighted
-                ? `drop-shadow(0 2px 6px ${hexToRgba(strokeColor, 0.38)})`
-                : `drop-shadow(0 1px 3px ${palette.shadow})`,
+              filter: isDark
+                ? 'drop-shadow(0 2px 6px rgba(2, 6, 23, 0.6))'
+                : 'drop-shadow(0 2px 6px rgba(15, 23, 42, 0.11))',
             }}
           />
-          {/* Medium indicator glyph on left of badge */}
-          {medium === 'memory-bus' || medium === 'flash-channel' ? (
-            <g transform={`translate(5.5, ${(pillHeight * 0.5 - 3.5).toFixed(1)})`}>
-              <line x1={0} y1={1} x2={5.5} y2={1} stroke={strokeColor} strokeWidth={1.2} />
-              <line x1={0} y1={3.5} x2={5.5} y2={3.5} stroke={strokeColor} strokeWidth={1.2} />
-              <line x1={0} y1={6} x2={5.5} y2={6} stroke={strokeColor} strokeWidth={1.2} />
-            </g>
-          ) : medium === 'serdes-lanes' || medium === 'die-interposer' ? (
-            <g transform={`translate(5.5, ${(pillHeight * 0.5 - 2.5).toFixed(1)})`}>
-              <line x1={0} y1={1} x2={5.5} y2={1} stroke={strokeColor} strokeWidth={1.35} />
-              <line x1={0} y1={4} x2={5.5} y2={4} stroke={strokeColor} strokeWidth={1.35} />
-            </g>
-          ) : (
-            <circle cx={8.5} cy={pillHeight * 0.5} r={2.8} fill={strokeColor} />
-          )}
+
+          <circle cx={8} cy={pillHeight * 0.5} r={2.7} fill={strokeColor} />
 
           <text
-            x={15}
-            y={pillHeight * 0.5 + 3}
-            fill={palette.text}
-            fontSize={8.8}
-            fontWeight={isHighlighted ? 700 : 600}
+            x={14}
+            y={pillHeight * 0.5 + 2.8}
+            fill={isDark ? '#F8FAFC' : '#0F172A'}
+            fontSize={8.3}
+            fontWeight={700}
             fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
           >
             {labelText}
           </text>
 
           {isAggregated && (
-            <g transform={`translate(${15 + textWidth + 1}, 2.75)`}>
+            <g transform={`translate(${14 + textWidth + 1}, 2.3)`}>
               <rect
                 x={0}
                 y={0}
                 width={countWidth}
-                height={13}
-                rx={6.5}
+                height={12.4}
+                rx={6.2}
                 fill={strokeColor}
               />
               <text
                 x={countWidth * 0.5}
-                y={9.5}
+                y={9.0}
                 textAnchor="middle"
                 fill="#FFFFFF"
-                fontSize={8.2}
+                fontSize={7.8}
                 fontWeight={700}
                 fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
                 style={{ fontVariantNumeric: 'tabular-nums' }}

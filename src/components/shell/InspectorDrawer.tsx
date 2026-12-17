@@ -424,8 +424,8 @@ export function InspectorDrawer({
   return (
     <aside
       aria-label="Architecture and specification inspector"
-      className={`relative z-20 flex w-full min-w-0 shrink-0 flex-col rounded-t-2xl border-t border-slate-200 bg-white/95 shadow-[0_-10px_30px_-12px_rgba(15,23,42,0.25)] backdrop-blur-md dark:border-slate-800 dark:bg-[#0F172A]/95 dark:shadow-[0_-10px_30px_-12px_rgba(0,0,0,0.6)] lg:h-full lg:w-[35%] lg:min-w-[330px] lg:max-w-[560px] lg:rounded-none lg:border-l lg:border-t-0 lg:shadow-none ${
-        sheetExpanded ? 'h-[55%]' : 'h-auto'
+      className={`relative z-20 flex w-full min-w-0 shrink-0 flex-col rounded-t-2xl border-t border-slate-200 bg-white/95 shadow-[0_-10px_30px_-12px_rgba(15,23,42,0.25)] backdrop-blur-md dark:border-slate-800 dark:bg-[#0F172A]/95 dark:shadow-[0_-10px_30px_-12px_rgba(0,0,0,0.6)] lg:h-full lg:max-h-none lg:w-[336px] xl:w-[360px] lg:rounded-none lg:border-l lg:border-t-0 lg:shadow-none ${
+        sheetExpanded ? 'h-[55%] max-h-[65vh]' : 'h-auto'
       }`}
     >
       {/* Bottom-sheet grab handle (small screens only) */}
@@ -441,7 +441,7 @@ export function InspectorDrawer({
 
       {/* Top Drawer Bar */}
       <div
-        className={`flex items-center justify-between gap-2 px-4 py-2 lg:py-2.5 ${
+        className={`flex items-center justify-between gap-2 px-3.5 py-2 ${
           sheetExpanded
             ? 'border-b border-slate-200 dark:border-slate-800'
             : 'lg:border-b lg:border-slate-200 lg:dark:border-slate-800'
@@ -449,37 +449,37 @@ export function InspectorDrawer({
       >
         <div className="flex min-w-0 items-center gap-1.5">
           {currentStep && (selectedEntity || selectedBus) ? (
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-900">
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[11px] dark:border-slate-700 dark:bg-slate-900">
               <button
                 type="button"
                 onClick={() => setContextMode('step')}
-                className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
                   effectiveMode === 'step'
                     ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-white'
                     : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
                 }`}
               >
-                Step Narrative
+                Step
               </button>
               <button
                 type="button"
                 onClick={() => setContextMode('entity')}
-                className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
                   effectiveMode !== 'step'
                     ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-white'
                     : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
                 }`}
               >
-                {selectedEntity ? 'Entity Spec' : 'Interconnect Spec'}
+                {selectedEntity ? 'Entity Spec' : 'Link Spec'}
               </button>
             </div>
           ) : (
             <span className="flex min-w-0 items-center gap-1.5">
-              <span className="shrink-0 font-display text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              <span className="shrink-0 font-display text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 {effectiveMode === 'empty'
                   ? 'Overview'
                   : effectiveMode === 'bus'
-                    ? 'Interconnect Inspector'
+                    ? 'Interconnect'
                     : 'Inspector'}
               </span>
               {contextLabel && (
@@ -514,10 +514,12 @@ export function InspectorDrawer({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-              aria-label="Close inspector"
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:bg-slate-800 dark:hover:text-white"
+              aria-label="Hide inspector"
+              title="Hide inspector panel"
             >
-              <X className="h-4 w-4" />
+              <span>Hide</span>
+              <X className="h-3 w-3" />
             </button>
           )}
         </div>
@@ -526,11 +528,11 @@ export function InspectorDrawer({
       {/* Scrollable Inspector Content */}
       <div
         ref={scrollContainerRef}
-        className={`min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 pb-8 lg:block lg:pb-24 ${
+        className={`min-h-0 flex-1 space-y-3.5 overflow-y-auto overscroll-contain p-3.5 pb-8 lg:block lg:pb-20 ${
           sheetExpanded ? '' : 'hidden'
         }`}
       >
-        {/* Empty State → Overview / landing panel */}
+        {/* Empty State → Overview / Subsystem Directory */}
         {effectiveMode === 'empty' && (
           <OverviewPanel
             entities={entities}
@@ -538,6 +540,7 @@ export function InspectorDrawer({
             flows={flows}
             title={appTitle}
             description={appDescription}
+            onSelectEntity={handleInspectEntity}
             onDrillIn={onDrillDown}
             onSelectBus={(busId) => handleInspectBus(busId, true)}
             onStartFlow={onStartFlow}

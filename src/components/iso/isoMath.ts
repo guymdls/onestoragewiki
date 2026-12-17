@@ -78,6 +78,46 @@ export function extrudeRightFace(rect: Rect2D, depth: number): IsoPoint[] {
 }
 
 /**
+ * Front-top isometric V-ridge polyline (West -> South apex -> East) at elevation z,
+ * used for crisp 1px specular machined-edge highlights on 3D isometric plinths and slabs.
+ */
+export function extrudeFrontVRidgePath(rect: Rect2D, z = 0): string {
+  const { x, y, width, height } = rect;
+  return pointsToSvgPath(
+    [
+      toIso(x, y + height, z),
+      toIso(x + width, y + height, z),
+      toIso(x + width, y, z),
+    ],
+    false,
+  );
+}
+
+export type CadViewPresetKind = 'isometric' | 'iso' | 'top-down' | 'side-stack';
+
+/**
+ * Counter-transform for floating 3D callout pills so they remain 100% horizontal,
+ * un-rotated, and un-squashed when `IsoCanvas` applies Top-Down PCB or Side Stack
+ * SVG matrix projections on the world scene group.
+ */
+export function getCadCounterTransform(
+  cx: number,
+  cy: number,
+  cadViewPreset: CadViewPresetKind = 'isometric',
+): string {
+  const pos = `translate(${cx.toFixed(1)}, ${cy.toFixed(1)})`;
+  if (cadViewPreset === 'top-down') {
+    // Exact inverse of `matrix(0.57735027, -0.57735027, 1, 1, 0, 0)`
+    return `${pos} matrix(0.8660254, 0.5, -0.8660254, 0.5, 0, 0)`;
+  }
+  if (cadViewPreset === 'side-stack') {
+    // Exact inverse of `matrix(1, 0, 0, 0.52, 0, 0)`
+    return `${pos} scale(1, 1.9231)`;
+  }
+  return pos;
+}
+
+/**
  * Convert a list of 2D/isometric points into an SVG path string.
  */
 export function pointsToSvgPath(pts: IsoPoint[], closed = true): string {
@@ -228,26 +268,26 @@ export const COMPARE_THEME = {
 
 export const CANVAS_PALETTE = {
   light: {
-    background: '#F8FAFC',
-    gridLine: '#E2E8F0',
+    background: '#F4F6F9',
+    gridLine: '#E3E8F0',
     gridMajor: '#CBD5E1',
     surface: '#FFFFFF',
-    surfaceBorder: '#CBD5E1',
+    surfaceBorder: '#DCE3EC',
     text: '#0F172A',
     mutedText: '#475569',
-    pillBg: 'rgba(255, 255, 255, 0.94)',
-    shadow: 'rgba(15, 23, 42, 0.14)',
+    pillBg: 'rgba(255, 255, 255, 0.97)',
+    shadow: 'rgba(15, 23, 42, 0.16)',
   },
   dark: {
     background: '#0B1120',
-    gridLine: '#1E293B',
-    gridMajor: '#334155',
+    gridLine: '#1A2436',
+    gridMajor: '#2D3B52',
     surface: '#0F172A',
     surfaceBorder: '#334155',
     text: '#F1F5F9',
     mutedText: '#94A3B8',
-    pillBg: 'rgba(15, 23, 42, 0.92)',
-    shadow: 'rgba(2, 6, 23, 0.55)',
+    pillBg: 'rgba(15, 23, 42, 0.95)',
+    shadow: 'rgba(2, 6, 23, 0.58)',
   },
 } as const;
 
@@ -365,6 +405,26 @@ function extractCompactRate(bus: BusLink): string {
  * (kept compact around <= 23 chars so pills sit cleanly in corridors without overlapping).
  * Never degrades to generic plane names like "In-Band Data".
  */
+/**
+ * Ultra-crisp resting CAD copper-trace callout token (<= 16 chars, e.g. "PCIe 6.0 x16",
+ * "OOB SMBus", "UCIe-A 16-Ch", "AXI4 512b", "ONFI 5.1") without verbose trailing rates.
+ */
+export function formatCompactCadTracePill(bus: BusLink, maxLen = 16): string {
+  const base = compactInterconnectName((bus.interconnectType ?? bus.label).trim())
+    .replace(/\bHost\s+/gi, '')
+    .replace(/\bShared\b/gi, '')
+    .replace(/\bShadow\s+/gi, '')
+    .replace(/\bHealth\s+/gi, '')
+    .replace(/\bSecure\s+Boot\s+/gi, 'RoT ')
+    .replace(/\bTransport\b/gi, '')
+    .replace(/\b(?:PLP\s+)?Hold-Up\s+Rail\b/gi, 'PLP Rail')
+    .replace(/\b([A-Za-z0-9-]+)\s+\1\b/gi, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (base.length <= maxLen) return base;
+  return truncateText(base, maxLen);
+}
+
 export function formatBusInterconnectBadge(bus: BusLink, maxLen = 24): string {
   const baseName = compactInterconnectName((bus.interconnectType ?? bus.label).trim());
   const compactRate = extractCompactRate(bus);

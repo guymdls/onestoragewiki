@@ -1,5 +1,11 @@
 import { create } from 'zustand';
 import type { CompareHighlight } from '../components/iso';
+import {
+  getEntityHierarchyDepth,
+  resolveEffectiveLayoutMode,
+  type IsoLayoutMode,
+  type ResolvedIsoLayoutMode,
+} from '../layout/elkIsoLayout';
 // Import from the module directly (not the micro barrel) so heavy micro views can be code-split.
 import { isStepVisible } from '../components/micro/applyVisualPatches';
 import {
@@ -24,6 +30,7 @@ import {
 
 export type PlaybackSpeed = 0.5 | 1 | 2;
 export type ViewMode = 'iso' | 'micro';
+export type CadViewPreset = 'isometric' | 'top-down' | 'side-stack';
 export type { ThemeMode };
 
 export interface AtlasState {
@@ -33,6 +40,7 @@ export interface AtlasState {
   validation: ValidationResult;
 
   zoomEntityId: string | null;
+  layoutMode: IsoLayoutMode;
   selectedEntityId: string | null;
   selectedBusId: string | null;
 
@@ -49,13 +57,26 @@ export interface AtlasState {
   viewMode: ViewMode;
   theme: ThemeMode;
 
+  explodeFactor: number;
+  showHeatsink: boolean;
+  xrayMode: boolean;
+  showCalloutLabels: boolean;
+  livePacketsActive: boolean;
+  cadViewPreset: CadViewPreset;
+
   searchOpen: boolean;
   flowPickerOpen: boolean;
   comparePickerOpen: boolean;
   inspectorOpen: boolean;
   autoFocusEnabled: boolean;
 
-  setZoomEntityId: (entityId: string | null) => void;
+  setZoomEntityId: (
+    entityId: string | null,
+    options?: { preserveLayoutMode?: boolean },
+  ) => void;
+  setLayoutMode: (mode: IsoLayoutMode) => void;
+  setLayoutLevel: (level: ResolvedIsoLayoutMode) => void;
+  locateEntityOnCanvas: (entityId: string) => void;
   zoomOut: () => void;
   selectEntity: (entityId: string | null) => void;
   selectBus: (busId: string | null) => void;
@@ -84,6 +105,15 @@ export interface AtlasState {
   setViewMode: (mode: ViewMode) => void;
   toggleTheme: () => void;
   setTheme: (theme: ThemeMode) => void;
+
+  setExplodeFactor: (factor: number) => void;
+  toggleExplode: () => void;
+  setShowHeatsink: (show: boolean) => void;
+  setXrayMode: (xray: boolean) => void;
+  setShowCalloutLabels: (show: boolean) => void;
+  setLivePacketsActive: (active: boolean) => void;
+  setCadViewPreset: (preset: CadViewPreset) => void;
+  resetCadView: () => void;
 
   setSearchOpen: (open: boolean) => void;
   setFlowPickerOpen: (open: boolean) => void;
@@ -136,13 +166,14 @@ function buildHierarchyMaps(entities: Entity[]): {
 }
 
 /**
- * Mirrors `elkIsoLayout.ts` effectiveMaxDepth & descendant visibility rules
- * so we know which entity IDs render directly (not collapsed) at a zoom root.
+ * Mirrors `elkIsoLayout.ts` 3-tier visibility rules (`macro` L1 / `overview` L2 / `detailed` L3)
+ * so we know which entity IDs render directly as visible nodes at a given zoom & layout mode.
  */
 function getDirectlyVisibleIdsAtZoom(
   entityById: Map<string, Entity>,
   childrenByParent: Map<string | null, Entity[]>,
   zoomEntityId: string | null,
+  layoutMode: IsoLayoutMode = 'auto',
 ): Set<string> {
   let topLevel = childrenByParent.get(zoomEntityId) ?? [];
   if (topLevel.length === 0 && zoomEntityId !== null) {
@@ -151,36 +182,55 @@ function getDirectlyVisibleIdsAtZoom(
   }
   if (topLevel.length === 0) return new Set();
 
-  const countAtDepth = (limit: number): number => {
-    let total = 0;
-    const queue: Array<{ id: string; depth: number }> = topLevel.map((e) => ({
-      id: e.id,
-      depth: 1,
-    }));
-    while (queue.length > 0) {
-      const current = queue.shift()!;
-      total += 1;
-      if (current.depth < limit) {
-        for (const child of childrenByParent.get(current.id) ?? []) {
-          queue.push({ id: child.id, depth: current.depth + 1 });
-        }
-      }
-    }
-    return total;
-  };
-
-  const maxDepth =
-    zoomEntityId === null
-      ? countAtDepth(3) <= 26
-        ? 3
-        : 2
-      : countAtDepth(4) <= 18
-        ? 4
-        : countAtDepth(3) <= 30
-          ? 3
-          : 2;
-
+  const resolved = resolveEffectiveLayoutMode(layoutMode, zoomEntityId, entityById);
   const visible = new Set<string>();
+
+  if (resolved === 'macro' && zoomEntityId === null) {
+    for (const ent of topLevel) visible.add(ent.id);
+    return visible;
+  }
+
+  if (resolved === 'overview' && zoomEntityId === null) {
+    for (const ent of topLevel) {
+      visible.add(ent.id);
+      let kids = childrenByParent.get(ent.id) ?? [];
+      let hops = 0;
+      while (kids.length === 1 && hops < 2) {
+        const grand = childrenByParent.get(kids[0].id) ?? [];
+        if (grand.length === 0) break;
+        kids = grand;
+        hops += 1;
+      }
+      for (const kid of kids) visible.add(kid.id);
+    }
+    return visible;
+  }
+
+  if (resolved === 'overview' || resolved === 'macro') {
+    let l2 = topLevel;
+    let hops = 0;
+    while (l2.length === 1 && hops < 2) {
+      const grand = childrenByParent.get(l2[0].id) ?? [];
+      if (grand.length === 0) break;
+      l2 = grand;
+      hops += 1;
+    }
+    for (const ent of l2) visible.add(ent.id);
+    return visible;
+  }
+
+  // `detailed` (`L3 · Deep Silicon`)
+  let maxDepth = zoomEntityId === null ? 3 : 2;
+  if (zoomEntityId !== null) {
+    let cursorIds = topLevel.map((e) => e.id);
+    while (cursorIds.length === 1 && maxDepth < 4) {
+      const nextKids = childrenByParent.get(cursorIds[0]) ?? [];
+      if (nextKids.length === 0) break;
+      maxDepth += 1;
+      cursorIds = nextKids.map((k) => k.id);
+    }
+  }
+
   const queue: Array<{ id: string; depth: number }> = topLevel.map((e) => ({
     id: e.id,
     depth: 1,
@@ -197,16 +247,70 @@ function getDirectlyVisibleIdsAtZoom(
   return visible;
 }
 
+function getAncestorChain(
+  entityId: string,
+  entityById: Map<string, Entity>,
+): string[] {
+  const chain: string[] = [];
+  let cur: string | null = entityId;
+  const seen = new Set<string>();
+  while (cur !== null && !seen.has(cur)) {
+    const ent = entityById.get(cur);
+    if (!ent) break;
+    seen.add(cur);
+    chain.unshift(cur);
+    cur = ent.parentId;
+  }
+  return chain;
+}
+
+function isEntityInZoomSubtree(
+  entityId: string,
+  zoomRootId: string | null,
+  entityById: Map<string, Entity>,
+): boolean {
+  if (zoomRootId === null) return entityById.has(entityId);
+  let cur: string | null = entityId;
+  const seen = new Set<string>();
+  while (cur !== null && !seen.has(cur)) {
+    if (cur === zoomRootId) return true;
+    seen.add(cur);
+    cur = entityById.get(cur)?.parentId ?? null;
+  }
+  return false;
+}
+
+function findLowestCommonAncestor(
+  entityIds: string[],
+  entityById: Map<string, Entity>,
+): string | null {
+  const chains = entityIds
+    .filter((id) => entityById.has(id))
+    .map((id) => getAncestorChain(id, entityById));
+  if (chains.length === 0) return null;
+
+  let lca: string | null = null;
+  const minLen = Math.min(...chains.map((c) => c.length));
+  for (let i = 0; i < minLen; i++) {
+    const cand = chains[0][i];
+    if (chains.every((c) => c[i] === cand)) {
+      lca = cand;
+    } else {
+      break;
+    }
+  }
+  return lca;
+}
+
 /**
- * Ensures `targetEntityId` is directly visible on the IsoCanvas:
- * - Keeps `currentZoomId` when `targetEntityId` is already visible there.
- * - Falls back to root (`null`) if `targetEntityId` is visible at root+nested depth.
- * - Otherwise zooms to `parentId` (or grandparent when parent has a single child).
+ * Ensures `targetEntityId` is directly visible as its own 3D block on the IsoCanvas
+ * (used for Search selection and `Locate Packet 🎯`).
  */
 export function resolveSafeZoomEntityId(
   entities: Entity[],
   currentZoomId: string | null,
   targetEntityId: string | null,
+  layoutMode: IsoLayoutMode = 'auto',
 ): string | null {
   if (!targetEntityId) return currentZoomId;
   const { entityById, childrenByParent } = buildHierarchyMaps(entities);
@@ -217,36 +321,80 @@ export function resolveSafeZoomEntityId(
     entityById,
     childrenByParent,
     currentZoomId,
+    layoutMode,
   );
   if (currentVisible.has(targetEntityId)) {
     return currentZoomId;
   }
 
-  if (currentZoomId !== null) {
-    const rootVisible = getDirectlyVisibleIdsAtZoom(entityById, childrenByParent, null);
-    if (rootVisible.has(targetEntityId)) {
-      return null;
+  // Walk ancestors from parent upward to see if an unwrapped parent domain already shows target directly
+  let candidateZoom: string | null = target.parentId;
+  const seen = new Set<string>();
+  while (candidateZoom !== null && !seen.has(candidateZoom)) {
+    seen.add(candidateZoom);
+    const parentEnt = entityById.get(candidateZoom);
+    const parentZoom = parentEnt?.parentId ?? null;
+    if (parentZoom !== null) {
+      const parentVisible = getDirectlyVisibleIdsAtZoom(
+        entityById,
+        childrenByParent,
+        parentZoom,
+        'auto',
+      );
+      if (parentVisible.has(targetEntityId)) {
+        candidateZoom = parentZoom;
+        continue;
+      }
     }
+    break;
   }
 
-  if (target.parentId !== null) {
-    const parentChildren = childrenByParent.get(target.parentId) ?? [];
-    if (parentChildren.length === 1) {
-      const grandparentId = entityById.get(target.parentId)?.parentId ?? null;
-      if (grandparentId !== null) {
-        const gpVisible = getDirectlyVisibleIdsAtZoom(
-          entityById,
-          childrenByParent,
-          grandparentId,
-        );
-        if (gpVisible.has(targetEntityId)) {
-          return grandparentId;
-        }
+  return candidateZoom;
+}
+
+/**
+ * Smooth, zero-jarring-jump zoom resolver for flow playback & stepping:
+ * - Keeps `currentZoomId` whenever `focusEntityId` is inside the currently viewed subtree
+ *   (since `IsoCanvas` maps active I/O & flying packets to visible collapsed ancestors at L1/L2/L3!).
+ * - When starting a localized single-domain flow, zooms cleanly to the flow's LCA container.
+ * - When stepping outside a drilled container, smoothly up-levels to the common ancestor of
+ *   `currentZoomId` and `focusEntityId`.
+ */
+function resolveSmoothFlowZoom(
+  entities: Entity[],
+  flow: Flow,
+  visibleIndices: number[],
+  currentZoomId: string | null,
+  focusEntityId: string | null,
+  isInitialFlowSelect: boolean,
+): string | null {
+  if (!focusEntityId) return currentZoomId;
+  const { entityById, childrenByParent } = buildHierarchyMaps(entities);
+  if (!entityById.has(focusEntityId)) return currentZoomId;
+
+  if (isInitialFlowSelect) {
+    const stepIndices =
+      visibleIndices.length > 0 ? visibleIndices : flow.steps.map((_, i) => i);
+    const stepFocusIds = stepIndices
+      .map((i) => flow.steps[i]?.focusEntityId)
+      .filter((id): id is string => Boolean(id));
+    const lca = findLowestCommonAncestor(stepFocusIds, entityById);
+    if (lca !== null) {
+      const lcaKids = childrenByParent.get(lca) ?? [];
+      const containerZoom =
+        lcaKids.length > 0 ? lca : (entityById.get(lca)?.parentId ?? null);
+      if (currentZoomId === null || !isEntityInZoomSubtree(focusEntityId, currentZoomId, entityById)) {
+        return containerZoom;
       }
     }
   }
 
-  return target.parentId;
+  if (isEntityInZoomSubtree(focusEntityId, currentZoomId, entityById)) {
+    return currentZoomId;
+  }
+
+  if (currentZoomId === null) return null;
+  return findLowestCommonAncestor([currentZoomId, focusEntityId], entityById);
 }
 
 function collectFlowFootprint(
@@ -374,6 +522,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   validation: initialValidation,
 
   zoomEntityId: null,
+  layoutMode: 'auto',
   selectedEntityId: null,
   selectedBusId: null,
 
@@ -390,19 +539,101 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   viewMode: 'iso',
   theme: initialTheme,
 
+  explodeFactor: 0,
+  showHeatsink: false,
+  xrayMode: false,
+  showCalloutLabels: true,
+  livePacketsActive: true,
+  cadViewPreset: 'isometric',
+
   searchOpen: false,
   flowPickerOpen: false,
   comparePickerOpen: false,
   inspectorOpen: true,
   autoFocusEnabled: true,
 
-  setZoomEntityId: (entityId) => set({ zoomEntityId: entityId }),
+  setZoomEntityId: (entityId, options) =>
+    set((state) => ({
+      zoomEntityId: entityId,
+      layoutMode: options?.preserveLayoutMode ? state.layoutMode : 'auto',
+    })),
+
+  setLayoutMode: (mode) => set({ layoutMode: mode }),
+
+  setLayoutLevel: (level) => {
+    const { zoomEntityId, entities, selectedEntityId } = get();
+    const { entityById } = buildHierarchyMaps(entities);
+
+    if (level === 'macro') {
+      // L1 · System ALWAYS reliably up-levels to the clean top-level 8-domain system map
+      let highlightTopId = selectedEntityId;
+      if (zoomEntityId !== null) {
+        const chain = getAncestorChain(zoomEntityId, entityById);
+        highlightTopId = chain[0] ?? zoomEntityId;
+      }
+      set({
+        zoomEntityId: null,
+        layoutMode: 'macro',
+        selectedEntityId: highlightTopId,
+      });
+      return;
+    }
+
+    if (level === 'overview') {
+      if (zoomEntityId === null) {
+        set({ layoutMode: 'overview' });
+        return;
+      }
+      const depth = getEntityHierarchyDepth(zoomEntityId, entityById);
+      if (depth >= 2) {
+        // Up-level from L3 deep subsystem up to its Depth-1 domain in L2 overview mode
+        const chain = getAncestorChain(zoomEntityId, entityById);
+        const topDomainId = chain[0] ?? null;
+        set({
+          zoomEntityId: topDomainId,
+          layoutMode: 'overview',
+          selectedEntityId: zoomEntityId,
+          selectedBusId: null,
+        });
+        return;
+      }
+      set({ layoutMode: 'overview' });
+      return;
+    }
+
+    // level === 'detailed' (`L3 · Silicon`)
+    set({ layoutMode: 'detailed' });
+  },
+
+  locateEntityOnCanvas: (entityId) => {
+    const { entities, zoomEntityId } = get();
+    const nextZoom = resolveSafeZoomEntityId(entities, zoomEntityId, entityId, 'auto');
+    set({
+      zoomEntityId: nextZoom,
+      layoutMode: 'auto',
+      selectedEntityId: entityId,
+      selectedBusId: null,
+      inspectorOpen: true,
+    });
+  },
 
   zoomOut: () => {
-    const { zoomEntityId, entities } = get();
-    if (zoomEntityId === null) return;
+    const { zoomEntityId, layoutMode, entities } = get();
+    if (zoomEntityId === null) {
+      if (layoutMode === 'detailed') {
+        set({ layoutMode: 'overview' });
+      } else if (layoutMode === 'overview') {
+        set({ layoutMode: 'auto' });
+      }
+      return;
+    }
     const current = entities.find((e) => e.id === zoomEntityId);
-    set({ zoomEntityId: current?.parentId ?? null });
+    set({
+      zoomEntityId: current?.parentId ?? null,
+      layoutMode: 'auto',
+      selectedEntityId: zoomEntityId,
+      selectedBusId: null,
+    });
   },
 
   selectEntity: (entityId) =>
@@ -420,13 +651,14 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
     })),
 
   selectFromSearch: (kind, id, suggestedZoomId) => {
-    const { entities, buses, zoomEntityId } = get();
+    const { entities, buses, zoomEntityId, layoutMode } = get();
     if (kind === 'entity') {
-      const nextZoom = resolveSafeZoomEntityId(entities, zoomEntityId, id);
+      const nextZoom = resolveSafeZoomEntityId(entities, zoomEntityId, id, 'auto');
       set({
         selectedEntityId: id,
         selectedBusId: null,
         zoomEntityId: nextZoom,
+        layoutMode: nextZoom === zoomEntityId ? layoutMode : 'auto',
         inspectorOpen: true,
       });
       return;
@@ -439,36 +671,29 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       entityById,
       childrenByParent,
       zoomEntityId,
+      layoutMode,
     );
 
     const resolveEndpointZoom = (): string | null => {
-      // Check if both endpoints exist in the current subtree (either directly or via ancestor)
-      const isInSubtree = (entId: string, rootId: string | null): boolean => {
-        if (rootId === null) return entityById.has(entId);
-        let cur: string | null = entId;
-        const seen = new Set<string>();
-        while (cur !== null && !seen.has(cur)) {
-          if (cur === rootId) return true;
-          seen.add(cur);
-          cur = entityById.get(cur)?.parentId ?? null;
-        }
-        return false;
-      };
-
       if (
-        isInSubtree(bus.fromEntityId, zoomEntityId) &&
-        isInSubtree(bus.toEntityId, zoomEntityId) &&
+        isEntityInZoomSubtree(bus.fromEntityId, zoomEntityId, entityById) &&
+        isEntityInZoomSubtree(bus.toEntityId, zoomEntityId, entityById) &&
         (currentVisible.has(bus.fromEntityId) || currentVisible.has(bus.toEntityId))
       ) {
         return zoomEntityId;
       }
-      return suggestedZoomId ?? resolveSafeZoomEntityId(entities, zoomEntityId, bus.fromEntityId);
+      return (
+        suggestedZoomId ??
+        findLowestCommonAncestor([bus.fromEntityId, bus.toEntityId], entityById)
+      );
     };
 
+    const targetZoom = resolveEndpointZoom();
     set({
       selectedBusId: id,
       selectedEntityId: null,
-      zoomEntityId: resolveEndpointZoom(),
+      zoomEntityId: targetZoom,
+      layoutMode: targetZoom === zoomEntityId ? layoutMode : 'auto',
       inspectorOpen: true,
     });
   },
@@ -491,15 +716,15 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
 
     const nextZoom =
       autoFocusEnabled && focusId
-        ? resolveSafeZoomEntityId(entities, zoomEntityId, focusId)
+        ? resolveSmoothFlowZoom(entities, flow, visible, zoomEntityId, focusId, true)
         : zoomEntityId;
 
     const clearCompare = compareFlowId === flow.id;
 
-    set({
+    set((state) => ({
       activeFlowId: flow.id,
       compareFlowId: clearCompare ? null : compareFlowId,
-      compareEnabled: clearCompare ? false : get().compareEnabled,
+      compareEnabled: clearCompare ? false : state.compareEnabled,
       triggerPath: initialTrigger,
       paramValues: seededParams,
       stepIndex: initialStepIdx,
@@ -507,8 +732,9 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       selectedEntityId: focusId,
       selectedBusId: null,
       zoomEntityId: nextZoom,
+      layoutMode: nextZoom !== zoomEntityId ? 'auto' : state.layoutMode,
       inspectorOpen: true,
-    });
+    }));
   },
 
   exitFlow: () =>
@@ -548,20 +774,22 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       return;
     }
 
+    const visible = getVisibleStepIndices(flow, triggerPath, paramValues);
     const nextIdx = clampVisibleStepIndex(flow, stepIndex, triggerPath, paramValues);
     const focusId = flow.steps[nextIdx]?.focusEntityId ?? null;
     const nextZoom =
       autoFocusEnabled && focusId
-        ? resolveSafeZoomEntityId(entities, zoomEntityId, focusId)
+        ? resolveSmoothFlowZoom(entities, flow, visible, zoomEntityId, focusId, false)
         : zoomEntityId;
 
-    set({
+    set((state) => ({
       triggerPath,
       stepIndex: nextIdx,
       selectedEntityId: focusId,
       selectedBusId: null,
       zoomEntityId: nextZoom,
-    });
+      layoutMode: nextZoom !== zoomEntityId ? 'auto' : state.layoutMode,
+    }));
   },
 
   setParamValue: (paramId, value) => {
@@ -574,40 +802,44 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       return;
     }
 
+    const visible = getVisibleStepIndices(flow, triggerPath, nextParams);
     const nextIdx = clampVisibleStepIndex(flow, stepIndex, triggerPath, nextParams);
     const focusId = flow.steps[nextIdx]?.focusEntityId ?? null;
     const nextZoom =
       autoFocusEnabled && focusId
-        ? resolveSafeZoomEntityId(entities, zoomEntityId, focusId)
+        ? resolveSmoothFlowZoom(entities, flow, visible, zoomEntityId, focusId, false)
         : zoomEntityId;
 
-    set({
+    set((state) => ({
       paramValues: nextParams,
       stepIndex: nextIdx,
       selectedEntityId: focusId,
       selectedBusId: null,
       zoomEntityId: nextZoom,
-    });
+      layoutMode: nextZoom !== zoomEntityId ? 'auto' : state.layoutMode,
+    }));
   },
 
   setStepIndex: (index) => {
-    const { flows, activeFlowId, entities, zoomEntityId, autoFocusEnabled } = get();
+    const { flows, activeFlowId, triggerPath, paramValues, entities, zoomEntityId, autoFocusEnabled } = get();
     const flow = flows.find((f) => f.id === activeFlowId);
     if (!flow || flow.steps.length === 0) return;
 
+    const visible = getVisibleStepIndices(flow, triggerPath, paramValues);
     const clamped = Math.max(0, Math.min(index, flow.steps.length - 1));
     const focusId = flow.steps[clamped]?.focusEntityId ?? null;
     const nextZoom =
       autoFocusEnabled && focusId
-        ? resolveSafeZoomEntityId(entities, zoomEntityId, focusId)
+        ? resolveSmoothFlowZoom(entities, flow, visible, zoomEntityId, focusId, false)
         : zoomEntityId;
 
-    set({
+    set((state) => ({
       stepIndex: clamped,
       selectedEntityId: focusId,
       selectedBusId: null,
       zoomEntityId: nextZoom,
-    });
+      layoutMode: nextZoom !== zoomEntityId ? 'auto' : state.layoutMode,
+    }));
   },
 
   jumpToStep: (stepId) => {
@@ -708,6 +940,28 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
     persistTheme(theme);
     set({ theme });
   },
+
+  setExplodeFactor: (factor) =>
+    set({ explodeFactor: Math.max(0, Math.min(1, factor)) }),
+
+  toggleExplode: () =>
+    set((state) => ({
+      explodeFactor: state.explodeFactor > 0.05 ? 0 : 0.78,
+    })),
+
+  setShowHeatsink: (show) => set({ showHeatsink: show }),
+  setXrayMode: (xray) => set({ xrayMode: xray }),
+  setShowCalloutLabels: (show) => set({ showCalloutLabels: show }),
+  setLivePacketsActive: (active) => set({ livePacketsActive: active }),
+  setCadViewPreset: (preset) => set({ cadViewPreset: preset }),
+  resetCadView: () =>
+    set({
+      cadViewPreset: 'isometric',
+      explodeFactor: 0,
+      xrayMode: false,
+      showHeatsink: false,
+      showCalloutLabels: true,
+    }),
 
   setSearchOpen: (open) => set({ searchOpen: open }),
   setFlowPickerOpen: (open) => set({ flowPickerOpen: open }),

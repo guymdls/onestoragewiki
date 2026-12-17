@@ -1,5 +1,4 @@
-import React from 'react';
-import { ArrowUpLeft } from 'lucide-react';
+import React, { useMemo } from 'react';
 import type { IsoBoundaryPort, IsoDrilledChassisLayout } from '../../layout/elkIsoLayout';
 import type { Entity } from '../../schema/atlas';
 import type { CompareRole } from './IsoBlock';
@@ -8,13 +7,18 @@ import { renderMediumStyledTrace } from './IsoLink';
 import {
   CANVAS_PALETTE,
   COMPARE_THEME,
-  PLANE_THEME,
-  hexToRgba,
+  getCadCounterTransform,
   lodLabelFactor,
   pointsToSvgPath,
-  shadeHexColor,
+  toIso,
   truncateText,
+  type CadViewPresetKind,
 } from './isoMath';
+import {
+  ISO_SHADER_IDS,
+  resolveCadPacketColor,
+  resolvePcbSubstrateMaterial,
+} from './isoShaders';
 
 export interface IsoDrilledChassisProps {
   chassis: IsoDrilledChassisLayout;
@@ -26,6 +30,13 @@ export interface IsoDrilledChassisProps {
   compareLinkRoleMap?: Map<string, CompareRole>;
   hoveredPortId?: string | null;
   renderPart?: 'both' | 'slab' | 'overlay';
+  /** CAD Studio optional controls. */
+  explodeFactor?: number;
+  showHeatsink?: boolean;
+  xrayMode?: boolean;
+  showCalloutLabels?: boolean;
+  livePacketsActive?: boolean;
+  cadViewPreset?: CadViewPresetKind;
   onSelectEntity: (entityId: string) => void;
   onSelectBus: (busId: string) => void;
   onJumpToExternalEntity: (externalEntity: Entity) => void;
@@ -43,14 +54,18 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
   compareLinkRoleMap,
   hoveredPortId = null,
   renderPart = 'both',
+  xrayMode = false,
+  showCalloutLabels = true,
+  livePacketsActive = true,
+  cadViewPreset = 'isometric',
   onSelectEntity,
   onSelectBus,
   onJumpToExternalEntity,
-  onZoomOut,
   onHoverPortChange,
 }) => {
   const {
     entity,
+    rect,
     isoTopFace,
     innerFloorFace,
     topPath,
@@ -63,59 +78,114 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
   } = chassis;
 
   const palette = CANVAS_PALETTE[theme];
-  const baseColor = entity.zoneColor || '#3B82F6';
+  const isDark = theme === 'dark';
+  const baseColor = entity.zoneColor || '#0EA5E9';
   const isChassisSelected = selectedEntityId === entity.id;
+  const pcb = resolvePcbSubstrateMaterial(entity, theme);
 
   const showSlab = renderPart === 'both' || renderPart === 'slab';
   const showOverlay = renderPart === 'both' || renderPart === 'overlay';
 
-  const topFill =
-    theme === 'dark'
-      ? hexToRgba(shadeHexColor(baseColor, -0.35), 0.22)
-      : hexToRgba(shadeHexColor(baseColor, 0.25), 0.16);
-  const leftWallFill =
-    theme === 'dark' ? shadeHexColor(baseColor, -0.64) : shadeHexColor(baseColor, 0.24);
-  const rightWallFill =
-    theme === 'dark' ? shadeHexColor(baseColor, -0.78) : shadeHexColor(baseColor, 0.04);
-  const rimStroke =
-    isChassisSelected
-      ? baseColor
-      : theme === 'dark'
-        ? shadeHexColor(baseColor, 0.16)
-        : shadeHexColor(baseColor, -0.18);
+  const rimStroke = isChassisSelected
+    ? baseColor
+    : xrayMode
+      ? '#0284C7'
+      : pcb.wallStroke;
 
-  const shadowPath = pointsToSvgPath(
-    isoTopFace.map((pt) => ({ x: pt.x, y: pt.y + extrudeDepth + 10 })),
+  // Soft studio ambient + contact board shadows (crisp light shadow in Light mode, ZERO black puddle!)
+  const ambientShadowPath = pointsToSvgPath(
+    isoTopFace.map((pt) => ({ x: pt.x, y: pt.y + extrudeDepth + 12 })),
+    true,
+  );
+  const contactShadowPath = pointsToSvgPath(
+    isoTopFace.map((pt) => ({ x: pt.x, y: pt.y + extrudeDepth + 4 })),
     true,
   );
 
-  // Nameplate sizing & specs (strictly sized from actual truncated text so specs never touch Up Level)
-  const headerFactor = lodLabelFactor(zoomScale, 11.5, 1.42, 11.0);
-  const titleText = truncateText(entity.name, 34);
+  // Multi-layer PCB internal copper ground/power plane stripe along extruded chassis walls
+  const pcbCopperSeamZ = -extrudeDepth * 0.48;
+  const pcbWallSeamPath = pointsToSvgPath(
+    [
+      toIso(rect.x, rect.y + rect.height, pcbCopperSeamZ),
+      toIso(rect.x + rect.width, rect.y + rect.height, pcbCopperSeamZ),
+      toIso(rect.x + rect.width, rect.y, pcbCopperSeamZ),
+    ],
+    false,
+  );
+
+  const frontVRidgePath =
+    isoTopFace.length >= 4
+      ? pointsToSvgPath([isoTopFace[3], isoTopFace[2], isoTopFace[1]], false)
+      : '';
+  const frontCornerSpinePath =
+    isoTopFace.length >= 3
+      ? pointsToSvgPath(
+          [isoTopFace[2], { x: isoTopFace[2].x, y: isoTopFace[2].y + extrudeDepth }],
+          false,
+        )
+      : '';
+
+  // Sleek Floating White CAD Chassis Header Card (no duplicate in-SVG Up Level button!)
+  const headerFactor = lodLabelFactor(zoomScale, 11.0, 1.36, 10.6);
+  const titleText = truncateText(entity.name.toUpperCase(), 34);
   const specChips = (entity.specs ?? []).slice(0, 2);
   const rawSpecsRow = specChips
     .map((s) => `${s.label}: ${truncateText(s.value, 14)}`)
     .join(' · ');
   const specsRowText = rawSpecsRow ? truncateText(rawSpecsRow, 46) : '';
-  const titleW = Math.max(144, Math.ceil(titleText.length * 7.15) + 20);
-  const specsW = specsRowText ? Math.ceil(specsRowText.length * 5.95) + 20 : 0;
-  const upBtnW = onZoomOut ? 84 : 0;
+  const titleW = Math.max(136, Math.ceil(titleText.length * 7.05) + 18);
+  const specsW = specsRowText ? Math.ceil(specsRowText.length * 5.85) + 18 : 0;
   const bodyW = Math.max(titleW, specsW);
-  const plateW = 44 + bodyW + (upBtnW > 0 ? upBtnW + 14 : 14);
-  const plateH = specChips.length > 0 ? 40 : 28;
+  const plateW = 46 + bodyW + 14;
+  const plateH = specChips.length > 0 ? 38 : 26;
 
   const leftPorts = boundaryPorts.filter((p) => p.side === 'left');
   const rightPorts = boundaryPorts.filter((p) => p.side === 'right');
-  const denseLeft = leftPorts.length >= 6;
-  const denseRight = rightPorts.length >= 6;
+  const maxSideCount = Math.max(leftPorts.length, rightPorts.length);
 
   const portFactor = lodLabelFactor(
     zoomScale,
-    8.5,
-    denseLeft || denseRight ? 1.06 : 1.34,
-    denseLeft || denseRight ? 8.2 : 9.0,
+    8.2,
+    maxSideCount >= 6 ? 1.08 : 1.24,
+    maxSideCount >= 6 ? 8.2 : 8.8,
   );
   const screenComp = Math.min(1.55, Math.max(1, 0.75 / Math.max(0.08, zoomScale)));
+
+  // De-collide external boundary port label Y positions along left and right isometric rims
+  // so adjacent tabs NEVER touch or overlap on dense chassis rims!
+  const decollidedTabAnchorById = useMemo(() => {
+    const map = new Map<string, { x: number; y: number }>();
+    const spreadSide = (ports: IsoBoundaryPort[], side: 'left' | 'right') => {
+      if (ports.length === 0) return;
+      const sorted = [...ports].sort((a, b) => a.portIso.y - b.portIso.y);
+      const minStepY = 18.5 * portFactor;
+      const ys = sorted.map((p) => p.portIso.y);
+
+      // Forward sweep enforcing minimum vertical clearance
+      for (let i = 1; i < ys.length; i++) {
+        if (ys[i] - ys[i - 1] < minStepY) {
+          ys[i] = ys[i - 1] + minStepY;
+        }
+      }
+      // Recenter around original centroid so the stack stays balanced along the rim
+      const origMean = sorted.reduce((acc, p) => acc + p.portIso.y, 0) / sorted.length;
+      const newMean = ys.reduce((acc, v) => acc + v, 0) / ys.length;
+      const shiftY = origMean - newMean;
+
+      sorted.forEach((p, idx) => {
+        const outDir = side === 'left' ? -1 : 1;
+        const staggerX = sorted.length >= 5 ? (idx % 2) * 10 * outDir : 0;
+        map.set(p.id, {
+          x: p.portIso.x + outDir * 14 * portFactor + staggerX,
+          y: ys[idx] + shiftY,
+        });
+      });
+    };
+
+    spreadSide(leftPorts, 'left');
+    spreadSide(rightPorts, 'right');
+    return map;
+  }, [leftPorts, rightPorts, portFactor]);
 
   const resolvePortState = (port: IsoBoundaryPort) => {
     let compareRole: CompareRole | null = null;
@@ -132,40 +202,70 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
     const isActive = port.busIds.some((id) => activeLinkSet.has(id));
     const isSelected = selectedLinkId !== null && port.busIds.includes(selectedLinkId);
     const isHovered = hoveredPortId === port.id;
-    const planeInfo = PLANE_THEME[port.dominantPlane] ?? PLANE_THEME[port.bus.plane];
-    const strokeColor = compareRole ? COMPARE_THEME[compareRole] : planeInfo.color;
+    const pkt = resolveCadPacketColor(port.dominantPlane, port.medium);
+    const strokeColor = compareRole ? COMPARE_THEME[compareRole] : pkt.dot;
     return { isActive, isSelected, isHovered, strokeColor, compareRole };
   };
 
   return (
-    <g data-drilled-chassis-id={entity.id}>
+    <g data-drilled-chassis-id={entity.id} data-pcb-kind={pcb.kind}>
       {showSlab && (
         <>
-          {/* Deep board shadow */}
-          <path d={shadowPath} fill={palette.shadow} opacity={theme === 'dark' ? 0.65 : 0.35} />
+          {/* Soft architectural studio board shadows (light in Light theme, rich in Dark theme) */}
+          <path
+            d={ambientShadowPath}
+            fill={isDark ? 'rgba(2, 6, 23, 0.48)' : 'rgba(15, 23, 42, 0.1)'}
+            opacity={xrayMode ? 0.14 : 1}
+          />
+          <path
+            d={contactShadowPath}
+            fill={isDark ? 'rgba(2, 6, 23, 0.65)' : 'rgba(15, 23, 42, 0.16)'}
+            opacity={xrayMode ? 0.16 : 1}
+          />
 
-          {/* Extruded 3D Left-Front & Right-Front Chassis Walls */}
+          {/* Thick Theme-Aware 3D Multi-Layer PCB Extruded Walls */}
           <path
             d={leftPath}
-            fill={leftWallFill}
-            stroke={rimStroke}
-            strokeWidth={1.6}
+            fill={pcb.leftWallFill}
+            fillOpacity={xrayMode ? 0.25 : 1}
+            stroke={pcb.wallStroke}
+            strokeWidth={1.35}
             strokeLinejoin="round"
           />
           <path
             d={rightPath}
-            fill={rightWallFill}
-            stroke={rimStroke}
-            strokeWidth={1.6}
+            fill={pcb.rightWallFill}
+            fillOpacity={xrayMode ? 0.25 : 1}
+            stroke={pcb.wallStroke}
+            strokeWidth={1.35}
             strokeLinejoin="round"
           />
 
-          {/* Main 3D Colored Chassis Top Deck */}
+          {/* Internal PCB copper plane laminate seam */}
+          {!xrayMode && (
+            <path
+              d={pcbWallSeamPath}
+              fill="none"
+              stroke={pcb.copperPlaneColor}
+              strokeWidth={1.15}
+              opacity={0.78}
+              pointerEvents="none"
+            />
+          )}
+
+          {/* Theme-Aware Multi-Layer PCB Top Deck (Crisp Light Titanium/Mint in Light Mode!) */}
           <path
             d={topPath}
-            fill={topFill}
+            fill={
+              xrayMode
+                ? isDark
+                  ? 'rgba(15, 23, 42, 0.24)'
+                  : 'rgba(224, 242, 254, 0.35)'
+                : pcb.topFill
+            }
             stroke={rimStroke}
-            strokeWidth={isChassisSelected ? 2.8 : 2.1}
+            strokeWidth={isChassisSelected ? 2.6 : 1.65}
+            strokeDasharray={xrayMode ? '6 4' : undefined}
             strokeLinejoin="round"
             style={{ cursor: 'pointer' }}
             onClick={(e) => {
@@ -174,42 +274,84 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
             }}
           />
 
-          {/* Recessed Inner PCB / Silicon Package Cavity Floor */}
+          {!xrayMode && (
+            <path
+              d={topPath}
+              fill={`url(#${ISO_SHADER_IDS.zoneBoardSheen})`}
+              pointerEvents="none"
+            />
+          )}
+
+          {frontVRidgePath && (
+            <>
+              <path
+                d={frontVRidgePath}
+                fill="none"
+                stroke={pcb.rimHighlight}
+                strokeWidth={1.3}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                pointerEvents="none"
+              />
+              <path
+                d={frontCornerSpinePath}
+                fill="none"
+                stroke={isDark ? 'rgba(255, 255, 255, 0.35)' : 'rgba(255, 255, 255, 0.85)'}
+                strokeWidth={1.1}
+                pointerEvents="none"
+              />
+            </>
+          )}
+
+          {/* Etched PCB silkscreen inner perimeter */}
           <path
             d={innerFloorPath}
-            fill={
-              theme === 'dark'
-                ? 'rgba(2, 6, 23, 0.34)'
-                : 'rgba(255, 255, 255, 0.42)'
-            }
-            stroke={hexToRgba(baseColor, theme === 'dark' ? 0.42 : 0.34)}
-            strokeWidth={1.1}
+            fill={xrayMode ? 'none' : pcb.innerFloorFill}
+            stroke={pcb.silkscreenStroke}
+            strokeWidth={1.0}
             strokeDasharray="6 4"
             strokeLinejoin="round"
             pointerEvents="none"
           />
 
-          {/* 4 Corner PCB Standoff Mounting Screws */}
+          {/* 4 Brushed Silver Cylindrical M3 Corner Mounting Screw Standoffs */}
           {innerFloorFace.map((corner, idx) => (
-            <g key={idx} transform={`translate(${corner.x.toFixed(1)}, ${corner.y.toFixed(1)})`} pointerEvents="none">
-              <circle
+            <g
+              key={idx}
+              transform={`translate(${corner.x.toFixed(1)}, ${corner.y.toFixed(1)})`}
+              pointerEvents="none"
+            >
+              <ellipse
                 cx={0}
-                cy={0}
-                r={3.5}
-                fill={theme === 'dark' ? '#334155' : '#CBD5E1'}
-                stroke={rimStroke}
-                strokeWidth={0.9}
+                cy={0.6}
+                rx={6.3}
+                ry={3.65}
+                fill={isDark ? 'rgba(148, 163, 184, 0.22)' : 'rgba(255, 255, 255, 0.7)'}
+                stroke={isDark ? 'rgba(203, 213, 225, 0.45)' : '#94A3B8'}
+                strokeWidth={0.75}
               />
-              <circle cx={0} cy={0} r={1.3} fill={baseColor} />
+              <ellipse cx={0} cy={0.5} rx={4.7} ry={2.75} fill={pcb.screwCollarFill} />
+              <ellipse
+                cx={0}
+                cy={-0.8}
+                rx={4.5}
+                ry={2.6}
+                fill={`url(#${ISO_SHADER_IDS.m3ScrewTop}) #CBD5E1`}
+                stroke={isDark ? '#CBD5E1' : '#94A3B8'}
+                strokeWidth={0.65}
+              />
+              <ellipse cx={0} cy={-0.8} rx={1.6} ry={0.92} fill="#475569" />
             </g>
           ))}
 
-          {/* Isometric Boundary Port Traces routing from chassis rim directly to internal child blocks */}
+          {/* Burnished Copper Boundary Port Microstrip Traces + Streaming Packet Dots */}
           {boundaryPorts.map((port) => {
             if (!port.svgPath) return null;
             const { isActive, isSelected, isHovered, strokeColor, compareRole } =
               resolvePortState(port);
             const isHighlighted = isActive || isSelected || isHovered || Boolean(compareRole);
+            const hasAnyActiveStep = activeLinkSet.size > 0;
+            const portDimmed = hasAnyActiveStep && !isActive;
 
             return (
               <g
@@ -234,13 +376,17 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
                 {renderMediumStyledTrace({
                   svgPath: port.svgPath,
                   medium: port.medium,
+                  dominantPlane: port.dominantPlane,
                   strokeColor,
                   coreBgColor: palette.background,
                   shadowColor: palette.shadow,
-                  baseWidth: (isHighlighted ? 2.4 : 1.75) * screenComp,
+                  baseWidth: (isHighlighted ? 2.25 : 1.65) * screenComp,
                   isHighlighted,
                   isActive,
+                  isDimmed: portDimmed,
                   hasCompare: Boolean(compareRole),
+                  livePacketsActive,
+                  isDark,
                   screenComp,
                 })}
               </g>
@@ -251,10 +397,10 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
 
       {showOverlay && (
         <>
-          {/* Corner Cloudcraft Chassis Nameplate (floated cleanly ABOVE the North apex of the 3D diamond) */}
+          {/* Sleek Floating White CAD Chassis Header Card (Counter-Transformed!) */}
           <g
             data-iso-ui="chassis-nameplate"
-            transform={`translate(${nameplateIso.x.toFixed(1)}, ${(nameplateIso.y - 26 * headerFactor).toFixed(1)}) scale(${headerFactor.toFixed(3)}) translate(${(-plateW * 0.5).toFixed(1)}, ${(-plateH * 0.5).toFixed(1)})`}
+            transform={`${getCadCounterTransform(nameplateIso.x, nameplateIso.y - 24 * headerFactor, cadViewPreset)} scale(${headerFactor.toFixed(3)}) translate(${(-plateW * 0.5).toFixed(1)}, ${(-plateH * 0.5).toFixed(1)})`}
             style={{ cursor: 'pointer' }}
             onClick={(e) => {
               e.stopPropagation();
@@ -266,107 +412,62 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
               y={0}
               width={plateW}
               height={plateH}
-              rx={10}
-              fill={palette.pillBg}
-              stroke={baseColor}
-              strokeWidth={isChassisSelected ? 2.2 : 1.6}
+              rx={11}
+              fill={isDark ? 'rgba(15, 23, 42, 0.96)' : '#FFFFFF'}
+              stroke={isChassisSelected ? baseColor : isDark ? '#334155' : '#CBD5E1'}
+              strokeWidth={isChassisSelected ? 2.0 : 1.2}
               style={{
-                filter: `drop-shadow(0 4px 10px ${palette.shadow})`,
+                filter: isDark
+                  ? 'drop-shadow(0 5px 14px rgba(2, 6, 23, 0.65))'
+                  : 'drop-shadow(0 4px 10px rgba(15, 23, 42, 0.11))',
               }}
             />
 
-            {/* Left accent bar */}
-            <rect x={4} y={5} width={3.5} height={plateH - 10} rx={1.75} fill={baseColor} />
-
-            {/* Miniature 3D sculpture emblem */}
             <g transform={`translate(24, ${(plateH * 0.5 + 2).toFixed(1)})`}>
               <IsoHardwareSculpture
                 entity={entity}
                 accentColor={baseColor}
                 theme={theme}
-                scale={0.62}
+                scale={0.6}
                 isHighlighted={true}
               />
             </g>
 
-            {/* Chassis Entity Name */}
             <text
-              x={44}
-              y={specChips.length > 0 ? 16 : 18.5}
-              fill={palette.text}
-              fontSize={12}
+              x={45}
+              y={specChips.length > 0 ? 15.5 : 17.5}
+              fill={isDark ? '#F8FAFC' : '#0F172A'}
+              fontSize={11.2}
               fontWeight={700}
-              fontFamily="var(--font-display, 'Space Grotesk', sans-serif)"
+              letterSpacing="0.03em"
+              fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
             >
               {titleText}
             </text>
 
-            {/* Chassis Hardware Spec Pills Row */}
             {specChips.length > 0 && (
               <text
-                x={44}
-                y={31}
-                fill={theme === 'dark' ? '#93C5FD' : shadeHexColor(baseColor, -0.42)}
-                fontSize={8.8}
+                x={45}
+                y={29.5}
+                fill={isDark ? '#94A3B8' : '#475569'}
+                fontSize={8.4}
                 fontWeight={600}
                 fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
               >
                 {specsRowText}
               </text>
             )}
-
-            {/* Up One Level button right on the chassis frame */}
-            {onZoomOut && (
-              <g
-                transform={`translate(${plateW - upBtnW - 6}, ${(plateH * 0.5 - 10.5).toFixed(1)})`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onZoomOut();
-                }}
-                style={{ cursor: 'pointer' }}
-              >
-                <title>Zoom out one hierarchy level</title>
-                <rect
-                  x={0}
-                  y={0}
-                  width={upBtnW}
-                  height={21}
-                  rx={6}
-                  fill={hexToRgba(baseColor, theme === 'dark' ? 0.25 : 0.14)}
-                  stroke={hexToRgba(baseColor, 0.55)}
-                  strokeWidth={1}
-                />
-                <g transform="translate(6, 4.5)">
-                  <ArrowUpLeft
-                    size={12}
-                    strokeWidth={2.2}
-                    color={theme === 'dark' ? '#F8FAFC' : shadeHexColor(baseColor, -0.35)}
-                  />
-                </g>
-                <text
-                  x={21}
-                  y={14}
-                  fill={theme === 'dark' ? '#F8FAFC' : shadeHexColor(baseColor, -0.4)}
-                  fontSize={9.2}
-                  fontWeight={700}
-                  fontFamily="var(--font-display, 'Space Grotesk', sans-serif)"
-                >
-                  Up Level
-                </text>
-              </g>
-            )}
           </g>
 
-          {/* Left (Incoming) & Right (Outgoing) External Boundary Interface Port Pads */}
+          {/* Perimeter Gold-Finger Boundary Sockets & Compact Non-Overlapping Callout Tabs */}
           {boundaryPorts.map((port) => {
             const { isActive, isSelected, isHovered, strokeColor, compareRole } =
               resolvePortState(port);
             const isHighlighted = isActive || isSelected || isHovered || Boolean(compareRole);
 
-            const isDenseSide = port.side === 'left' ? denseLeft : denseRight;
             const peerLabel = truncateText(
               port.externalEntity.shortLabel || port.externalEntity.name,
-              isDenseSide ? 14 : 17,
+              14,
             );
             const dirText = port.bidirectional
               ? port.side === 'left'
@@ -376,35 +477,43 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
                 ? `← ${peerLabel}`
                 : `${peerLabel} →`;
 
-            const badgeText = truncateText(port.interconnectBadge, isDenseSide ? 16 : 20);
             const extraCount = port.count > 1 ? `+${port.count - 1}` : '';
-
-            // When a side has >= 6 ports, render a razor-clean 1-row 16.5px port pill so adjacent ports NEVER overlap!
-            const singleRowPeerW = Math.ceil(dirText.length * 5.2) + 20;
-            const singleRowBusW = Math.ceil(badgeText.length * 4.85) + (extraCount ? 24 : 10);
-            const topTextW = dirText.length * 5.45 + 28;
-            const botTextW = badgeText.length * 5.0 + (extraCount ? 28 : 12);
-
-            const cardW = isDenseSide
-              ? Math.min(206, Math.max(136, singleRowPeerW + singleRowBusW + 8))
-              : Math.min(156, Math.max(108, Math.max(topTextW, botTextW)));
-            const cardH = isDenseSide ? 16.5 : 29;
-
-            const cardOffsetX = port.side === 'left' ? -cardW - 10 : 10;
-            const cardOffsetY = -cardH * 0.5;
+            const countW = extraCount ? 18 : 0;
+            const tabW = Math.min(126, Math.max(78, Math.ceil(dirText.length * 5.25) + 18 + countW));
+            const tabH = 15.5;
             const extColor = port.externalEntity.zoneColor || strokeColor;
+
+            const tabAnchor = decollidedTabAnchorById.get(port.id) ?? {
+              x: port.portIso.x + (port.side === 'left' ? -14 : 14),
+              y: port.portIso.y,
+            };
+            const localCardX = port.side === 'left' ? -tabW : 0;
 
             return (
               <g
                 key={`bport-pad-${port.id}`}
                 data-iso-ui="boundary-port"
                 data-link-id={port.bus.id}
-                transform={`translate(${port.portIso.x.toFixed(1)}, ${port.portIso.y.toFixed(1)})`}
                 onMouseEnter={() => onHoverPortChange?.(port.id)}
                 onMouseLeave={() => onHoverPortChange?.(null)}
               >
-                {/* 3D Isometric Gold/Metallic Edge Port Connector Socket on the Chassis Rim */}
+                {/* Thin leader wire connecting gold edge socket to de-collided callout tab */}
+                {(showCalloutLabels || isHighlighted) && (
+                  <line
+                    x1={port.portIso.x}
+                    y1={port.portIso.y}
+                    x2={tabAnchor.x}
+                    y2={tabAnchor.y}
+                    stroke={isHighlighted ? strokeColor : isDark ? '#475569' : '#94A3B8'}
+                    strokeWidth={0.9}
+                    strokeDasharray="2 2"
+                    pointerEvents="none"
+                  />
+                )}
+
+                {/* 3D Brushed Metallic / Gold Edge Connector Socket on Chassis Rim */}
                 <g
+                  transform={`translate(${port.portIso.x.toFixed(1)}, ${port.portIso.y.toFixed(1)})`}
                   style={{ cursor: 'pointer' }}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -412,191 +521,104 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
                   }}
                 >
                   <polygon
-                    points="0,-7 11,0 0,7 -11,0"
-                    fill={theme === 'dark' ? '#1E293B' : '#FFFFFF'}
-                    stroke={strokeColor}
-                    strokeWidth={isHighlighted ? 2.2 : 1.6}
+                    points="-9.5,0 0,5.8 9.5,0 9.5,2.8 0,8.6 -9.5,2.8"
+                    fill={isDark ? '#0B0E14' : '#94A3B8'}
+                    stroke={isDark ? '#334155' : '#64748B'}
+                    strokeWidth={0.85}
                   />
                   <polygon
-                    points="0,-3.8 6,0 0,3.8 -6,0"
-                    fill={isHighlighted ? '#FBBF24' : strokeColor}
+                    points="0,-5.8 9.5,0 0,5.8 -9.5,0"
+                    fill={isDark ? '#1E293B' : '#F8FAFC'}
+                    stroke={isHighlighted ? strokeColor : isDark ? '#64748B' : '#94A3B8'}
+                    strokeWidth={isHighlighted ? 1.9 : 1.2}
+                  />
+                  <polygon
+                    points="0,-3.2 5.4,0 0,3.2 -5.4,0"
+                    fill={`url(#${ISO_SHADER_IDS.goldTop}) #FBBF24`}
                   />
                 </g>
 
-                {/* External Interface Port Pad Card (compact 1-row pill when >= 6 ports on a side, 2-row card otherwise) */}
-                <g
-                  data-iso-ui="boundary-port-card"
-                  transform={`scale(${portFactor.toFixed(3)}) translate(${cardOffsetX.toFixed(1)}, ${cardOffsetY.toFixed(1)})`}
-                >
-                  <rect
-                    x={0}
-                    y={0}
-                    width={cardW}
-                    height={cardH}
-                    rx={isDenseSide ? 8.25 : 6.5}
-                    fill={palette.pillBg}
-                    stroke={isHighlighted ? strokeColor : hexToRgba(strokeColor, 0.72)}
-                    strokeWidth={isHighlighted ? 1.7 : 1.15}
-                    style={{
-                      cursor: 'pointer',
-                      filter: isHighlighted
-                        ? `drop-shadow(0 3px 8px ${hexToRgba(strokeColor, 0.42)})`
-                        : `drop-shadow(0 1px 4px ${palette.shadow})`,
-                    }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSelectBus(port.bus.id);
-                    }}
-                  />
-
-                  {isDenseSide ? (
-                    <>
-                      {/* Left segment: clickable external peer jump */}
+                {/* Compact Non-Overlapping External Peer Callout Tab (Counter-Transformed!) */}
+                {(showCalloutLabels || isHighlighted) && (
+                  <g
+                    data-iso-ui="boundary-port-card"
+                    transform={`${getCadCounterTransform(tabAnchor.x, tabAnchor.y, cadViewPreset)} scale(${portFactor.toFixed(3)}) translate(${localCardX.toFixed(1)}, ${(-tabH * 0.5).toFixed(1)})`}
+                  >
+                    <title>{`${port.externalEntity.name} — ${port.interconnectBadge} (click peer to jump, badge to inspect bus)`}</title>
+                    <rect
+                      x={0}
+                      y={0}
+                      width={tabW}
+                      height={tabH}
+                      rx={tabH * 0.5}
+                      fill={isDark ? 'rgba(15, 23, 42, 0.96)' : '#FFFFFF'}
+                      stroke={
+                        isHighlighted
+                          ? strokeColor
+                          : isDark
+                            ? '#334155'
+                            : '#CBD5E1'
+                      }
+                      strokeWidth={isHighlighted ? 1.65 : 1.05}
+                      style={{
+                        cursor: 'pointer',
+                        filter: isDark
+                          ? 'drop-shadow(0 2px 6px rgba(2, 6, 23, 0.58))'
+                          : 'drop-shadow(0 2px 6px rgba(15, 23, 42, 0.11))',
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onJumpToExternalEntity(port.externalEntity);
+                      }}
+                    />
+                    <circle cx={7.2} cy={tabH * 0.5} r={2.3} fill={extColor} />
+                    <text
+                      x={12.5}
+                      y={tabH * 0.5 + 2.7}
+                      fill={isDark ? '#F8FAFC' : '#0F172A'}
+                      fontSize={7.8}
+                      fontWeight={700}
+                      fontFamily="var(--font-display, 'Space Grotesk', sans-serif)"
+                      style={{ cursor: 'pointer' }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onJumpToExternalEntity(port.externalEntity);
+                      }}
+                    >
+                      {dirText}
+                    </text>
+                    {extraCount && (
                       <g
-                        style={{ cursor: 'pointer' }}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onJumpToExternalEntity(port.externalEntity);
-                        }}
-                      >
-                        <title>{`Jump to external peer: ${port.externalEntity.name}`}</title>
-                        <rect
-                          x={1.5}
-                          y={1.5}
-                          width={singleRowPeerW}
-                          height={cardH - 3}
-                          rx={6.75}
-                          fill={hexToRgba(extColor, theme === 'dark' ? 0.22 : 0.11)}
-                        />
-                        <circle cx={7.5} cy={cardH * 0.5} r={2.2} fill={extColor} />
-                        <text
-                          x={12.5}
-                          y={cardH * 0.5 + 2.8}
-                          fill={palette.text}
-                          fontSize={7.8}
-                          fontWeight={700}
-                          fontFamily="var(--font-display, 'Space Grotesk', sans-serif)"
-                        >
-                          {dirText}
-                        </text>
-                      </g>
-                      {/* Right segment: explicit interconnect type badge */}
-                      <text
-                        x={singleRowPeerW + 6}
-                        y={cardH * 0.5 + 2.7}
-                        fill={theme === 'dark' ? '#E2E8F0' : shadeHexColor(strokeColor, -0.28)}
-                        fontSize={7.4}
-                        fontWeight={600}
-                        fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
-                        pointerEvents="none"
-                      >
-                        {badgeText}
-                      </text>
-                      {extraCount && (
-                        <text
-                          x={cardW - 6}
-                          y={cardH * 0.5 + 2.6}
-                          textAnchor="end"
-                          fill={strokeColor}
-                          fontSize={7.2}
-                          fontWeight={700}
-                          fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
-                          pointerEvents="none"
-                        >
-                          {extraCount}
-                        </text>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      {/* Row 1: External Neighbor Jump Link (`← <External Neighbor>` / `<External Neighbor> →`) */}
-                      <g
-                        style={{ cursor: 'pointer' }}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onJumpToExternalEntity(port.externalEntity);
-                        }}
-                      >
-                        <title>{`Jump to external peer: ${port.externalEntity.name}${port.externalZoneLabel ? ` (${port.externalZoneLabel})` : ''}`}</title>
-                        <rect
-                          x={2}
-                          y={1.5}
-                          width={cardW - 4}
-                          height={13.5}
-                          rx={4.5}
-                          fill={hexToRgba(extColor, theme === 'dark' ? 0.2 : 0.1)}
-                        />
-                        <circle cx={8.5} cy={8.4} r={2.4} fill={extColor} />
-                        <text
-                          x={14}
-                          y={11.6}
-                          fill={palette.text}
-                          fontSize={8.6}
-                          fontWeight={700}
-                          fontFamily="var(--font-display, 'Space Grotesk', sans-serif)"
-                        >
-                          {dirText}
-                        </text>
-                        <text
-                          x={cardW - 6.5}
-                          y={11.5}
-                          textAnchor="end"
-                          fill={theme === 'dark' ? '#93C5FD' : extColor}
-                          fontSize={8.2}
-                          fontWeight={700}
-                          fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
-                        >
-                          ↗
-                        </text>
-                      </g>
-
-                      {/* Row 2: Explicit Interconnect Type Badge (clickable to inspect BusLink) */}
-                      <g
+                        transform={`translate(${tabW - 19}, 2.4)`}
                         style={{ cursor: 'pointer' }}
                         onClick={(e) => {
                           e.stopPropagation();
                           onSelectBus(port.bus.id);
                         }}
                       >
-                        <title>{`Inspect interconnect: ${port.bus.interconnectType ?? port.bus.label}`}</title>
-                        <circle cx={8.5} cy={22} r={2.1} fill={strokeColor} />
+                        <rect
+                          x={0}
+                          y={0}
+                          width={16.5}
+                          height={10.6}
+                          rx={5.3}
+                          fill={strokeColor}
+                        />
                         <text
-                          x={14}
-                          y={25}
-                          fill={theme === 'dark' ? '#E2E8F0' : shadeHexColor(strokeColor, -0.25)}
-                          fontSize={8.1}
-                          fontWeight={600}
+                          x={8.25}
+                          y={7.8}
+                          textAnchor="middle"
+                          fill="#FFFFFF"
+                          fontSize={7.0}
+                          fontWeight={700}
                           fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
                         >
-                          {badgeText}
+                          {extraCount}
                         </text>
-                        {extraCount && (
-                          <g transform={`translate(${cardW - 23}, 16.8)`}>
-                            <rect
-                              x={0}
-                              y={0}
-                              width={19}
-                              height={10.2}
-                              rx={5.1}
-                              fill={strokeColor}
-                            />
-                            <text
-                              x={9.5}
-                              y={7.6}
-                              textAnchor="middle"
-                              fill="#FFFFFF"
-                              fontSize={7.2}
-                              fontWeight={700}
-                              fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
-                            >
-                              {extraCount}
-                            </text>
-                          </g>
-                        )}
                       </g>
-                    </>
-                  )}
-                </g>
+                    )}
+                  </g>
+                )}
               </g>
             );
           })}

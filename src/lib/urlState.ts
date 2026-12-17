@@ -10,11 +10,13 @@
  * silently ignored so stale or hand-edited links degrade gracefully.
  * Domain-agnostic: no IDs are hardcoded here.
  */
+import type { IsoLayoutMode } from '../layout/elkIsoLayout';
 import { useAtlasStore, type AtlasState, type ViewMode } from '../store/atlasStore';
 import { applyDocumentTheme, isThemeMode, type ThemeMode } from './theme';
 
 export interface UrlState {
   zoomEntityId?: string | null;
+  layoutMode?: IsoLayoutMode;
   selectedEntityId?: string | null;
   selectedBusId?: string | null;
   activeFlowId?: string | null;
@@ -27,6 +29,7 @@ export interface UrlState {
 
 const KEYS = {
   zoom: 'zoom',
+  lvl: 'lvl',
   sel: 'sel',
   bus: 'bus',
   flow: 'flow',
@@ -39,6 +42,18 @@ const KEYS = {
 
 function isViewMode(value: unknown): value is ViewMode {
   return value === 'iso' || value === 'micro';
+}
+
+function parseLayoutModeParam(value: string | undefined): IsoLayoutMode | undefined {
+  if (!value) return undefined;
+  const norm = value.trim().toLowerCase();
+  if (norm === 'auto' || norm === 'macro' || norm === 'overview' || norm === 'detailed') {
+    return norm;
+  }
+  if (norm === 'l1') return 'macro';
+  if (norm === 'l2') return 'overview';
+  if (norm === 'l3') return 'detailed';
+  return undefined;
 }
 
 export function parseHash(hash: string): UrlState {
@@ -54,6 +69,8 @@ export function parseHash(hash: string): UrlState {
 
   const zoom = str(KEYS.zoom);
   if (zoom !== undefined) out.zoomEntityId = zoom;
+  const lvl = parseLayoutModeParam(str(KEYS.lvl));
+  if (lvl !== undefined) out.layoutMode = lvl;
   const sel = str(KEYS.sel);
   if (sel !== undefined) out.selectedEntityId = sel;
   const bus = str(KEYS.bus);
@@ -81,6 +98,7 @@ export function parseHash(hash: string): UrlState {
 type SerializableSlice = Pick<
   AtlasState,
   | 'zoomEntityId'
+  | 'layoutMode'
   | 'selectedEntityId'
   | 'selectedBusId'
   | 'activeFlowId'
@@ -95,6 +113,9 @@ type SerializableSlice = Pick<
 export function serializeState(state: SerializableSlice): string {
   const params = new URLSearchParams();
   if (state.zoomEntityId) params.set(KEYS.zoom, state.zoomEntityId);
+  if (state.layoutMode && state.layoutMode !== 'auto') {
+    params.set(KEYS.lvl, state.layoutMode);
+  }
   if (state.selectedEntityId) params.set(KEYS.sel, state.selectedEntityId);
   else if (state.selectedBusId) params.set(KEYS.bus, state.selectedBusId);
   if (state.activeFlowId) {
@@ -173,6 +194,11 @@ export function applyUrlState(url: UrlState): void {
   } else if (!flow || (url.selectedEntityId === undefined && url.selectedBusId === undefined)) {
     if (current.selectedEntityId !== null) patch.selectedEntityId = null;
     if (current.selectedBusId !== null) patch.selectedBusId = null;
+  }
+
+  const nextLayoutMode: IsoLayoutMode = url.layoutMode ?? 'auto';
+  if (store.getState().layoutMode !== nextLayoutMode) {
+    patch.layoutMode = nextLayoutMode;
   }
 
   const view: ViewMode = url.viewMode ?? 'iso';

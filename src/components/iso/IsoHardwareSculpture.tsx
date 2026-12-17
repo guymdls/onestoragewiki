@@ -1,6 +1,14 @@
 import React from 'react';
 import type { Entity } from '../../schema/atlas';
-import { ISO_COS, ISO_SIN, hexToRgba, pointsToSvgPath, shadeHexColor, type IsoPoint } from './isoMath';
+import {
+  ISO_COS,
+  ISO_SIN,
+  hexToRgba,
+  pointsToSvgPath,
+  shadeHexColor,
+  type IsoPoint,
+} from './isoMath';
+import { ISO_SHADER_IDS } from './isoShaders';
 
 export type HardwareSculptureArchetype =
   | 'cpu-socket'
@@ -64,7 +72,6 @@ const ARCHETYPE_TOKEN_MAP: Record<string, HardwareSculptureArchetype> = {
   'dma-engine': 'controller-asic',
   'ecc-hardware': 'controller-asic',
   'nand-interface': 'controller-asic',
-  'firmware-engine': 'controller-asic',
   'background-engine': 'controller-asic',
   'integrity-engine': 'controller-asic',
   'command-extension': 'controller-asic',
@@ -142,7 +149,6 @@ const ARCHETYPE_TOKEN_MAP: Record<string, HardwareSculptureArchetype> = {
   'log-subsystem': 'register-bank',
   'telemetry-table': 'register-bank',
   'telemetry-subsystem': 'register-bank',
-  'firmware-unit': 'register-bank',
   'error-engine': 'register-bank',
 
   // Cryptographic HSMs & security enclaves
@@ -192,6 +198,8 @@ const ARCHETYPE_TOKEN_MAP: Record<string, HardwareSculptureArchetype> = {
   'software-layer': 'software-stack',
   'kernel-subsystem': 'software-stack',
   'kernel-driver': 'software-stack',
+  'firmware-engine': 'software-stack',
+  'firmware-unit': 'software-stack',
 };
 
 function normalizeToken(raw: string | undefined | null): string {
@@ -215,7 +223,7 @@ export function resolveSculptureArchetype(
 }
 
 /* ------------------------------------------------------------------------- */
-/* Micro 2:1 Isometric Geometry Primitives                                   */
+/* Precision 2:1 Isometric Micro-Sculpture Primitives                        */
 /* ------------------------------------------------------------------------- */
 
 function ptIso(x: number, y: number, z = 0): IsoPoint {
@@ -226,19 +234,25 @@ function ptIso(x: number, y: number, z = 0): IsoPoint {
 }
 
 function isoPrismPaths(x: number, y: number, w: number, h: number, z0: number, z1: number) {
-  const top = pointsToSvgPath(
-    [ptIso(x, y, z1), ptIso(x + w, y, z1), ptIso(x + w, y + h, z1), ptIso(x, y + h, z1)],
-    true,
+  const nw = ptIso(x, y, z1);
+  const ne = ptIso(x + w, y, z1);
+  const se = ptIso(x + w, y + h, z1);
+  const sw = ptIso(x, y + h, z1);
+  const seBot = ptIso(x + w, y + h, z0);
+
+  const top = pointsToSvgPath([nw, ne, se, sw], true);
+  const left = pointsToSvgPath([sw, se, seBot, ptIso(x, y + h, z0)], true);
+  const right = pointsToSvgPath([se, ne, ptIso(x + w, y, z0), seBot], true);
+  const ridge = pointsToSvgPath([sw, se, ne], false);
+  const spine = pointsToSvgPath([se, seBot], false);
+  return { top, left, right, ridge, spine };
+}
+
+function isoPolyPath(pts: Array<[number, number, number]>, closed = true): string {
+  return pointsToSvgPath(
+    pts.map(([x, y, z]) => ptIso(x, y, z)),
+    closed,
   );
-  const left = pointsToSvgPath(
-    [ptIso(x, y + h, z1), ptIso(x + w, y + h, z1), ptIso(x + w, y + h, z0), ptIso(x, y + h, z0)],
-    true,
-  );
-  const right = pointsToSvgPath(
-    [ptIso(x + w, y + h, z1), ptIso(x + w, y, z1), ptIso(x + w, y, z0), ptIso(x + w, y + h, z0)],
-    true,
-  );
-  return { top, left, right };
 }
 
 function isoLinePath(x1: number, y1: number, x2: number, y2: number, z: number): string {
@@ -258,6 +272,9 @@ interface PrismProps {
   stroke?: string;
   strokeWidth?: number;
   opacity?: number;
+  specular?: boolean;
+  specularColor?: string;
+  specularWidth?: number;
 }
 
 const MicroPrism: React.FC<PrismProps> = ({
@@ -270,281 +287,702 @@ const MicroPrism: React.FC<PrismProps> = ({
   topFill,
   leftFill,
   rightFill,
-  stroke = 'rgba(15, 23, 42, 0.45)',
-  strokeWidth = 0.55,
+  stroke = 'rgba(15, 23, 42, 0.5)',
+  strokeWidth = 0.5,
   opacity = 1,
+  specular = true,
+  specularColor = 'rgba(255, 255, 255, 0.58)',
+  specularWidth = 0.65,
 }) => {
-  const { top, left, right } = isoPrismPaths(x, y, w, h, z0, z1);
+  const { top, left, right, ridge, spine } = isoPrismPaths(x, y, w, h, z0, z1);
   return (
     <g opacity={opacity}>
       {z1 > z0 && (
         <>
-          <path d={left} fill={leftFill} stroke={stroke} strokeWidth={strokeWidth} strokeLinejoin="round" />
-          <path d={right} fill={rightFill} stroke={stroke} strokeWidth={strokeWidth} strokeLinejoin="round" />
+          <path
+            d={left}
+            fill={leftFill}
+            stroke={stroke}
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
+          />
+          <path
+            d={right}
+            fill={rightFill}
+            stroke={stroke}
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
+          />
         </>
       )}
-      <path d={top} fill={topFill} stroke={stroke} strokeWidth={strokeWidth} strokeLinejoin="round" />
+      <path
+        d={top}
+        fill={topFill}
+        stroke={stroke}
+        strokeWidth={strokeWidth}
+        strokeLinejoin="round"
+      />
+      {specular && (
+        <>
+          <path
+            d={ridge}
+            fill="none"
+            stroke={specularColor}
+            strokeWidth={specularWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          {z1 - z0 >= 1.6 && (
+            <path
+              d={spine}
+              fill="none"
+              stroke={specularColor}
+              strokeWidth={specularWidth * 0.78}
+              strokeLinecap="round"
+              opacity={0.7}
+            />
+          )}
+        </>
+      )}
     </g>
   );
 };
+
+interface PedestalShadowProps {
+  rx?: number;
+  ry?: number;
+  offsetY?: number;
+  isHero?: boolean;
+  accent: string;
+}
+
+const PedestalContactShadow: React.FC<PedestalShadowProps> = ({
+  rx = 24,
+  ry = 13.5,
+  offsetY = 2.2,
+  isHero = false,
+  accent,
+}) => (
+  <g pointerEvents="none">
+    <ellipse
+      cx={0}
+      cy={offsetY}
+      rx={rx * (isHero ? 1.08 : 1)}
+      ry={ry * (isHero ? 1.08 : 1)}
+      fill={`url(#${ISO_SHADER_IDS.pedestalAo}) rgba(2, 6, 23, 0.24)`}
+    />
+    {isHero && (
+      <ellipse
+        cx={0}
+        cy={offsetY - 0.8}
+        rx={rx * 0.94}
+        ry={ry * 0.92}
+        fill="none"
+        stroke={hexToRgba(accent, 0.28)}
+        strokeWidth={0.55}
+        strokeDasharray="2.4 2.2"
+      />
+    )}
+  </g>
+);
+
+interface IsoCylinderProps {
+  cx: number;
+  cy: number;
+  z0: number;
+  z1: number;
+  rX: number;
+  rY: number;
+  bodyFill: string;
+  capFill: string;
+  polarityAngle?: boolean;
+}
+
+const IsoCylinder: React.FC<IsoCylinderProps> = ({
+  cx,
+  cy,
+  z0,
+  z1,
+  rX,
+  rY,
+  bodyFill,
+  capFill,
+  polarityAngle = true,
+}) => {
+  const bot = ptIso(cx, cy, z0);
+  const neck = ptIso(cx, cy, z1 - 1.3);
+  const top = ptIso(cx, cy, z1);
+
+  return (
+    <g>
+      {/* Contact AO shadow ring around capacitor base */}
+      <ellipse
+        cx={bot.x}
+        cy={bot.y + 0.7}
+        rx={rX * 1.16}
+        ry={rY * 1.16}
+        fill="rgba(2, 6, 23, 0.36)"
+      />
+      {/* Curved 3D polymer-tantalum cylinder wall */}
+      <path
+        d={`M ${(top.x - rX).toFixed(2)} ${top.y.toFixed(2)} L ${(bot.x - rX).toFixed(2)} ${bot.y.toFixed(2)} A ${rX} ${rY} 0 0 0 ${(bot.x + rX).toFixed(2)} ${bot.y.toFixed(2)} L ${(top.x + rX).toFixed(2)} ${top.y.toFixed(2)} Z`}
+        fill={bodyFill}
+        stroke="#78350F"
+        strokeWidth={0.52}
+        strokeLinejoin="round"
+      />
+      {/* Upper dark crimp band */}
+      <path
+        d={`M ${(neck.x - rX).toFixed(2)} ${neck.y.toFixed(2)} A ${rX} ${rY} 0 0 0 ${(neck.x + rX).toFixed(2)} ${neck.y.toFixed(2)}`}
+        fill="none"
+        stroke="rgba(69, 26, 3, 0.65)"
+        strokeWidth={0.75}
+      />
+      {/* Brushed metallic silver top cap */}
+      <ellipse
+        cx={top.x}
+        cy={top.y}
+        rx={rX}
+        ry={rY}
+        fill={capFill}
+        stroke="#64748B"
+        strokeWidth={0.52}
+      />
+      {/* 1px bright specular front arc on cylinder crown */}
+      <path
+        d={`M ${(top.x - rX * 0.88).toFixed(2)} ${(top.y + rY * 0.22).toFixed(2)} A ${rX} ${rY} 0 0 0 ${(top.x + rX * 0.88).toFixed(2)} ${(top.y + rY * 0.22).toFixed(2)}`}
+        fill="none"
+        stroke="rgba(255, 255, 255, 0.85)"
+        strokeWidth={0.68}
+        strokeLinecap="round"
+      />
+      {/* Polarity cathode crescent/bar */}
+      {polarityAngle && (
+        <line
+          x1={top.x - rX * 0.48}
+          y1={top.y - rY * 0.28}
+          x2={top.x + rX * 0.48}
+          y2={top.y + rY * 0.28}
+          stroke="#78350F"
+          strokeWidth={1.05}
+          strokeLinecap="round"
+        />
+      )}
+    </g>
+  );
+};
+
+/* ------------------------------------------------------------------------- */
+/* Precomputed Sorted Component Arrays (Exact Isometric Painter's Order)     */
+/* ------------------------------------------------------------------------- */
+
+const CPU_SMD_RING: Array<{ x: number; y: number; horiz: boolean }> = [
+  { x: -12.6, y: -6.5, horiz: false },
+  { x: -6.5, y: -12.6, horiz: true },
+  { x: -12.6, y: -1.0, horiz: false },
+  { x: -1.0, y: -12.6, horiz: true },
+  { x: 4.5, y: -12.6, horiz: true },
+  { x: -12.6, y: 4.5, horiz: false },
+  { x: 11.2, y: -6.5, horiz: false },
+  { x: -6.5, y: 11.2, horiz: true },
+  { x: 11.2, y: -1.0, horiz: false },
+  { x: -1.0, y: 11.2, horiz: true },
+  { x: 11.2, y: 4.5, horiz: false },
+  { x: 4.5, y: 11.2, horiz: true },
+].sort((a, b) => a.x + a.y - (b.x + b.y));
+
+const GPU_HBM_BACK: Array<{ x: number; y: number }> = [
+  { x: -13.4, y: -7.4 },
+  { x: -13.4, y: -1.3 },
+  { x: 8.4, y: -7.4 },
+].sort((a, b) => a.x + a.y - (b.x + b.y));
+
+const GPU_HBM_FRONT: Array<{ x: number; y: number }> = [
+  { x: -13.4, y: 4.8 },
+  { x: 8.4, y: -1.3 },
+  { x: 8.4, y: 4.8 },
+].sort((a, b) => a.x + a.y - (b.x + b.y));
+
+const PLP_CAP_BANK: Array<{ cx: number; cy: number; z1: number }> = [
+  { cx: -9.4, cy: -1.0, z1: 12.6 },
+  { cx: -1.4, cy: -1.0, z1: 13.2 },
+  { cx: -5.4, cy: 6.4, z1: 12.6 },
+  { cx: 6.6, cy: -1.0, z1: 12.6 },
+  { cx: 3.2, cy: 6.4, z1: 12.8 },
+].sort((a, b) => a.cx + a.cy - (b.cx + b.cy));
+
+const QUEUE_RING_SLOTS = Array.from({ length: 12 }, (_, slotIdx) => {
+  const angle = (slotIdx / 12) * Math.PI * 2 - Math.PI * 0.75;
+  const cx = Math.cos(angle) * 9.4;
+  const cy = Math.sin(angle) * 9.4;
+  return {
+    slotIdx,
+    x: cx - 2.05,
+    y: cy - 2.05,
+    cx,
+    cy,
+  };
+}).sort((a, b) => a.cx + a.cy - (b.cx + b.cy));
+
+const WAFER_TSV_PILLARS: Array<[number, number]> = [
+  [-6.8, -6.8],
+  [0.0, -6.8],
+  [-6.8, 0.0],
+  [6.8, -6.8],
+  [0.0, 0.0],
+  [-6.8, 6.8],
+  [6.8, 0.0],
+  [0.0, 6.8],
+  [6.8, 6.8],
+];
 
 export interface IsoHardwareSculptureProps {
   entity: Pick<Entity, 'visualArchetype' | 'iconType' | 'category' | 'zoneColor'>;
   accentColor?: string;
   theme: 'light' | 'dark';
   scale?: number;
+  variant?: 'standard' | 'hero';
   isHighlighted?: boolean;
+  explodeFactor?: number;
+  showHeatsink?: boolean;
+  xrayMode?: boolean;
 }
 
 export const IsoHardwareSculpture: React.FC<IsoHardwareSculptureProps> = React.memo(
-  ({ entity, accentColor, theme, scale = 1, isHighlighted = false }) => {
+  ({
+    entity,
+    accentColor,
+    theme,
+    scale = 1,
+    variant = 'standard',
+    isHighlighted = false,
+  }) => {
     const archetype = resolveSculptureArchetype(entity);
-    const accent = accentColor || entity.zoneColor || '#3B82F6';
-    const brightAccent = shadeHexColor(accent, theme === 'dark' ? 0.35 : 0.15);
-    const deepAccent = shadeHexColor(accent, -0.35);
+    const isHbfVariant = normalizeToken(entity.visualArchetype) === 'hbf-cube';
+    const isHero = variant === 'hero' || scale >= 1.18;
 
-    // Common hardware materials
-    const pcbTop = theme === 'dark' ? '#0F3D33' : '#134E4A';
-    const pcbLeft = '#0B2F28';
-    const pcbRight = '#06201B';
-    const siliconTop = theme === 'dark' ? '#1E293B' : '#334155';
-    const siliconLeft = '#0F172A';
-    const siliconRight = '#020617';
-    const metalTop = theme === 'dark' ? '#CBD5E1' : '#E2E8F0';
-    const metalLeft = theme === 'dark' ? '#94A3B8' : '#CBD5E1';
-    const metalRight = theme === 'dark' ? '#64748B' : '#94A3B8';
+    const accent = accentColor || entity.zoneColor || '#3B82F6';
+    const brightAccent = shadeHexColor(accent, theme === 'dark' ? 0.36 : 0.18);
+    const midAccent = shadeHexColor(accent, -0.14);
+    const deepAccent = shadeHexColor(accent, -0.42);
+
+    // Rich multi-stop shader paint references with instant solid hex fallbacks
+    const pcbTop = `url(#${ISO_SHADER_IDS.pcbTop}) ${theme === 'dark' ? '#0F3D36' : '#115E59'}`;
+    const pcbLeft = `url(#${ISO_SHADER_IDS.pcbLeft}) #0B2F28`;
+    const pcbRight = `url(#${ISO_SHADER_IDS.pcbRight}) #06201B`;
+
+    const siliconTop = `url(#${ISO_SHADER_IDS.siliconTop}) ${theme === 'dark' ? '#1E293B' : '#475569'}`;
+    const siliconLeft = `url(#${ISO_SHADER_IDS.siliconLeft}) ${theme === 'dark' ? '#0F172A' : '#334155'}`;
+    const siliconRight = `url(#${ISO_SHADER_IDS.siliconRight}) ${theme === 'dark' ? '#020617' : '#1E293B'}`;
+    const tensorDieTop = `url(#${ISO_SHADER_IDS.tensorDieTop}) #1E293B`;
+
+    const nickelTop = `url(#${ISO_SHADER_IDS.nickelTop}) ${theme === 'dark' ? '#CBD5E1' : '#E2E8F0'}`;
+    const nickelLeft = `url(#${ISO_SHADER_IDS.nickelLeft}) ${theme === 'dark' ? '#94A3B8' : '#CBD5E1'}`;
+    const nickelRight = `url(#${ISO_SHADER_IDS.nickelRight}) ${theme === 'dark' ? '#64748B' : '#94A3B8'}`;
+
+    const goldTop = `url(#${ISO_SHADER_IDS.goldTop}) #FBBF24`;
+    const goldLeft = `url(#${ISO_SHADER_IDS.goldLeft}) #F59E0B`;
+    const goldRight = `url(#${ISO_SHADER_IDS.goldRight}) #B45309`;
+
+    const copperTop = `url(#${ISO_SHADER_IDS.copperTop}) #FB923C`;
+    const copperLeft = `url(#${ISO_SHADER_IDS.copperLeft}) #EA580C`;
+    const copperRight = `url(#${ISO_SHADER_IDS.copperRight}) #9A3412`;
+
+    const amberCylinderFill = `url(#${ISO_SHADER_IDS.amberCylinder}) #F59E0B`;
+    const silverCapFill = `url(#${ISO_SHADER_IDS.capSilverTop}) #F1F5F9`;
+
+    const waferGlassTop = `url(#${ISO_SHADER_IDS.waferGlassTop}) rgba(56, 189, 248, 0.38)`;
+    const waferGlassLeft = `url(#${ISO_SHADER_IDS.waferGlassLeft}) rgba(30, 58, 138, 0.52)`;
+    const waferGlassRight = `url(#${ISO_SHADER_IDS.waferGlassRight}) rgba(15, 23, 42, 0.68)`;
+    const waferActiveTop = `url(#${ISO_SHADER_IDS.waferActiveTop}) #38BDF8`;
+
     const gold = '#FBBF24';
     const goldDark = '#D97706';
-    const rimStroke = isHighlighted ? brightAccent : 'rgba(15, 23, 42, 0.55)';
+    const rimStroke = isHighlighted ? brightAccent : 'rgba(15, 23, 42, 0.58)';
+    const specHighlight = isHighlighted ? '#FFFFFF' : 'rgba(255, 255, 255, 0.72)';
 
     return (
       <g transform={`scale(${scale.toFixed(3)})`} pointerEvents="none">
+        {/* ----------------------------------------------------------------- */}
+        {/* 1. CPU SOCKET: Multi-layer Emerald Substrate + LGA + SMD + IHS    */}
+        {/* ----------------------------------------------------------------- */}
         {archetype === 'cpu-socket' && (
           <>
-            {/* Multi-layer PCB organic substrate */}
+            <PedestalContactShadow rx={25} ry={14} isHero={isHero} accent={accent} />
+
+            {/* Lower gold LGA pin array carrier bed */}
             <MicroPrism
-              x={-13}
-              y={-13}
-              w={26}
-              h={26}
+              x={-15.0}
+              y={-15.0}
+              w={30.0}
+              h={30.0}
               z0={0}
-              z1={2.6}
+              z1={0.9}
+              topFill={goldTop}
+              leftFill={goldLeft}
+              rightFill={goldRight}
+              stroke="#78350F"
+              strokeWidth={0.4}
+              specular={false}
+            />
+
+            {/* Multi-layer organic emerald substrate */}
+            <MicroPrism
+              x={-14.3}
+              y={-14.3}
+              w={28.6}
+              h={28.6}
+              z0={0.9}
+              z1={3.1}
+              topFill={pcbTop}
+              leftFill={pcbLeft}
+              rightFill={pcbRight}
+              stroke={rimStroke}
+              specularColor="rgba(167, 243, 208, 0.5)"
+            />
+
+            {/* Dense gold LGA perimeter contact pads along front-left & front-right rims */}
+            {[-12, -9, -6, -3, 0, 3, 6, 9, 12].map((t) => {
+              const pL = ptIso(t, 14.35, 1.05);
+              const pR = ptIso(14.35, t, 1.05);
+              return (
+                <React.Fragment key={t}>
+                  <circle cx={pL.x} cy={pL.y} r={0.78} fill={gold} stroke="#78350F" strokeWidth={0.22} />
+                  <circle cx={pR.x} cy={pR.y} r={0.78} fill={goldDark} stroke="#78350F" strokeWidth={0.22} />
+                </React.Fragment>
+              );
+            })}
+
+            {/* Gold substrate alignment fiducials & Pin-1 triangle corner mark */}
+            <path
+              d={isoPolyPath(
+                [
+                  [-13.5, 10.6, 3.22],
+                  [-10.6, 13.5, 3.22],
+                  [-13.5, 13.5, 3.22],
+                ],
+                true,
+              )}
+              fill={goldTop}
+              stroke="#78350F"
+              strokeWidth={0.3}
+            />
+            {[
+              [-12.8, -12.8],
+              [12.8, -12.8],
+              [12.8, 12.8],
+            ].map(([fx, fy], idx) => {
+              const pt = ptIso(fx, fy, 3.2);
+              return <circle key={idx} cx={pt.x} cy={pt.y} r={0.72} fill={gold} />;
+            })}
+
+            {/* Tiny SMD MLCC decoupling capacitor ring around IHS perimeter */}
+            {CPU_SMD_RING.map((smd, idx) => (
+              <MicroPrism
+                key={idx}
+                x={smd.x}
+                y={smd.y}
+                w={smd.horiz ? 2.2 : 1.3}
+                h={smd.horiz ? 1.3 : 2.2}
+                z0={3.1}
+                z1={4.0}
+                topFill="#D97706"
+                leftFill="#E2E8F0"
+                rightFill="#92400E"
+                stroke="rgba(15, 23, 42, 0.45)"
+                strokeWidth={0.28}
+                specular={false}
+              />
+            ))}
+
+            {/* Stepped chamfered brushed-nickel IHS lower retention flange */}
+            <MicroPrism
+              x={-10.6}
+              y={-10.6}
+              w={21.2}
+              h={21.2}
+              z0={3.1}
+              z1={5.6}
+              topFill={nickelLeft}
+              leftFill={nickelRight}
+              rightFill="#475569"
+              stroke="rgba(15, 23, 42, 0.55)"
+              specularColor="rgba(255, 255, 255, 0.72)"
+            />
+
+            {/* Intermediate chamfer bevel step */}
+            <MicroPrism
+              x={-9.3}
+              y={-9.3}
+              w={18.6}
+              h={18.6}
+              z0={5.6}
+              z1={6.7}
+              topFill={nickelTop}
+              leftFill={nickelLeft}
+              rightFill={nickelRight}
+              strokeWidth={0.38}
+              specular={false}
+            />
+
+            {/* Upper brushed-nickel IHS plateau */}
+            <MicroPrism
+              x={-8.0}
+              y={-8.0}
+              w={16.0}
+              h={16.0}
+              z0={6.7}
+              z1={9.0}
+              topFill={nickelTop}
+              leftFill={nickelLeft}
+              rightFill={nickelRight}
+              stroke={hexToRgba(accent, 0.72)}
+              strokeWidth={0.62}
+              specularColor="#FFFFFF"
+              specularWidth={0.95}
+            />
+
+            {/* Laser-etched multi-core compute chiplet reticle & central I/O hub */}
+            <path
+              d={isoPolyPath(
+                [
+                  [-6.0, -6.0, 9.15],
+                  [6.0, -6.0, 9.15],
+                  [6.0, 6.0, 9.15],
+                  [-6.0, 6.0, 9.15],
+                ],
+                true,
+              )}
+              fill="none"
+              stroke={hexToRgba(deepAccent, 0.55)}
+              strokeWidth={0.55}
+            />
+            <path
+              d={[
+                isoLinePath(-6.0, -2.0, 6.0, -2.0, 9.18),
+                isoLinePath(-6.0, 2.0, 6.0, 2.0, 9.18),
+                isoLinePath(-2.0, -6.0, -2.0, 6.0, 9.18),
+                isoLinePath(2.0, -6.0, 2.0, 6.0, 9.18),
+              ].join(' ')}
+              stroke={accent}
+              strokeWidth={0.82}
+              opacity={0.92}
+            />
+            {/* Central coherent I/O die emblem etched on IHS */}
+            <path
+              d={isoPolyPath(
+                [
+                  [-1.9, -1.9, 9.22],
+                  [1.9, -1.9, 9.22],
+                  [1.9, 1.9, 9.22],
+                  [-1.9, 1.9, 9.22],
+                ],
+                true,
+              )}
+              fill={hexToRgba(accent, 0.25)}
+              stroke={deepAccent}
+              strokeWidth={0.65}
+            />
+          </>
+        )}
+
+        {/* ----------------------------------------------------------------- */}
+        {/* 2. GPU ACCELERATOR: CoWoS + PCIe Gold Fingers + 6x HBM3e + Fins   */}
+        {/* ----------------------------------------------------------------- */}
+        {archetype === 'gpu-accelerator' && (
+          <>
+            <PedestalContactShadow rx={27} ry={15} isHero={isHero} accent={accent} />
+
+            {/* Protruding PCIe x16 card-edge PCB tongue & gleaming 24K gold edge fingers */}
+            <MicroPrism
+              x={-11.8}
+              y={12.0}
+              w={23.6}
+              h={3.6}
+              z0={0}
+              z1={1.8}
+              topFill={pcbTop}
+              leftFill={pcbLeft}
+              rightFill={pcbRight}
+              strokeWidth={0.42}
+            />
+            {[-10.2, -7.6, -5.0, -2.4, 1.2, 3.8, 6.4, 9.0].map((gx) => (
+              <MicroPrism
+                key={gx}
+                x={gx}
+                y={12.6}
+                w={1.7}
+                h={2.9}
+                z0={1.8}
+                z1={2.35}
+                topFill={goldTop}
+                leftFill={goldLeft}
+                rightFill={goldRight}
+                strokeWidth={0.22}
+                specular={false}
+              />
+            ))}
+
+            {/* Full CoWoS emerald organic module substrate */}
+            <MicroPrism
+              x={-16.2}
+              y={-13.2}
+              w={32.4}
+              h={25.6}
+              z0={0}
+              z1={2.3}
               topFill={pcbTop}
               leftFill={pcbLeft}
               rightFill={pcbRight}
               stroke={rimStroke}
             />
-            {/* Gold LGA pin rim contacts along front edges */}
-            {[-9, -5, -1, 3, 7, 11].map((t) => {
-              const pL = ptIso(t, 13, 0.8);
-              const pR = ptIso(13, t, 0.8);
-              return (
-                <React.Fragment key={t}>
-                  <circle cx={pL.x} cy={pL.y} r={0.85} fill={gold} />
-                  <circle cx={pR.x} cy={pR.y} r={0.85} fill={goldDark} />
-                </React.Fragment>
-              );
-            })}
-            {/* Stepped brushed-metal IHS flange */}
-            <MicroPrism
-              x={-9.8}
-              y={-9.8}
-              w={19.6}
-              h={19.6}
-              z0={2.6}
-              z1={5.2}
-              topFill={metalLeft}
-              leftFill={metalRight}
-              rightFill="#475569"
-            />
-            {/* Upper IHS heatspreader plateau */}
-            <MicroPrism
-              x={-7.4}
-              y={-7.4}
-              w={14.8}
-              h={14.8}
-              z0={5.2}
-              z1={7.8}
-              topFill={metalTop}
-              leftFill={metalLeft}
-              rightFill={metalRight}
-              stroke={hexToRgba(accent, 0.65)}
-            />
-            {/* Multi-core die grid lines etched on IHS */}
-            <path
-              d={[
-                isoLinePath(-5.2, -1.8, 5.2, -1.8, 8.0),
-                isoLinePath(-5.2, 1.8, 5.2, 1.8, 8.0),
-                isoLinePath(-1.8, -5.2, -1.8, 5.2, 8.0),
-                isoLinePath(1.8, -5.2, 1.8, 5.2, 8.0),
-              ].join(' ')}
-              stroke={accent}
-              strokeWidth={0.85}
-              opacity={0.9}
-            />
-            {/* Pin-1 gold corner fiducial */}
-            <circle cx={ptIso(-10.5, 10.5, 2.8).x} cy={ptIso(-10.5, 10.5, 2.8).y} r={1.1} fill={gold} />
-          </>
-        )}
 
-        {archetype === 'gpu-accelerator' && (
-          <>
-            {/* Wide CoWoS silicon interposer base */}
+            {/* Burnished copper heatpipe rails running along back heatsink shroud */}
             <MicroPrism
-              x={-15}
-              y={-12.5}
-              w={30}
-              h={25}
-              z0={0}
-              z1={2.4}
+              x={-15.0}
+              y={-12.3}
+              w={30.0}
+              h={1.5}
+              z0={2.3}
+              z1={4.4}
+              topFill={copperTop}
+              leftFill={copperLeft}
+              rightFill={copperRight}
+              strokeWidth={0.35}
+            />
+            <MicroPrism
+              x={-15.0}
+              y={-10.1}
+              w={30.0}
+              h={1.3}
+              z0={2.3}
+              z1={4.2}
+              topFill={copperTop}
+              leftFill={copperLeft}
+              rightFill={copperRight}
+              strokeWidth={0.35}
+            />
+
+            {/* Finned heatsink shroud along back rail (9 precision vertical fins) */}
+            {[-13.8, -10.4, -7.0, -3.6, -0.2, 3.2, 6.6, 10.0, 13.0].map((fx, i) => (
+              <MicroPrism
+                key={fx}
+                x={fx}
+                y={-12.5}
+                w={1.75}
+                h={3.8}
+                z0={2.3}
+                z1={9.0}
+                topFill={i % 2 === 0 ? nickelTop : copperTop}
+                leftFill={i % 2 === 0 ? nickelLeft : copperLeft}
+                rightFill={i % 2 === 0 ? nickelRight : copperRight}
+                strokeWidth={0.32}
+                specularWidth={0.5}
+              />
+            ))}
+
+            {/* 2.5D Silicon CoWoS Interposer Slab */}
+            <MicroPrism
+              x={-14.6}
+              y={-8.2}
+              w={29.2}
+              h={19.4}
+              z0={2.3}
+              z1={3.6}
               topFill={siliconTop}
               leftFill={siliconLeft}
               rightFill={siliconRight}
               stroke={goldDark}
+              strokeWidth={0.55}
             />
-            {/* Copper heatsink cooling fins along back rail */}
-            {[-12, -7, -2, 3, 8].map((fx) => (
-              <MicroPrism
-                key={fx}
-                x={fx}
-                y={-11.5}
-                w={2.8}
-                h={3.2}
-                z0={2.4}
-                z1={7.4}
-                topFill={gold}
-                leftFill={goldDark}
-                rightFill="#92400E"
-                strokeWidth={0.35}
-              />
+
+            {/* Back 3 HBM3e 4-high 3D memory cube stacks (painter-sorted behind/left of central die) */}
+            {GPU_HBM_BACK.map((cube, cIdx) => (
+              <React.Fragment key={`hbm-b-${cIdx}`}>
+                {[0, 1, 2, 3].map((tier) => (
+                  <MicroPrism
+                    key={tier}
+                    x={cube.x}
+                    y={cube.y}
+                    w={5.0}
+                    h={5.2}
+                    z0={3.6 + tier * 1.42}
+                    z1={4.82 + tier * 1.42}
+                    topFill={tier === 3 ? brightAccent : tier % 2 === 0 ? midAccent : siliconTop}
+                    leftFill={tier === 3 ? accent : deepAccent}
+                    rightFill="#020617"
+                    stroke={tier === 3 ? '#FFFFFF' : 'rgba(15, 23, 42, 0.65)'}
+                    strokeWidth={0.35}
+                    specular={tier === 3}
+                  />
+                ))}
+              </React.Fragment>
             ))}
-            {/* Back pair of 3D HBM3e cube towers */}
-            {[-13.5, 8.2].map((hx) =>
-              [0, 1, 2].map((tier) => (
-                <MicroPrism
-                  key={`hb-b-${hx}-${tier}`}
-                  x={hx}
-                  y={-6.8}
-                  w={5.2}
-                  h={6.8}
-                  z0={2.4 + tier * 2.1}
-                  z1={4.2 + tier * 2.1}
-                  topFill={tier === 2 ? brightAccent : shadeHexColor(accent, -0.25)}
-                  leftFill={deepAccent}
-                  rightFill={siliconRight}
-                  strokeWidth={0.4}
-                />
-              )),
-            )}
-            {/* Central gleaming GPU compute die */}
+
+            {/* Mirror-dark central GPU tensor compute die */}
             <MicroPrism
               x={-6.8}
-              y={-6.5}
+              y={-7.0}
               w={13.6}
-              h={16.5}
-              z0={2.4}
-              z1={7.6}
-              topFill="#0F172A"
+              h={16.8}
+              z0={3.6}
+              z1={9.3}
+              topFill={tensorDieTop}
               leftFill="#1E293B"
               rightFill="#020617"
               stroke={brightAccent}
-              strokeWidth={0.75}
+              strokeWidth={0.8}
+              specularColor="#FFFFFF"
+              specularWidth={0.95}
             />
-            {/* Tensor SM execution grid on central die */}
+
+            {/* High-density Tensor Core / GPC execution grid + central L2 crossbar spine */}
+            <path
+              d={isoPolyPath(
+                [
+                  [-1.2, -5.8, 9.48],
+                  [1.2, -5.8, 9.48],
+                  [1.2, 8.4, 9.48],
+                  [-1.2, 8.4, 9.48],
+                ],
+                true,
+              )}
+              fill={hexToRgba(brightAccent, 0.32)}
+              stroke={brightAccent}
+              strokeWidth={0.48}
+            />
             <path
               d={[
-                isoLinePath(-4.8, -2, 4.8, -2, 7.8),
-                isoLinePath(-4.8, 2.2, 4.8, 2.2, 7.8),
-                isoLinePath(-4.8, 6.4, 4.8, 6.4, 7.8),
-                isoLinePath(-1.6, -4.8, -1.6, 8.4, 7.8),
-                isoLinePath(1.6, -4.8, 1.6, 8.4, 7.8),
+                isoLinePath(-5.4, -3.6, 5.4, -3.6, 9.5),
+                isoLinePath(-5.4, -0.2, 5.4, -0.2, 9.5),
+                isoLinePath(-5.4, 3.2, 5.4, 3.2, 9.5),
+                isoLinePath(-5.4, 6.4, 5.4, 6.4, 9.5),
+                isoLinePath(-3.4, -5.6, -3.4, 8.4, 9.5),
+                isoLinePath(3.4, -5.6, 3.4, 8.4, 9.5),
               ].join(' ')}
               stroke={brightAccent}
-              strokeWidth={0.75}
+              strokeWidth={0.68}
               opacity={0.92}
             />
-            {/* Front pair of 3D HBM3e cube towers */}
-            {[-13.5, 8.2].map((hx) =>
-              [0, 1, 2].map((tier) => (
-                <MicroPrism
-                  key={`hb-f-${hx}-${tier}`}
-                  x={hx}
-                  y={2.0}
-                  w={5.2}
-                  h={6.8}
-                  z0={2.4 + tier * 2.1}
-                  z1={4.2 + tier * 2.1}
-                  topFill={tier === 2 ? brightAccent : shadeHexColor(accent, -0.25)}
-                  leftFill={deepAccent}
-                  rightFill={siliconRight}
-                  strokeWidth={0.4}
-                />
-              )),
-            )}
-          </>
-        )}
 
-        {archetype === 'dram-dimm' && (
-          <>
-            {/* Dual DIMM retention socket rails & upright angled PCB sticks */}
-            {[-5.5, 3.5].map((sy) => (
-              <React.Fragment key={sy}>
-                {/* Slot base */}
-                <MicroPrism
-                  x={-13.5}
-                  y={sy - 1.5}
-                  w={27}
-                  h={4.2}
-                  z0={0}
-                  z1={2.2}
-                  topFill={metalLeft}
-                  leftFill={siliconLeft}
-                  rightFill={siliconRight}
-                />
-                {/* Gold edge-connector fingers */}
-                {[-10, -6, -2, 2, 6, 10].map((gx) => (
+            {/* Front 3 HBM3e 4-high 3D memory cube stacks (painter-sorted in front/right of central die) */}
+            {GPU_HBM_FRONT.map((cube, cIdx) => (
+              <React.Fragment key={`hbm-f-${cIdx}`}>
+                {[0, 1, 2, 3].map((tier) => (
                   <MicroPrism
-                    key={gx}
-                    x={gx}
-                    y={sy - 0.3}
-                    w={2.0}
-                    h={1.8}
-                    z0={2.0}
-                    z1={3.4}
-                    topFill={gold}
-                    leftFill={gold}
-                    rightFill={goldDark}
-                    strokeWidth={0.25}
-                  />
-                ))}
-                {/* Upright isometric DIMM PCB stick */}
-                <MicroPrism
-                  x={-12.5}
-                  y={sy - 0.5}
-                  w={25}
-                  h={2.2}
-                  z0={3.2}
-                  z1={13.5}
-                  topFill={brightAccent}
-                  leftFill={pcbTop}
-                  rightFill={pcbRight}
-                  stroke={rimStroke}
-                />
-                {/* Dark DRAM IC packages mounted on the DIMM face */}
-                {[-10, -4.5, 1.5, 7].map((cx) => (
-                  <MicroPrism
-                    key={cx}
-                    x={cx}
-                    y={sy + 1.5}
-                    w={3.8}
-                    h={0.9}
-                    z0={4.8}
-                    z1={11.6}
-                    topFill={siliconTop}
-                    leftFill="#0F172A"
+                    key={tier}
+                    x={cube.x}
+                    y={cube.y}
+                    w={5.0}
+                    h={5.2}
+                    z0={3.6 + tier * 1.42}
+                    z1={4.82 + tier * 1.42}
+                    topFill={tier === 3 ? brightAccent : tier % 2 === 0 ? midAccent : siliconTop}
+                    leftFill={tier === 3 ? accent : deepAccent}
                     rightFill="#020617"
-                    stroke={hexToRgba(brightAccent, 0.5)}
+                    stroke={tier === 3 ? '#FFFFFF' : 'rgba(15, 23, 42, 0.65)'}
                     strokeWidth={0.35}
+                    specular={tier === 3}
                   />
                 ))}
               </React.Fragment>
@@ -552,20 +990,199 @@ export const IsoHardwareSculpture: React.FC<IsoHardwareSculptureProps> = React.m
           </>
         )}
 
+        {/* ----------------------------------------------------------------- */}
+        {/* 3. DRAM DIMM: 3 Upright DDR5 RDIMMs + Latches + 8 ICs + PMIC Hub  */}
+        {/* ----------------------------------------------------------------- */}
+        {archetype === 'dram-dimm' && (
+          <>
+            <PedestalContactShadow rx={26} ry={14.5} isHero={isHero} accent={accent} />
+
+            {/* Memory channel motherboard base plane */}
+            <MicroPrism
+              x={-15.2}
+              y={-11.5}
+              w={30.4}
+              h={23.4}
+              z0={0}
+              z1={1.2}
+              topFill={siliconTop}
+              leftFill={siliconLeft}
+              rightFill={siliconRight}
+              stroke={rimStroke}
+              strokeWidth={0.45}
+            />
+
+            {/* 3 Upright Angled Isometric DDR5 RDIMM Modules (back-to-front: -7.4, 0.2, 7.8) */}
+            {[-7.4, 0.2, 7.8].map((sy, stickIdx) => (
+              <React.Fragment key={sy}>
+                {/* Molded DIMM retention socket rail */}
+                <MicroPrism
+                  x={-14.2}
+                  y={sy - 1.5}
+                  w={28.4}
+                  h={3.4}
+                  z0={1.2}
+                  z1={3.0}
+                  topFill={nickelLeft}
+                  leftFill={siliconLeft}
+                  rightFill={siliconRight}
+                  strokeWidth={0.38}
+                />
+                {/* Left & Right upright white/metallic DIMM ejector latches */}
+                <MicroPrism
+                  x={-15.1}
+                  y={sy - 1.3}
+                  w={1.4}
+                  h={3.0}
+                  z0={1.2}
+                  z1={6.8}
+                  topFill={nickelTop}
+                  leftFill={nickelLeft}
+                  rightFill={nickelRight}
+                  strokeWidth={0.32}
+                />
+                <MicroPrism
+                  x={13.7}
+                  y={sy - 1.3}
+                  w={1.4}
+                  h={3.0}
+                  z0={1.2}
+                  z1={6.8}
+                  topFill={nickelTop}
+                  leftFill={nickelLeft}
+                  rightFill={nickelRight}
+                  strokeWidth={0.32}
+                />
+
+                {/* 24K Gold DDR5 contact fingers seated into the slot */}
+                {[-12.0, -9.2, -6.4, -3.6, 2.2, 5.0, 7.8, 10.6].map((gx) => (
+                  <MicroPrism
+                    key={gx}
+                    x={gx}
+                    y={sy - 0.5}
+                    w={1.7}
+                    h={1.7}
+                    z0={2.8}
+                    z1={4.1}
+                    topFill={goldTop}
+                    leftFill={goldLeft}
+                    rightFill={goldRight}
+                    strokeWidth={0.2}
+                    specular={false}
+                  />
+                ))}
+
+                {/* Upright emerald DDR5 RDIMM PCB blade */}
+                <MicroPrism
+                  x={-13.4}
+                  y={sy - 0.55}
+                  w={26.8}
+                  h={1.85}
+                  z0={3.8}
+                  z1={14.6}
+                  topFill={stickIdx === 1 ? brightAccent : pcbTop}
+                  leftFill={pcbTop}
+                  rightFill={pcbRight}
+                  stroke={rimStroke}
+                  specularColor={specHighlight}
+                />
+
+                {/* Left bank: 4 dark DDR5 DRAM IC packages */}
+                {[-12.4, -9.6, -6.8, -4.0].map((cx) => (
+                  <MicroPrism
+                    key={cx}
+                    x={cx}
+                    y={sy + 1.15}
+                    w={2.25}
+                    h={0.85}
+                    z0={5.3}
+                    z1={12.8}
+                    topFill={siliconTop}
+                    leftFill="#0F172A"
+                    rightFill="#020617"
+                    stroke={hexToRgba(brightAccent, 0.55)}
+                    strokeWidth={0.3}
+                    specular={false}
+                  />
+                ))}
+
+                {/* Central DDR5 RCD + PMIC controller hub with copper power inductor */}
+                <MicroPrism
+                  x={-1.15}
+                  y={sy + 1.15}
+                  w={2.4}
+                  h={1.05}
+                  z0={5.0}
+                  z1={13.4}
+                  topFill={goldTop}
+                  leftFill={copperLeft}
+                  rightFill="#020617"
+                  stroke="#FEF08A"
+                  strokeWidth={0.35}
+                />
+
+                {/* Right bank: 4 dark DDR5 DRAM IC packages */}
+                {[1.9, 4.7, 7.5, 10.3].map((cx) => (
+                  <MicroPrism
+                    key={cx}
+                    x={cx}
+                    y={sy + 1.15}
+                    w={2.25}
+                    h={0.85}
+                    z0={5.3}
+                    z1={12.8}
+                    topFill={siliconTop}
+                    leftFill="#0F172A"
+                    rightFill="#020617"
+                    stroke={hexToRgba(brightAccent, 0.55)}
+                    strokeWidth={0.3}
+                    specular={false}
+                  />
+                ))}
+              </React.Fragment>
+            ))}
+          </>
+        )}
+
+        {/* ----------------------------------------------------------------- */}
+        {/* 4. ROOT COMPLEX: 4 SerDes Transceivers + Coherent NoC Mesh + LEDs */}
+        {/* ----------------------------------------------------------------- */}
         {archetype === 'root-complex' && (
           <>
-            {/* 4-way isometric I/O port tongues (N, S, E, W) */}
-            <MicroPrism x={-4.5} y={-15.5} w={9} h={4} z0={0} z1={2.4} topFill={gold} leftFill={goldDark} rightFill="#92400E" />
-            <MicroPrism x={-15.5} y={-4.5} w={4} h={9} z0={0} z1={2.4} topFill={gold} leftFill={goldDark} rightFill="#92400E" />
-            <MicroPrism x={11.5} y={-4.5} w={4} h={9} z0={0} z1={2.4} topFill={gold} leftFill={goldDark} rightFill="#92400E" />
-            <MicroPrism x={-4.5} y={11.5} w={9} h={4} z0={0} z1={2.4} topFill={gold} leftFill={goldDark} rightFill="#92400E" />
+            <PedestalContactShadow rx={26} ry={14.5} isHero={isHero} accent={accent} />
 
-            {/* Silicon hub base carrier */}
+            {/* Back-North & Back-West directional SerDes transceiver blocks */}
             <MicroPrism
-              x={-12}
-              y={-12}
-              w={24}
-              h={24}
+              x={-4.8}
+              y={-16.4}
+              w={9.6}
+              h={4.2}
+              z0={0}
+              z1={4.0}
+              topFill={nickelTop}
+              leftFill={goldLeft}
+              rightFill={nickelRight}
+              strokeWidth={0.45}
+            />
+            <MicroPrism
+              x={-16.4}
+              y={-4.8}
+              w={4.2}
+              h={9.6}
+              z0={0}
+              z1={4.0}
+              topFill={nickelTop}
+              leftFill={goldLeft}
+              rightFill={nickelRight}
+              strokeWidth={0.45}
+            />
+
+            {/* Main chipset organic package carrier */}
+            <MicroPrism
+              x={-12.6}
+              y={-12.6}
+              w={25.2}
+              h={25.2}
               z0={0}
               z1={3.4}
               topFill={siliconTop}
@@ -573,367 +1190,791 @@ export const IsoHardwareSculpture: React.FC<IsoHardwareSculptureProps> = React.m
               rightFill={siliconRight}
               stroke={rimStroke}
             />
-            {/* Elevated crossbar silicon core */}
+
+            {/* Front-East & Front-South directional SerDes transceiver blocks */}
             <MicroPrism
-              x={-7.8}
-              y={-7.8}
-              w={15.6}
-              h={15.6}
+              x={12.2}
+              y={-4.8}
+              w={4.2}
+              h={9.6}
+              z0={0}
+              z1={4.0}
+              topFill={nickelTop}
+              leftFill={nickelLeft}
+              rightFill={goldRight}
+              strokeWidth={0.45}
+            />
+            <MicroPrism
+              x={-4.8}
+              y={12.2}
+              w={9.6}
+              h={4.2}
+              z0={0}
+              z1={4.0}
+              topFill={nickelTop}
+              leftFill={goldLeft}
+              rightFill={nickelRight}
+              strokeWidth={0.45}
+            />
+
+            {/* Gold differential lane traces radiating from center to all 4 SerDes blocks */}
+            {[-2.2, 0, 2.2].map((t) => (
+              <path
+                key={t}
+                d={[
+                  isoLinePath(t, -12.4, t, -8.8, 3.6),
+                  isoLinePath(t, 8.8, t, 12.4, 3.6),
+                  isoLinePath(-12.4, t, -8.8, t, 3.6),
+                  isoLinePath(8.8, t, 12.4, t, 3.6),
+                ].join(' ')}
+                stroke={gold}
+                strokeWidth={0.68}
+              />
+            ))}
+
+            {/* Stepped coherent bridge interposer */}
+            <MicroPrism
+              x={-9.2}
+              y={-9.2}
+              w={18.4}
+              h={18.4}
               z0={3.4}
-              z1={7.6}
-              topFill={shadeHexColor(accent, -0.45)}
+              z1={6.0}
+              topFill={midAccent}
               leftFill={deepAccent}
               rightFill={siliconRight}
-              stroke={brightAccent}
+              strokeWidth={0.5}
             />
-            {/* Glowing 4-way crossbar matrix lines & central snoop hub */}
+
+            {/* Elevated dark mirror NoC mesh chipset die */}
+            <MicroPrism
+              x={-6.8}
+              y={-6.8}
+              w={13.6}
+              h={13.6}
+              z0={6.0}
+              z1={9.0}
+              topFill={tensorDieTop}
+              leftFill={deepAccent}
+              rightFill="#020617"
+              stroke={brightAccent}
+              strokeWidth={0.8}
+              specularColor="#FFFFFF"
+            />
+
+            {/* Glowing 3x3 Coherent NoC Mesh Grid & Router Intersections on top */}
             <path
               d={[
-                isoLinePath(-6.2, 0, 6.2, 0, 7.8),
-                isoLinePath(0, -6.2, 0, 6.2, 7.8),
-                isoLinePath(-4.5, -4.5, 4.5, 4.5, 7.8),
-                isoLinePath(-4.5, 4.5, 4.5, -4.5, 7.8),
+                isoLinePath(-5.2, -3.2, 5.2, -3.2, 9.2),
+                isoLinePath(-5.2, 0, 5.2, 0, 9.2),
+                isoLinePath(-5.2, 3.2, 5.2, 3.2, 9.2),
+                isoLinePath(-3.2, -5.2, -3.2, 5.2, 9.2),
+                isoLinePath(0, -5.2, 0, 5.2, 9.2),
+                isoLinePath(3.2, -5.2, 3.2, 5.2, 9.2),
               ].join(' ')}
               stroke={brightAccent}
-              strokeWidth={1.0}
+              strokeWidth={0.82}
             />
-            <circle cx={ptIso(0, 0, 8.0).x} cy={ptIso(0, 0, 8.0).y} r={2.3} fill={gold} stroke={siliconRight} strokeWidth={0.6} />
+            {[-3.2, 0, 3.2].map((mx) =>
+              [-3.2, 0, 3.2].map((my) => {
+                const pt = ptIso(mx, my, 9.3);
+                const isCenter = mx === 0 && my === 0;
+                return (
+                  <circle
+                    key={`${mx}-${my}`}
+                    cx={pt.x}
+                    cy={pt.y}
+                    r={isCenter ? 2.0 : 0.95}
+                    fill={isCenter ? gold : '#E0F2FE'}
+                    stroke={isCenter ? '#020617' : brightAccent}
+                    strokeWidth={0.45}
+                  />
+                );
+              }),
+            )}
+
+            {/* Directional SerDes transceiver link/activity LEDs */}
+            {[
+              { x: 0, y: -14.2, color: '#34D399' },
+              { x: -14.2, y: 0, color: '#38BDF8' },
+              { x: 14.2, y: 0, color: '#34D399' },
+              { x: 0, y: 14.2, color: gold },
+            ].map((led, idx) => {
+              const p = ptIso(led.x, led.y, 4.25);
+              return <circle key={idx} cx={p.x} cy={p.y} r={1.05} fill={led.color} />;
+            })}
           </>
         )}
 
+        {/* ----------------------------------------------------------------- */}
+        {/* 5. SWITCH FABRIC: Multi-Lane Crossbar + Gearbox Retimers + LEDs   */}
+        {/* ----------------------------------------------------------------- */}
         {archetype === 'switch-fabric' && (
           <>
-            {/* Multi-lane switch crossbar chassis */}
+            <PedestalContactShadow rx={27} ry={15} isHero={isHero} accent={accent} />
+
+            {/* Multi-lane crossbar switch chassis */}
             <MicroPrism
-              x={-14.5}
-              y={-11.5}
-              w={29}
-              h={23}
+              x={-15.4}
+              y={-12.2}
+              w={30.8}
+              h={24.4}
               z0={0}
-              z1={6.2}
+              z1={5.8}
               topFill={siliconTop}
               leftFill={siliconLeft}
               rightFill={siliconRight}
               stroke={rimStroke}
             />
-            {/* Upper switch matrix plate */}
+
+            {/* Ingress Gearbox Retimer Blocks along left margin */}
+            {[-7.8, -3.0, 1.8, 6.6].map((gy) => (
+              <MicroPrism
+                key={`gb-l-${gy}`}
+                x={-14.2}
+                y={gy}
+                w={2.6}
+                h={3.2}
+                z0={5.8}
+                z1={7.5}
+                topFill={copperTop}
+                leftFill={copperLeft}
+                rightFill={copperRight}
+                strokeWidth={0.32}
+              />
+            ))}
+
+            {/* Central non-blocking silicon crossbar matrix plate */}
             <MicroPrism
-              x={-11}
-              y={-8.5}
-              w={22}
-              h={17}
-              z0={6.2}
-              z1={7.5}
-              topFill="#0F172A"
+              x={-10.6}
+              y={-9.2}
+              w={21.2}
+              h={18.4}
+              z0={5.8}
+              z1={8.2}
+              topFill={tensorDieTop}
               leftFill={deepAccent}
-              rightFill={siliconRight}
-              stroke={hexToRgba(brightAccent, 0.7)}
+              rightFill="#020617"
+              stroke={brightAccent}
+              strokeWidth={0.72}
+              specularColor="#FFFFFF"
             />
-            {/* Parallel crossbar lane traces */}
-            {[-5, -1.6, 1.8, 5.2].map((ly) => (
+
+            {/* Egress Gearbox Retimer Blocks along right margin */}
+            {[-7.8, -3.0, 1.8, 6.6].map((gy) => (
+              <MicroPrism
+                key={`gb-r-${gy}`}
+                x={11.6}
+                y={gy}
+                w={2.6}
+                h={3.2}
+                z0={5.8}
+                z1={7.5}
+                topFill={goldTop}
+                leftFill={goldLeft}
+                rightFill={goldRight}
+                strokeWidth={0.32}
+              />
+            ))}
+
+            {/* High-density parallel differential lane traces & switching crosspoints */}
+            {[-6.4, -3.8, -1.2, 1.4, 4.0, 6.6].map((ly) => (
               <path
                 key={`hl-${ly}`}
-                d={isoLinePath(-9, ly, 9, ly, 7.7)}
+                d={isoLinePath(-9.2, ly, 9.2, ly, 8.42)}
                 stroke={brightAccent}
-                strokeWidth={0.85}
-                opacity={0.9}
+                strokeWidth={0.78}
+                opacity={0.92}
               />
             ))}
-            {[-6, -2, 2, 6].map((lx) => (
+            {[-7.5, -4.5, -1.5, 1.5, 4.5, 7.5].map((lx) => (
               <path
                 key={`vl-${lx}`}
-                d={isoLinePath(lx, -6.8, lx, 6.8, 7.7)}
+                d={isoLinePath(lx, -7.6, lx, 7.6, 8.42)}
                 stroke={gold}
-                strokeWidth={0.65}
-                opacity={0.75}
+                strokeWidth={0.62}
+                opacity={0.82}
               />
             ))}
-            {/* Front-left & front-right glowing port status LEDs */}
-            {[-10, -5, 0, 5, 10].map((px, idx) => {
-              const ledPt = ptIso(px, 11.5, 3.2);
+            {[
+              [-4.5, -3.8],
+              [1.5, -1.2],
+              [-1.5, 4.0],
+              [4.5, 1.4],
+              [7.5, 6.6],
+            ].map(([cx, cy], idx) => {
+              const pt = ptIso(cx, cy, 8.5);
+              return <circle key={idx} cx={pt.x} cy={pt.y} r={0.95} fill="#FFFFFF" />;
+            })}
+
+            {/* Per-port link & activity LEDs along front-left and front-right bevel walls */}
+            {[-11.5, -7.0, -2.5, 2.0, 6.5, 11.0].map((px, idx) => {
+              const ledPt = ptIso(px, 12.25, 3.1);
               return (
                 <circle
-                  key={px}
+                  key={`led-l-${px}`}
                   cx={ledPt.x}
                   cy={ledPt.y}
-                  r={1.05}
+                  r={1.02}
                   fill={idx % 2 === 0 ? '#34D399' : brightAccent}
                 />
               );
             })}
-          </>
-        )}
-
-        {archetype === 'controller-asic' && (
-          <>
-            {/* Dark BGA silicon package substrate */}
-            <MicroPrism
-              x={-13.5}
-              y={-13.5}
-              w={27}
-              h={27}
-              z0={0}
-              z1={2.8}
-              topFill="#1E293B"
-              leftFill="#0F172A"
-              rightFill="#020617"
-              stroke={rimStroke}
-            />
-            {/* Gold perimeter bond pads */}
-            {[-9, -4.5, 0, 4.5, 9].map((b) => {
-              const p1 = ptIso(b, -11.6, 3.0);
-              const p2 = ptIso(b, 11.6, 3.0);
-              const p3 = ptIso(-11.6, b, 3.0);
-              const p4 = ptIso(11.6, b, 3.0);
+            {[-8.0, -2.5, 3.0, 8.5].map((py, idx) => {
+              const ledPt = ptIso(15.45, py, 3.1);
               return (
-                <React.Fragment key={b}>
-                  <circle cx={p1.x} cy={p1.y} r={0.75} fill={gold} />
-                  <circle cx={p2.x} cy={p2.y} r={0.75} fill={gold} />
-                  <circle cx={p3.x} cy={p3.y} r={0.75} fill={gold} />
-                  <circle cx={p4.x} cy={p4.y} r={0.75} fill={gold} />
-                </React.Fragment>
-              );
-            })}
-            {/* 4 Exposed internal ASIC engine tiles (FE / DMA / ECC / Core) */}
-            {[
-              { x: -8.5, y: -8.5, fill: brightAccent },
-              { x: 0.8, y: -8.5, fill: shadeHexColor(accent, 0.05) },
-              { x: -8.5, y: 0.8, fill: shadeHexColor(accent, -0.12) },
-              { x: 0.8, y: 0.8, fill: gold },
-            ].map((tile, idx) => (
-              <MicroPrism
-                key={idx}
-                x={tile.x}
-                y={tile.y}
-                w={7.7}
-                h={7.7}
-                z0={2.8}
-                z1={6.6}
-                topFill={tile.fill}
-                leftFill={deepAccent}
-                rightFill={siliconRight}
-                stroke="#020617"
-                strokeWidth={0.5}
-              />
-            ))}
-          </>
-        )}
-
-        {archetype === 'nand-3d-stack' && (
-          <>
-            {/* Base Logic / Interposer Die */}
-            <MicroPrism
-              x={-12}
-              y={-12}
-              w={24}
-              h={24}
-              z0={0}
-              z1={2.5}
-              topFill={pcbTop}
-              leftFill={pcbLeft}
-              rightFill={pcbRight}
-              stroke={goldDark}
-            />
-            {/* 5 Vertically Stacked 3D Wafer / Die Tiers with glowing active tier */}
-            {[0, 1, 2, 3, 4].map((tier) => {
-              const z0 = 3.2 + tier * 2.9;
-              const z1 = z0 + 1.85;
-              const isActiveTier = tier === 3;
-              return (
-                <React.Fragment key={tier}>
-                  <MicroPrism
-                    x={-9.6}
-                    y={-9.6}
-                    w={19.2}
-                    h={19.2}
-                    z0={z0}
-                    z1={z1}
-                    topFill={
-                      isActiveTier
-                        ? '#38BDF8'
-                        : tier === 4
-                          ? shadeHexColor(accent, 0.22)
-                          : shadeHexColor(accent, -0.22 + tier * 0.06)
-                    }
-                    leftFill={isActiveTier ? '#0284C7' : deepAccent}
-                    rightFill={isActiveTier ? '#0369A1' : siliconRight}
-                    stroke={isActiveTier ? '#E0F2FE' : rimStroke}
-                    strokeWidth={isActiveTier ? 0.85 : 0.45}
-                  />
-                </React.Fragment>
-              );
-            })}
-            {/* Vertical TSV / Channel Pillars piercing front-left, front, and front-right edges */}
-            {[
-              [-9.6, 9.6],
-              [0, 9.6],
-              [9.6, 9.6],
-              [9.6, 0],
-              [9.6, -9.6],
-            ].map(([px, py], i) => {
-              const bot = ptIso(px, py, 2.5);
-              const top = ptIso(px, py, 16.8);
-              return (
-                <line
-                  key={i}
-                  x1={bot.x}
-                  y1={bot.y}
-                  x2={top.x}
-                  y2={top.y}
-                  stroke={gold}
-                  strokeWidth={1.15}
-                  strokeLinecap="round"
-                  opacity={0.92}
+                <circle
+                  key={`led-r-${py}`}
+                  cx={ledPt.x}
+                  cy={ledPt.y}
+                  r={0.95}
+                  fill={idx % 2 === 0 ? gold : '#34D399'}
                 />
               );
             })}
           </>
         )}
 
+        {/* ----------------------------------------------------------------- */}
+        {/* 6. CONTROLLER ASIC: BGA + Gold Bond Ring + HFE/FTL/SEC/ECC + Slug */}
+        {/* ----------------------------------------------------------------- */}
+        {archetype === 'controller-asic' && (
+          <>
+            <PedestalContactShadow rx={25.5} ry={14} isHero={isHero} accent={accent} />
+
+            {/* Underneath BGA solder ball spheres visible along bottom front perimeter */}
+            {[-11, -7, -3, 1, 5, 9, 13].map((b) => {
+              const bL = ptIso(b, 14.2, 0.45);
+              const bR = ptIso(14.2, b, 0.45);
+              return (
+                <React.Fragment key={b}>
+                  <circle cx={bL.x} cy={bL.y} r={0.95} fill={nickelLeft} stroke="#334155" strokeWidth={0.25} />
+                  <circle cx={bR.x} cy={bR.y} r={0.95} fill={nickelRight} stroke="#1E293B" strokeWidth={0.25} />
+                </React.Fragment>
+              );
+            })}
+
+            {/* Dark BGA SoC organic substrate */}
+            <MicroPrism
+              x={-14.4}
+              y={-14.4}
+              w={28.8}
+              h={28.8}
+              z0={0.7}
+              z1={3.3}
+              topFill={siliconTop}
+              leftFill="#0F172A"
+              rightFill="#020617"
+              stroke={rimStroke}
+            />
+
+            {/* Continuous 24K gold wire-bond perimeter ring + bond pads */}
+            <path
+              d={isoPolyPath(
+                [
+                  [-12.1, -12.1, 3.42],
+                  [12.1, -12.1, 3.42],
+                  [12.1, 12.1, 3.42],
+                  [-12.1, 12.1, 3.42],
+                ],
+                true,
+              )}
+              fill="none"
+              stroke={gold}
+              strokeWidth={0.75}
+            />
+            {[-9.6, -4.8, 0, 4.8, 9.6].map((b) => {
+              const p1 = ptIso(b, -12.6, 3.45);
+              const p2 = ptIso(b, 12.6, 3.45);
+              const p3 = ptIso(-12.6, b, 3.45);
+              const p4 = ptIso(12.6, b, 3.45);
+              return (
+                <React.Fragment key={b}>
+                  <circle cx={p1.x} cy={p1.y} r={0.68} fill={gold} />
+                  <circle cx={p2.x} cy={p2.y} r={0.68} fill={gold} />
+                  <circle cx={p3.x} cy={p3.y} r={0.68} fill={gold} />
+                  <circle cx={p4.x} cy={p4.y} r={0.68} fill={gold} />
+                </React.Fragment>
+              );
+            })}
+
+            {/* Exposed 4-Quadrant Silicon Floorplan (HFE, FTL, SEC, ECC) sorted back-to-front */}
+            {[
+              {
+                tag: 'HFE',
+                x: -10.2,
+                y: -10.2,
+                top: brightAccent,
+                left: accent,
+                detail: [
+                  isoLinePath(-9.2, -7.8, -2.0, -7.8, 7.18),
+                  isoLinePath(-9.2, -5.6, -2.0, -5.6, 7.18),
+                  isoLinePath(-9.2, -3.4, -2.0, -3.4, 7.18),
+                ].join(' '),
+              },
+              {
+                tag: 'FTL',
+                x: 1.0,
+                y: -10.2,
+                top: midAccent,
+                left: deepAccent,
+                detail: [
+                  isoLinePath(2.0, -5.6, 9.2, -5.6, 7.18),
+                  isoLinePath(5.6, -9.2, 5.6, -2.0, 7.18),
+                ].join(' '),
+              },
+              {
+                tag: 'SEC',
+                x: -10.2,
+                y: 1.0,
+                top: '#7C3AED',
+                left: '#4C1D95',
+                detail: isoPolyPath(
+                  [
+                    [-8.2, 3.0, 7.18],
+                    [-3.0, 3.0, 7.18],
+                    [-3.0, 8.2, 7.18],
+                    [-8.2, 8.2, 7.18],
+                  ],
+                  true,
+                ),
+              },
+              {
+                tag: 'ECC',
+                x: 1.0,
+                y: 1.0,
+                top: goldTop,
+                left: copperLeft,
+                detail: [
+                  isoLinePath(2.2, 3.8, 9.0, 3.8, 7.18),
+                  isoLinePath(2.2, 6.2, 9.0, 6.2, 7.18),
+                  isoLinePath(4.4, 2.2, 4.4, 9.0, 7.18),
+                  isoLinePath(6.8, 2.2, 6.8, 9.0, 7.18),
+                ].join(' '),
+              },
+            ].map((quad) => {
+              const labelCenter = ptIso(quad.x + 4.6, quad.y + 4.6, 7.3);
+              return (
+                <React.Fragment key={quad.tag}>
+                  <MicroPrism
+                    x={quad.x}
+                    y={quad.y}
+                    w={9.2}
+                    h={9.2}
+                    z0={3.3}
+                    z1={7.05}
+                    topFill={quad.top}
+                    leftFill={quad.left}
+                    rightFill="#020617"
+                    stroke="#020617"
+                    strokeWidth={0.5}
+                  />
+                  <path
+                    d={quad.detail}
+                    fill="none"
+                    stroke="rgba(255, 255, 255, 0.58)"
+                    strokeWidth={0.48}
+                  />
+                  {isHero && (
+                    <text
+                      x={labelCenter.x}
+                      y={labelCenter.y + 1.4}
+                      textAnchor="middle"
+                      fill="#FFFFFF"
+                      fontSize={3.6}
+                      fontWeight={800}
+                      fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                      paintOrder="stroke"
+                      stroke="rgba(2, 6, 23, 0.85)"
+                      strokeWidth={0.9}
+                    >
+                      {quad.tag}
+                    </text>
+                  )}
+                </React.Fragment>
+              );
+            })}
+
+            {/* Central brushed-nickel & copper thermal slug hub bridging the 4 silicon quadrants */}
+            <MicroPrism
+              x={-2.8}
+              y={-2.8}
+              w={5.6}
+              h={5.6}
+              z0={3.3}
+              z1={8.4}
+              topFill={nickelTop}
+              leftFill={copperLeft}
+              rightFill={nickelRight}
+              stroke="#0F172A"
+              strokeWidth={0.5}
+              specularColor="#FFFFFF"
+            />
+          </>
+        )}
+
+        {/* ----------------------------------------------------------------- */}
+        {/* 7. 3D NAND STACK / HBF CUBE: 8-Layer Cutaway Wafer + TSV Pillars  */}
+        {/* ----------------------------------------------------------------- */}
+        {archetype === 'nand-3d-stack' && (
+          <>
+            <PedestalContactShadow rx={26} ry={14.5} isHero={isHero} accent={accent} />
+
+            {/* CMOS Under-Array / HBF Logic Interposer Base Die */}
+            <MicroPrism
+              x={-13.6}
+              y={-13.6}
+              w={27.2}
+              h={27.2}
+              z0={0}
+              z1={2.8}
+              topFill={isHbfVariant ? siliconTop : pcbTop}
+              leftFill={isHbfVariant ? siliconLeft : pcbLeft}
+              rightFill={isHbfVariant ? siliconRight : pcbRight}
+              stroke={goldDark}
+              strokeWidth={0.55}
+            />
+
+            {/* Micro-bump ring on interposer rim */}
+            {[-10, -5, 0, 5, 10].map((m) => {
+              const pR = ptIso(12.4, m, 2.95);
+              return <circle key={m} cx={pR.x} cy={pR.y} r={0.62} fill={gold} />;
+            })}
+
+            {/* Interior 3x3 Vertical 3D Channel-Hole / TSV Pillars piercing through all 8 wafer tiers */}
+            {WAFER_TSV_PILLARS.slice(0, 5).map(([px, py], i) => {
+              const bot = ptIso(px, py, 2.8);
+              const top = ptIso(px, py, 21.8);
+              return (
+                <line
+                  key={`tsv-back-${i}`}
+                  x1={bot.x}
+                  y1={bot.y}
+                  x2={top.x}
+                  y2={top.y}
+                  stroke={i % 2 === 0 ? gold : '#38BDF8'}
+                  strokeWidth={0.95}
+                  strokeLinecap="round"
+                  opacity={0.78}
+                />
+              );
+            })}
+
+            {/* 8 Stacked Translucent Cutaway 3D Wafer Dies with Glowing Active Wordline Tier (#5) */}
+            {[0, 1, 2, 3, 4, 5, 6, 7].map((tier) => {
+              const z0 = 3.2 + tier * 2.32;
+              const z1 = z0 + 1.48;
+              const isActiveTier = tier === 5;
+              const isTopTier = tier === 7;
+              return (
+                <MicroPrism
+                  key={tier}
+                  x={-10.4}
+                  y={-10.4}
+                  w={19.4}
+                  h={19.4}
+                  z0={z0}
+                  z1={z1}
+                  topFill={
+                    isActiveTier
+                      ? waferActiveTop
+                      : isTopTier
+                        ? hexToRgba(brightAccent, 0.72)
+                        : waferGlassTop
+                  }
+                  leftFill={isActiveTier ? '#0284C7' : waferGlassLeft}
+                  rightFill={isActiveTier ? '#0369A1' : waferGlassRight}
+                  stroke={isActiveTier ? '#FFFFFF' : hexToRgba(brightAccent, 0.65)}
+                  strokeWidth={isActiveTier ? 0.9 : 0.42}
+                  specularColor={isActiveTier ? '#FFFFFF' : 'rgba(224, 242, 254, 0.75)'}
+                  specularWidth={isActiveTier ? 1.05 : 0.6}
+                />
+              );
+            })}
+
+            {/* Foreground Cutaway TSV / 3D NAND Channel Pillars + Active Wordline Charge-Trap Rings */}
+            {WAFER_TSV_PILLARS.slice(5).map(([px, py], i) => {
+              const bot = ptIso(px, py, 2.8);
+              const activePt = ptIso(px, py, 3.2 + 5 * 2.32 + 0.75);
+              const top = ptIso(px, py, 21.8);
+              return (
+                <React.Fragment key={`tsv-front-${i}`}>
+                  <line
+                    x1={bot.x}
+                    y1={bot.y}
+                    x2={top.x}
+                    y2={top.y}
+                    stroke={gold}
+                    strokeWidth={1.18}
+                    strokeLinecap="round"
+                    opacity={0.95}
+                  />
+                  <circle
+                    cx={activePt.x}
+                    cy={activePt.y}
+                    r={1.15}
+                    fill="#E0F2FE"
+                    stroke="#0284C7"
+                    strokeWidth={0.4}
+                  />
+                </React.Fragment>
+              );
+            })}
+
+            {/* Top wafer die reticle grid & TSV landing pads */}
+            {WAFER_TSV_PILLARS.map(([px, py], idx) => {
+              const capPt = ptIso(px - 0.5, py - 0.5, 21.1);
+              return <circle key={idx} cx={capPt.x} cy={capPt.y} r={0.75} fill={gold} />;
+            })}
+
+            {/* Peripheral Burnished Copper Page-Buffer & Sense-Amp Bar along front-left ledge */}
+            <MicroPrism
+              x={-10.4}
+              y={9.6}
+              w={20.2}
+              h={3.2}
+              z0={2.8}
+              z1={5.3}
+              topFill={copperTop}
+              leftFill={copperLeft}
+              rightFill={copperRight}
+              stroke="#7C2D12"
+              strokeWidth={0.45}
+              specularColor="#FED7AA"
+            />
+          </>
+        )}
+
+        {/* ----------------------------------------------------------------- */}
+        {/* 8. CAPACITOR / PMIC: 5 Cylindrical 3D Amber PLP Caps + VRM Chokes */}
+        {/* ----------------------------------------------------------------- */}
         {archetype === 'capacitor-pmic' && (
           <>
-            {/* Power PMIC regulation plane */}
+            <PedestalContactShadow rx={26} ry={14.5} isHero={isHero} accent={accent} />
+
+            {/* Multi-phase Power Regulation PCB Plane */}
             <MicroPrism
-              x={-13.5}
-              y={-12.5}
-              w={27}
-              h={25}
+              x={-14.8}
+              y={-13.2}
+              w={29.6}
+              h={26.4}
               z0={0}
-              z1={2.2}
+              z1={2.4}
               topFill={pcbTop}
               leftFill={pcbLeft}
               rightFill={pcbRight}
               stroke={rimStroke}
             />
-            {/* Back ferrite VRM inductor choke cubes */}
-            {[-10.5, 1.5].map((ix) => (
+
+            {/* Etched copper power distribution busbars on PCB */}
+            <path
+              d={[
+                isoLinePath(-12.5, -3.8, 12.5, -3.8, 2.55),
+                isoLinePath(-12.5, 3.0, 12.5, 3.0, 2.55),
+              ].join(' ')}
+              stroke="#FB923C"
+              strokeWidth={1.1}
+              opacity={0.85}
+            />
+
+            {/* Back row of 3 Molded Ferrite Alloy VRM Choke Inductors */}
+            {[-13.0, -4.4, 4.2].map((ix) => (
               <MicroPrism
                 key={ix}
                 x={ix}
-                y={-9.5}
-                w={8.5}
-                h={7.5}
-                z0={2.2}
-                z1={7.2}
+                y={-11.6}
+                w={7.2}
+                h={6.4}
+                z0={2.4}
+                z1={7.6}
                 topFill={siliconTop}
                 leftFill={siliconLeft}
                 rightFill={siliconRight}
-                stroke={metalRight}
+                stroke={nickelRight}
+                strokeWidth={0.45}
               />
             ))}
-            {/* 3 Cylindrical Amber Polymer Tantalum Hold-Up Capacitors */}
-            {[
-              { cx: -7.5, cy: 4.5 },
-              { cx: 0.5, cy: 4.5 },
-              { cx: 8.5, cy: 4.5 },
-            ].map((cap, idx) => {
-              const bot = ptIso(cap.cx, cap.cy, 2.5);
-              const top = ptIso(cap.cx, cap.cy, 12.2);
-              const rX = 4.2;
-              const rY = 2.4;
-              return (
-                <g key={idx}>
-                  {/* Cylinder wall */}
-                  <path
-                    d={`M ${(top.x - rX).toFixed(2)} ${top.y.toFixed(2)} L ${(bot.x - rX).toFixed(2)} ${bot.y.toFixed(2)} A ${rX} ${rY} 0 0 0 ${(bot.x + rX).toFixed(2)} ${bot.y.toFixed(2)} L ${(top.x + rX).toFixed(2)} ${top.y.toFixed(2)} Z`}
-                    fill={idx === 1 ? '#F59E0B' : '#D97706'}
-                    stroke="#78350F"
-                    strokeWidth={0.55}
-                  />
-                  {/* Metallic top cap */}
-                  <ellipse
-                    cx={top.x}
-                    cy={top.y}
-                    rx={rX}
-                    ry={rY}
-                    fill="#FDE68A"
-                    stroke="#92400E"
-                    strokeWidth={0.55}
-                  />
-                  {/* Polarity stripe */}
-                  <line
-                    x1={top.x - 1.8}
-                    y1={top.y - 0.5}
-                    x2={top.x + 1.8}
-                    y2={top.y + 0.5}
-                    stroke="#92400E"
-                    strokeWidth={0.9}
-                  />
-                </g>
-              );
-            })}
+
+            {/* PMIC QFN Controller IC on right wing */}
+            <MicroPrism
+              x={8.2}
+              y={4.2}
+              w={5.0}
+              h={5.0}
+              z0={2.4}
+              z1={4.6}
+              topFill="#0F172A"
+              leftFill="#1E293B"
+              rightFill="#020617"
+              stroke={gold}
+              strokeWidth={0.5}
+            />
+
+            {/* Bank of 5 Cylindrical 3D Amber Polymer-Tantalum PLP Hold-Up Capacitors (painter-sorted) */}
+            {PLP_CAP_BANK.map((cap, idx) => (
+              <IsoCylinder
+                key={idx}
+                cx={cap.cx}
+                cy={cap.cy}
+                z0={2.4}
+                z1={cap.z1}
+                rX={3.65}
+                rY={2.05}
+                bodyFill={amberCylinderFill}
+                capFill={silverCapFill}
+              />
+            ))}
           </>
         )}
 
+        {/* ----------------------------------------------------------------- */}
+        {/* 9. QUEUE RING: 12-Segment 3D Circular Ring + Head/Tail Beacons    */}
+        {/* ----------------------------------------------------------------- */}
         {archetype === 'queue-ring' && (
           <>
-            {/* Base ring controller plate */}
+            <PedestalContactShadow rx={26} ry={14.5} isHero={isHero} accent={accent} />
+
+            {/* Circular DMA ring controller base plate */}
             <MicroPrism
-              x={-13.5}
-              y={-13.5}
-              w={27}
-              h={27}
+              x={-14.6}
+              y={-14.6}
+              w={29.2}
+              h={29.2}
               z0={0}
-              z1={2.0}
+              z1={2.1}
               topFill={siliconTop}
               leftFill={siliconLeft}
               rightFill={siliconRight}
               stroke={rimStroke}
             />
-            {/* 8 Segmented 3D Isometric Circular Ring Buffer Slots */}
-            {[0, 1, 2, 3, 4, 5, 6, 7].map((slotIdx) => {
-              const angle = (slotIdx / 8) * Math.PI * 2;
-              const sx = Math.cos(angle) * 7.8 - 2.3;
-              const sy = Math.sin(angle) * 7.8 - 2.3;
-              const isHead = slotIdx === 2;
-              const isQueued = slotIdx === 1 || slotIdx === 3;
+
+            {/* Etched circular ring track on base */}
+            <ellipse
+              cx={0}
+              cy={-2.1}
+              rx={16.2}
+              ry={9.3}
+              fill="none"
+              stroke={hexToRgba(brightAccent, 0.45)}
+              strokeWidth={1.1}
+            />
+
+            {/* Central Doorbell / Arbiter Hub + Head & Tail Laser Pointer Lines */}
+            <MicroPrism
+              x={-3.0}
+              y={-3.0}
+              w={6.0}
+              h={6.0}
+              z0={2.1}
+              z1={6.2}
+              topFill={nickelTop}
+              leftFill={nickelLeft}
+              rightFill={nickelRight}
+              stroke={gold}
+              strokeWidth={0.5}
+            />
+
+            {/* 12-Segment 3D Isometric Circular Ring Buffer (painter-sorted back-to-front) */}
+            {QUEUE_RING_SLOTS.map((slot) => {
+              const isHead = slot.slotIdx === 3;
+              const isTail = slot.slotIdx === 8;
+              const isQueued = slot.slotIdx > 3 && slot.slotIdx < 8;
+
+              const z1 = isHead ? 9.6 : isTail ? 8.8 : isQueued ? 6.4 : 4.1;
+              const topFill = isHead
+                ? '#38BDF8'
+                : isTail
+                  ? goldTop
+                  : isQueued
+                    ? brightAccent
+                    : nickelLeft;
+              const leftFill = isHead
+                ? '#0284C7'
+                : isTail
+                  ? goldLeft
+                  : isQueued
+                    ? accent
+                    : nickelRight;
+
+              const crownPt = ptIso(slot.cx, slot.cy, z1 + 0.5);
+
               return (
-                <MicroPrism
-                  key={slotIdx}
-                  x={sx}
-                  y={sy}
-                  w={4.6}
-                  h={4.6}
-                  z0={2.0}
-                  z1={isHead ? 7.8 : isQueued ? 5.6 : 4.2}
-                  topFill={isHead ? '#38BDF8' : isQueued ? brightAccent : metalLeft}
-                  leftFill={isHead ? '#0284C7' : deepAccent}
-                  rightFill={siliconRight}
-                  stroke={isHead ? '#FFFFFF' : rimStroke}
-                  strokeWidth={isHead ? 0.8 : 0.45}
-                />
+                <React.Fragment key={slot.slotIdx}>
+                  <MicroPrism
+                    x={slot.x}
+                    y={slot.y}
+                    w={4.1}
+                    h={4.1}
+                    z0={2.1}
+                    z1={z1}
+                    topFill={topFill}
+                    leftFill={leftFill}
+                    rightFill="#020617"
+                    stroke={isHead || isTail ? '#FFFFFF' : rimStroke}
+                    strokeWidth={isHead || isTail ? 0.75 : 0.4}
+                    specularColor={isHead || isTail ? '#FFFFFF' : 'rgba(255,255,255,0.55)'}
+                  />
+                  {(isHead || isTail) && (
+                    <circle
+                      cx={crownPt.x}
+                      cy={crownPt.y}
+                      r={1.15}
+                      fill={isHead ? '#E0F2FE' : '#FEF08A'}
+                    />
+                  )}
+                </React.Fragment>
               );
             })}
-            {/* Central doorbell / pointer hub */}
-            <circle cx={ptIso(0, 0, 4.2).x} cy={ptIso(0, 0, 4.2).y} r={2.2} fill={gold} stroke={siliconRight} strokeWidth={0.5} />
           </>
         )}
 
+        {/* ----------------------------------------------------------------- */}
+        {/* 10. REGISTER BANK: 4x5 Stepped Glowing Bit-Cell Slabs             */}
+        {/* ----------------------------------------------------------------- */}
         {archetype === 'register-bank' && (
           <>
-            {/* 3 Stepped 3D Isometric Bit-Register / Lookup Matrix Slabs */}
+            <PedestalContactShadow rx={25.5} ry={14} isHero={isHero} accent={accent} />
+
+            {/* MMIO Decoder Base Slab */}
+            <MicroPrism
+              x={-14.5}
+              y={-13.8}
+              w={29.0}
+              h={27.6}
+              z0={0}
+              z1={1.8}
+              topFill={siliconTop}
+              leftFill={siliconLeft}
+              rightFill={siliconRight}
+              stroke={rimStroke}
+            />
+
+            {/* 4 Stepped 3D Rows x 5 Bit-Cell Slabs (stadium stepped back-to-front) */}
             {[
-              { y: -11.5, z1: 10.2, activeCol: 1 },
-              { y: -3.2, z1: 7.2, activeCol: 2 },
-              { y: 5.1, z1: 4.4, activeCol: 0 },
+              { y: -12.4, z1: 11.8, activeMask: [1, 3] },
+              { y: -6.0, z1: 9.4, activeMask: [0, 2, 4] },
+              { y: 0.4, z1: 7.0, activeMask: [1, 4] },
+              { y: 6.8, z1: 4.8, activeMask: [0, 2] },
             ].map((row, rIdx) => (
               <React.Fragment key={rIdx}>
-                {[-11.5, -5.5, 0.5, 6.5].map((cx, cIdx) => {
-                  const isBitSet = cIdx === row.activeCol || (rIdx === 1 && cIdx === 0);
+                {[-12.6, -6.9, -1.2, 4.5, 10.2].map((cx, cIdx) => {
+                  const isSet = row.activeMask.includes(cIdx);
+                  const isFlagBit = rIdx === 0 && cIdx === 3;
                   return (
                     <MicroPrism
                       key={cIdx}
                       x={cx}
                       y={row.y}
-                      w={5.2}
-                      h={6.4}
-                      z0={0}
-                      z1={row.z1}
-                      topFill={isBitSet ? brightAccent : metalTop}
-                      leftFill={isBitSet ? deepAccent : metalRight}
+                      w={4.8}
+                      h={5.3}
+                      z0={1.8}
+                      z1={isSet ? row.z1 + 0.9 : row.z1}
+                      topFill={isFlagBit ? goldTop : isSet ? brightAccent : nickelTop}
+                      leftFill={isFlagBit ? goldLeft : isSet ? deepAccent : nickelRight}
                       rightFill={siliconLeft}
-                      stroke={rimStroke}
-                      strokeWidth={0.48}
+                      stroke={isSet ? '#FFFFFF' : rimStroke}
+                      strokeWidth={isSet ? 0.55 : 0.4}
+                      specularColor={isSet ? '#FFFFFF' : 'rgba(255,255,255,0.55)'}
                     />
                   );
                 })}
@@ -942,69 +1983,148 @@ export const IsoHardwareSculpture: React.FC<IsoHardwareSculptureProps> = React.m
           </>
         )}
 
+        {/* ----------------------------------------------------------------- */}
+        {/* 11. SECURITY HSM: Armored Cryptographic Vault + Key Core + LED    */}
+        {/* ----------------------------------------------------------------- */}
         {archetype === 'security-hsm' && (
           <>
-            {/* Vaulted cryptographic enclave main body */}
+            <PedestalContactShadow rx={25} ry={14} isHero={isHero} accent={accent} />
+
+            {/* Back-North armored corner bolster */}
             <MicroPrism
-              x={-12}
-              y={-12}
-              w={24}
-              h={24}
+              x={-13.6}
+              y={-13.6}
+              w={4.6}
+              h={4.6}
               z0={0}
-              z1={7.2}
+              z1={9.2}
+              topFill={goldTop}
+              leftFill={goldLeft}
+              rightFill={goldRight}
+              strokeWidth={0.42}
+            />
+
+            {/* Back-East & Back-West armored corner bolsters */}
+            <MicroPrism
+              x={9.0}
+              y={-13.6}
+              w={4.6}
+              h={4.6}
+              z0={0}
+              z1={9.2}
+              topFill={goldTop}
+              leftFill={goldLeft}
+              rightFill={goldRight}
+              strokeWidth={0.42}
+            />
+            <MicroPrism
+              x={-13.6}
+              y={9.0}
+              w={4.6}
+              h={4.6}
+              z0={0}
+              z1={9.2}
+              topFill={goldTop}
+              leftFill={goldLeft}
+              rightFill={goldRight}
+              strokeWidth={0.42}
+            />
+
+            {/* Heavy armored dark-titanium cryptographic enclave vault */}
+            <MicroPrism
+              x={-12.4}
+              y={-12.4}
+              w={24.8}
+              h={24.8}
+              z0={0}
+              z1={8.0}
               topFill="#1E1B4B"
               leftFill="#0F172A"
               rightFill="#020617"
               stroke={brightAccent}
-              strokeWidth={0.75}
+              strokeWidth={0.8}
+              specularColor="#E0E7FF"
             />
-            {/* 4 Armored corner bolsters */}
-            {[
-              [-13, -13],
-              [8.5, -13],
-              [-13, 8.5],
-              [8.5, 8.5],
-            ].map(([bx, by], idx) => (
-              <MicroPrism
-                key={idx}
-                x={bx}
-                y={by}
-                w={4.5}
-                h={4.5}
-                z0={0}
-                z1={8.4}
-                topFill={gold}
-                leftFill={goldDark}
-                rightFill="#78350F"
-                strokeWidth={0.4}
-              />
-            ))}
-            {/* Raised glowing cipher crest plate on top */}
+
+            {/* Front-South armored corner bolster */}
             <MicroPrism
-              x={-5.8}
-              y={-5.8}
-              w={11.6}
-              h={11.6}
-              z0={7.2}
-              z1={9.4}
+              x={9.0}
+              y={9.0}
+              w={4.6}
+              h={4.6}
+              z0={0}
+              z1={9.2}
+              topFill={goldTop}
+              leftFill={goldLeft}
+              rightFill={goldRight}
+              strokeWidth={0.42}
+            />
+
+            {/* Anti-tamper active Faraday mesh lines etched across vault deck */}
+            <path
+              d={[
+                isoLinePath(-9.5, -5.0, 9.5, -5.0, 8.18),
+                isoLinePath(-9.5, 5.0, 9.5, 5.0, 8.18),
+                isoLinePath(-5.0, -9.5, -5.0, 9.5, 8.18),
+                isoLinePath(5.0, -9.5, 5.0, 9.5, 8.18),
+              ].join(' ')}
+              stroke={hexToRgba(brightAccent, 0.55)}
+              strokeWidth={0.55}
+            />
+
+            {/* Raised Hardware Root-of-Trust Key Core */}
+            <MicroPrism
+              x={-6.0}
+              y={-6.0}
+              w={12.0}
+              h={12.0}
+              z0={8.0}
+              z1={10.6}
               topFill={brightAccent}
               leftFill={deepAccent}
               rightFill="#312E81"
               stroke="#FFFFFF"
-              strokeWidth={0.55}
+              strokeWidth={0.62}
+              specularColor="#FFFFFF"
             />
-            <circle cx={ptIso(0, 0, 9.8).x} cy={ptIso(0, 0, 9.8).y} r={1.8} fill="#FFFFFF" />
+
+            {/* Golden key-core ring & glowing emerald FIPS attestation LED */}
+            <circle
+              cx={ptIso(-0.8, -0.8, 10.9).x}
+              cy={ptIso(-0.8, -0.8, 10.9).y}
+              r={2.3}
+              fill="none"
+              stroke={gold}
+              strokeWidth={1.15}
+            />
+            <circle
+              cx={ptIso(1.6, 1.6, 10.9).x}
+              cy={ptIso(1.6, 1.6, 10.9).y}
+              r={1.1}
+              fill="#FFFFFF"
+            />
+            <circle
+              cx={ptIso(-8.2, 8.2, 8.4).x}
+              cy={ptIso(-8.2, 8.2, 8.4).y}
+              r={1.25}
+              fill="#34D399"
+            />
           </>
         )}
 
+        {/* ----------------------------------------------------------------- */}
+        {/* 12. BMC MODULE: OOB Mezzanine Card + Shielded Port Jack + LEDs    */}
+        {/* ----------------------------------------------------------------- */}
         {archetype === 'bmc-module' && (
           <>
-            {/* OOB Mezzanine Controller Board */}
+            <PedestalContactShadow rx={26} ry={14.5} isHero={isHero} accent={accent} />
+
+            {/* OOB Mezzanine Controller PCB Card */}
             <MicroPrism
-              x={-13.5}
-              y={-11.5}
-              w={27}
-              h={23}
+              x={-14.6}
+              y={-12.0}
+              w={29.2}
+              h={24.0}
               z0={0}
               z1={2.6}
               topFill={pcbTop}
@@ -1012,129 +2132,321 @@ export const IsoHardwareSculpture: React.FC<IsoHardwareSculptureProps> = React.m
               rightFill={pcbRight}
               stroke={rimStroke}
             />
-            {/* BMC ARM SoC with dark heatsink */}
+
+            {/* Mezzanine gold edge connector fingers along front-left skirt */}
+            {[-12, -9.5, -7, -4.5, -2].map((gx) => (
+              <MicroPrism
+                key={gx}
+                x={gx}
+                y={10.8}
+                w={1.5}
+                h={1.5}
+                z0={0.4}
+                z1={2.75}
+                topFill={goldTop}
+                leftFill={goldLeft}
+                rightFill={goldRight}
+                strokeWidth={0.2}
+                specular={false}
+              />
+            ))}
+
+            {/* BMC ARM SoC with dark finned heatsink */}
             <MicroPrism
-              x={-10.5}
-              y={-8.5}
-              w={11}
-              h={11}
+              x={-11.8}
+              y={-9.2}
+              w={10.6}
+              h={10.6}
               z0={2.6}
-              z1={6.8}
+              z1={6.4}
               topFill={siliconTop}
               leftFill={siliconLeft}
               rightFill={siliconRight}
               stroke={brightAccent}
+              strokeWidth={0.55}
             />
-            {/* Shielded metallic OOB RJ45 / MCTP Management Port Housing */}
+            {[-10.8, -8.2, -5.6, -3.0].map((fx) => (
+              <MicroPrism
+                key={fx}
+                x={fx}
+                y={-8.8}
+                w={1.4}
+                h={9.8}
+                z0={6.4}
+                z1={8.0}
+                topFill={nickelLeft}
+                leftFill={siliconLeft}
+                rightFill="#020617"
+                strokeWidth={0.28}
+                specular={false}
+              />
+            ))}
+
+            {/* Dedicated SPI RoT Boot Flash IC */}
             <MicroPrism
-              x={2.5}
-              y={-5.5}
-              w={9.5}
-              h={13}
+              x={-11.4}
+              y={3.6}
+              w={6.4}
+              h={4.8}
               z0={2.6}
-              z1={9.6}
-              topFill={metalTop}
-              leftFill={metalLeft}
-              rightFill={metalRight}
-              stroke="#334155"
+              z1={4.5}
+              topFill="#0F172A"
+              leftFill="#1E293B"
+              rightFill="#020617"
+              stroke={gold}
+              strokeWidth={0.4}
             />
-            {/* Dual heartbeat LEDs (emerald & amber) */}
-            <circle cx={ptIso(-7, 7.5, 3.0).x} cy={ptIso(-7, 7.5, 3.0).y} r={1.3} fill="#34D399" />
-            <circle cx={ptIso(-3, 7.5, 3.0).x} cy={ptIso(-3, 7.5, 3.0).y} r={1.3} fill={gold} />
+
+            {/* Shielded Stainless-Steel OOB RJ45 / MCTP Management Port Jack */}
+            <MicroPrism
+              x={1.8}
+              y={-6.6}
+              w={11.0}
+              h={14.0}
+              z0={2.6}
+              z1={11.0}
+              topFill={nickelTop}
+              leftFill={nickelLeft}
+              rightFill={nickelRight}
+              stroke="#334155"
+              strokeWidth={0.55}
+              specularColor="#FFFFFF"
+            />
+            {/* Recessed dark RJ45 port cavity & gold contact pins on front-right jack face */}
+            <path
+              d={isoPolyPath(
+                [
+                  [12.9, -4.0, 4.2],
+                  [12.9, 4.4, 4.2],
+                  [12.9, 4.4, 9.2],
+                  [12.9, -4.0, 9.2],
+                ],
+                true,
+              )}
+              fill="#020617"
+              stroke="#475569"
+              strokeWidth={0.45}
+            />
+
+            {/* Port Jack Link/Activity LEDs + Board Heartbeat Beacons */}
+            <circle cx={ptIso(12.95, -5.3, 9.8).x} cy={ptIso(12.95, -5.3, 9.8).y} r={1.05} fill="#34D399" />
+            <circle cx={ptIso(12.95, 5.7, 9.8).x} cy={ptIso(12.95, 5.7, 9.8).y} r={1.05} fill={gold} />
+            <circle cx={ptIso(-2.2, 8.8, 3.0).x} cy={ptIso(-2.2, 8.8, 3.0).y} r={1.25} fill="#34D399" />
+            <circle cx={ptIso(0.8, 8.8, 3.0).x} cy={ptIso(0.8, 8.8, 3.0).y} r={1.25} fill={brightAccent} />
           </>
         )}
 
+        {/* ----------------------------------------------------------------- */}
+        {/* 13. CONNECTOR PHY: SFF-TA-1002 Gold-Finger Card-Edge Slot & PHY   */}
+        {/* ----------------------------------------------------------------- */}
         {archetype === 'connector-phy' && (
           <>
-            {/* EDSFF / High-Speed Edge Connector Shroud */}
+            <PedestalContactShadow rx={26} ry={14.5} isHero={isHero} accent={accent} />
+
+            {/* High-speed molded LCP SFF-TA-1002 Connector Shroud */}
             <MicroPrism
-              x={-14}
-              y={-10.5}
-              w={28}
-              h={12}
+              x={-15.2}
+              y={-11.8}
+              w={30.4}
+              h={12.0}
               z0={0}
-              z1={6.2}
+              z1={7.4}
               topFill={siliconTop}
               leftFill={siliconLeft}
               rightFill={siliconRight}
               stroke={rimStroke}
             />
-            {/* Edge-card PCB tongue extending forward */}
+
+            {/* Stainless EMI retention clips & SerDes CDR retimer silicon atop shroud */}
             <MicroPrism
-              x={-13}
-              y={1.5}
-              w={26}
-              h={9.5}
+              x={-15.6}
+              y={-10.6}
+              w={2.2}
+              h={9.6}
               z0={0}
-              z1={2.4}
+              z1={7.8}
+              topFill={nickelTop}
+              leftFill={nickelLeft}
+              rightFill={nickelRight}
+              strokeWidth={0.35}
+            />
+            <MicroPrism
+              x={-6.4}
+              y={-9.6}
+              w={12.8}
+              h={7.4}
+              z0={7.4}
+              z1={9.0}
+              topFill={tensorDieTop}
+              leftFill={deepAccent}
+              rightFill="#020617"
+              stroke={brightAccent}
+              strokeWidth={0.6}
+            />
+            <MicroPrism
+              x={13.4}
+              y={-10.6}
+              w={2.2}
+              h={9.6}
+              z0={0}
+              z1={7.8}
+              topFill={nickelTop}
+              leftFill={nickelLeft}
+              rightFill={nickelRight}
+              strokeWidth={0.35}
+            />
+
+            {/* Protruding EDSFF SFF-TA-1002 emerald card-edge paddle */}
+            <MicroPrism
+              x={-14.0}
+              y={0.2}
+              w={28.0}
+              h={11.2}
+              z0={0}
+              z1={2.5}
               topFill={pcbTop}
               leftFill={pcbLeft}
               rightFill={pcbRight}
+              stroke={rimStroke}
             />
-            {/* Gleaming gold-finger EDSFF contact pads */}
-            {[-10.5, -7, -3.5, 0, 3.5, 7, 10.5].map((gx) => (
+
+            {/* Mechanical polarization keyway notch */}
+            <MicroPrism
+              x={-2.8}
+              y={6.8}
+              w={2.2}
+              h={4.7}
+              z0={0}
+              z1={2.7}
+              topFill="#020617"
+              leftFill="#020617"
+              rightFill="#020617"
+              specular={false}
+            />
+
+            {/* 10 High-density gleaming 24K gold SFF-TA-1002 differential contact fingers */}
+            {[-12.2, -9.8, -7.4, -5.0, 0.6, 3.0, 5.4, 7.8, 10.2, 12.2].map((gx) => (
               <MicroPrism
                 key={gx}
-                x={gx - 1.0}
-                y={2.5}
-                w={2.0}
-                h={7.8}
-                z0={2.4}
-                z1={3.3}
-                topFill={gold}
-                leftFill={gold}
-                rightFill={goldDark}
-                strokeWidth={0.25}
+                x={gx - 0.8}
+                y={1.4}
+                w={1.55}
+                h={9.2}
+                z0={2.5}
+                z1={3.45}
+                topFill={goldTop}
+                leftFill={goldLeft}
+                rightFill={goldRight}
+                strokeWidth={0.22}
+                specularColor="#FEF9C3"
+                specularWidth={0.45}
               />
             ))}
           </>
         )}
 
+        {/* ----------------------------------------------------------------- */}
+        {/* 14. SOFTWARE STACK: 3 Floating Translucent Glass Layers           */}
+        {/* ----------------------------------------------------------------- */}
         {archetype === 'software-stack' && (
           <>
-            {/* 3 Floating Translucent Layered Software Plates */}
+            <PedestalContactShadow rx={24} ry={13.5} isHero={isHero} accent={accent} />
+
+            {/* 4 Vertical Syscall / Zero-Copy IPC Light Pillars linking the 3 floating glass tiers */}
             {[
-              { z0: 1.0, z1: 2.6, alpha: 0.48 },
-              { z0: 5.4, z1: 7.0, alpha: 0.68 },
-              { z0: 9.8, z1: 11.4, alpha: 0.9 },
-            ].map((layer, idx) => (
-              <MicroPrism
-                key={idx}
-                x={-11.5}
-                y={-11.5}
-                w={23}
-                h={23}
-                z0={layer.z0}
-                z1={layer.z1}
-                topFill={hexToRgba(brightAccent, layer.alpha)}
-                leftFill={hexToRgba(accent, layer.alpha * 0.85)}
-                rightFill={hexToRgba(deepAccent, layer.alpha)}
-                stroke={idx === 2 ? '#FFFFFF' : brightAccent}
-                strokeWidth={0.6}
-              />
-            ))}
-            {/* Code / ring glyph lines on top floating plate */}
+              [-9.6, -9.6],
+              [9.6, -9.6],
+              [-9.6, 9.6],
+              [9.6, 9.6],
+            ].map(([px, py], i) => {
+              const bot = ptIso(px, py, 1.2);
+              const top = ptIso(px, py, 12.8);
+              return (
+                <line
+                  key={i}
+                  x1={bot.x}
+                  y1={bot.y}
+                  x2={top.x}
+                  y2={top.y}
+                  stroke={hexToRgba(brightAccent, 0.65)}
+                  strokeWidth={0.9}
+                  strokeDasharray="1.8 1.4"
+                />
+              );
+            })}
+
+            {/* 3 Floating Translucent Glass Abstraction Layers */}
+            {[
+              { z0: 1.4, z1: 3.3, alpha: 0.46, inset: 0 },
+              { z0: 6.4, z1: 8.3, alpha: 0.68, inset: 0.6 },
+              { z0: 11.4, z1: 13.4, alpha: 0.88, inset: 1.2 },
+            ].map((layer, idx) => {
+              const s = 12.4 - layer.inset;
+              return (
+                <React.Fragment key={idx}>
+                  <MicroPrism
+                    x={-s}
+                    y={-s}
+                    w={s * 2}
+                    h={s * 2}
+                    z0={layer.z0}
+                    z1={layer.z1}
+                    topFill={idx === 1 ? waferGlassTop : hexToRgba(brightAccent, layer.alpha)}
+                    leftFill={hexToRgba(accent, layer.alpha * 0.88)}
+                    rightFill={hexToRgba(deepAccent, layer.alpha * 0.95)}
+                    stroke={idx === 2 ? '#FFFFFF' : brightAccent}
+                    strokeWidth={idx === 2 ? 0.78 : 0.55}
+                    specularColor="#FFFFFF"
+                    specularWidth={idx === 2 ? 1.0 : 0.7}
+                  />
+                  {idx === 1 && (
+                    <path
+                      d={[
+                        isoLinePath(-7.5, -2.5, 7.5, -2.5, layer.z1 + 0.2),
+                        isoLinePath(-7.5, 2.5, 7.5, 2.5, layer.z1 + 0.2),
+                      ].join(' ')}
+                      stroke="rgba(255, 255, 255, 0.65)"
+                      strokeWidth={0.75}
+                    />
+                  )}
+                </React.Fragment>
+              );
+            })}
+
+            {/* Top Glass Layer Kernel/io_uring Command Descriptors & Active Execution Beacon */}
             <path
               d={[
-                isoLinePath(-7.5, -4.5, 5.5, -4.5, 11.7),
-                isoLinePath(-7.5, 0, 7.5, 0, 11.7),
-                isoLinePath(-7.5, 4.5, 2.5, 4.5, 11.7),
+                isoLinePath(-7.8, -5.2, 4.8, -5.2, 13.65),
+                isoLinePath(-7.8, -1.0, 7.8, -1.0, 13.65),
+                isoLinePath(-7.8, 3.2, 2.4, 3.2, 13.65),
+                isoLinePath(-7.8, 7.0, 6.2, 7.0, 13.65),
               ].join(' ')}
               stroke="#FFFFFF"
-              strokeWidth={1.1}
+              strokeWidth={1.15}
               strokeLinecap="round"
+            />
+            <circle
+              cx={ptIso(6.8, -5.2, 13.7).x}
+              cy={ptIso(6.8, -5.2, 13.7).y}
+              r={1.25}
+              fill="#34D399"
             />
           </>
         )}
 
+        {/* ----------------------------------------------------------------- */}
+        {/* 15. HARDWARE MODULE: 2.5D Multi-Chiplet Package + UCIe Bridge     */}
+        {/* ----------------------------------------------------------------- */}
         {archetype === 'hardware-module' && (
           <>
-            {/* Multi-chip module substrate */}
+            <PedestalContactShadow rx={25} ry={14} isHero={isHero} accent={accent} />
+
+            {/* Multi-chiplet emerald organic substrate */}
             <MicroPrism
-              x={-13}
-              y={-13}
-              w={26}
-              h={26}
+              x={-13.8}
+              y={-13.8}
+              w={27.6}
+              h={27.6}
               z0={0}
               z1={2.6}
               topFill={pcbTop}
@@ -1142,28 +2454,58 @@ export const IsoHardwareSculpture: React.FC<IsoHardwareSculptureProps> = React.m
               rightFill={pcbRight}
               stroke={rimStroke}
             />
-            {/* Dual silicon chiplets */}
+
+            {/* Silicon interposer bed */}
             <MicroPrism
-              x={-9.5}
-              y={-8.5}
-              w={8.5}
-              h={17}
+              x={-11.2}
+              y={-10.2}
+              w={22.4}
+              h={20.4}
               z0={2.6}
-              z1={6.8}
+              z1={3.8}
+              topFill={siliconTop}
+              leftFill={siliconLeft}
+              rightFill={siliconRight}
+              strokeWidth={0.4}
+            />
+
+            {/* Primary Compute Chiplet */}
+            <MicroPrism
+              x={-9.8}
+              y={-8.6}
+              w={8.8}
+              h={17.2}
+              z0={3.8}
+              z1={8.2}
               topFill={brightAccent}
               leftFill={deepAccent}
               rightFill={siliconRight}
+              stroke="#FFFFFF"
+              strokeWidth={0.55}
             />
+
+            {/* Gold UCIe die-to-die micro-bridge traces */}
+            {[-5.2, -1.8, 1.6, 5.0].map((by) => (
+              <path
+                key={by}
+                d={isoLinePath(-1.0, by, 1.2, by, 4.0)}
+                stroke={gold}
+                strokeWidth={0.85}
+              />
+            ))}
+
+            {/* Companion Brushed-Nickel I/O Chiplet */}
             <MicroPrism
-              x={1.0}
-              y={-8.5}
-              w={8.5}
-              h={17}
-              z0={2.6}
-              z1={5.8}
-              topFill={metalTop}
-              leftFill={metalLeft}
-              rightFill={metalRight}
+              x={1.2}
+              y={-8.6}
+              w={8.6}
+              h={17.2}
+              z0={3.8}
+              z1={7.0}
+              topFill={nickelTop}
+              leftFill={nickelLeft}
+              rightFill={nickelRight}
+              strokeWidth={0.5}
             />
           </>
         )}

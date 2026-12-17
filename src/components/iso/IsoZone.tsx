@@ -4,17 +4,20 @@ import type { IsoLayoutNode } from '../../layout/elkIsoLayout';
 import type { CompareRole } from './IsoBlock';
 import { IsoHardwareSculpture } from './IsoHardwareSculpture';
 import {
-  CANVAS_PALETTE,
   COMPARE_THEME,
   LOD_SUBTITLE_MIN_SCALE,
   VERIFIED_MUTATION_COLOR,
+  extrudeFrontVRidgePath,
+  getCadCounterTransform,
   hexToRgba,
   lodLabelFactor,
   pointsToSvgPath,
   shadeHexColor,
   toIso,
   truncateText,
+  type CadViewPresetKind,
 } from './isoMath';
+import { ISO_SHADER_IDS, resolvePcbSubstrateMaterial } from './isoShaders';
 
 export interface IsoZoneProps {
   node: IsoLayoutNode;
@@ -26,15 +29,24 @@ export interface IsoZoneProps {
   isMutated: boolean;
   isDimmed: boolean;
   compareRole?: CompareRole | null;
+  stepSequenceNumbers?: number[];
   renderPart?: 'both' | 'mat' | 'pill';
   /** Current camera scale; keeps zone title pills legible >= 11px on screen. */
   zoomScale?: number;
+  /** CAD Studio optional controls. */
+  explodeFactor?: number;
+  showHeatsink?: boolean;
+  xrayMode?: boolean;
+  showCalloutLabels?: boolean;
+  livePacketsActive?: boolean;
+  cadViewPreset?: CadViewPresetKind;
   onSelect: (entityId: string) => void;
   onDrillDown: (entityId: string) => void;
   onHoverChange: (entityId: string | null) => void;
 }
 
-const ZONE_SLAB_DEPTH = 6;
+const OUTER_PCB_SLAB_DEPTH = 15;
+const INNER_PCB_SLAB_DEPTH = 8.5;
 
 export const IsoZone: React.FC<IsoZoneProps> = ({
   node,
@@ -48,6 +60,10 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
   compareRole = null,
   renderPart = 'both',
   zoomScale = 1,
+  explodeFactor = 0,
+  xrayMode = false,
+  showCalloutLabels = true,
+  cadViewPreset = 'isometric',
   onSelect,
   onDrillDown,
   onHoverChange,
@@ -61,40 +77,49 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
     centerIso,
     previewChildren,
   } = node;
-  const palette = CANVAS_PALETTE[theme];
+  const isDark = theme === 'dark';
 
   const baseColor = compareRole
     ? COMPARE_THEME[compareRole]
-    : entity.zoneColor || '#3B82F6';
+    : entity.zoneColor || '#0EA5E9';
 
   const isHighlighted = isActive || isFocused || isSelected || isHovered || Boolean(compareRole);
+  const pcb = resolvePcbSubstrateMaterial(entity, theme);
 
-  const fillAlpha =
-    theme === 'dark'
-      ? isHighlighted
-        ? 0.24
-        : node.depth === 1
-          ? 0.14
-          : 0.18
-      : isHighlighted
-        ? 0.18
-        : node.depth === 1
-          ? 0.1
-          : 0.14;
-
-  const strokeColor =
-    isFocused || isSelected
+  const rimStroke = isFocused
+    ? '#FBBF24'
+    : isSelected || compareRole
       ? baseColor
-      : theme === 'dark'
-        ? shadeHexColor(baseColor, isHighlighted ? 0.22 : 0.02)
-        : shadeHexColor(baseColor, isHighlighted ? -0.18 : -0.04);
+      : isHovered || isActive
+        ? shadeHexColor(baseColor, isDark ? 0.24 : -0.1)
+        : pcb.wallStroke;
 
   const mutationColor = entity.planeTags.includes('mutation-fault')
     ? '#E11D48'
     : VERIFIED_MUTATION_COLOR;
 
-  // Thin 3D PCB board rim extrusion on front-left and front-right edges of the zone slab
-  const slabDepth = node.depth === 1 ? ZONE_SLAB_DEPTH : 4;
+  const slabDepth = node.depth === 1 ? OUTER_PCB_SLAB_DEPTH : INNER_PCB_SLAB_DEPTH;
+  const subZoneExplodeLift = node.depth > 1 && explodeFactor > 0 ? explodeFactor * 14 : 0;
+
+  const ambientShadowPath = pointsToSvgPath(
+    [
+      toIso(rect.x + 2, rect.y + 2, -slabDepth - 6),
+      toIso(rect.x + rect.width + 2, rect.y + 2, -slabDepth - 6),
+      toIso(rect.x + rect.width + 2, rect.y + rect.height + 2, -slabDepth - 6),
+      toIso(rect.x + 2, rect.y + rect.height + 2, -slabDepth - 6),
+    ],
+    true,
+  );
+  const contactShadowPath = pointsToSvgPath(
+    [
+      toIso(rect.x, rect.y, -slabDepth - 2),
+      toIso(rect.x + rect.width, rect.y, -slabDepth - 2),
+      toIso(rect.x + rect.width, rect.y + rect.height, -slabDepth - 2),
+      toIso(rect.x, rect.y + rect.height, -slabDepth - 2),
+    ],
+    true,
+  );
+
   const leftRimPath = pointsToSvgPath(
     [
       toIso(rect.x, rect.y + rect.height, 0),
@@ -114,58 +139,112 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
     true,
   );
 
-  // Subtle inner silkscreen trace border inside expanded zone boards
-  const inset = 6;
+  const copperLayerPath = pointsToSvgPath(
+    [
+      toIso(rect.x, rect.y + rect.height, -slabDepth * 0.48),
+      toIso(rect.x + rect.width, rect.y + rect.height, -slabDepth * 0.48),
+      toIso(rect.x + rect.width, rect.y, -slabDepth * 0.48),
+    ],
+    false,
+  );
+  const frontCornerSpinePath = pointsToSvgPath(
+    [
+      toIso(rect.x + rect.width, rect.y + rect.height, 0),
+      toIso(rect.x + rect.width, rect.y + rect.height, -slabDepth),
+    ],
+    false,
+  );
+  const topEdgeSpecularPath = extrudeFrontVRidgePath(rect, 0);
+
+  // 4 Brushed Silver Cylindrical M3 Corner Mounting Screw Standoffs
+  const screwInset = node.depth === 1 ? 13 : 9;
+  const showCornerScrews = rect.width >= 96 && rect.height >= 76;
+  const cornerScrewPts = showCornerScrews
+    ? [
+        toIso(rect.x + screwInset, rect.y + screwInset, 0),
+        toIso(rect.x + rect.width - screwInset, rect.y + screwInset, 0),
+        toIso(rect.x + rect.width - screwInset, rect.y + rect.height - screwInset, 0),
+        toIso(rect.x + screwInset, rect.y + rect.height - screwInset, 0),
+      ]
+    : [];
+
+  const silkInset = node.depth === 1 ? 7 : 5;
   const innerSilkscreenPath =
-    hasVisibleChildren && rect.width > 40 && rect.height > 40
+    hasVisibleChildren && rect.width > 56 && rect.height > 56
       ? pointsToSvgPath(
           [
-            toIso(rect.x + inset, rect.y + inset, 0),
-            toIso(rect.x + rect.width - inset, rect.y + inset, 0),
-            toIso(rect.x + rect.width - inset, rect.y + rect.height - inset, 0),
-            toIso(rect.x + inset, rect.y + rect.height - inset, 0),
+            toIso(rect.x + silkInset, rect.y + silkInset, 0),
+            toIso(rect.x + rect.width - silkInset, rect.y + silkInset, 0),
+            toIso(rect.x + rect.width - silkInset, rect.y + rect.height - silkInset, 0),
+            toIso(rect.x + silkInset, rect.y + rect.height - silkInset, 0),
           ],
           true,
         )
       : '';
 
-  // Position top-edge title pill cleanly above the North-West upper lip of the isometric diamond
-  const topEdgeMid = toIso(rect.x + Math.min(rect.width * 0.22, 52), rect.y, 0);
-  const rawLabel = entity.shortLabel || entity.name;
+  const goldEdgeFingers =
+    node.depth === 1 && pcb.hasEdgeGoldFingers && rect.height >= 90 && !xrayMode
+      ? [0.22, 0.32, 0.42, 0.52, 0.62, 0.72].map((frac, idx) => {
+          const fy = rect.y + rect.height * frac;
+          const fh = Math.min(11, rect.height * 0.06);
+          return {
+            key: idx,
+            path: pointsToSvgPath(
+              [
+                toIso(rect.x + 1, fy, 0.4),
+                toIso(rect.x + 11, fy, 0.4),
+                toIso(rect.x + 11, fy + fh, 0.4),
+                toIso(rect.x + 1, fy + fh, 0.4),
+              ],
+              true,
+            ),
+          };
+        })
+      : [];
+
+  // Sleek Floating White `• LABEL` 3D Callout Pill
+  const topEdgeMid = toIso(rect.x + Math.min(rect.width * 0.24, 56), rect.y, 0);
+  const rawLabel = (entity.shortLabel || entity.name).toUpperCase();
   const pillLabel = truncateText(rawLabel, 22);
-  // Only show primarySpec on wide Root overview domain zones (never bloat compact drilled sub-zone pills!)
-  const primarySpec =
-    node.isOverviewZone && zoomScale >= 0.52 && entity.specs && entity.specs.length > 0
-      ? truncateText(entity.specs[0].value, 14)
-      : '';
   const countBadgeText = totalDescendantCount > 0 ? `+${totalDescendantCount}` : '';
 
-  const pillFontPx = 11.2;
-  const maxPillScale = node.isOverviewZone ? 1.72 : 1.32;
-  const pillFactor = lodLabelFactor(zoomScale, pillFontPx, maxPillScale, node.isOverviewZone ? 11.0 : 9.8);
-  const pillLiftY = (node.isOverviewZone ? 13 : 8) * pillFactor + (pillFactor > 1.35 ? 9 * (pillFactor - 1.35) : 0);
+  const pillFontPx = 10.0;
+  const maxPillScale = node.isOverviewZone ? 1.54 : 1.26;
+  const pillFactor = lodLabelFactor(
+    zoomScale,
+    pillFontPx,
+    maxPillScale,
+    node.isOverviewZone ? 10.4 : 9.4,
+  );
+  const pillLiftY =
+    (node.isOverviewZone ? 14 : 9) * pillFactor +
+    (pillFactor > 1.35 ? 8 * (pillFactor - 1.35) : 0) +
+    subZoneExplodeLift;
 
-  // Generous width for bold Space Grotesk titles so text never touches the +N badge (>= 8px gap)
-  const labelWidth = Math.min(192, Math.max(58, Math.ceil(pillLabel.length * 6.85) + 18));
-  const specWidth = primarySpec ? Math.min(104, Math.ceil(primarySpec.length * 5.3) + 12) : 0;
-  const countWidth = countBadgeText ? Math.max(25, Math.ceil(countBadgeText.length * 6.2) + 10) : 0;
-  const zoomBtnWidth = totalDescendantCount > 0 ? 19 : 0;
+  const labelWidth = Math.min(180, Math.max(52, Math.ceil(pillLabel.length * 6.35) + 12));
+  const countWidth = countBadgeText
+    ? Math.max(23, Math.ceil(countBadgeText.length * 5.8) + 8)
+    : 0;
+  const zoomBtnWidth = totalDescendantCount > 0 ? 18 : 0;
+  const ioFlagWidth = isFocused ? 54 : 0;
   const totalPillWidth =
-    10 + labelWidth + (specWidth > 0 ? specWidth + 5 : 0) + countWidth + zoomBtnWidth + 7;
-  const pillHeight = 22;
+    14 + labelWidth + countWidth + zoomBtnWidth + (ioFlagWidth > 0 ? ioFlagWidth + 5 : 0) + 6;
+  const pillHeight = 20.5;
 
   const showMat = renderPart === 'both' || renderPart === 'mat';
-  const showPill = renderPart === 'both' || renderPart === 'pill';
+  const showPill =
+    (renderPart === 'both' || renderPart === 'pill') &&
+    (showCalloutLabels || isHighlighted);
   const showCollapsedChrome = zoomScale >= LOD_SUBTITLE_MIN_SCALE;
 
   return (
     <g
       data-zone-id={showMat ? entity.id : undefined}
       data-zone-pill-id={showPill ? entity.id : undefined}
+      data-pcb-kind={pcb.kind}
       style={{
         cursor: 'pointer',
-        // Keep dimmed non-active zones clearly legible during flow playback
-        opacity: isDimmed ? 0.6 : 1,
+        opacity: isDimmed ? 0.62 : 1,
         transition: 'opacity 220ms ease',
       }}
       onClick={(e) => {
@@ -182,96 +261,194 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
       onMouseLeave={() => onHoverChange(null)}
     >
       {showMat && (
-        <>
-          {/* 3D extruded PCB board front-left & front-right bevel rims */}
+        <g
+          transform={
+            subZoneExplodeLift > 0 ? `translate(0, ${(-subZoneExplodeLift).toFixed(1)})` : undefined
+          }
+        >
+          {/* Soft architectural studio shadows under 3D PCB slab */}
+          <path
+            d={ambientShadowPath}
+            fill={isDark ? 'rgba(2, 6, 23, 0.45)' : 'rgba(15, 23, 42, 0.1)'}
+            opacity={xrayMode ? 0.14 : 1}
+            pointerEvents="none"
+          />
+          <path
+            d={contactShadowPath}
+            fill={isDark ? 'rgba(2, 6, 23, 0.62)' : 'rgba(15, 23, 42, 0.15)'}
+            opacity={xrayMode ? 0.16 : 1}
+            pointerEvents="none"
+          />
+
+          {/* Thick 3D Extruded PCB Left & Right Side-Wall Skirts */}
           <path
             d={leftRimPath}
-            fill={hexToRgba(shadeHexColor(baseColor, -0.35), theme === 'dark' ? 0.48 : 0.32)}
-            stroke={hexToRgba(strokeColor, 0.7)}
-            strokeWidth={1}
+            fill={pcb.leftWallFill}
+            fillOpacity={xrayMode ? 0.25 : 1}
+            stroke={xrayMode ? '#0284C7' : pcb.wallStroke}
+            strokeWidth={1.05}
             strokeLinejoin="round"
           />
           <path
             d={rightRimPath}
-            fill={hexToRgba(shadeHexColor(baseColor, -0.55), theme === 'dark' ? 0.56 : 0.38)}
-            stroke={hexToRgba(strokeColor, 0.7)}
-            strokeWidth={1}
+            fill={pcb.rightWallFill}
+            fillOpacity={xrayMode ? 0.25 : 1}
+            stroke={xrayMode ? '#0284C7' : pcb.wallStroke}
+            strokeWidth={1.05}
             strokeLinejoin="round"
           />
 
-          {/* Translucent Cloudcraft board top surface */}
+          {/* Internal multi-layer copper power/ground plane stripe along PCB edge */}
+          {!xrayMode && (
+            <path
+              d={copperLayerPath}
+              fill="none"
+              stroke={pcb.copperPlaneColor}
+              strokeWidth={0.95}
+              opacity={0.76}
+              pointerEvents="none"
+            />
+          )}
+          <path
+            d={frontCornerSpinePath}
+            fill="none"
+            stroke={isDark ? 'rgba(255, 255, 255, 0.32)' : 'rgba(255, 255, 255, 0.8)'}
+            strokeWidth={1}
+            pointerEvents="none"
+          />
+
+          {/* Theme-Aware Multi-Layer PCB Top Surface (Crisp Light Titanium/Mint in Light Mode!) */}
           <path
             d={topPath}
-            fill={hexToRgba(baseColor, fillAlpha)}
-            stroke={strokeColor}
-            strokeWidth={isFocused || isSelected ? 2.4 : isHovered ? 2 : 1.5}
+            fill={
+              xrayMode
+                ? isDark
+                  ? 'rgba(15, 23, 42, 0.22)'
+                  : 'rgba(224, 242, 254, 0.38)'
+                : node.depth > 1
+                  ? pcb.subZoneTopFill
+                  : pcb.topFill
+            }
+            stroke={xrayMode ? '#0284C7' : rimStroke}
+            strokeWidth={isFocused ? 2.5 : isSelected ? 2.2 : isHovered ? 1.85 : 1.25}
+            strokeDasharray={xrayMode ? '5 3.5' : undefined}
             strokeLinejoin="round"
             style={{
-              filter:
-                isFocused || isSelected
+              filter: isFocused
+                ? 'drop-shadow(0 0 12px rgba(245, 158, 11, 0.45))'
+                : isSelected
                   ? `drop-shadow(0 0 10px ${hexToRgba(baseColor, 0.35)})`
                   : undefined,
-              transition: 'fill 200ms ease, stroke-width 200ms ease',
             }}
           />
 
-          {/* Inner PCB silkscreen dashed guide rail */}
-          {innerSilkscreenPath && (
+          {!xrayMode && (
             <path
-              d={innerSilkscreenPath}
-              fill="none"
-              stroke={hexToRgba(baseColor, theme === 'dark' ? 0.25 : 0.2)}
-              strokeWidth={0.85}
-              strokeDasharray="5 4"
+              d={topPath}
+              fill={`url(#${ISO_SHADER_IDS.zoneBoardSheen})`}
               pointerEvents="none"
             />
           )}
 
-          {/* Mutated highlight border */}
+          {/* Crisp 1px top-edge specular V-ridge highlight */}
+          <path
+            d={topEdgeSpecularPath}
+            fill="none"
+            stroke={isFocused ? '#FEF08A' : pcb.rimHighlight}
+            strokeWidth={1.2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            pointerEvents="none"
+          />
+
+          {/* 24K Gold edge-connector fingers on ingress edge of Storage PCBs */}
+          {goldEdgeFingers.map((finger) => (
+            <path
+              key={finger.key}
+              d={finger.path}
+              fill={`url(#${ISO_SHADER_IDS.goldTop}) #FBBF24`}
+              stroke="#B45309"
+              strokeWidth={0.35}
+              pointerEvents="none"
+            />
+          ))}
+
+          {/* Subtle PCB silkscreen perimeter guide */}
+          {innerSilkscreenPath && (
+            <path
+              d={innerSilkscreenPath}
+              fill="none"
+              stroke={xrayMode ? 'rgba(2, 132, 199, 0.4)' : pcb.silkscreenStroke}
+              strokeWidth={0.8}
+              pointerEvents="none"
+            />
+          )}
+
+          {/* 4 Brushed Silver Cylindrical M3 Corner Mounting Screw Standoffs */}
+          {cornerScrewPts.map((pt, idx) => {
+            const rScale = node.depth === 1 ? 1 : 0.76;
+            return (
+              <g
+                key={idx}
+                transform={`translate(${pt.x.toFixed(1)}, ${pt.y.toFixed(1)}) scale(${rScale})`}
+                pointerEvents="none"
+              >
+                <ellipse
+                  cx={0}
+                  cy={0.4}
+                  rx={5.5}
+                  ry={3.2}
+                  fill={isDark ? 'rgba(148, 163, 184, 0.22)' : 'rgba(255, 255, 255, 0.65)'}
+                  stroke={isDark ? 'rgba(203, 213, 225, 0.45)' : '#94A3B8'}
+                  strokeWidth={0.65}
+                />
+                <ellipse cx={0} cy={0.3} rx={4.2} ry={2.45} fill={pcb.screwCollarFill} />
+                <ellipse
+                  cx={0}
+                  cy={-0.7}
+                  rx={4.0}
+                  ry={2.3}
+                  fill={`url(#${ISO_SHADER_IDS.m3ScrewTop}) #CBD5E1`}
+                  stroke={isDark ? '#CBD5E1' : '#94A3B8'}
+                  strokeWidth={0.55}
+                />
+                <ellipse cx={0} cy={-0.7} rx={1.4} ry={0.82} fill="#475569" />
+              </g>
+            );
+          })}
+
           {isMutated && (
             <path
               d={topPath}
               fill="none"
               stroke={mutationColor}
-              strokeWidth={2.5}
+              strokeWidth={2.6}
               strokeLinejoin="round"
               className="iso-mutation-ring"
             />
           )}
 
-          {/* Fallback inside-zone preview if a zone is ever rendered without expanded children */}
           {!hasVisibleChildren && (
             <g transform={`translate(${centerIso.x}, ${centerIso.y})`} pointerEvents="none">
               {showCollapsedChrome && (
                 <>
-                  <g transform="translate(0, -18)">
+                  <g transform="translate(0, -14)">
                     <IsoHardwareSculpture
                       entity={entity}
                       accentColor={baseColor}
                       theme={theme}
-                      scale={0.95}
+                      scale={1.06}
                       isHighlighted={isHighlighted}
                     />
                   </g>
-                  <text
-                    x={0}
-                    y={8}
-                    textAnchor="middle"
-                    fill={palette.text}
-                    fontSize={11.5}
-                    fontWeight={700}
-                    fontFamily="var(--font-display, 'Space Grotesk', sans-serif)"
-                  >
-                    {truncateText(rawLabel, 18)}
-                  </text>
-                  {previewChildren.slice(0, 3).map((ch, idx) => (
+                  {previewChildren.slice(0, 2).map((ch, idx) => (
                     <text
                       key={ch.id}
                       x={0}
-                      y={20 + idx * 10}
+                      y={16 + idx * 9.5}
                       textAnchor="middle"
-                      fill={palette.mutedText}
-                      fontSize={8}
+                      fill={isDark ? '#CBD5E1' : '#334155'}
+                      fontSize={7.8}
                       fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
                     >
                       · {truncateText(ch.label, 18)}
@@ -281,13 +458,13 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
               )}
             </g>
           )}
-        </>
+        </g>
       )}
 
-      {/* Crisp top-edge Cloudcraft zone nameplate pill */}
+      {/* Sleek Floating White `• LABEL` 3D Callout Pill (Counter-Transformed for Top-Down/Side-Stack!) */}
       {showPill && (
         <g
-          transform={`translate(${topEdgeMid.x.toFixed(1)}, ${(topEdgeMid.y - pillLiftY).toFixed(1)}) scale(${pillFactor.toFixed(3)}) translate(${(-totalPillWidth * 0.5).toFixed(1)}, ${(-pillHeight * 0.5).toFixed(1)})`}
+          transform={`${getCadCounterTransform(topEdgeMid.x, topEdgeMid.y - pillLiftY, cadViewPreset)} scale(${pillFactor.toFixed(3)}) translate(${(-totalPillWidth * 0.5).toFixed(1)}, ${(-pillHeight * 0.5).toFixed(1)})`}
         >
           <rect
             x={0}
@@ -295,79 +472,54 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
             width={totalPillWidth}
             height={pillHeight}
             rx={pillHeight * 0.5}
-            fill={palette.pillBg}
-            stroke={strokeColor}
-            strokeWidth={isHovered || isSelected || isFocused ? 1.85 : 1.35}
+            fill={isDark ? 'rgba(15, 23, 42, 0.96)' : '#FFFFFF'}
+            stroke={
+              isFocused
+                ? '#FBBF24'
+                : isSelected || isHovered
+                  ? baseColor
+                  : isDark
+                    ? '#334155'
+                    : '#CBD5E1'
+            }
+            strokeWidth={isHovered || isSelected || isFocused ? 1.75 : 1.1}
             style={{
-              filter: `drop-shadow(0 2px 5px ${palette.shadow})`,
+              filter: isDark
+                ? 'drop-shadow(0 3px 8px rgba(2, 6, 23, 0.6))'
+                : 'drop-shadow(0 3px 8px rgba(15, 23, 42, 0.12))',
             }}
           />
 
-          {/* Color indicator LED */}
-          <circle cx={10} cy={pillHeight * 0.5} r={3.8} fill={baseColor} />
+          <circle cx={10.5} cy={pillHeight * 0.5} r={3.2} fill={baseColor} />
 
-          {/* Zone title */}
           <text
-            x={18}
-            y={pillHeight * 0.5 + 3.8}
-            fill={palette.text}
+            x={18.5}
+            y={pillHeight * 0.5 + 3.4}
+            fill={isDark ? '#F8FAFC' : '#0F172A'}
             fontSize={pillFontPx}
             fontWeight={700}
-            fontFamily="var(--font-display, 'Space Grotesk', sans-serif)"
+            letterSpacing="0.03em"
+            fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
           >
             {pillLabel}
           </text>
 
-          {/* Primary hardware spec chip on zone header */}
-          {specWidth > 0 && (
-            <g transform={`translate(${10 + labelWidth}, 3.5)`}>
-              <rect
-                x={0}
-                y={0}
-                width={specWidth}
-                height={15}
-                rx={7.5}
-                fill={
-                  theme === 'dark'
-                    ? 'rgba(30, 41, 59, 0.9)'
-                    : 'rgba(241, 245, 249, 0.95)'
-                }
-                stroke={hexToRgba(baseColor, 0.35)}
-                strokeWidth={0.75}
-              />
-              <text
-                x={specWidth * 0.5}
-                y={10.5}
-                textAnchor="middle"
-                fill={theme === 'dark' ? '#93C5FD' : shadeHexColor(baseColor, -0.4)}
-                fontSize={8.5}
-                fontWeight={600}
-                fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
-              >
-                {primarySpec}
-              </text>
-            </g>
-          )}
-
-          {/* +N descendant count badge */}
           {countBadgeText && (
-            <g
-              transform={`translate(${10 + labelWidth + (specWidth > 0 ? specWidth + 4 : 0)}, 3)`}
-            >
+            <g transform={`translate(${14 + labelWidth}, 2.8)`}>
               <rect
                 x={0}
                 y={0}
                 width={countWidth}
-                height={16}
-                rx={8}
-                fill={hexToRgba(baseColor, theme === 'dark' ? 0.28 : 0.14)}
+                height={14.8}
+                rx={7.4}
+                fill={isDark ? 'rgba(30, 41, 59, 0.95)' : '#F1F5F9'}
               />
               <text
                 x={countWidth * 0.5}
-                y={11.2}
+                y={10.5}
                 textAnchor="middle"
-                fill={theme === 'dark' ? '#E2E8F0' : shadeHexColor(baseColor, -0.35)}
-                fontSize={9}
+                fill={isDark ? '#CBD5E1' : '#334155'}
+                fontSize={8.4}
                 fontWeight={700}
                 fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
                 style={{ fontVariantNumeric: 'tabular-nums' }}
@@ -377,10 +529,9 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
             </g>
           )}
 
-          {/* Drill-in zoom button */}
           {totalDescendantCount > 0 && (
             <g
-              transform={`translate(${10 + labelWidth + (specWidth > 0 ? specWidth + 4 : 0) + countWidth + 3}, 2.5)`}
+              transform={`translate(${14 + labelWidth + countWidth + 3}, 2.3)`}
               onClick={(e) => {
                 e.stopPropagation();
                 onDrillDown(entity.id);
@@ -389,18 +540,47 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
             >
               <title>{`Drill inside ${entity.name}`}</title>
               <circle
-                cx={8.5}
-                cy={8.5}
-                r={8.2}
-                fill={hexToRgba(baseColor, theme === 'dark' ? 0.28 : 0.14)}
+                cx={8}
+                cy={8}
+                r={7.8}
+                fill={hexToRgba(baseColor, isDark ? 0.28 : 0.14)}
               />
-              <g transform="translate(3, 3)">
+              <g transform="translate(2.6, 2.6)">
                 <ZoomIn
-                  size={11}
+                  size={10.6}
                   strokeWidth={2.2}
-                  color={theme === 'dark' ? '#F1F5F9' : shadeHexColor(baseColor, -0.3)}
+                  color={isDark ? '#F1F5F9' : shadeHexColor(baseColor, -0.3)}
                 />
               </g>
+            </g>
+          )}
+
+          {isFocused && (
+            <g
+              transform={`translate(${14 + labelWidth + countWidth + zoomBtnWidth + 5}, 2.3)`}
+              pointerEvents="none"
+            >
+              <rect
+                x={0}
+                y={0}
+                width={52}
+                height={15.8}
+                rx={7.9}
+                fill="#0F172A"
+                stroke="#FBBF24"
+                strokeWidth={1.25}
+              />
+              <text
+                x={26}
+                y={10.9}
+                textAnchor="middle"
+                fill="#FEF08A"
+                fontSize={7.9}
+                fontWeight={800}
+                fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+              >
+                ⚡ I/O
+              </text>
             </g>
           )}
         </g>

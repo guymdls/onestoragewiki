@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo } from 'react';
 import { AlertTriangle, PanelRightOpen } from 'lucide-react';
 import { IsoCanvas } from './components/iso';
 import {
@@ -12,6 +12,7 @@ import { APP_NAME, HOME_HREF, HOME_LABEL } from './config/app';
 import {
   computeCompareHighlight,
   getMutatedEntityIdsForStep,
+  getVisibleStepIndices,
   useAtlasStore,
 } from './store/atlasStore';
 
@@ -45,6 +46,7 @@ export function App() {
   const validation = useAtlasStore((s) => s.validation);
 
   const zoomEntityId = useAtlasStore((s) => s.zoomEntityId);
+  const layoutMode = useAtlasStore((s) => s.layoutMode);
   const selectedEntityId = useAtlasStore((s) => s.selectedEntityId);
   const selectedBusId = useAtlasStore((s) => s.selectedBusId);
 
@@ -61,12 +63,22 @@ export function App() {
   const viewMode = useAtlasStore((s) => s.viewMode);
   const theme = useAtlasStore((s) => s.theme);
 
+  const explodeFactor = useAtlasStore((s) => s.explodeFactor);
+  const showHeatsink = useAtlasStore((s) => s.showHeatsink);
+  const xrayMode = useAtlasStore((s) => s.xrayMode);
+  const showCalloutLabels = useAtlasStore((s) => s.showCalloutLabels);
+  const livePacketsActive = useAtlasStore((s) => s.livePacketsActive);
+  const cadViewPreset = useAtlasStore((s) => s.cadViewPreset);
+
   const searchOpen = useAtlasStore((s) => s.searchOpen);
   const flowPickerOpen = useAtlasStore((s) => s.flowPickerOpen);
   const comparePickerOpen = useAtlasStore((s) => s.comparePickerOpen);
   const inspectorOpen = useAtlasStore((s) => s.inspectorOpen);
 
   const setZoomEntityId = useAtlasStore((s) => s.setZoomEntityId);
+  const setLayoutMode = useAtlasStore((s) => s.setLayoutMode);
+  const setLayoutLevel = useAtlasStore((s) => s.setLayoutLevel);
+  const locateEntityOnCanvas = useAtlasStore((s) => s.locateEntityOnCanvas);
   const zoomOut = useAtlasStore((s) => s.zoomOut);
   const selectEntity = useAtlasStore((s) => s.selectEntity);
   const selectBus = useAtlasStore((s) => s.selectBus);
@@ -90,6 +102,15 @@ export function App() {
   const setViewMode = useAtlasStore((s) => s.setViewMode);
   const toggleTheme = useAtlasStore((s) => s.toggleTheme);
 
+  const setExplodeFactor = useAtlasStore((s) => s.setExplodeFactor);
+  const toggleExplode = useAtlasStore((s) => s.toggleExplode);
+  const setShowHeatsink = useAtlasStore((s) => s.setShowHeatsink);
+  const setXrayMode = useAtlasStore((s) => s.setXrayMode);
+  const setShowCalloutLabels = useAtlasStore((s) => s.setShowCalloutLabels);
+  const setLivePacketsActive = useAtlasStore((s) => s.setLivePacketsActive);
+  const setCadViewPreset = useAtlasStore((s) => s.setCadViewPreset);
+  const resetCadView = useAtlasStore((s) => s.resetCadView);
+
   const setSearchOpen = useAtlasStore((s) => s.setSearchOpen);
   const setFlowPickerOpen = useAtlasStore((s) => s.setFlowPickerOpen);
   const setComparePickerOpen = useAtlasStore((s) => s.setComparePickerOpen);
@@ -110,6 +131,19 @@ export function App() {
     const clamped = Math.max(0, Math.min(stepIndex, activeFlow.steps.length - 1));
     return activeFlow.steps[clamped] ?? null;
   }, [activeFlow, stepIndex]);
+
+  const visibleStepIndices = useMemo(
+    () => getVisibleStepIndices(activeFlow, triggerPath, paramValues),
+    [activeFlow, triggerPath, paramValues],
+  );
+
+  const handleQuickStartLiveFlow = useCallback(
+    (flowId: string) => {
+      selectFlow(flowId);
+      useAtlasStore.getState().setIsPlaying(true);
+    },
+    [selectFlow],
+  );
 
   const mutatedEntityIds = useMemo(
     () => getMutatedEntityIdsForStep(currentStep),
@@ -166,7 +200,7 @@ export function App() {
           state.selectBus(null);
           return;
         }
-        if (state.zoomEntityId !== null) {
+        if (state.zoomEntityId !== null || state.layoutMode !== 'auto') {
           state.zoomOut();
         }
         return;
@@ -248,21 +282,46 @@ export function App() {
             <IsoCanvas
               entities={entities}
               buses={buses}
+              flows={flows}
               activePlanes={activePlanes}
               zoomEntityId={zoomEntityId}
+              layoutMode={layoutMode}
               selectedEntityId={selectedEntityId}
               selectedLinkId={selectedBusId}
+              activeFlow={activeFlow}
               activeStep={currentStep}
+              activeStepIndex={stepIndex}
+              visibleStepIndices={visibleStepIndices}
               focusEntityId={currentStep?.focusEntityId ?? null}
               activeEntityIds={currentStep?.activeEntityIds ?? EMPTY_IDS}
               activeLinkIds={currentStep?.activeLinkIds ?? EMPTY_IDS}
               mutatedEntityIds={mutatedEntityIds}
               compareHighlight={compareHighlight}
               theme={theme}
+              explodeFactor={explodeFactor}
+              showHeatsink={showHeatsink}
+              xrayMode={xrayMode}
+              showCalloutLabels={showCalloutLabels}
+              livePacketsActive={livePacketsActive}
+              cadViewPreset={cadViewPreset}
               onSelectEntity={selectEntity}
               onSelectLink={selectBus}
               onDrillDown={setZoomEntityId}
               onZoomOut={zoomOut}
+              onSelectLevel={setLayoutLevel}
+              onLayoutModeChange={setLayoutMode}
+              onNavigateToZoom={setZoomEntityId}
+              onTogglePlane={togglePlane}
+              onExplodeFactorChange={setExplodeFactor}
+              onToggleExplode={toggleExplode}
+              onShowHeatsinkChange={setShowHeatsink}
+              onXrayModeChange={setXrayMode}
+              onShowCalloutLabelsChange={setShowCalloutLabels}
+              onLivePacketsActiveChange={setLivePacketsActive}
+              onCadViewPresetChange={setCadViewPreset}
+              onResetCadView={resetCadView}
+              onStartFlow={handleQuickStartLiveFlow}
+              onLocateEntity={locateEntityOnCanvas}
             />
           ) : (
             <Suspense fallback={<ViewLoading label="Loading micro view…" />}>
