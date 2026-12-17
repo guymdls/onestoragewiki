@@ -1,0 +1,100 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --font-sans: 'Inter', 'Space Grotesk', system-ui, -apple-system, sans-serif;
+  --font-display: 'Space Grotesk', 'Inter', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* Light engineering blueprint palette */
+  --atlas-canvas: #f8fafc;
+  --atlas-surface: #ffffff;
+  --atlas-elevated: #f1f5f9;
+  --atlas-border: #e2e8f0;
+  --atlas-border-strong: #cbd5e1;
+  --atlas-ink: #0f172a;
+  --atlas-muted: #475569;
+  --atlas-grid-line: #e2e8f0;
+  --atlas-grid-dot: rgba(15, 23, 42, 0.08);
+
+  /* Semantic Plane colors */
+  --plane-in-band: #2563eb;
+  --plane-control: #0891b2;
+  --plane-oob: #d97706;
+  --plane-security: #7c3aed;
+  --plane-mutation: #e11d48;
+}
+
+.dark,
+[data-theme='dark'] {
+  /* Dark systems architecture palette */
+  --atlas-canvas: #0b1120;
+  --atlas-surface: #0f172a;
+  --atlas-elevated: #1e293b;
+  --atlas-border: #1e293b;
+  --atlas-border-strong: #334155;
+  --atlas-ink: #f1f5f9;
+  --atlas-muted: #94a3b8;
+  --atlas-grid-line: #1e293b;
+  --atlas-grid-dot: rgba(148, 163, 184, 0.14);
+
+  --plane-in-band: #3b82f6;
+  --plane-control: #06b6d4;
+  --plane-oob: #f59e0b;
+  --plane-security: #a855f7;
+  --plane-mutation: #f43f5e;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  font-family: var(--font-sans);
+  background-color: var(--atlas-canvas);
+  color: var(--atlas-ink);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+code,
+pre,
+.font-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+h1,
+h2,
+h3,
+.font-display {
+  font-family: var(--font-display);
+}
+
+@keyframes isoPacketPulse {
+  from {
+    stroke-dashoffset: 28;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes isoMutationPulse {
+  0%,
+  100% {
+    stroke-opacity: 1;
+  }
+  50% {
+    stroke-opacity: 0.32;
+  }
+}
+
+.iso-packet-pulse {
+  animation: isoPacketPulse 0.85s linear infinite;
+}
+
+.iso-mutation-ring {
+  animation: isoMutationPulse 1.35s ease-in-out infinite;
+}

@@ -1,0 +1,728 @@
+import { z } from 'zod';
+
+const nonEmptyString = z.string().trim().min(1, 'Must be a non-empty string');
+
+export const PlaneIdValues = [
+  'in-band-data',
+  'control-admin',
+  'oob-management',
+  'security-crypto',
+  'mutation-fault',
+] as const;
+
+export type PlaneId = (typeof PlaneIdValues)[number];
+export const PlaneIdSchema = z.enum(PlaneIdValues);
+
+export const RequirementLevelValues = [
+  'mandatory',
+  'optional',
+  'conditional',
+  'prohibited',
+  'informative',
+  'recommended',
+] as const;
+
+export type RequirementLevel = (typeof RequirementLevelValues)[number];
+export const RequirementLevelSchema = z.enum(RequirementLevelValues);
+
+export interface SpecFieldOrRegister {
+  name: string;
+  offset?: string;
+  bits?: string;
+  size?: string;
+  access?: string;
+  value?: string;
+  description: string;
+}
+
+export const SpecFieldOrRegisterSchema: z.ZodType<SpecFieldOrRegister> = z.object({
+  name: nonEmptyString,
+  offset: z.string().optional(),
+  bits: z.string().optional(),
+  size: z.string().optional(),
+  access: z.string().optional(),
+  value: z.string().optional(),
+  description: z.string(),
+});
+
+export interface SpecOverlay {
+  specName: string;
+  sectionRef: string;
+  requirementLevel: RequirementLevel;
+  fieldsOrRegisters: SpecFieldOrRegister[];
+  notes: string;
+  sourceCitation: string;
+}
+
+export const SpecOverlaySchema: z.ZodType<SpecOverlay> = z.object({
+  specName: nonEmptyString,
+  sectionRef: nonEmptyString,
+  requirementLevel: RequirementLevelSchema,
+  fieldsOrRegisters: z.array(SpecFieldOrRegisterSchema),
+  notes: z.string(),
+  sourceCitation: nonEmptyString,
+});
+
+export const StateVisualKindValues = [
+  'CellMatrix',
+  'RingBuffer',
+  'BitfieldStrip',
+  'MappingTable',
+] as const;
+
+export type StateVisualKind = (typeof StateVisualKindValues)[number];
+export const StateVisualKindSchema = z.enum(StateVisualKindValues);
+
+export interface CellMatrixLegendItem {
+  state: string;
+  label: string;
+  color: string;
+}
+
+export interface CellMatrixCell {
+  id: string;
+  row: number;
+  col: number;
+  label: string;
+  hex?: string;
+  state: string;
+  tooltip?: string;
+  mutated?: boolean;
+}
+
+export interface CellMatrixVisual {
+  kind: 'CellMatrix';
+  title: string;
+  subtitle?: string;
+  columns: number;
+  rows: number;
+  legend: CellMatrixLegendItem[];
+  cells: CellMatrixCell[];
+}
+
+export const CellMatrixSchema = z.object({
+  kind: z.literal('CellMatrix'),
+  title: nonEmptyString,
+  subtitle: z.string().optional(),
+  columns: z.number().int().positive(),
+  rows: z.number().int().positive(),
+  legend: z.array(
+    z.object({
+      state: nonEmptyString,
+      label: nonEmptyString,
+      color: nonEmptyString,
+    }),
+  ),
+  cells: z.array(
+    z.object({
+      id: nonEmptyString,
+      row: z.number().int().nonnegative(),
+      col: z.number().int().nonnegative(),
+      label: z.string(),
+      hex: z.string().optional(),
+      state: nonEmptyString,
+      tooltip: z.string().optional(),
+      mutated: z.boolean().optional(),
+    }),
+  ),
+});
+
+export const RingBufferSlotStateValues = [
+  'free',
+  'queued',
+  'active',
+  'completed',
+  'error',
+  'reserved',
+] as const;
+
+export type RingBufferSlotState = (typeof RingBufferSlotStateValues)[number];
+export const RingBufferSlotStateSchema = z.enum(RingBufferSlotStateValues);
+
+export interface RingBufferPointer {
+  id: string;
+  label: string;
+  index: number;
+  color: string;
+}
+
+export interface RingBufferSlot {
+  index: number;
+  id: string;
+  label: string;
+  hex?: string;
+  state: RingBufferSlotState;
+  meta?: string;
+  mutated?: boolean;
+}
+
+export interface RingBufferVisual {
+  kind: 'RingBuffer';
+  title: string;
+  subtitle?: string;
+  capacity: number;
+  circular?: boolean;
+  pointers: RingBufferPointer[];
+  slots: RingBufferSlot[];
+}
+
+export const RingBufferSchema = z.object({
+  kind: z.literal('RingBuffer'),
+  title: nonEmptyString,
+  subtitle: z.string().optional(),
+  capacity: z.number().int().positive(),
+  circular: z.boolean().optional(),
+  pointers: z.array(
+    z.object({
+      id: nonEmptyString,
+      label: nonEmptyString,
+      index: z.number().int().nonnegative(),
+      color: nonEmptyString,
+    }),
+  ),
+  slots: z.array(
+    z.object({
+      index: z.number().int().nonnegative(),
+      id: nonEmptyString,
+      label: z.string(),
+      hex: z.string().optional(),
+      state: RingBufferSlotStateSchema,
+      meta: z.string().optional(),
+      mutated: z.boolean().optional(),
+    }),
+  ),
+});
+
+export interface BitfieldEnumOption {
+  label: string;
+  value: string;
+  hex: string;
+  notes?: string;
+}
+
+export interface BitfieldEntry {
+  id: string;
+  name: string;
+  msb: number;
+  lsb: number;
+  valueHex: string;
+  valueBin?: string;
+  description: string;
+  interactiveParamId?: string;
+  enumOptions?: BitfieldEnumOption[];
+  mutated?: boolean;
+}
+
+export interface BitfieldStripVisual {
+  kind: 'BitfieldStrip';
+  title: string;
+  subtitle?: string;
+  bitWidth: number;
+  fields: BitfieldEntry[];
+}
+
+export const BitfieldStripSchema = z.object({
+  kind: z.literal('BitfieldStrip'),
+  title: nonEmptyString,
+  subtitle: z.string().optional(),
+  bitWidth: z.number().int().positive(),
+  fields: z.array(
+    z.object({
+      id: nonEmptyString,
+      name: nonEmptyString,
+      msb: z.number().int().nonnegative(),
+      lsb: z.number().int().nonnegative(),
+      valueHex: z.string(),
+      valueBin: z.string().optional(),
+      description: z.string(),
+      interactiveParamId: z.string().optional(),
+      enumOptions: z
+        .array(
+          z.object({
+            label: nonEmptyString,
+            value: z.string(),
+            hex: z.string(),
+            notes: z.string().optional(),
+          }),
+        )
+        .optional(),
+      mutated: z.boolean().optional(),
+    }),
+  ),
+});
+
+export const MappingEntryStatusValues = [
+  'valid',
+  'invalidated',
+  'remapped',
+  'hit',
+  'miss',
+  'pending',
+] as const;
+
+export type MappingEntryStatus = (typeof MappingEntryStatusValues)[number];
+export const MappingEntryStatusSchema = z.enum(MappingEntryStatusValues);
+
+export interface MappingTableEntry {
+  id: string;
+  sourceKey: string;
+  sourceHex?: string;
+  targetValue: string;
+  targetHex?: string;
+  meta?: string;
+  status: MappingEntryStatus;
+  mutated?: boolean;
+}
+
+export interface MappingTableVisual {
+  kind: 'MappingTable';
+  title: string;
+  subtitle?: string;
+  sourceColumnLabel: string;
+  targetColumnLabel: string;
+  metaColumnLabel?: string;
+  entries: MappingTableEntry[];
+}
+
+export const MappingTableSchema = z.object({
+  kind: z.literal('MappingTable'),
+  title: nonEmptyString,
+  subtitle: z.string().optional(),
+  sourceColumnLabel: nonEmptyString,
+  targetColumnLabel: nonEmptyString,
+  metaColumnLabel: z.string().optional(),
+  entries: z.array(
+    z.object({
+      id: nonEmptyString,
+      sourceKey: z.string(),
+      sourceHex: z.string().optional(),
+      targetValue: z.string(),
+      targetHex: z.string().optional(),
+      meta: z.string().optional(),
+      status: MappingEntryStatusSchema,
+      mutated: z.boolean().optional(),
+    }),
+  ),
+});
+
+export type StateVisual =
+  | CellMatrixVisual
+  | RingBufferVisual
+  | BitfieldStripVisual
+  | MappingTableVisual;
+
+export const StateVisualSchema = z.discriminatedUnion('kind', [
+  CellMatrixSchema,
+  RingBufferSchema,
+  BitfieldStripSchema,
+  MappingTableSchema,
+]);
+
+export interface StateVisualPatch {
+  targetEntityId: string;
+  kind: StateVisualKind;
+  summary: string;
+  cellUpdates?: Array<{
+    cellId: string;
+    state?: string;
+    label?: string;
+    hex?: string;
+    tooltip?: string;
+    mutated?: boolean;
+  }>;
+  pointerUpdates?: Array<{
+    pointerId: string;
+    index: number;
+  }>;
+  slotUpdates?: Array<{
+    index: number;
+    label?: string;
+    hex?: string;
+    state?: RingBufferSlotState;
+    meta?: string;
+    mutated?: boolean;
+  }>;
+  bitfieldUpdates?: Array<{
+    fieldId: string;
+    valueHex?: string;
+    valueBin?: string;
+    description?: string;
+    mutated?: boolean;
+  }>;
+  mappingUpdates?: Array<{
+    entryId: string;
+    targetValue?: string;
+    targetHex?: string;
+    meta?: string;
+    status?: MappingEntryStatus;
+    mutated?: boolean;
+  }>;
+  visualOverride?: StateVisual;
+}
+
+export const StateVisualPatchSchema: z.ZodType<StateVisualPatch> = z.object({
+  targetEntityId: nonEmptyString,
+  kind: StateVisualKindSchema,
+  summary: z.string(),
+  cellUpdates: z
+    .array(
+      z.object({
+        cellId: nonEmptyString,
+        state: z.string().optional(),
+        label: z.string().optional(),
+        hex: z.string().optional(),
+        tooltip: z.string().optional(),
+        mutated: z.boolean().optional(),
+      }),
+    )
+    .optional(),
+  pointerUpdates: z
+    .array(
+      z.object({
+        pointerId: nonEmptyString,
+        index: z.number().int().nonnegative(),
+      }),
+    )
+    .optional(),
+  slotUpdates: z
+    .array(
+      z.object({
+        index: z.number().int().nonnegative(),
+        label: z.string().optional(),
+        hex: z.string().optional(),
+        state: RingBufferSlotStateSchema.optional(),
+        meta: z.string().optional(),
+        mutated: z.boolean().optional(),
+      }),
+    )
+    .optional(),
+  bitfieldUpdates: z
+    .array(
+      z.object({
+        fieldId: nonEmptyString,
+        valueHex: z.string().optional(),
+        valueBin: z.string().optional(),
+        description: z.string().optional(),
+        mutated: z.boolean().optional(),
+      }),
+    )
+    .optional(),
+  mappingUpdates: z
+    .array(
+      z.object({
+        entryId: nonEmptyString,
+        targetValue: z.string().optional(),
+        targetHex: z.string().optional(),
+        meta: z.string().optional(),
+        status: MappingEntryStatusSchema.optional(),
+        mutated: z.boolean().optional(),
+      }),
+    )
+    .optional(),
+  visualOverride: StateVisualSchema.optional(),
+});
+
+export interface Entity {
+  id: string;
+  name: string;
+  shortLabel: string;
+  category: string;
+  planeTags: PlaneId[];
+  parentId: string | null;
+  zoneColor: string;
+  iconType: string;
+  summary: string;
+  deepDetails: string;
+  defaultStateVisual?: StateVisual;
+  specOverlays: SpecOverlay[];
+  sourceCitation: string;
+}
+
+export const EntitySchema: z.ZodType<Entity> = z.object({
+  id: nonEmptyString,
+  name: nonEmptyString,
+  shortLabel: nonEmptyString,
+  category: nonEmptyString,
+  planeTags: z.array(PlaneIdSchema),
+  parentId: nonEmptyString.nullable(),
+  zoneColor: nonEmptyString,
+  iconType: nonEmptyString,
+  summary: z.string(),
+  deepDetails: z.string(),
+  defaultStateVisual: StateVisualSchema.optional(),
+  specOverlays: z.array(SpecOverlaySchema),
+  sourceCitation: nonEmptyString,
+});
+
+export interface BusLink {
+  id: string;
+  fromEntityId: string;
+  toEntityId: string;
+  plane: PlaneId;
+  label: string;
+  protocolLayers: string[];
+  summary: string;
+  specOverlays: SpecOverlay[];
+  sourceCitation: string;
+}
+
+export const BusLinkSchema: z.ZodType<BusLink> = z.object({
+  id: nonEmptyString,
+  fromEntityId: nonEmptyString,
+  toEntityId: nonEmptyString,
+  plane: PlaneIdSchema,
+  label: nonEmptyString,
+  protocolLayers: z.array(z.string()),
+  summary: z.string(),
+  specOverlays: z.array(SpecOverlaySchema),
+  sourceCitation: nonEmptyString,
+});
+
+export interface FlowParameterOption {
+  value: string;
+  label: string;
+  description?: string;
+}
+
+export interface FlowParameter {
+  id: string;
+  label: string;
+  type: 'boolean' | 'enum';
+  defaultValue: string | boolean;
+  options?: FlowParameterOption[];
+}
+
+export const FlowParameterSchema: z.ZodType<FlowParameter> = z.object({
+  id: nonEmptyString,
+  label: nonEmptyString,
+  type: z.enum(['boolean', 'enum']),
+  defaultValue: z.union([z.string(), z.boolean()]),
+  options: z
+    .array(
+      z.object({
+        value: z.string(),
+        label: nonEmptyString,
+        description: z.string().optional(),
+      }),
+    )
+    .optional(),
+});
+
+export interface FlowBranch {
+  label: string;
+  condition: string;
+  targetStepId: string;
+}
+
+export interface FlowStep {
+  id: string;
+  title: string;
+  explanation: string;
+  focusEntityId: string;
+  activeEntityIds: string[];
+  activeLinkIds: string[];
+  stateVisualPatches: StateVisualPatch[];
+  branches: FlowBranch[];
+  whenTriggerPaths?: string[];
+  whenParams?: Record<string, string | boolean>;
+  specOverlays: SpecOverlay[];
+  sourceCitation: string;
+}
+
+export const FlowStepSchema: z.ZodType<FlowStep> = z.object({
+  id: nonEmptyString,
+  title: nonEmptyString,
+  explanation: z.string(),
+  focusEntityId: nonEmptyString,
+  activeEntityIds: z.array(nonEmptyString),
+  activeLinkIds: z.array(nonEmptyString),
+  stateVisualPatches: z.array(StateVisualPatchSchema),
+  branches: z.array(
+    z.object({
+      label: nonEmptyString,
+      condition: z.string(),
+      targetStepId: nonEmptyString,
+    }),
+  ),
+  whenTriggerPaths: z.array(z.string()).optional(),
+  whenParams: z.record(z.string(), z.union([z.string(), z.boolean()])).optional(),
+  specOverlays: z.array(SpecOverlaySchema),
+  sourceCitation: nonEmptyString,
+});
+
+export interface Flow {
+  id: string;
+  title: string;
+  domain: string;
+  summary: string;
+  triggerPaths: string[];
+  parameters: FlowParameter[];
+  steps: FlowStep[];
+  sourceCitation: string;
+}
+
+export const FlowSchema: z.ZodType<Flow> = z.object({
+  id: nonEmptyString,
+  title: nonEmptyString,
+  domain: nonEmptyString,
+  summary: z.string(),
+  triggerPaths: z.array(z.string()),
+  parameters: z.array(FlowParameterSchema),
+  steps: z.array(FlowStepSchema),
+  sourceCitation: nonEmptyString,
+});
+
+export interface AtlasDataset {
+  entities: Entity[];
+  buses: BusLink[];
+  flows: Flow[];
+}
+
+export const AtlasDatasetSchema: z.ZodType<AtlasDataset> = z.object({
+  entities: z.array(EntitySchema),
+  buses: z.array(BusLinkSchema),
+  flows: z.array(FlowSchema),
+});
+
+export const ManifestSpecCategoryValues = ['specification', 'book', 'links'] as const;
+export type ManifestSpecCategory = (typeof ManifestSpecCategoryValues)[number];
+
+export interface ManifestSpecEntry {
+  id: string;
+  title: string;
+  category: ManifestSpecCategory;
+  version: string;
+  pageCount: number;
+  scope: string;
+  driveId: string;
+  pdfPath?: string;
+  tocPath?: string;
+  pagesPath?: string;
+}
+
+export interface ManifestEntitySummary {
+  id: string;
+  name: string;
+  category: string;
+  parentId: string | null;
+  summary?: string;
+}
+
+export interface ManifestEntityDomain {
+  domain: string;
+  title: string;
+  targetEntityFile: string;
+  targetBusFile: string;
+  governingSpecs: string[];
+  entities: ManifestEntitySummary[];
+}
+
+export interface ManifestBusSummary {
+  id: string;
+  fromEntityId: string;
+  toEntityId: string;
+  plane: PlaneId;
+  label: string;
+}
+
+export interface ManifestBusDomain {
+  domain: string;
+  title: string;
+  targetBusFile: string;
+  buses: ManifestBusSummary[];
+}
+
+export interface ManifestFlowSummary {
+  id: string;
+  title: string;
+  summary?: string;
+}
+
+export interface ManifestFlowFamily {
+  family: string;
+  title: string;
+  domain: string;
+  targetFlowFile: string;
+  governingSpecs: string[];
+  flows: ManifestFlowSummary[];
+}
+
+export interface AtlasManifest {
+  sourceMode: string;
+  driveFolderId: string;
+  corpusIndexDir: string;
+  specs: ManifestSpecEntry[];
+  entityDomains: ManifestEntityDomain[];
+  busDomains: ManifestBusDomain[];
+  flowFamilies: ManifestFlowFamily[];
+}
+
+export const AtlasManifestSchema: z.ZodType<AtlasManifest> = z.object({
+  sourceMode: nonEmptyString,
+  driveFolderId: nonEmptyString,
+  corpusIndexDir: nonEmptyString,
+  specs: z.array(
+    z.object({
+      id: nonEmptyString,
+      title: nonEmptyString,
+      category: z.enum(ManifestSpecCategoryValues),
+      version: z.string(),
+      pageCount: z.number().int().nonnegative(),
+      scope: z.string(),
+      driveId: nonEmptyString,
+      pdfPath: z.string().optional(),
+      tocPath: z.string().optional(),
+      pagesPath: z.string().optional(),
+    }),
+  ),
+  entityDomains: z.array(
+    z.object({
+      domain: nonEmptyString,
+      title: nonEmptyString,
+      targetEntityFile: nonEmptyString,
+      targetBusFile: nonEmptyString,
+      governingSpecs: z.array(z.string()),
+      entities: z.array(
+        z.object({
+          id: nonEmptyString,
+          name: nonEmptyString,
+          category: nonEmptyString,
+          parentId: nonEmptyString.nullable(),
+          summary: z.string().optional(),
+        }),
+      ),
+    }),
+  ),
+  busDomains: z.array(
+    z.object({
+      domain: nonEmptyString,
+      title: nonEmptyString,
+      targetBusFile: nonEmptyString,
+      buses: z.array(
+        z.object({
+          id: nonEmptyString,
+          fromEntityId: nonEmptyString,
+          toEntityId: nonEmptyString,
+          plane: PlaneIdSchema,
+          label: nonEmptyString,
+        }),
+      ),
+    }),
+  ),
+  flowFamilies: z.array(
+    z.object({
+      family: nonEmptyString,
+      title: nonEmptyString,
+      domain: nonEmptyString,
+      targetFlowFile: nonEmptyString,
+      governingSpecs: z.array(z.string()),
+      flows: z.array(
+        z.object({
+          id: nonEmptyString,
+          title: nonEmptyString,
+          summary: z.string().optional(),
+        }),
+      ),
+    }),
+  ),
+});

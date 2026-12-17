@@ -1,0 +1,237 @@
+/**
+ * Shareable deep links: mirrors key navigation state into the URL hash and
+ * restores it on load / on manual hash edits.
+ *
+ * Hash format (all keys optional, order-insensitive):
+ *   #zoom=<entityId>&sel=<entityId>&bus=<busId>&flow=<flowId>&cmp=<flowId>
+ *    &trig=<triggerPath>&step=<index>&view=iso|micro&theme=light|dark
+ *
+ * Every ID is validated against the loaded registry; unknown values are
+ * silently ignored so stale or hand-edited links degrade gracefully.
+ * Domain-agnostic: no IDs are hardcoded here.
+ */
+import { useAtlasStore, type AtlasState, type ViewMode } from '../store/atlasStore';
+import { applyDocumentTheme, isThemeMode, type ThemeMode } from './theme';
+
+export interface UrlState {
+  zoomEntityId?: string | null;
+  selectedEntityId?: string | null;
+  selectedBusId?: string | null;
+  activeFlowId?: string | null;
+  compareFlowId?: string | null;
+  triggerPath?: string | null;
+  stepIndex?: number;
+  viewMode?: ViewMode;
+  theme?: ThemeMode;
+}
+
+const KEYS = {
+  zoom: 'zoom',
+  sel: 'sel',
+  bus: 'bus',
+  flow: 'flow',
+  cmp: 'cmp',
+  trig: 'trig',
+  step: 'step',
+  view: 'view',
+  theme: 'theme',
+} as const;
+
+function isViewMode(value: unknown): value is ViewMode {
+  return value === 'iso' || value === 'micro';
+}
+
+export function parseHash(hash: string): UrlState {
+  const raw = hash.replace(/^#\/?\??/, '');
+  if (!raw) return {};
+  const params = new URLSearchParams(raw);
+  const out: UrlState = {};
+
+  const str = (key: string): string | undefined => {
+    const v = params.get(key);
+    return v !== null && v.trim() !== '' ? v : undefined;
+  };
+
+  const zoom = str(KEYS.zoom);
+  if (zoom !== undefined) out.zoomEntityId = zoom;
+  const sel = str(KEYS.sel);
+  if (sel !== undefined) out.selectedEntityId = sel;
+  const bus = str(KEYS.bus);
+  if (bus !== undefined) out.selectedBusId = bus;
+  const flow = str(KEYS.flow);
+  if (flow !== undefined) out.activeFlowId = flow;
+  const cmp = str(KEYS.cmp);
+  if (cmp !== undefined) out.compareFlowId = cmp;
+  const trig = str(KEYS.trig);
+  if (trig !== undefined) out.triggerPath = trig;
+
+  const step = str(KEYS.step);
+  if (step !== undefined && /^\d+$/.test(step)) {
+    out.stepIndex = Number.parseInt(step, 10);
+  }
+
+  const view = str(KEYS.view);
+  if (isViewMode(view)) out.viewMode = view;
+  const theme = str(KEYS.theme);
+  if (isThemeMode(theme)) out.theme = theme;
+
+  return out;
+}
+
+type SerializableSlice = Pick<
+  AtlasState,
+  | 'zoomEntityId'
+  | 'selectedEntityId'
+  | 'selectedBusId'
+  | 'activeFlowId'
+  | 'compareFlowId'
+  | 'compareEnabled'
+  | 'triggerPath'
+  | 'stepIndex'
+  | 'viewMode'
+  | 'theme'
+>;
+
+export function serializeState(state: SerializableSlice): string {
+  const params = new URLSearchParams();
+  if (state.zoomEntityId) params.set(KEYS.zoom, state.zoomEntityId);
+  if (state.selectedEntityId) params.set(KEYS.sel, state.selectedEntityId);
+  else if (state.selectedBusId) params.set(KEYS.bus, state.selectedBusId);
+  if (state.activeFlowId) {
+    params.set(KEYS.flow, state.activeFlowId);
+    if (state.compareEnabled && state.compareFlowId) {
+      params.set(KEYS.cmp, state.compareFlowId);
+    }
+    if (state.triggerPath) params.set(KEYS.trig, state.triggerPath);
+    params.set(KEYS.step, String(state.stepIndex));
+  }
+  if (state.viewMode !== 'iso') params.set(KEYS.view, state.viewMode);
+  params.set(KEYS.theme, state.theme);
+  return params.toString();
+}
+
+/** Apply a parsed URL state to the store, validating every ID. */
+export function applyUrlState(url: UrlState): void {
+  const store = useAtlasStore;
+  const { entities, buses, flows } = store.getState();
+  const entityIds = new Set(entities.map((e) => e.id));
+  const busIds = new Set(buses.map((b) => b.id));
+
+  if (url.theme && url.theme !== store.getState().theme) {
+    // Do not persist: a shared link should not overwrite the visitor's saved choice.
+    applyDocumentTheme(url.theme);
+    store.setState({ theme: url.theme });
+  }
+
+  const flow = url.activeFlowId ? flows.find((f) => f.id === url.activeFlowId) : undefined;
+  const state = store.getState();
+
+  if (flow) {
+    if (state.activeFlowId !== flow.id) state.selectFlow(flow.id);
+    if (url.triggerPath && flow.triggerPaths.includes(url.triggerPath)) {
+      if (store.getState().triggerPath !== url.triggerPath) {
+        store.getState().setTriggerPath(url.triggerPath);
+      }
+    }
+    if (url.stepIndex !== undefined && flow.steps.length > 0) {
+      const clamped = Math.max(0, Math.min(url.stepIndex, flow.steps.length - 1));
+      if (store.getState().stepIndex !== clamped) store.getState().setStepIndex(clamped);
+    }
+    const cmp = url.compareFlowId
+      ? flows.find((f) => f.id === url.compareFlowId && f.id !== flow.id)
+      : undefined;
+    const current = store.getState();
+    if (cmp) {
+      if (current.compareFlowId !== cmp.id || !current.compareEnabled) {
+        current.setCompareFlowId(cmp.id);
+      }
+    } else if (current.compareEnabled || current.compareFlowId) {
+      store.setState({ compareFlowId: null, compareEnabled: false });
+    }
+  } else if (state.activeFlowId) {
+    state.exitFlow();
+  }
+
+  // The link's zoom / selection are restored exactly (absent = root / nothing).
+  // An unknown ID keeps whatever the flow auto-focus chose (or root without a flow).
+  const patch: Partial<AtlasState> = {};
+  const current = store.getState();
+  let zoom: string | null = current.zoomEntityId;
+  if (url.zoomEntityId === undefined) zoom = null;
+  else if (entityIds.has(url.zoomEntityId ?? '')) zoom = url.zoomEntityId ?? null;
+  else if (!flow) zoom = null;
+  if (current.zoomEntityId !== zoom) patch.zoomEntityId = zoom;
+
+  const selValid = url.selectedEntityId ? entityIds.has(url.selectedEntityId) : false;
+  const busValid = url.selectedBusId ? busIds.has(url.selectedBusId) : false;
+  if (selValid) {
+    patch.selectedEntityId = url.selectedEntityId ?? null;
+    patch.selectedBusId = null;
+  } else if (busValid) {
+    patch.selectedBusId = url.selectedBusId ?? null;
+    patch.selectedEntityId = null;
+  } else if (!flow || (url.selectedEntityId === undefined && url.selectedBusId === undefined)) {
+    if (current.selectedEntityId !== null) patch.selectedEntityId = null;
+    if (current.selectedBusId !== null) patch.selectedBusId = null;
+  }
+
+  const view: ViewMode = url.viewMode ?? 'iso';
+  if (store.getState().viewMode !== view) patch.viewMode = view;
+
+  if (Object.keys(patch).length > 0) store.setState(patch);
+}
+
+function writeHash(serialized: string): void {
+  const next = serialized ? `#${serialized}` : '';
+  if (window.location.hash === next || (next === '' && window.location.hash === '')) return;
+  const { pathname, search } = window.location;
+  // replaceState: keep history clean and avoid triggering `hashchange`.
+  window.history.replaceState(window.history.state, '', `${pathname}${search}${next}`);
+}
+
+let started = false;
+
+/**
+ * Restore state from the current hash, then keep the hash in sync.
+ * Idempotent; returns a cleanup function.
+ */
+export function startUrlSync(): () => void {
+  if (typeof window === 'undefined' || started) return () => {};
+  started = true;
+
+  applyUrlState(parseHash(window.location.hash));
+
+  let lastWritten = '';
+  let pending = 0;
+  const flush = () => {
+    pending = 0;
+    const serialized = serializeState(useAtlasStore.getState());
+    if (serialized !== lastWritten) {
+      lastWritten = serialized;
+      writeHash(serialized);
+    }
+  };
+  flush();
+
+  const unsubscribe = useAtlasStore.subscribe(() => {
+    // Coalesce bursts of store updates (playback, drag) into one write per frame.
+    if (pending) return;
+    pending = window.requestAnimationFrame(flush);
+  });
+
+  const onHashChange = () => {
+    const serialized = window.location.hash.replace(/^#/, '');
+    if (serialized === lastWritten) return;
+    applyUrlState(parseHash(window.location.hash));
+    lastWritten = '';
+    flush();
+  };
+  window.addEventListener('hashchange', onHashChange);
+
+  return () => {
+    started = false;
+    unsubscribe();
+    if (pending) window.cancelAnimationFrame(pending);
+    window.removeEventListener('hashchange', onHashChange);
+  };
+}

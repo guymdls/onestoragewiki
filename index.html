@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>__APP_NAME__</title>
+    <meta name="description" content="__APP_TAGLINE__" />
+    <meta property="og:title" content="__APP_NAME__" />
+    <meta property="og:description" content="__APP_TAGLINE__" />
+    <meta property="og:type" content="website" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0b1120" media="(prefers-color-scheme: dark)" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M32 6 58 20 32 34 6 20Z' fill='%232563eb'/%3E%3Cpath d='M6 20v24l26 14V34Z' fill='%231e40af'/%3E%3Cpath d='M58 20v24L32 58V34Z' fill='%230891b2'/%3E%3C/svg%3E"
+    />
+    <script>
+      // Pre-paint theme: avoid a light flash for dark-mode visitors.
+      // Priority: #theme= in a shared link > saved choice > OS preference.
+      (function () {
+        try {
+          var m = /(?:^#|[#&?])theme=(light|dark)/.exec(location.hash);
+          var stored = null;
+          try { stored = localStorage.getItem(__THEME_STORAGE_KEY__); } catch (e) {}
+          var theme = m ? m[1]
+            : stored === 'light' || stored === 'dark' ? stored
+            : window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark'
+            : 'light';
+          var root = document.documentElement;
+          if (theme === 'dark') root.classList.add('dark');
+          root.setAttribute('data-theme', theme);
+          root.style.colorScheme = theme;
+        } catch (e) {}
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>__APP_NAME__ requires JavaScript to render its interactive diagrams.</noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

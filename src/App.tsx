@@ -1,0 +1,380 @@
+import { Suspense, lazy, useEffect, useMemo } from 'react';
+import { AlertTriangle, PanelRightOpen } from 'lucide-react';
+import { IsoCanvas } from './components/iso';
+import {
+  FlowPickerModal,
+  GlobalSearchModal,
+  InspectorDrawer,
+  StepScrubber,
+  TopBar,
+} from './components/shell';
+import { APP_NAME, HOME_HREF, HOME_LABEL } from './config/app';
+import {
+  computeCompareHighlight,
+  getMutatedEntityIdsForStep,
+  useAtlasStore,
+} from './store/atlasStore';
+
+// Heavy secondary view: loaded on demand the first time the user opens it.
+const MicroWorkspace = lazy(() =>
+  import('./components/micro/MicroWorkspace').then((m) => ({ default: m.MicroWorkspace })),
+);
+
+function ViewLoading({ label }: { label: string }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex h-full w-full items-center justify-center text-xs text-slate-500 dark:text-slate-400"
+    >
+      <span className="inline-flex items-center gap-2">
+        <span className="h-3 w-3 animate-spin rounded-full border-2 border-slate-300 border-t-blue-600 dark:border-slate-600 dark:border-t-blue-400" />
+        {label}
+      </span>
+    </div>
+  );
+}
+
+const EMPTY_IDS: string[] = [];
+const BASE_PLAYBACK_INTERVAL_MS = 2400;
+
+export function App() {
+  const entities = useAtlasStore((s) => s.entities);
+  const buses = useAtlasStore((s) => s.buses);
+  const flows = useAtlasStore((s) => s.flows);
+  const validation = useAtlasStore((s) => s.validation);
+
+  const zoomEntityId = useAtlasStore((s) => s.zoomEntityId);
+  const selectedEntityId = useAtlasStore((s) => s.selectedEntityId);
+  const selectedBusId = useAtlasStore((s) => s.selectedBusId);
+
+  const activeFlowId = useAtlasStore((s) => s.activeFlowId);
+  const compareFlowId = useAtlasStore((s) => s.compareFlowId);
+  const compareEnabled = useAtlasStore((s) => s.compareEnabled);
+  const triggerPath = useAtlasStore((s) => s.triggerPath);
+  const paramValues = useAtlasStore((s) => s.paramValues);
+  const stepIndex = useAtlasStore((s) => s.stepIndex);
+  const isPlaying = useAtlasStore((s) => s.isPlaying);
+  const playbackSpeed = useAtlasStore((s) => s.playbackSpeed);
+
+  const activePlanes = useAtlasStore((s) => s.activePlanes);
+  const viewMode = useAtlasStore((s) => s.viewMode);
+  const theme = useAtlasStore((s) => s.theme);
+
+  const searchOpen = useAtlasStore((s) => s.searchOpen);
+  const flowPickerOpen = useAtlasStore((s) => s.flowPickerOpen);
+  const comparePickerOpen = useAtlasStore((s) => s.comparePickerOpen);
+  const inspectorOpen = useAtlasStore((s) => s.inspectorOpen);
+
+  const setZoomEntityId = useAtlasStore((s) => s.setZoomEntityId);
+  const zoomOut = useAtlasStore((s) => s.zoomOut);
+  const selectEntity = useAtlasStore((s) => s.selectEntity);
+  const selectBus = useAtlasStore((s) => s.selectBus);
+  const selectFromSearch = useAtlasStore((s) => s.selectFromSearch);
+
+  const selectFlow = useAtlasStore((s) => s.selectFlow);
+  const exitFlow = useAtlasStore((s) => s.exitFlow);
+  const setCompareFlowId = useAtlasStore((s) => s.setCompareFlowId);
+  const toggleCompare = useAtlasStore((s) => s.toggleCompare);
+
+  const setTriggerPath = useAtlasStore((s) => s.setTriggerPath);
+  const setParamValue = useAtlasStore((s) => s.setParamValue);
+  const setStepIndex = useAtlasStore((s) => s.setStepIndex);
+  const jumpToStep = useAtlasStore((s) => s.jumpToStep);
+  const nextStep = useAtlasStore((s) => s.nextStep);
+  const prevStep = useAtlasStore((s) => s.prevStep);
+  const togglePlay = useAtlasStore((s) => s.togglePlay);
+  const setPlaybackSpeed = useAtlasStore((s) => s.setPlaybackSpeed);
+
+  const togglePlane = useAtlasStore((s) => s.togglePlane);
+  const setViewMode = useAtlasStore((s) => s.setViewMode);
+  const toggleTheme = useAtlasStore((s) => s.toggleTheme);
+
+  const setSearchOpen = useAtlasStore((s) => s.setSearchOpen);
+  const setFlowPickerOpen = useAtlasStore((s) => s.setFlowPickerOpen);
+  const setComparePickerOpen = useAtlasStore((s) => s.setComparePickerOpen);
+  const setInspectorOpen = useAtlasStore((s) => s.setInspectorOpen);
+
+  const activeFlow = useMemo(
+    () => flows.find((f) => f.id === activeFlowId) ?? null,
+    [flows, activeFlowId],
+  );
+
+  const compareFlow = useMemo(
+    () => flows.find((f) => f.id === compareFlowId) ?? null,
+    [flows, compareFlowId],
+  );
+
+  const currentStep = useMemo(() => {
+    if (!activeFlow || activeFlow.steps.length === 0) return null;
+    const clamped = Math.max(0, Math.min(stepIndex, activeFlow.steps.length - 1));
+    return activeFlow.steps[clamped] ?? null;
+  }, [activeFlow, stepIndex]);
+
+  const mutatedEntityIds = useMemo(
+    () => getMutatedEntityIdsForStep(currentStep),
+    [currentStep],
+  );
+
+  const compareHighlight = useMemo(() => {
+    if (!compareEnabled || !activeFlow || !compareFlow) return null;
+    return computeCompareHighlight(activeFlow, compareFlow, triggerPath, paramValues);
+  }, [compareEnabled, activeFlow, compareFlow, triggerPath, paramValues]);
+
+  // Playback interval scaled by playbackSpeed
+  useEffect(() => {
+    if (!isPlaying || !activeFlow) return;
+    const intervalMs = Math.max(300, Math.round(BASE_PLAYBACK_INTERVAL_MS / playbackSpeed));
+    const timer = window.setInterval(() => {
+      useAtlasStore.getState().nextStep();
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [isPlaying, activeFlow, playbackSpeed]);
+
+  // Global keyboard shortcuts (Space play/pause, ArrowLeft/ArrowRight step, Escape modals/exit)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target !== null &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if (e.key === 'Escape') {
+        const state = useAtlasStore.getState();
+        if (state.searchOpen) {
+          state.setSearchOpen(false);
+          return;
+        }
+        if (state.comparePickerOpen) {
+          state.setComparePickerOpen(false);
+          return;
+        }
+        if (state.flowPickerOpen) {
+          state.setFlowPickerOpen(false);
+          return;
+        }
+        if (state.activeFlowId) {
+          e.preventDefault();
+          state.exitFlow();
+          return;
+        }
+        if (state.selectedEntityId || state.selectedBusId) {
+          state.selectEntity(null);
+          state.selectBus(null);
+          return;
+        }
+        if (state.zoomEntityId !== null) {
+          state.zoomOut();
+        }
+        return;
+      }
+
+      if (isTyping || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      const state = useAtlasStore.getState();
+      if (state.searchOpen || state.flowPickerOpen || state.comparePickerOpen) {
+        return;
+      }
+
+      if (!state.activeFlowId) return;
+
+      if (e.code === 'Space') {
+        if (target && (target.tagName === 'BUTTON' || target.tagName === 'A')) {
+          return;
+        }
+        e.preventDefault();
+        state.togglePlay();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        state.prevStep();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        state.nextStep();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  return (
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-canvas text-ink">
+      {/* Top Toolbar */}
+      <TopBar
+        title={APP_NAME}
+        homeHref={HOME_HREF}
+        homeLabel={HOME_LABEL}
+        entities={entities}
+        flows={flows}
+        zoomEntityId={zoomEntityId}
+        onZoomChange={setZoomEntityId}
+        activePlanes={activePlanes}
+        onTogglePlane={togglePlane}
+        activeFlowId={activeFlowId}
+        compareFlowId={compareFlowId}
+        compareEnabled={compareEnabled}
+        onOpenFlowPicker={() => setFlowPickerOpen(true)}
+        onToggleCompare={toggleCompare}
+        onOpenComparePicker={() => setComparePickerOpen(true)}
+        onSelectCompareFlow={setCompareFlowId}
+        viewMode={viewMode}
+        onViewModeChange={setViewMode}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onOpenSearch={() => setSearchOpen(true)}
+      />
+
+      {/* Validation Warning Banner (if dynamic registry ever reports schema issues) */}
+      {!validation.ok && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 border-b border-amber-500/40 bg-amber-50 px-4 py-1.5 text-xs text-amber-900 dark:bg-amber-950/60 dark:text-amber-200"
+        >
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+          <span className="truncate font-mono">
+            Registry validation reported {validation.errors.length} issue(s):{' '}
+            {validation.errors[0]}
+          </span>
+        </div>
+      )}
+
+      {/* Middle Workspace Split: Left 65% Canvas/Micro, Right 35% Inspector */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
+        <main className="relative min-h-0 flex-1 overflow-hidden">
+          {viewMode === 'iso' ? (
+            <IsoCanvas
+              entities={entities}
+              buses={buses}
+              activePlanes={activePlanes}
+              zoomEntityId={zoomEntityId}
+              selectedEntityId={selectedEntityId}
+              selectedLinkId={selectedBusId}
+              activeStep={currentStep}
+              focusEntityId={currentStep?.focusEntityId ?? null}
+              activeEntityIds={currentStep?.activeEntityIds ?? EMPTY_IDS}
+              activeLinkIds={currentStep?.activeLinkIds ?? EMPTY_IDS}
+              mutatedEntityIds={mutatedEntityIds}
+              compareHighlight={compareHighlight}
+              theme={theme}
+              onSelectEntity={selectEntity}
+              onSelectLink={selectBus}
+              onDrillDown={setZoomEntityId}
+              onZoomOut={zoomOut}
+            />
+          ) : (
+            <Suspense fallback={<ViewLoading label="Loading micro view…" />}>
+              <MicroWorkspace
+                entities={entities}
+                selectedEntityId={selectedEntityId}
+                activeFlow={activeFlow}
+                stepIndex={stepIndex}
+                activeTriggerPath={triggerPath}
+                paramValues={paramValues}
+                onParamChange={setParamValue}
+                onSelectEntity={selectEntity}
+                onSwitchToIso={() => setViewMode('iso')}
+              />
+            </Suspense>
+          )}
+
+          {!inspectorOpen && (
+            <button
+              type="button"
+              onClick={() => setInspectorOpen(true)}
+              className="absolute right-3 top-3 z-20 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white/95 px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-md backdrop-blur-md hover:bg-slate-50 dark:border-slate-700 dark:bg-[#0F172A]/95 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <PanelRightOpen className="h-3.5 w-3.5" />
+              <span>Inspector</span>
+            </button>
+          )}
+        </main>
+
+        {inspectorOpen && (
+          <InspectorDrawer
+            entities={entities}
+            buses={buses}
+            flows={flows}
+            appTitle={APP_NAME}
+            selectedEntityId={selectedEntityId}
+            selectedBusId={selectedBusId}
+            activeFlow={activeFlow}
+            stepIndex={stepIndex}
+            activeTriggerPath={triggerPath}
+            paramValues={paramValues}
+            onParamChange={setParamValue}
+            onSelectEntity={selectEntity}
+            onDrillDown={setZoomEntityId}
+            onJumpToStep={jumpToStep}
+            onStartFlow={selectFlow}
+            onOpenMicroView={() => setViewMode('micro')}
+            onClose={() => setInspectorOpen(false)}
+          />
+        )}
+      </div>
+
+      {/* Bottom Dock: StepScrubber when a flow is active */}
+      {activeFlow && (
+        <div className="shrink-0 border-t border-slate-200/80 bg-canvas/90 pt-2 backdrop-blur-sm dark:border-slate-800/80">
+          <StepScrubber
+            flow={activeFlow}
+            stepIndex={stepIndex}
+            isPlaying={isPlaying}
+            playbackSpeed={playbackSpeed}
+            activeTriggerPath={triggerPath}
+            paramValues={paramValues}
+            onStepChange={setStepIndex}
+            onTogglePlay={togglePlay}
+            onPrevStep={prevStep}
+            onNextStep={nextStep}
+            onSpeedChange={setPlaybackSpeed}
+            onTriggerPathChange={setTriggerPath}
+            onParamChange={setParamValue}
+            onExitFlow={exitFlow}
+          />
+        </div>
+      )}
+
+      {/* Global Search Modal */}
+      <GlobalSearchModal
+        isOpen={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        entities={entities}
+        buses={buses}
+        flows={flows}
+        onSelectEntity={(entityId, suggestedZoomId) =>
+          selectFromSearch('entity', entityId, suggestedZoomId)
+        }
+        onSelectFlow={(flowId) => selectFlow(flowId)}
+        onSelectBus={(busId, suggestedZoomId) =>
+          selectFromSearch('bus', busId, suggestedZoomId)
+        }
+      />
+
+      {/* Primary Flow Picker Modal */}
+      <FlowPickerModal
+        isOpen={flowPickerOpen}
+        onClose={() => setFlowPickerOpen(false)}
+        flows={flows}
+        activeFlowId={activeFlowId}
+        mode="primary"
+        onSelectFlow={(flowId) => selectFlow(flowId)}
+      />
+
+      {/* Compare Flow B Picker Modal */}
+      <FlowPickerModal
+        isOpen={comparePickerOpen}
+        onClose={() => setComparePickerOpen(false)}
+        flows={flows}
+        activeFlowId={activeFlowId}
+        compareFlowId={compareFlowId}
+        mode="compare"
+        onSelectFlow={(flowId) => setCompareFlowId(flowId)}
+      />
+    </div>
+  );
+}
+
+export default App;
