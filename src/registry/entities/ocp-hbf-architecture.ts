@@ -115,6 +115,8 @@ export const entities: Entity[] = [
     summary:
       'High Bandwidth Flash cube (16 NAND dies, 16 host channels, 3072 GB/s effective BW) for AI/LLM weight & KV serving.',
     layoutTier: 2,
+    layerKind: 'physical-chassis',
+    elevationTier: 0,
     visualArchetype: 'hbf-cube',
     specs: [
       { label: 'Host Interface', value: '32 GT/s · 16-Ch UCIe-A' },

@@ -64,6 +64,7 @@ export function App() {
   const theme = useAtlasStore((s) => s.theme);
 
   const explodeFactor = useAtlasStore((s) => s.explodeFactor);
+  const showSpecLayers = useAtlasStore((s) => s.showSpecLayers);
   const showHeatsink = useAtlasStore((s) => s.showHeatsink);
   const xrayMode = useAtlasStore((s) => s.xrayMode);
   const showCalloutLabels = useAtlasStore((s) => s.showCalloutLabels);
@@ -104,6 +105,7 @@ export function App() {
 
   const setExplodeFactor = useAtlasStore((s) => s.setExplodeFactor);
   const toggleExplode = useAtlasStore((s) => s.toggleExplode);
+  const setShowSpecLayers = useAtlasStore((s) => s.setShowSpecLayers);
   const setShowHeatsink = useAtlasStore((s) => s.setShowHeatsink);
   const setXrayMode = useAtlasStore((s) => s.setXrayMode);
   const setShowCalloutLabels = useAtlasStore((s) => s.setShowCalloutLabels);
@@ -299,6 +301,7 @@ export function App() {
               compareHighlight={compareHighlight}
               theme={theme}
               explodeFactor={explodeFactor}
+              showSpecLayers={showSpecLayers}
               showHeatsink={showHeatsink}
               xrayMode={xrayMode}
               showCalloutLabels={showCalloutLabels}
@@ -314,6 +317,7 @@ export function App() {
               onTogglePlane={togglePlane}
               onExplodeFactorChange={setExplodeFactor}
               onToggleExplode={toggleExplode}
+              onShowSpecLayersChange={setShowSpecLayers}
               onShowHeatsinkChange={setShowHeatsink}
               onXrayModeChange={setXrayMode}
               onShowCalloutLabelsChange={setShowCalloutLabels}

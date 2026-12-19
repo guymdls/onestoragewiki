@@ -40,6 +40,53 @@ function formatDomainCodeTag(entity: Entity): string {
   return (cleaned || entity.category).toUpperCase();
 }
 
+/** Derive a concise architectural layer badge strictly from `entity.layerKind`. */
+function getLayerBadgeMeta(entity: Entity): { label: string; className: string } {
+  switch (entity.layerKind) {
+    case 'physical-chassis':
+      return {
+        label: 'PHYSICAL',
+        className:
+          'border border-slate-300/80 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200',
+      };
+    case 'physical-interconnect':
+      return {
+        label: 'FABRIC',
+        className:
+          'border border-amber-300/80 bg-amber-50 text-amber-800 dark:border-amber-700/70 dark:bg-amber-950/50 dark:text-amber-300',
+      };
+    case 'software-plane':
+      return {
+        label: 'SOFTWARE',
+        className:
+          'border border-dashed border-sky-400/80 bg-sky-50 text-sky-700 dark:border-sky-500/60 dark:bg-sky-950/40 dark:text-sky-300',
+      };
+    case 'protocol-plane':
+      return {
+        label: 'PROTOCOL',
+        className:
+          'border border-dashed border-blue-400/80 bg-blue-50 text-blue-700 dark:border-blue-500/60 dark:bg-blue-950/40 dark:text-blue-300',
+      };
+    case 'logical-plane':
+      return {
+        label: 'LOGICAL',
+        className:
+          'border border-dashed border-emerald-400/80 bg-emerald-50 text-emerald-700 dark:border-emerald-500/60 dark:bg-emerald-950/40 dark:text-emerald-300',
+      };
+    case 'compliance-plane':
+      return {
+        label: 'SPEC',
+        className:
+          'border border-dashed border-violet-400/80 bg-violet-50 text-violet-700 dark:border-violet-500/60 dark:bg-violet-950/40 dark:text-violet-300',
+      };
+    default:
+      return {
+        label: formatDomainCodeTag(entity),
+        className: 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400',
+      };
+  }
+}
+
 function SectionHeading({
   icon: Icon,
   children,
@@ -95,10 +142,21 @@ export function OverviewPanel({
   const orderedDomains = useMemo(
     () =>
       [...data.domains].sort(
-        (a, b) => (a.entity.layoutTier ?? 99) - (b.entity.layoutTier ?? 99),
+        (a, b) =>
+          (a.entity.elevationTier ?? 0) - (b.entity.elevationTier ?? 0) ||
+          (a.entity.layoutTier ?? 99) - (b.entity.layoutTier ?? 99) ||
+          a.entity.name.localeCompare(b.entity.name),
       ),
     [data.domains],
   );
+
+  const { physicalDomains, elevatedDomains } = useMemo(() => {
+    const physical = orderedDomains.filter((d) => (d.entity.elevationTier ?? 0) === 0);
+    const elevated = orderedDomains.filter((d) => (d.entity.elevationTier ?? 0) >= 1);
+    return { physicalDomains: physical, elevatedDomains: elevated };
+  }, [orderedDomains]);
+
+  const hasElevationGroups = physicalDomains.length > 0 && elevatedDomains.length > 0;
 
   const handleSelectDomain = useCallback(
     (entityId: string) => {
@@ -136,7 +194,7 @@ export function OverviewPanel({
 
       {/* Subsystem Directory */}
       {orderedDomains.length > 0 && (
-        <section className="space-y-1.5">
+        <section className="space-y-2">
           <SectionHeading
             icon={Layers}
             hint={
@@ -148,14 +206,19 @@ export function OverviewPanel({
             Subsystem Directory
           </SectionHeading>
 
-          <div className="space-y-1">
-            {orderedDomains.map((d) => {
-              const codeTag = formatDomainCodeTag(d.entity);
+          {(() => {
+            const renderDomainRow = (d: (typeof orderedDomains)[number]) => {
+              const badge = getLayerBadgeMeta(d.entity);
               const label = d.entity.shortLabel || d.entity.name;
+              const isFloatingLayer = (d.entity.elevationTier ?? 0) >= 1;
               return (
                 <div
                   key={d.entity.id}
-                  className="group flex items-center gap-1 rounded-lg border border-slate-200/90 bg-white transition-colors hover:border-blue-400/80 hover:bg-blue-50/35 dark:border-slate-800 dark:bg-slate-900/75 dark:hover:border-blue-500/70 dark:hover:bg-blue-950/25"
+                  className={`group flex items-center gap-1 rounded-lg border transition-colors hover:border-blue-400/80 hover:bg-blue-50/35 dark:hover:border-blue-500/70 dark:hover:bg-blue-950/25 ${
+                    isFloatingLayer
+                      ? 'border-dashed border-slate-300/90 bg-slate-50/60 dark:border-slate-700/90 dark:bg-slate-900/50'
+                      : 'border-slate-200/90 bg-white dark:border-slate-800 dark:bg-slate-900/75'
+                  }`}
                 >
                   <button
                     type="button"
@@ -171,8 +234,10 @@ export function OverviewPanel({
                     <span className="min-w-0 flex-1 truncate font-display text-xs font-semibold text-slate-900 transition-colors group-hover:text-blue-700 dark:text-slate-100 dark:group-hover:text-blue-300">
                       {label}
                     </span>
-                    <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                      {codeTag}
+                    <span
+                      className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[8.5px] font-semibold uppercase tracking-wider ${badge.className}`}
+                    >
+                      {badge.label}
                     </span>
                     <span
                       className="shrink-0 font-mono text-[10px] font-medium tabular-nums text-slate-400 dark:text-slate-500"
@@ -193,8 +258,40 @@ export function OverviewPanel({
                   </button>
                 </div>
               );
-            })}
-          </div>
+            };
+
+            if (!hasElevationGroups) {
+              return <div className="space-y-1">{orderedDomains.map(renderDomainRow)}</div>;
+            }
+
+            return (
+              <div className="space-y-2.5">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between px-0.5">
+                    <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                      PHYSICAL HARDWARE (Z=0)
+                    </span>
+                    <span className="font-mono text-[9px] tabular-nums text-slate-400 dark:text-slate-500">
+                      {physicalDomains.length}
+                    </span>
+                  </div>
+                  {physicalDomains.map(renderDomainRow)}
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between px-0.5">
+                    <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-400">
+                      PROTOCOL, LOGICAL &amp; SPEC LAYERS (Z+1 / Z+2)
+                    </span>
+                    <span className="font-mono text-[9px] tabular-nums text-slate-400 dark:text-slate-500">
+                      {elevatedDomains.length}
+                    </span>
+                  </div>
+                  {elevatedDomains.map(renderDomainRow)}
+                </div>
+              </div>
+            );
+          })()}
         </section>
       )}
 

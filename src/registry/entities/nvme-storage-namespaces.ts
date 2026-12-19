@@ -15,6 +15,9 @@ export const entities: Entity[] = [
     deepDetails:
       'Top-level logical storage container in an NVM Express subsystem partitioning physical non-volatile media across failure/communication Domains, wear-leveling Endurance Groups, deterministic NVM Sets, Flexible Data Placement (FDP) Reclaim Groups/RUHs/RUs, and I/O Command Set Namespaces (CSI 00h NVM, 01h Key Value, 02h Zoned Namespace).',
     layoutTier: 3,
+    layerKind: 'logical-plane',
+    elevationTier: 1,
+    physicalAnchorIds: ['ssd-soc-platform'],
     visualArchetype: 'nand-3d-stack',
     specs: [
       { label: 'Hierarchy', value: 'Domain -> EG -> NVM Set / RG -> NS' },

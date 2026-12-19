@@ -363,6 +363,45 @@ describe('validateAtlasDataset', () => {
     expect(validateManifest(manifest)).toEqual({ ok: true, errors: [] });
   });
 
+  it('accepts optional architectural Z-stack layer metadata and rejects invalid/dangling/self-referencing physicalAnchorIds', () => {
+    const dataset = makeValidDataset();
+    dataset.entities[0] = {
+      ...dataset.entities[0],
+      layerKind: 'physical-chassis',
+      elevationTier: 0,
+    };
+    dataset.entities[1] = {
+      ...dataset.entities[1],
+      layerKind: 'protocol-plane',
+      elevationTier: 1,
+      physicalAnchorIds: ['nvme-controller'],
+    };
+    dataset.entities[2] = {
+      ...dataset.entities[2],
+      layerKind: 'compliance-plane',
+      elevationTier: 2,
+      physicalAnchorIds: ['nvme-controller', 'nand-die-0'],
+    };
+
+    expect(validateAtlasDataset(dataset)).toEqual({ ok: true, errors: [] });
+
+    const selfRefDataset = makeValidDataset();
+    selfRefDataset.entities[1].physicalAnchorIds = ['nvme-sq-1'];
+    const selfRefRes = validateAtlasDataset(selfRefDataset);
+    expect(selfRefRes.ok).toBe(false);
+    expect(selfRefRes.errors.some((e) => e.includes('self-reference'))).toBe(true);
+
+    const danglingAnchorDataset = makeValidDataset();
+    danglingAnchorDataset.entities[1].physicalAnchorIds = ['missing-anchor'];
+    const danglingRes = validateAtlasDataset(danglingAnchorDataset);
+    expect(danglingRes.ok).toBe(false);
+    expect(danglingRes.errors.some((e) => e.includes('dangling physicalAnchorId'))).toBe(true);
+
+    const badTierDataset = makeValidDataset();
+    (badTierDataset.entities[0] as { elevationTier?: number }).elevationTier = 3;
+    expect(validateAtlasDataset(badTierDataset).ok).toBe(false);
+  });
+
   it('rejects self-cycles and multi-node parentId cycles', () => {
     const selfCycle = makeValidDataset();
     selfCycle.entities[0].parentId = 'nvme-controller';
@@ -468,6 +507,23 @@ describe('live registry and manifest on disk', () => {
     const liveDataset = loadAtlasRegistry();
     const result = validateAtlasDataset(liveDataset);
     expect(result).toEqual({ ok: true, errors: [] });
+  });
+
+  it('ensures every entity physicalAnchorId resolves to a real non-self entity ID in the live registry', () => {
+    const liveDataset = loadAtlasRegistry();
+    const entityIds = new Set(liveDataset.entities.map((entity) => entity.id));
+    let checkedAnchors = 0;
+
+    for (const entity of liveDataset.entities) {
+      if (!entity.physicalAnchorIds) continue;
+      for (const anchorId of entity.physicalAnchorIds) {
+        checkedAnchors += 1;
+        expect(anchorId).not.toBe(entity.id);
+        expect(entityIds.has(anchorId)).toBe(true);
+      }
+    }
+
+    expect(checkedAnchors).toBeGreaterThan(0);
   });
 
   it('validates src/registry/manifest.json when present on disk', () => {

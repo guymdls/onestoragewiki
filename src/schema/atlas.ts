@@ -432,6 +432,18 @@ export const EntitySpecItemSchema: z.ZodType<EntitySpecItem> = z.object({
   value: nonEmptyString,
 });
 
+export const ArchitecturalLayerKindValues = [
+  'physical-chassis',
+  'physical-interconnect',
+  'software-plane',
+  'protocol-plane',
+  'logical-plane',
+  'compliance-plane',
+] as const;
+
+export type ArchitecturalLayerKind = (typeof ArchitecturalLayerKindValues)[number];
+export const ArchitecturalLayerKindSchema = z.enum(ArchitecturalLayerKindValues);
+
 export interface Entity {
   id: string;
   name: string;
@@ -445,6 +457,9 @@ export interface Entity {
   deepDetails: string;
   specs?: EntitySpecItem[];
   layoutTier?: number;
+  layerKind?: ArchitecturalLayerKind;
+  elevationTier?: 0 | 1 | 2;
+  physicalAnchorIds?: string[];
   /**
    * Generic 3D isometric hardware sculpture token (e.g. 'cpu-socket' | 'gpu-accelerator' |
    * 'dram-dimm' | 'root-complex' | 'switch-fabric' | 'controller-asic' | 'nand-3d-stack' |
@@ -470,6 +485,9 @@ export const EntitySchema: z.ZodType<Entity> = z.object({
   deepDetails: z.string(),
   specs: z.array(EntitySpecItemSchema).optional(),
   layoutTier: z.number().int().min(0).max(8).optional(),
+  layerKind: ArchitecturalLayerKindSchema.optional(),
+  elevationTier: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
+  physicalAnchorIds: z.array(nonEmptyString).optional(),
   visualArchetype: z.string().trim().min(1).optional(),
   defaultStateVisual: StateVisualSchema.optional(),
   specOverlays: z.array(SpecOverlaySchema),
@@ -621,11 +639,33 @@ export interface AtlasDataset {
   flows: Flow[];
 }
 
-export const AtlasDatasetSchema: z.ZodType<AtlasDataset> = z.object({
-  entities: z.array(EntitySchema),
-  buses: z.array(BusLinkSchema),
-  flows: z.array(FlowSchema),
-});
+export const AtlasDatasetSchema: z.ZodType<AtlasDataset> = z
+  .object({
+    entities: z.array(EntitySchema),
+    buses: z.array(BusLinkSchema),
+    flows: z.array(FlowSchema),
+  })
+  .superRefine((dataset, ctx) => {
+    const entityIds = new Set(dataset.entities.map((entity) => entity.id));
+    dataset.entities.forEach((entity, entityIdx) => {
+      if (!entity.physicalAnchorIds) return;
+      entity.physicalAnchorIds.forEach((anchorId, anchorIdx) => {
+        if (anchorId === entity.id) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['entities', entityIdx, 'physicalAnchorIds', anchorIdx],
+            message: `Entity "${entity.id}" physicalAnchorIds cannot self-reference "${anchorId}"`,
+          });
+        } else if (!entityIds.has(anchorId)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['entities', entityIdx, 'physicalAnchorIds', anchorIdx],
+            message: `Entity "${entity.id}" references dangling physicalAnchorId "${anchorId}"`,
+          });
+        }
+      });
+    });
+  });
 
 export const ManifestSpecCategoryValues = ['specification', 'book', 'links'] as const;
 export type ManifestSpecCategory = (typeof ManifestSpecCategoryValues)[number];

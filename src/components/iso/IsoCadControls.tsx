@@ -10,6 +10,8 @@ export interface IsoCadControlsProps {
   explodeFactor: number;
   onExplodeFactorChange: (factor: number) => void;
   onToggleExplode: () => void;
+  showSpecLayers?: boolean;
+  onShowSpecLayersChange?: (show: boolean) => void;
   showHeatsink: boolean;
   onShowHeatsinkChange: (show: boolean) => void;
   xrayMode: boolean;
@@ -85,6 +87,8 @@ export const IsoCadControls: React.FC<IsoCadControlsProps> = ({
   explodeFactor,
   onExplodeFactorChange,
   onToggleExplode,
+  showSpecLayers = true,
+  onShowSpecLayersChange,
   xrayMode,
   onXrayModeChange,
   showCalloutLabels,
@@ -187,7 +191,7 @@ export const IsoCadControls: React.FC<IsoCadControlsProps> = ({
                 color: explodePercent > 0 ? (isDark ? '#38BDF8' : '#0284C7') : palette.text,
               }}
             >
-              {explodePercent > 5 ? 'Collapse' : 'Explode'}
+              {explodePercent >= 46 ? 'Collapse' : 'Explode'}
             </button>
           </div>
         </div>
@@ -208,6 +212,30 @@ export const IsoCadControls: React.FC<IsoCadControlsProps> = ({
         className="flex flex-col gap-1.5 border-t pt-1.5 text-[11px] font-medium"
         style={{ borderColor: isDark ? 'rgba(51, 65, 85, 0.6)' : '#F1F5F9' }}
       >
+        <div className="flex items-center justify-between gap-2">
+          <span className="flex min-w-0 items-center gap-1.5 truncate">
+            <span
+              aria-hidden
+              className="inline-block h-2.5 w-2.5 shrink-0 rounded-[3px] border border-dashed"
+              style={{
+                backgroundColor: showSpecLayers
+                  ? isDark
+                    ? 'rgba(56, 189, 248, 0.24)'
+                    : 'rgba(14, 165, 233, 0.18)'
+                  : 'transparent',
+                borderColor: '#0284C7',
+              }}
+            />
+            <span className="truncate">SW &amp; Spec Glass</span>
+          </span>
+          <PillSwitch
+            checked={showSpecLayers}
+            onChange={() => onShowSpecLayersChange?.(!showSpecLayers)}
+            activeColor="#0284C7"
+            isDark={isDark}
+            ariaLabel="Toggle SW & Spec Glass layers"
+          />
+        </div>
         <div className="flex items-center justify-between gap-2">
           <span className="truncate">X-Ray / Wireframe</span>
           <PillSwitch

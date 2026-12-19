@@ -11,6 +11,8 @@ export const entities: Entity[] = [
     zoneColor: '#0EA5E9',
     iconType: 'server',
     layoutTier: 0,
+    layerKind: 'physical-chassis',
+    elevationTier: 0,
     visualArchetype: 'cpu-socket',
     specs: [
       { label: 'Compute Complex', value: 'Multi-Core xPU + AI GPU' },
@@ -70,6 +72,9 @@ export const entities: Entity[] = [
     parentId: 'host-system',
     zoneColor: '#38BDF8',
     iconType: 'terminal',
+    layerKind: 'software-plane',
+    elevationTier: 1,
+    physicalAnchorIds: ['host-system'],
     visualArchetype: 'software-stack',
     specs: [
       { label: 'Async Ring IPC', value: 'Linux io_uring SQ/CQ mmap' },
@@ -210,6 +215,9 @@ export const entities: Entity[] = [
     parentId: 'host-system',
     zoneColor: '#0284C7',
     iconType: 'layers',
+    layerKind: 'software-plane',
+    elevationTier: 1,
+    physicalAnchorIds: ['host-system'],
     visualArchetype: 'software-stack',
     specs: [
       { label: 'Storage Stack', value: 'VFS -> blk-mq -> nvme.ko' },

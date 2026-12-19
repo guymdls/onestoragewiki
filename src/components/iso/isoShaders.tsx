@@ -1,5 +1,10 @@
 import React from 'react';
-import type { Entity, InterconnectMedium, PlaneId } from '../../schema/atlas';
+import type {
+  ArchitecturalLayerKind,
+  Entity,
+  InterconnectMedium,
+  PlaneId,
+} from '../../schema/atlas';
 
 /**
  * Shared SVG gradient and filter IDs mounted once per `<svg>` via `<IsoSvgDefs theme={theme} />`.
@@ -48,6 +53,15 @@ export const ISO_SHADER_IDS = {
   pcbLightLavenderTop: 'iso-shader-pcb-light-lavender-top',
   pcbLightLavenderLeft: 'iso-shader-pcb-light-lavender-left',
   pcbLightLavenderRight: 'iso-shader-pcb-light-lavender-right',
+  pcbLightTealTop: 'iso-shader-pcb-light-teal-top',
+  pcbLightTealLeft: 'iso-shader-pcb-light-teal-left',
+  pcbLightTealRight: 'iso-shader-pcb-light-teal-right',
+  pcbDarkTealTop: 'iso-shader-pcb-dark-teal-top',
+  pcbDarkTealLeft: 'iso-shader-pcb-dark-teal-left',
+  pcbDarkTealRight: 'iso-shader-pcb-dark-teal-right',
+
+  // Floating Holographic Glass Specular Diagonal Sheen
+  glassSpecularSheen: 'iso-shader-glass-specular-sheen',
 
   // Light-Theme Satin Emerald Chip Interposer
   interposerLightGreenTop: 'iso-shader-interposer-light-green-top',
@@ -76,7 +90,216 @@ export const ISO_SHADER_IDS = {
   ledGlowFilter: 'iso-filter-led-glow',
 } as const;
 
-export type PcbBoardThemeKind = 'navy-motherboard' | 'emerald-storage' | 'slate-mezzanine';
+export type PcbBoardThemeKind =
+  | 'navy-motherboard'
+  | 'emerald-storage'
+  | 'teal-stacked'
+  | 'slate-mezzanine';
+
+export interface FloatingGlassMaterial {
+  tag: string;
+  stroke: string;
+  accentDot: string;
+  topFill: string;
+  leftRimFill: string;
+  rightRimFill: string;
+  wireTileFill: string;
+  wireTileStroke: string;
+  beamColor: string;
+  pillBadgeBg: string;
+  pillBadgeText: string;
+  labelColor: string;
+  glow: string;
+}
+
+/**
+ * Domain-agnostic frosted holographic glass palette for floating Z+1 / Z+2 planes.
+ * Driven strictly by `layerKind`, `planeTags`, and `theme`.
+ */
+export function resolveFloatingGlassMaterial(
+  layerKind: ArchitecturalLayerKind | undefined,
+  planeTags: PlaneId[],
+  theme: 'light' | 'dark' = 'light',
+): FloatingGlassMaterial {
+  const isDark = theme === 'dark';
+
+  if (layerKind === 'software-plane') {
+    return isDark
+      ? {
+          tag: 'SW',
+          stroke: '#38BDF8',
+          accentDot: '#38BDF8',
+          topFill: 'rgba(56, 189, 248, 0.20)',
+          leftRimFill: 'rgba(56, 189, 248, 0.28)',
+          rightRimFill: 'rgba(2, 132, 199, 0.36)',
+          wireTileFill: 'rgba(14, 165, 233, 0.16)',
+          wireTileStroke: 'rgba(125, 211, 252, 0.68)',
+          beamColor: '#38BDF8',
+          pillBadgeBg: 'rgba(56, 189, 248, 0.22)',
+          pillBadgeText: '#BAE6FD',
+          labelColor: '#E0F2FE',
+          glow: 'rgba(56, 189, 248, 0.45)',
+        }
+      : {
+          tag: 'SW',
+          stroke: '#0284C7',
+          accentDot: '#0284C7',
+          topFill: 'rgba(14, 165, 233, 0.16)',
+          leftRimFill: 'rgba(14, 165, 233, 0.26)',
+          rightRimFill: 'rgba(2, 132, 199, 0.30)',
+          wireTileFill: 'rgba(224, 242, 254, 0.52)',
+          wireTileStroke: 'rgba(2, 132, 199, 0.65)',
+          beamColor: '#0284C7',
+          pillBadgeBg: 'rgba(14, 165, 233, 0.14)',
+          pillBadgeText: '#0369A1',
+          labelColor: '#0C4A6E',
+          glow: 'rgba(14, 165, 233, 0.38)',
+        };
+  }
+
+  if (layerKind === 'protocol-plane') {
+    return isDark
+      ? {
+          tag: 'PROTOCOL',
+          stroke: '#60A5FA',
+          accentDot: '#3B82F6',
+          topFill: 'rgba(59, 130, 246, 0.22)',
+          leftRimFill: 'rgba(59, 130, 246, 0.30)',
+          rightRimFill: 'rgba(37, 99, 235, 0.38)',
+          wireTileFill: 'rgba(37, 99, 235, 0.18)',
+          wireTileStroke: 'rgba(147, 197, 253, 0.70)',
+          beamColor: '#60A5FA',
+          pillBadgeBg: 'rgba(59, 130, 246, 0.24)',
+          pillBadgeText: '#BFDBFE',
+          labelColor: '#DBEAFE',
+          glow: 'rgba(59, 130, 246, 0.48)',
+        }
+      : {
+          tag: 'PROTOCOL',
+          stroke: '#2563EB',
+          accentDot: '#2563EB',
+          topFill: 'rgba(37, 99, 235, 0.15)',
+          leftRimFill: 'rgba(37, 99, 235, 0.24)',
+          rightRimFill: 'rgba(29, 78, 216, 0.29)',
+          wireTileFill: 'rgba(219, 234, 254, 0.52)',
+          wireTileStroke: 'rgba(37, 99, 235, 0.65)',
+          beamColor: '#2563EB',
+          pillBadgeBg: 'rgba(37, 99, 235, 0.13)',
+          pillBadgeText: '#1D4ED8',
+          labelColor: '#1E3A8A',
+          glow: 'rgba(37, 99, 235, 0.38)',
+        };
+  }
+
+  if (layerKind === 'logical-plane') {
+    return isDark
+      ? {
+          tag: 'LOGICAL',
+          stroke: '#34D399',
+          accentDot: '#10B981',
+          topFill: 'rgba(52, 211, 153, 0.20)',
+          leftRimFill: 'rgba(52, 211, 153, 0.28)',
+          rightRimFill: 'rgba(16, 185, 129, 0.36)',
+          wireTileFill: 'rgba(16, 185, 129, 0.16)',
+          wireTileStroke: 'rgba(110, 231, 183, 0.68)',
+          beamColor: '#34D399',
+          pillBadgeBg: 'rgba(52, 211, 153, 0.22)',
+          pillBadgeText: '#A7F3D0',
+          labelColor: '#D1FAE5',
+          glow: 'rgba(52, 211, 153, 0.45)',
+        }
+      : {
+          tag: 'LOGICAL',
+          stroke: '#059669',
+          accentDot: '#059669',
+          topFill: 'rgba(16, 185, 129, 0.16)',
+          leftRimFill: 'rgba(16, 185, 129, 0.25)',
+          rightRimFill: 'rgba(5, 150, 105, 0.30)',
+          wireTileFill: 'rgba(209, 250, 229, 0.52)',
+          wireTileStroke: 'rgba(5, 150, 105, 0.65)',
+          beamColor: '#059669',
+          pillBadgeBg: 'rgba(16, 185, 129, 0.14)',
+          pillBadgeText: '#047857',
+          labelColor: '#064E3B',
+          glow: 'rgba(16, 185, 129, 0.38)',
+        };
+  }
+
+  // 'compliance-plane' (or generic floating spec plane fallback):
+  // Dedicated OOB & Security planes (with oob-management + security-crypto, without control-admin)
+  // render warm Amber 'OOB & SEC' glass; cross-cutting compliance profiles with control-admin
+  // render crisp Violet-Purple 'SPEC' glass matching OverviewPanel badges.
+  const isOobAndSecDedicated =
+    planeTags.includes('oob-management') &&
+    planeTags.includes('security-crypto') &&
+    !planeTags.includes('control-admin');
+
+  if (isOobAndSecDedicated) {
+    return isDark
+      ? {
+          tag: 'OOB & SEC',
+          stroke: '#FBBF24',
+          accentDot: '#F59E0B',
+          topFill: 'rgba(251, 191, 36, 0.19)',
+          leftRimFill: 'rgba(251, 191, 36, 0.28)',
+          rightRimFill: 'rgba(217, 119, 6, 0.35)',
+          wireTileFill: 'rgba(245, 158, 11, 0.16)',
+          wireTileStroke: 'rgba(252, 211, 77, 0.68)',
+          beamColor: '#FBBF24',
+          pillBadgeBg: 'rgba(251, 191, 36, 0.22)',
+          pillBadgeText: '#FDE68A',
+          labelColor: '#FEF3C7',
+          glow: 'rgba(251, 191, 36, 0.45)',
+        }
+      : {
+          tag: 'OOB & SEC',
+          stroke: '#D97706',
+          accentDot: '#D97706',
+          topFill: 'rgba(245, 158, 11, 0.15)',
+          leftRimFill: 'rgba(245, 158, 11, 0.24)',
+          rightRimFill: 'rgba(217, 119, 6, 0.30)',
+          wireTileFill: 'rgba(254, 243, 199, 0.54)',
+          wireTileStroke: 'rgba(217, 119, 6, 0.65)',
+          beamColor: '#D97706',
+          pillBadgeBg: 'rgba(245, 158, 11, 0.15)',
+          pillBadgeText: '#B45309',
+          labelColor: '#78350F',
+          glow: 'rgba(217, 119, 6, 0.38)',
+        };
+  }
+
+  return isDark
+    ? {
+        tag: 'SPEC',
+        stroke: '#A78BFA',
+        accentDot: '#8B5CF6',
+        topFill: 'rgba(167, 139, 250, 0.21)',
+        leftRimFill: 'rgba(167, 139, 250, 0.29)',
+        rightRimFill: 'rgba(124, 58, 237, 0.36)',
+        wireTileFill: 'rgba(139, 92, 246, 0.18)',
+        wireTileStroke: 'rgba(196, 181, 253, 0.70)',
+        beamColor: '#A78BFA',
+        pillBadgeBg: 'rgba(167, 139, 250, 0.24)',
+        pillBadgeText: '#DDD6FE',
+        labelColor: '#EDE9FE',
+        glow: 'rgba(167, 139, 250, 0.48)',
+      }
+    : {
+        tag: 'SPEC',
+        stroke: '#7C3AED',
+        accentDot: '#7C3AED',
+        topFill: 'rgba(124, 58, 237, 0.15)',
+        leftRimFill: 'rgba(124, 58, 237, 0.24)',
+        rightRimFill: 'rgba(109, 40, 217, 0.29)',
+        wireTileFill: 'rgba(237, 233, 254, 0.54)',
+        wireTileStroke: 'rgba(124, 58, 237, 0.65)',
+        beamColor: '#7C3AED',
+        pillBadgeBg: 'rgba(124, 58, 237, 0.13)',
+        pillBadgeText: '#6D28D9',
+        labelColor: '#4C1D95',
+        glow: 'rgba(124, 58, 237, 0.38)',
+      };
+}
 
 export interface PcbBoardMaterial {
   kind: PcbBoardThemeKind;
@@ -109,6 +332,41 @@ export function resolvePcbSubstrateMaterial(
     .filter(Boolean)
     .map((s) => s!.trim().toLowerCase().replace(/[\s_]+/g, '-'))
     .join(' ');
+
+  const isStackedCubePcb = entity.visualArchetype === 'hbf-cube';
+
+  if (isStackedCubePcb) {
+    if (!isDark) {
+      return {
+        kind: 'teal-stacked',
+        topFill: `url(#${ISO_SHADER_IDS.pcbLightTealTop}) #D1FAE5`,
+        subZoneTopFill: '#CCFBF1',
+        leftWallFill: `url(#${ISO_SHADER_IDS.pcbLightTealLeft}) #5EEAD4`,
+        rightWallFill: `url(#${ISO_SHADER_IDS.pcbLightTealRight}) #14B8A6`,
+        wallStroke: '#0D9488',
+        rimHighlight: 'rgba(255, 255, 255, 0.88)',
+        silkscreenStroke: 'rgba(13, 148, 136, 0.26)',
+        innerFloorFill: 'rgba(20, 184, 166, 0.08)',
+        screwCollarFill: '#64748B',
+        copperPlaneColor: '#0D9488',
+        hasEdgeGoldFingers: false,
+      };
+    }
+    return {
+      kind: 'teal-stacked',
+      topFill: `url(#${ISO_SHADER_IDS.pcbDarkTealTop}) #113A35`,
+      subZoneTopFill: '#154741',
+      leftWallFill: `url(#${ISO_SHADER_IDS.pcbDarkTealLeft}) #0C2926`,
+      rightWallFill: `url(#${ISO_SHADER_IDS.pcbDarkTealRight}) #081B19`,
+      wallStroke: 'rgba(20, 184, 166, 0.5)',
+      rimHighlight: 'rgba(94, 234, 212, 0.4)',
+      silkscreenStroke: 'rgba(94, 234, 212, 0.22)',
+      innerFloorFill: 'rgba(8, 27, 25, 0.32)',
+      screwCollarFill: '#090D14',
+      copperPlaneColor: '#14B8A6',
+      hasEdgeGoldFingers: false,
+    };
+  }
 
   const isStoragePcb =
     /\b(nand|hbf|media|storage|placement|namespace|soc-root|protocol-controller|flash|hard-drive|hard-disk|database|layers|square-stack|ecc|capacitor|power|thermal)\b/.test(
@@ -240,8 +498,8 @@ export function resolveCadPacketColor(
   if (plane === 'mutation-fault') {
     return { dot: '#F43F5E', core: '#FFE4E6', glow: 'rgba(244, 63, 94, 0.65)' };
   }
-  if (medium === 'flash-channel') {
-    return { dot: '#10B981', core: '#D1FAE5', glow: 'rgba(16, 185, 129, 0.62)' };
+  if (medium === 'flash-channel' || medium === 'die-interposer') {
+    return { dot: '#10B981', core: '#D1FAE5', glow: 'rgba(16, 185, 129, 0.64)' };
   }
   return { dot: '#0EA5E9', core: '#E0F2FE', glow: 'rgba(14, 165, 233, 0.65)' };
 }
@@ -384,6 +642,45 @@ export const IsoSvgDefs: React.FC<IsoSvgDefsProps> = React.memo(({ theme }) => {
       <linearGradient id={ISO_SHADER_IDS.pcbLightLavenderRight} x1="0%" y1="0%" x2="0%" y2="100%">
         <stop offset="0%" stopColor="#978BD3" />
         <stop offset="100%" stopColor="#8073BE" />
+      </linearGradient>
+
+      {/* Light-Theme Satin Teal-Mint 3D-Stacked Interposer Cube PCB */}
+      <linearGradient id={ISO_SHADER_IDS.pcbLightTealTop} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#E6FFFA" />
+        <stop offset="52%" stopColor="#D1FAE5" />
+        <stop offset="100%" stopColor="#99F6E4" />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.pcbLightTealLeft} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#5EEAD4" />
+        <stop offset="100%" stopColor="#2DD4BF" />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.pcbLightTealRight} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#14B8A6" />
+        <stop offset="100%" stopColor="#0D9488" />
+      </linearGradient>
+
+      {/* Dark-Theme Deep Teal 3D-Stacked Interposer Cube PCB */}
+      <linearGradient id={ISO_SHADER_IDS.pcbDarkTealTop} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#164A43" />
+        <stop offset="52%" stopColor="#113A35" />
+        <stop offset="100%" stopColor="#0B2926" />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.pcbDarkTealLeft} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#0E302C" />
+        <stop offset="100%" stopColor="#081E1C" />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.pcbDarkTealRight} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#09201E" />
+        <stop offset="100%" stopColor="#041110" />
+      </linearGradient>
+
+      {/* Holographic Glass Diagonal Specular Sheen */}
+      <linearGradient id={ISO_SHADER_IDS.glassSpecularSheen} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#FFFFFF" stopOpacity={isDark ? 0.24 : 0.44} />
+        <stop offset="28%" stopColor="#FFFFFF" stopOpacity={isDark ? 0.05 : 0.10} />
+        <stop offset="52%" stopColor="#FFFFFF" stopOpacity={isDark ? 0.16 : 0.30} />
+        <stop offset="72%" stopColor="#FFFFFF" stopOpacity={0} />
+        <stop offset="100%" stopColor="#FFFFFF" stopOpacity={isDark ? 0.08 : 0.16} />
       </linearGradient>
 
       {/* Light-Theme Satin Emerald Chip Package Interposer */}

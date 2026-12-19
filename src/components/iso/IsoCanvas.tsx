@@ -5,6 +5,7 @@ import {
   resolveEffectiveLayoutMode,
   type IsoLayoutEdge,
   type IsoLayoutMode,
+  type IsoLayoutNode,
   type IsoLayoutResult,
   type ResolvedIsoLayoutMode,
 } from '../../layout/elkIsoLayout';
@@ -17,7 +18,15 @@ import { IsoLink } from './IsoLink';
 import { IsoMinimap } from './IsoMinimap';
 import { IsoEdgeBundlePopover, IsoEdgeTooltip, IsoNodeTooltip } from './IsoOverlays';
 import { IsoZone } from './IsoZone';
-import { CANVAS_PALETTE, COMPARE_THEME, ISO_COS, ISO_SIN, quantizeScale } from './isoMath';
+import {
+  CANVAS_PALETTE,
+  COMPARE_THEME,
+  ISO_COS,
+  ISO_SIN,
+  computeFloatingPlaneLiftY,
+  getMacroNodeCalloutAnchorIso,
+  quantizeScale,
+} from './isoMath';
 import { IsoSvgDefs } from './isoShaders';
 import type { CadViewPreset } from '../../store/atlasStore';
 
@@ -54,6 +63,7 @@ export interface IsoCanvasProps {
   layoutMode?: IsoLayoutMode;
   /** CAD Studio controls (controlled or uncontrolled with sensible defaults). */
   explodeFactor?: number;
+  showSpecLayers?: boolean;
   showHeatsink?: boolean;
   xrayMode?: boolean;
   showCalloutLabels?: boolean;
@@ -72,6 +82,7 @@ export interface IsoCanvasProps {
   onTogglePlane?: (plane: PlaneId) => void;
   onExplodeFactorChange?: (factor: number) => void;
   onToggleExplode?: () => void;
+  onShowSpecLayersChange?: (show: boolean) => void;
   onShowHeatsinkChange?: (show: boolean) => void;
   onXrayModeChange?: (xray: boolean) => void;
   onShowCalloutLabelsChange?: (show: boolean) => void;
@@ -126,17 +137,34 @@ const VIEW_PRESET_MATRIX: Record<CadViewPreset, Matrix2x2> = {
     a: 1,
     b: 0,
     c: 0,
-    d: 0.52,
-    svgMatrix: 'matrix(1, 0, 0, 0.52, 0, 0)',
+    d: 0.62,
+    svgMatrix: 'matrix(1, 0, 0, 0.62, 0, 0)',
   },
 };
+
+const DEFAULT_EXPLODE_FACTOR = 0.35;
+
+function getFloatingPlaneLiftY(
+  node: Pick<IsoLayoutNode, 'isFloatingGlassPlane' | 'elevationTier' | 'floatingLiftPx'>,
+  effectiveExplode: number,
+  preset: CadViewPreset = 'isometric',
+): number {
+  if (!node.isFloatingGlassPlane) return 0;
+  return computeFloatingPlaneLiftY(
+    node.elevationTier,
+    node.floatingLiftPx > 0 ? node.floatingLiftPx : undefined,
+    effectiveExplode,
+    preset,
+  );
+}
 
 function computeProjectedSceneBounds(
   res: IsoLayoutResult,
   preset: CadViewPreset,
   effectiveExplode: number,
 ): IsoLayoutResult['bounds'] {
-  if (preset === 'isometric' && effectiveExplode <= 0.01) {
+  const hasFloatingPlanes = res.blocks.some((b) => b.isFloatingGlassPlane);
+  if (preset === 'isometric' && effectiveExplode <= 0.01 && !hasFloatingPlanes) {
     return res.bounds;
   }
   const m = VIEW_PRESET_MATRIX[preset];
@@ -154,17 +182,65 @@ function computeProjectedSceneBounds(
     if (ty > maxY) maxY = ty;
   };
 
+  // Counter-transformed callout pills stay un-rotated & un-squashed in post-matrix screen space
+  const includeScreenPill = (
+    ix: number,
+    iy: number,
+    leftW: number,
+    rightW: number,
+    topH: number,
+    bottomH: number,
+  ) => {
+    const tx = m.a * ix + m.c * iy;
+    const ty = m.b * ix + m.d * iy;
+    if (tx - leftW < minX) minX = tx - leftW;
+    if (tx + rightW > maxX) maxX = tx + rightW;
+    if (ty - topH < minY) minY = ty - topH;
+    if (ty + bottomH > maxY) maxY = ty + bottomH;
+  };
+
   for (const n of [...res.zones, ...res.blocks]) {
-    for (const pt of n.isoTopFace) includeIso(pt.x, pt.y);
+    const liftY = getFloatingPlaneLiftY(n, effectiveExplode, preset);
+    for (const pt of n.isoTopFace) includeIso(pt.x, pt.y + liftY);
     if (preset !== 'top-down') {
-      for (const pt of n.isoLeftFace) includeIso(pt.x, pt.y);
-      for (const pt of n.isoRightFace) includeIso(pt.x, pt.y);
+      for (const pt of n.isoLeftFace) includeIso(pt.x, pt.y + liftY);
+      for (const pt of n.isoRightFace) includeIso(pt.x, pt.y + liftY);
     }
-    if (effectiveExplode > 0 && n.isoTopFace[0]) {
-      includeIso(n.centerIso.x, n.isoTopFace[0].y - effectiveExplode * 68);
+    for (const anchor of n.anchorTargets) {
+      includeIso(anchor.centerIso.x, anchor.centerIso.y);
+    }
+    if (n.isFloatingGlassPlane && n.isoTopFace[0]) {
+      const pillAnchor = getMacroNodeCalloutAnchorIso(n.rect, {
+        isFloatingGlassPlane: true,
+        layerKind: n.layerKind,
+      });
+      includeScreenPill(pillAnchor.x, pillAnchor.y + liftY, 195, 210, 26, 22);
+    } else if (n.isoTopFace[0]) {
+      if (n.isMacroAssembly) {
+        const frontPill = getMacroNodeCalloutAnchorIso(n.rect, {
+          isFloatingGlassPlane: false,
+          layerKind: n.layerKind,
+        });
+        includeScreenPill(frontPill.x, frontPill.y, 138, 138, 22, 26);
+      }
+      const hasSwOverlay =
+        Boolean(n.isMacroAssembly) &&
+        n.previewChildren.some(
+          (ch) =>
+            ch.layerKind === 'software-plane' || ch.visualArchetype === 'software-stack',
+        );
+      if (hasSwOverlay) {
+        const swLift =
+          -(46 + effectiveExplode * 42) * (preset === 'side-stack' ? 1.55 : 1);
+        includeIso(n.centerIso.x, n.isoTopFace[0].y + swLift - 16);
+        includeScreenPill(n.centerIso.x, n.isoTopFace[0].y + swLift, 145, 145, 24, 18);
+      } else if (effectiveExplode > 0) {
+        includeIso(n.centerIso.x, n.isoTopFace[0].y - effectiveExplode * 52);
+      }
     }
   }
   for (const e of res.edges) {
+    if (e.isCrossPlaneLink) continue;
     for (const pt of e.pointsIso) includeIso(pt.x, pt.y);
   }
   if (res.chassis) {
@@ -183,7 +259,7 @@ function computeProjectedSceneBounds(
     return res.bounds;
   }
 
-  const pad = preset === 'top-down' ? 42 : 30;
+  const pad = preset === 'top-down' ? 48 : hasFloatingPlanes ? 24 : 30;
   minX -= pad;
   minY -= pad;
   maxX += pad;
@@ -228,6 +304,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   theme: themeProp,
   layoutMode = 'auto',
   explodeFactor: explodeFactorProp,
+  showSpecLayers: showSpecLayersProp,
   showHeatsink: showHeatsinkProp,
   xrayMode: xrayModeProp,
   showCalloutLabels: showCalloutLabelsProp,
@@ -243,6 +320,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   onTogglePlane,
   onExplodeFactorChange,
   onToggleExplode,
+  onShowSpecLayersChange,
   onShowHeatsinkChange,
   onXrayModeChange,
   onShowCalloutLabelsChange,
@@ -275,7 +353,8 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   const [uncontrolledMode, setUncontrolledMode] = useState<IsoLayoutMode | null>(null);
 
   // Uncontrolled fallbacks for CAD Studio state when rendered standalone
-  const [localExplode, setLocalExplode] = useState<number>(0);
+  const [localExplode, setLocalExplode] = useState<number>(DEFAULT_EXPLODE_FACTOR);
+  const [localShowSpecLayers, setLocalShowSpecLayers] = useState<boolean>(true);
   const [localHeatsink, setLocalHeatsink] = useState<boolean>(false);
   const [localXray, setLocalXray] = useState<boolean>(false);
   const [localCallouts, setLocalCallouts] = useState<boolean>(true);
@@ -303,6 +382,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   }, [activeFlow, viewport.width]);
 
   const activeExplodeFactor = explodeFactorProp ?? localExplode;
+  const activeShowSpecLayers = showSpecLayersProp ?? localShowSpecLayers;
   const activeShowHeatsink = showHeatsinkProp ?? localHeatsink;
   const activeXrayMode = xrayModeProp ?? localXray;
   const activeShowCalloutLabels = showCalloutLabelsProp ?? localCallouts;
@@ -313,7 +393,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     activeViewPreset === 'top-down'
       ? 0
       : activeViewPreset === 'side-stack'
-        ? Math.max(activeExplodeFactor, 0.55)
+        ? Math.max(activeExplodeFactor, 0.72)
         : activeExplodeFactor;
   const presetMatrix = VIEW_PRESET_MATRIX[activeViewPreset];
 
@@ -444,9 +524,9 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   const getSafeViewportCenter = useCallback(() => {
     const reserveLeftCadCard = cadControlsOpen && viewport.width >= 720;
     const leftPad = reserveLeftCadCard ? 236 : 20;
-    const rightPad = 20;
+    const rightPad = 24;
     const topPad = 48;
-    const bottomPad = 58;
+    const bottomPad = viewport.width >= 720 ? 76 : 64;
     const availW = Math.max(200, viewport.width - leftPad - rightPad);
     const availH = Math.max(200, viewport.height - topPad - bottomPad);
     return {
@@ -819,8 +899,10 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     const cur = cameraRef.current;
     const targetScale = Math.max(cur.scale, 0.62);
     const { screenCenterX, screenCenterY } = getSafeViewportCenter();
-    const tx = presetMatrix.a * targetNode.centerIso.x + presetMatrix.c * targetNode.centerIso.y;
-    const ty = presetMatrix.b * targetNode.centerIso.x + presetMatrix.d * targetNode.centerIso.y;
+    const liftY = getFloatingPlaneLiftY(targetNode, effectiveExplodeFactor, activeViewPreset);
+    const visualY = targetNode.centerIso.y + liftY;
+    const tx = presetMatrix.a * targetNode.centerIso.x + presetMatrix.c * visualY;
+    const ty = presetMatrix.b * targetNode.centerIso.x + presetMatrix.d * visualY;
     const targetCam: CameraState = {
       x: screenCenterX - tx * targetScale,
       y: screenCenterY - ty * targetScale,
@@ -831,6 +913,8 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     resolvedFocusId,
     visibleFocusId,
     layout,
+    effectiveExplodeFactor,
+    activeViewPreset,
     getSafeViewportCenter,
     presetMatrix.a,
     presetMatrix.b,
@@ -927,7 +1011,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     if (!wasMoved) {
       const target = e.target as Element | null;
       const clickedInteractive = target?.closest(
-        '[data-entity-id],[data-zone-id],[data-zone-pill-id],[data-link-id],[data-drilled-chassis-id],[data-iso-ui]',
+        '[data-entity-id],[data-block-pill-id],[data-zone-id],[data-zone-pill-id],[data-link-id],[data-drilled-chassis-id],[data-iso-ui]',
       );
       if (!clickedInteractive) {
         // Background click clears active selection and dismisses bundle popover
@@ -951,7 +1035,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     if (zoomEntityId === null && effectiveMode === 'macro') return;
     const target = e.target as Element | null;
     const clickedInteractive = target?.closest(
-      '[data-entity-id],[data-zone-id],[data-zone-pill-id],[data-link-id],[data-drilled-chassis-id],[data-iso-ui]',
+      '[data-entity-id],[data-block-pill-id],[data-zone-id],[data-zone-pill-id],[data-link-id],[data-drilled-chassis-id],[data-iso-ui]',
     );
     if (!clickedInteractive) {
       e.stopPropagation();
@@ -988,7 +1072,8 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       onResetCadView();
     } else {
       setLocalViewPreset('isometric');
-      setLocalExplode(0);
+      setLocalExplode(DEFAULT_EXPLODE_FACTOR);
+      setLocalShowSpecLayers(true);
       setLocalXray(false);
       setLocalHeatsink(false);
       setLocalCallouts(true);
@@ -997,7 +1082,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       animateCameraTo({ x: viewport.width * 0.5, y: viewport.height * 0.5, scale: 1 }, 260);
       return;
     }
-    const isoBounds = computeProjectedSceneBounds(layout, 'isometric', 0);
+    const isoBounds = computeProjectedSceneBounds(layout, 'isometric', DEFAULT_EXPLODE_FACTOR);
     animateCameraTo(computeFitCamera(isoBounds), 280);
   };
 
@@ -1139,8 +1224,10 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
           userAdjustedCameraRef.current = true;
           const targetScale = Math.max(cameraRef.current.scale, 0.85);
           const { screenCenterX, screenCenterY } = getSafeViewportCenter();
-          const tx = presetMatrix.a * node.centerIso.x + presetMatrix.c * node.centerIso.y;
-          const ty = presetMatrix.b * node.centerIso.x + presetMatrix.d * node.centerIso.y;
+          const liftY = getFloatingPlaneLiftY(node, effectiveExplodeFactor, activeViewPreset);
+          const visualY = node.centerIso.y + liftY;
+          const tx = presetMatrix.a * node.centerIso.x + presetMatrix.c * visualY;
+          const ty = presetMatrix.b * node.centerIso.x + presetMatrix.d * visualY;
           animateCameraTo(
             {
               x: screenCenterX - tx * targetScale,
@@ -1156,6 +1243,8 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       onLocateEntity,
       onSelectEntity,
       layout,
+      effectiveExplodeFactor,
+      activeViewPreset,
       animateCameraTo,
       getSafeViewportCenter,
       presetMatrix.a,
@@ -1261,8 +1350,118 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       : null;
   const activeBundleEdge = bundlePopover ? edgesById.get(bundlePopover.edgeId) ?? null : null;
 
+  // Partition blocks & edges into physical ground floor (Z=0) vs floating Z-Stack planes (Z+1 / Z+2)
+  // so Painter's Algorithm always renders physical hardware & copper wires cleanly beneath floating glass!
+  const { groundEdges, crossPlaneEdges, groundBlocks, floatingBlocks, hasFloatingGlassPlanes } =
+    useMemo(() => {
+      if (!layout) {
+        return {
+          groundEdges: [] as IsoLayoutEdge[],
+          crossPlaneEdges: [] as IsoLayoutEdge[],
+          groundBlocks: [] as IsoLayoutNode[],
+          floatingBlocks: [] as IsoLayoutNode[],
+          hasFloatingGlassPlanes: false,
+        };
+      }
+      const gEdges: IsoLayoutEdge[] = [];
+      const xEdges: IsoLayoutEdge[] = [];
+      for (const e of layout.edges) {
+        if (e.isCrossPlaneLink) xEdges.push(e);
+        else gEdges.push(e);
+      }
+      const gBlocks: IsoLayoutNode[] = [];
+      const fBlocks: IsoLayoutNode[] = [];
+      for (const b of layout.blocks) {
+        if (b.isFloatingGlassPlane) fBlocks.push(b);
+        else gBlocks.push(b);
+      }
+      return {
+        groundEdges: gEdges,
+        crossPlaneEdges: xEdges,
+        groundBlocks: gBlocks,
+        floatingBlocks: fBlocks,
+        hasFloatingGlassPlanes: fBlocks.length > 0,
+      };
+    }, [layout]);
+
   const studioBgColor = theme === 'light' ? '#F4F6F9' : palette.background;
   const studioGridStroke = palette.gridLine;
+
+  const renderBlockNode = (
+    block: IsoLayoutNode,
+    renderPart: 'both' | 'body' | 'pill' = 'both',
+  ) => {
+    const compareRole = compareNodeRoleMap.get(block.entity.id) ?? null;
+    const isActive = visibleActiveEntitySet.has(block.entity.id);
+    const isFocused = visibleFocusId === block.entity.id;
+    const isSelected = visibleSelectedId === block.entity.id;
+    const isHovered = hoveredEntityId === block.entity.id;
+    const isMutated = visibleMutatedSet.has(block.entity.id);
+    const stepNums = stepSequenceNumbersByNodeId.get(block.entity.id);
+    const isDimmed = hasCompareMode
+      ? !compareRole
+      : hasActiveFlowStep && !isActive && !isFocused;
+    const blockShowSpecLayers =
+      activeShowSpecLayers || isActive || isFocused || isSelected;
+
+    return (
+      <IsoBlock
+        key={`${renderPart}-${block.entity.id}`}
+        node={block}
+        theme={theme}
+        isActive={isActive}
+        isFocused={isFocused}
+        isSelected={isSelected}
+        isHovered={isHovered}
+        isMutated={isMutated}
+        isDimmed={isDimmed}
+        compareRole={compareRole}
+        stepSequenceNumbers={stepNums}
+        renderPart={renderPart}
+        zoomScale={lodScale}
+        explodeFactor={effectiveExplodeFactor}
+        showSpecLayers={blockShowSpecLayers}
+        showHeatsink={activeShowHeatsink}
+        xrayMode={activeXrayMode}
+        showCalloutLabels={activeShowCalloutLabels}
+        cadViewPreset={activeViewPreset}
+        onSelect={handleSelectEntity}
+        onDrillDown={handleDrillDown}
+        onHoverChange={setHoveredEntityId}
+      />
+    );
+  };
+
+  const renderEdgePass = (edge: IsoLayoutEdge, renderPart: 'path' | 'label') => {
+    const state = resolveEdgeState(edge);
+    const edgeLivePackets = hasActiveFlowStep
+      ? activeLivePackets && state.isActive
+      : activeLivePackets;
+    const edgeShowSpecLayers = activeShowSpecLayers || state.isActive || state.isSelected;
+    return (
+      <IsoLink
+        key={`${renderPart}-${edge.id}`}
+        edge={edge}
+        theme={theme}
+        isActive={state.isActive}
+        isSelected={state.isSelected}
+        isHovered={state.isHovered}
+        isConnectedHover={state.isConnectedHover}
+        isDimmed={state.isDimmed}
+        compareRole={state.compareRole}
+        renderPart={renderPart}
+        zoomScale={lodScale}
+        explodeFactor={effectiveExplodeFactor}
+        showSpecLayers={edgeShowSpecLayers}
+        showCalloutLabels={activeShowCalloutLabels}
+        livePacketsActive={edgeLivePackets}
+        cadViewPreset={activeViewPreset}
+        onSelect={handleSelectLink}
+        onEdgeClick={handleEdgeClick}
+        onHoverChange={setHoveredEdgeId}
+      />
+    );
+  };
 
   return (
     <div
@@ -1402,6 +1601,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
                   renderPart="mat"
                   zoomScale={lodScale}
                   explodeFactor={effectiveExplodeFactor}
+                  showSpecLayers={activeShowSpecLayers}
                   showHeatsink={activeShowHeatsink}
                   xrayMode={activeXrayMode}
                   showCalloutLabels={activeShowCalloutLabels}
@@ -1413,73 +1613,21 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
               );
             })}
 
-            {/* Layer 2: Copper PCB Microstrip Link Traces & Live Streaming Packet Dots */}
-            {layout?.edges.map((edge) => {
-              const state = resolveEdgeState(edge);
-              const edgeLivePackets = hasActiveFlowStep
-                ? activeLivePackets && state.isActive
-                : activeLivePackets;
-              return (
-                <IsoLink
-                  key={`path-${edge.id}`}
-                  edge={edge}
-                  theme={theme}
-                  isActive={state.isActive}
-                  isSelected={state.isSelected}
-                  isHovered={state.isHovered}
-                  isConnectedHover={state.isConnectedHover}
-                  isDimmed={state.isDimmed}
-                  compareRole={state.compareRole}
-                  renderPart="path"
-                  zoomScale={lodScale}
-                  showCalloutLabels={activeShowCalloutLabels}
-                  livePacketsActive={edgeLivePackets}
-                  cadViewPreset={activeViewPreset}
-                  onSelect={handleSelectLink}
-                  onEdgeClick={handleEdgeClick}
-                  onHoverChange={setHoveredEdgeId}
-                />
-              );
-            })}
+            {/* Layer 2a: Ground-Floor Physical Interconnect Traces & Live Packet Dots (Z=0) */}
+            {groundEdges.map((edge) => renderEdgePass(edge, 'path'))}
 
-            {/* Layer 3: Full-Footprint 3D CAD Hardware Packages (painter's depth order) */}
-            {layout?.blocks.map((block) => {
-              const compareRole = compareNodeRoleMap.get(block.entity.id) ?? null;
-              const isActive = visibleActiveEntitySet.has(block.entity.id);
-              const isFocused = visibleFocusId === block.entity.id;
-              const isSelected = visibleSelectedId === block.entity.id;
-              const isHovered = hoveredEntityId === block.entity.id;
-              const isMutated = visibleMutatedSet.has(block.entity.id);
-              const stepNums = stepSequenceNumbersByNodeId.get(block.entity.id);
-              const isDimmed = hasCompareMode
-                ? !compareRole
-                : hasActiveFlowStep && !isActive && !isFocused;
+            {/* Layer 3a: Solid Physical Ground-Floor Hardware Assemblies & Chips (Z=0) */}
+            {groundBlocks.map((block) =>
+              renderBlockNode(block, block.isMacroAssembly ? 'body' : 'both'),
+            )}
 
-              return (
-                <IsoBlock
-                  key={block.entity.id}
-                  node={block}
-                  theme={theme}
-                  isActive={isActive}
-                  isFocused={isFocused}
-                  isSelected={isSelected}
-                  isHovered={isHovered}
-                  isMutated={isMutated}
-                  isDimmed={isDimmed}
-                  compareRole={compareRole}
-                  stepSequenceNumbers={stepNums}
-                  zoomScale={lodScale}
-                  explodeFactor={effectiveExplodeFactor}
-                  showHeatsink={activeShowHeatsink}
-                  xrayMode={activeXrayMode}
-                  showCalloutLabels={activeShowCalloutLabels}
-                  cadViewPreset={activeViewPreset}
-                  onSelect={handleSelectEntity}
-                  onDrillDown={handleDrillDown}
-                  onHoverChange={setHoveredEntityId}
-                />
-              );
-            })}
+            {/* Layer 3b: Cross-Plane Holographic Links Rising to Floating Glass Planes */}
+            {crossPlaneEdges.map((edge) => renderEdgePass(edge, 'path'))}
+
+            {/* Layer 3c: Floating Holographic SW, Protocol, Logical & Spec Glass Planes (Z+1 -> Z+2) */}
+            {floatingBlocks.map((block) =>
+              renderBlockNode(block, block.isMacroAssembly ? 'body' : 'both'),
+            )}
 
             {/* Layer 4a: Zone Callout Pills */}
             {layout?.zones.map((zone) => {
@@ -1513,6 +1661,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
                   renderPart="pill"
                   zoomScale={lodScale}
                   explodeFactor={effectiveExplodeFactor}
+                  showSpecLayers={activeShowSpecLayers}
                   showHeatsink={activeShowHeatsink}
                   xrayMode={activeXrayMode}
                   showCalloutLabels={activeShowCalloutLabels}
@@ -1524,34 +1673,17 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
               );
             })}
 
-            {/* Layer 4b: Compact Floating Edge Callout Pills */}
-            {layout?.edges.map((edge) => {
-              const state = resolveEdgeState(edge);
-              const edgeLivePackets = hasActiveFlowStep
-                ? activeLivePackets && state.isActive
-                : activeLivePackets;
-              return (
-                <IsoLink
-                  key={`label-${edge.id}`}
-                  edge={edge}
-                  theme={theme}
-                  isActive={state.isActive}
-                  isSelected={state.isSelected}
-                  isHovered={state.isHovered}
-                  isConnectedHover={state.isConnectedHover}
-                  isDimmed={state.isDimmed}
-                  compareRole={state.compareRole}
-                  renderPart="label"
-                  zoomScale={lodScale}
-                  showCalloutLabels={activeShowCalloutLabels}
-                  livePacketsActive={edgeLivePackets}
-                  cadViewPreset={activeViewPreset}
-                  onSelect={handleSelectLink}
-                  onEdgeClick={handleEdgeClick}
-                  onHoverChange={setHoveredEdgeId}
-                />
-              );
-            })}
+            {/* Layer 4b: Compact Floating Edge Callout Pills (ground-floor wires, then cross-plane) */}
+            {groundEdges.map((edge) => renderEdgePass(edge, 'label'))}
+            {crossPlaneEdges.map((edge) => renderEdgePass(edge, 'label'))}
+
+            {/* Layer 4c: Topmost Macro Hardware & Floating Glass Callout Pills (never washed out behind glass!) */}
+            {groundBlocks
+              .filter((b) => b.isMacroAssembly)
+              .map((block) => renderBlockNode(block, 'pill'))}
+            {floatingBlocks
+              .filter((b) => b.isMacroAssembly)
+              .map((block) => renderBlockNode(block, 'pill'))}
 
             {/* Layer 4c: Drilled Chassis Nameplate & External Interface Boundary Port Pads */}
             {layout?.chassis && (
@@ -1654,7 +1786,11 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
           onToggleExplode={() =>
             onToggleExplode
               ? onToggleExplode()
-              : setLocalExplode((prev) => (prev > 0.05 ? 0 : 0.78))
+              : setLocalExplode((prev) => (prev > 0.45 ? 0 : 0.85))
+          }
+          showSpecLayers={activeShowSpecLayers}
+          onShowSpecLayersChange={(v) =>
+            onShowSpecLayersChange ? onShowSpecLayersChange(v) : setLocalShowSpecLayers(v)
           }
           showHeatsink={activeShowHeatsink}
           onShowHeatsinkChange={(v) =>
@@ -1808,6 +1944,66 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
           <span className="hidden sm:inline">Reset View</span>
         </button>
       </div>
+
+      {/* Subtle Bottom-Left Z-Stack Material Legend Chip (L1 Desktop when minimap isn't colliding) */}
+      {!isLayouting &&
+        zoomEntityId === null &&
+        effectiveMode === 'macro' &&
+        hasFloatingGlassPlanes &&
+        viewport.width >= 1060 &&
+        !(!cadControlsOpen && isMinimapVisible) && (
+          <div
+            data-iso-ui="zstack-floor-legend"
+            className="pointer-events-auto absolute bottom-4 left-4 z-10 flex items-center gap-2.5 rounded-xl border px-2.5 py-1.5 text-[10px] font-medium shadow-sm backdrop-blur-md"
+            style={{
+              backgroundColor:
+                theme === 'dark' ? 'rgba(15, 23, 42, 0.9)' : 'rgba(255, 255, 255, 0.94)',
+              borderColor: theme === 'dark' ? 'rgba(51, 65, 85, 0.8)' : '#E2E8F0',
+              color: palette.mutedText,
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                aria-hidden
+                className="inline-block h-2.5 w-2.5 rounded-[3px] border"
+                style={{
+                  backgroundColor: theme === 'dark' ? '#1E3A2F' : '#D1FAE5',
+                  borderColor: theme === 'dark' ? '#34D399' : '#059669',
+                }}
+              />
+              <span style={{ color: palette.text }}>Physical PCB</span>
+              <span className="font-mono text-[9px] opacity-75">Z=0</span>
+            </span>
+            <span aria-hidden className="h-3 w-px opacity-25" style={{ backgroundColor: palette.text }} />
+            <button
+              type="button"
+              title="Toggle SW & Spec Glass planes"
+              onClick={() =>
+                onShowSpecLayersChange
+                  ? onShowSpecLayersChange(!activeShowSpecLayers)
+                  : setLocalShowSpecLayers(!activeShowSpecLayers)
+              }
+              className="inline-flex cursor-pointer items-center gap-1.5 transition-opacity hover:opacity-100"
+              style={{ opacity: activeShowSpecLayers ? 1 : 0.5 }}
+            >
+              <span
+                aria-hidden
+                className="inline-block h-2.5 w-2.5 rounded-[3px] border border-dashed"
+                style={{
+                  backgroundColor: activeShowSpecLayers
+                    ? theme === 'dark'
+                      ? 'rgba(56, 189, 248, 0.24)'
+                      : 'rgba(14, 165, 233, 0.18)'
+                    : 'transparent',
+                  borderColor: '#0284C7',
+                }}
+              />
+              <span style={{ color: palette.text }}>SW &amp; Spec Glass</span>
+              <span className="font-mono text-[9px] opacity-75">Z+1/Z+2</span>
+            </button>
+          </div>
+        )}
 
       {/* Corner minimap (shown automatically when zoomed in on wide desktop when CAD card is collapsed) */}
       {!isLayouting &&

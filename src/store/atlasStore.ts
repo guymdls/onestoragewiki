@@ -58,6 +58,7 @@ export interface AtlasState {
   theme: ThemeMode;
 
   explodeFactor: number;
+  showSpecLayers: boolean;
   showHeatsink: boolean;
   xrayMode: boolean;
   showCalloutLabels: boolean;
@@ -108,6 +109,7 @@ export interface AtlasState {
 
   setExplodeFactor: (factor: number) => void;
   toggleExplode: () => void;
+  setShowSpecLayers: (show: boolean) => void;
   setShowHeatsink: (show: boolean) => void;
   setXrayMode: (xray: boolean) => void;
   setShowCalloutLabels: (show: boolean) => void;
@@ -539,7 +541,8 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   viewMode: 'iso',
   theme: initialTheme,
 
-  explodeFactor: 0,
+  explodeFactor: 0.35,
+  showSpecLayers: true,
   showHeatsink: false,
   xrayMode: false,
   showCalloutLabels: true,
@@ -946,9 +949,10 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
 
   toggleExplode: () =>
     set((state) => ({
-      explodeFactor: state.explodeFactor > 0.05 ? 0 : 0.78,
+      explodeFactor: state.explodeFactor > 0.45 ? 0 : 0.85,
     })),
 
+  setShowSpecLayers: (show) => set({ showSpecLayers: show }),
   setShowHeatsink: (show) => set({ showHeatsink: show }),
   setXrayMode: (xray) => set({ xrayMode: xray }),
   setShowCalloutLabels: (show) => set({ showCalloutLabels: show }),
@@ -957,7 +961,8 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   resetCadView: () =>
     set({
       cadViewPreset: 'isometric',
-      explodeFactor: 0,
+      explodeFactor: 0.35,
+      showSpecLayers: true,
       xrayMode: false,
       showHeatsink: false,
       showCalloutLabels: true,

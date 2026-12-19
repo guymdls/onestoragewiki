@@ -50,8 +50,8 @@ import {
   ZoomIn,
   type LucideIcon,
 } from 'lucide-react';
-import type { IsoLayoutNode } from '../../layout/elkIsoLayout';
-import type { Entity } from '../../schema/atlas';
+import type { IsoLayoutNode, IsoPreviewChild } from '../../layout/elkIsoLayout';
+import type { ArchitecturalLayerKind, Entity } from '../../schema/atlas';
 import {
   resolveSculptureArchetype,
   type HardwareSculptureArchetype,
@@ -60,19 +60,25 @@ import {
   COMPARE_THEME,
   LOD_SUBTITLE_MIN_SCALE,
   VERIFIED_MUTATION_COLOR,
+  computeFloatingPlaneLiftY,
   extrudeTopFace,
+  fromIso,
   getCadCounterTransform,
+  getMacroNodeCalloutAnchorIso,
   hexToRgba,
   lodLabelFactor,
   pointsToSvgPath,
   toIso,
   truncateText,
   type CadViewPresetKind,
+  type IsoPoint,
   type Rect2D,
 } from './isoMath';
 import {
   ISO_SHADER_IDS,
+  resolveFloatingGlassMaterial,
   resolvePcbSubstrateMaterial,
+  type FloatingGlassMaterial,
 } from './isoShaders';
 
 const ICON_REGISTRY: Record<string, LucideIcon> = {
@@ -536,6 +542,7 @@ const ExplodeGuideLines: React.FC<{ rect: Rect2D; zFrom: number; zTo: number }> 
 interface FullFootprintCadPackageProps {
   archetype: HardwareSculptureArchetype;
   visualKind: EntityVisualKind;
+  isStackedCube?: boolean;
   theme: 'light' | 'dark';
   rect: Rect2D;
   zBase: number;
@@ -550,6 +557,7 @@ interface FullFootprintCadPackageProps {
 const FullFootprintCadPackage: React.FC<FullFootprintCadPackageProps> = ({
   archetype,
   visualKind,
+  isStackedCube = false,
   theme,
   rect,
   zBase,
@@ -865,10 +873,103 @@ const FullFootprintCadPackage: React.FC<FullFootprintCadPackageProps> = ({
     );
   }
 
-  /* 4. 3D NAND STACK / HBF CUBE: 3D BGA Flash Package + Explodable 8-Layer Wafer Stack */
+  /* 4. 3D STACKED CUBE / 3D FLASH PACKAGE: Multi-Tier Vertical Die Tower or Explodable BGA Stack */
   if (archetype === 'nand-3d-stack') {
     const pkgR = insetRect(rect, rect.width * 0.07, rect.height * 0.08);
     const waferR = insetRect(pkgR, pkgR.width * 0.14, pkgR.height * 0.14);
+
+    if (isStackedCube) {
+      const baseDieR = insetRect(rect, rect.width * 0.06, rect.height * 0.07);
+      const tierR = insetRect(baseDieR, baseDieR.width * 0.1, baseDieR.height * 0.1);
+      const tierCount = 4;
+      const tierStep = 5.4 + explodeFactor * 6.5;
+      const tierThickness = 4.2;
+      const lightTierTops = ['#475569', '#56677D', '#64748B', '#7C8FA6'];
+      const darkTierTops = ['#1E293B', '#28364A', '#334155', '#475569'];
+      const topZ = zBase + 4.8 + (tierCount - 1) * tierStep + tierThickness;
+
+      return (
+        <g>
+          <path d={aoShadowPath} fill={aoShadowFill} />
+          {/* Logic Base Die */}
+          <CadBox
+            rect={baseDieR}
+            z0={zBase}
+            z1={zBase + 4.4}
+            topFill={isDark ? '#134E4A' : '#2DD4BF'}
+            leftFill={isDark ? '#0F3D3A' : '#14B8A6'}
+            rightFill={isDark ? '#0A2927' : '#0D9488'}
+            stroke={isHighlighted ? '#5EEAD4' : '#0D9488'}
+            strokeWidth={0.9}
+            xray={xrayMode}
+          />
+          {/* Vertically Stacked Flash Die Tiers */}
+          {Array.from({ length: tierCount }, (_, tIdx) => {
+            const tz0 = zBase + 4.8 + tIdx * tierStep;
+            const tz1 = tz0 + tierThickness;
+            const isTop = tIdx === tierCount - 1;
+            return (
+              <CadBox
+                key={tIdx}
+                rect={tierR}
+                z0={tz0}
+                z1={tz1}
+                topFill={isDark ? darkTierTops[tIdx] : lightTierTops[tIdx]}
+                leftFill={isDark ? '#172030' : '#3E4E63'}
+                rightFill={isDark ? '#0F172A' : '#2D3A4C'}
+                stroke={isTop && isHighlighted ? '#5EEAD4' : isDark ? '#2DD4BF' : '#14B8A6'}
+                strokeWidth={isTop ? 1.15 : 0.75}
+                specularColor="#99F6E4"
+                xray={xrayMode}
+              />
+            );
+          })}
+          {/* Vertical TSV Interconnect Pillars Along Front Edges */}
+          {[0.24, 0.5, 0.76].map((frac, idx) => {
+            const pL0 = toIso(tierR.x + tierR.width * frac, tierR.y + tierR.height, zBase + 4.4);
+            const pL1 = toIso(tierR.x + tierR.width * frac, tierR.y + tierR.height, topZ - 1);
+            const pR0 = toIso(tierR.x + tierR.width, tierR.y + tierR.height * frac, zBase + 4.4);
+            const pR1 = toIso(tierR.x + tierR.width, tierR.y + tierR.height * frac, topZ - 1);
+            return (
+              <React.Fragment key={idx}>
+                <line
+                  x1={pL0.x}
+                  y1={pL0.y}
+                  x2={pL1.x}
+                  y2={pL1.y}
+                  stroke="#5EEAD4"
+                  strokeWidth={1.15}
+                  opacity={0.85}
+                  pointerEvents="none"
+                />
+                <line
+                  x1={pR0.x}
+                  y1={pR0.y}
+                  x2={pR1.x}
+                  y2={pR1.y}
+                  stroke="#2DD4BF"
+                  strokeWidth={1.05}
+                  opacity={0.78}
+                  pointerEvents="none"
+                />
+              </React.Fragment>
+            );
+          })}
+          {!xrayMode && (
+            <IsoLidSilkscreen
+              lidRect={tierR}
+              z={topZ}
+              primary={label}
+              secondary={specText}
+              textColor="#F8FAFC"
+              subColor="#CCFBF1"
+              pin1Dot={true}
+              pin1Color="#2DD4BF"
+            />
+          )}
+        </g>
+      );
+    }
 
     return (
       <g>
@@ -1392,7 +1493,151 @@ const FullFootprintCadPackage: React.FC<FullFootprintCadPackageProps> = ({
 };
 
 /* ------------------------------------------------------------------------- */
-/* IsoBlock Component (Open-Top L1 Multi-Chip PCBs & L2/L3 3D CAD Packages)  */
+/* Z-Stack Multi-Plane Helpers (Domain-Agnostic, Metadata-Driven)            */
+/* ------------------------------------------------------------------------- */
+
+const PCB_SURFACE_Z = 12;
+
+/**
+ * Clamp a ground-floor anchor point (projected at PCB surface z=12) onto the
+ * floating glass sheet's isometric footprint so projection beams drop strictly
+ * vertically when directly overhead and fan tautly from the nearest sheet edge
+ * when bridging dual anchors.
+ */
+function resolveGlassBeamTopIso(anchorIso: IsoPoint, rect: Rect2D): IsoPoint {
+  const world = fromIso(anchorIso.x, anchorIso.y + PCB_SURFACE_Z);
+  const padX = Math.min(18, rect.width * 0.16);
+  const padY = Math.min(14, rect.height * 0.16);
+  const clampedX = Math.max(rect.x + padX, Math.min(rect.x + rect.width - padX, world.x));
+  const clampedY = Math.max(rect.y + padY, Math.min(rect.y + rect.height - padY, world.y));
+  return toIso(clampedX, clampedY, 0);
+}
+
+/**
+ * Pick up to `maxSlots` physical sub-chips on a macro PCB while favoring diverse
+ * hardware archetypes (so memory, flash stacks, accelerators, and power/PLP units
+ * are visibly represented on multi-child chassis boards with zero hardcoded IDs).
+ */
+function selectRepresentativePhysicalChips(
+  chips: IsoPreviewChild[],
+  maxSlots: number,
+): IsoPreviewChild[] {
+  if (chips.length <= maxSlots) return chips;
+  const priorityArchetypes = [
+    'gpu-accelerator',
+    'root-complex',
+    'dram-dimm',
+    'nand-3d-stack',
+    'hbf-cube',
+    'bmc-module',
+    'connector-phy',
+    'switch-fabric',
+    'capacitor-pmic',
+  ];
+  const picked: IsoPreviewChild[] = [];
+  const usedIds = new Set<string>();
+
+  for (const arch of priorityArchetypes) {
+    if (picked.length >= maxSlots) break;
+    const match = chips.find((ch) => ch.visualArchetype === arch && !usedIds.has(ch.id));
+    if (match) {
+      picked.push(match);
+      usedIds.add(match.id);
+    }
+  }
+  for (const ch of chips) {
+    if (picked.length >= maxSlots) break;
+    if (!usedIds.has(ch.id)) {
+      picked.push(ch);
+      usedIds.add(ch.id);
+    }
+  }
+  // Place any capacitor-pmic chip at the dedicated bottom-right power/PLP slot
+  const pwrIdx = picked.findIndex((ch) => ch.visualArchetype === 'capacitor-pmic');
+  if (pwrIdx !== -1 && pwrIdx !== picked.length - 1) {
+    const [pwr] = picked.splice(pwrIdx, 1);
+    picked.push(pwr);
+  }
+  return picked;
+}
+
+/**
+ * Lightweight etched blueprint wireframe tile for floating holographic glass sheets.
+ * Renders pure translucent schematic vectors (never dark opaque BGA silicon!).
+ */
+const GlassBlueprintTile: React.FC<{
+  rect: Rect2D;
+  z: number;
+  label: string;
+  visualArchetype?: string;
+  glass: FloatingGlassMaterial;
+  onClick?: (e: React.MouseEvent) => void;
+  title?: string;
+}> = ({ rect, z, label, visualArchetype, glass, onClick, title }) => {
+  const tileFace = pointsToSvgPath(extrudeTopFace(rect, z), true);
+  const cx = rect.x + rect.width * 0.5;
+  const cy = rect.y + rect.height * 0.5;
+  const centerIso = toIso(cx, cy, z + 0.2);
+
+  return (
+    <g
+      onClick={onClick}
+      style={{ cursor: onClick ? 'zoom-in' : 'default' }}
+    >
+      {title && <title>{title}</title>}
+      <path
+        d={tileFace}
+        fill={glass.wireTileFill}
+        stroke={glass.wireTileStroke}
+        strokeWidth={0.95}
+        strokeDasharray="3.5 2.5"
+        strokeLinejoin="round"
+      />
+      {/* Subtle archetype schematic etching */}
+      {visualArchetype === 'queue-ring' && (
+        <ellipse
+          cx={centerIso.x}
+          cy={centerIso.y}
+          rx={Math.min(18, rect.width * 0.24)}
+          ry={Math.min(10, rect.height * 0.2)}
+          fill="none"
+          stroke={glass.stroke}
+          strokeWidth={0.85}
+          strokeDasharray="2.5 2"
+          opacity={0.6}
+          pointerEvents="none"
+        />
+      )}
+      {visualArchetype === 'register-bank' &&
+        [0.28, 0.52, 0.76].map((vf, idx) => {
+          const a = toIso(rect.x + rect.width * 0.14, rect.y + rect.height * vf, z + 0.15);
+          const b = toIso(rect.x + rect.width * 0.86, rect.y + rect.height * vf, z + 0.15);
+          return (
+            <line
+              key={idx}
+              x1={a.x}
+              y1={a.y}
+              x2={b.x}
+              y2={b.y}
+              stroke={glass.stroke}
+              strokeWidth={0.7}
+              opacity={0.45}
+              pointerEvents="none"
+            />
+          );
+        })}
+      <IsoLidSilkscreen
+        lidRect={rect}
+        z={z + 0.25}
+        primary={label}
+        textColor={glass.labelColor}
+      />
+    </g>
+  );
+};
+
+/* ------------------------------------------------------------------------- */
+/* IsoBlock Component (Open-Top L1 Multi-Chip PCBs & Floating Glass Planes)  */
 /* ------------------------------------------------------------------------- */
 
 export interface IsoBlockProps {
@@ -1407,13 +1652,16 @@ export interface IsoBlockProps {
   compareRole?: CompareRole | null;
   /** Optional visited step numbers (1-based) when stepping through a flow trajectory. */
   stepSequenceNumbers?: number[];
+  /** Split body geometry from topmost callout pills so floating glass never washes out Z=0 pills. */
+  renderPart?: 'both' | 'body' | 'pill';
   /** Current camera scale; drives level-of-detail for labels, specs, and cutaway sub-trays. */
   zoomScale?: number;
-  /** CAD Studio optional controls (0..1 explode, X-ray, callouts, view preset). */
+  /** CAD Studio optional controls (0..1 explode, X-ray, callouts, view preset, floating spec glass). */
   explodeFactor?: number;
   showHeatsink?: boolean;
   xrayMode?: boolean;
   showCalloutLabels?: boolean;
+  showSpecLayers?: boolean;
   livePacketsActive?: boolean;
   cadViewPreset?: CadViewPresetKind;
   onSelect: (entityId: string) => void;
@@ -1432,15 +1680,19 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
   isDimmed,
   compareRole = null,
   stepSequenceNumbers,
+  renderPart = 'both',
   zoomScale = 1,
   explodeFactor = 0,
   xrayMode = false,
   showCalloutLabels = true,
+  showSpecLayers = true,
   cadViewPreset = 'isometric',
   onSelect,
   onDrillDown,
   onHoverChange,
 }) => {
+  const showBody = renderPart === 'both' || renderPart === 'body';
+  const showPill = renderPart === 'both' || renderPart === 'pill';
   const {
     entity,
     rect,
@@ -1450,16 +1702,27 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
     previewChildren,
   } = node;
 
-  const isMacroAssembly = Boolean(
-    (node as { isMacroAssembly?: boolean }).isMacroAssembly,
+  const isMacroAssembly = Boolean(node.isMacroAssembly);
+  const elevationTier: 0 | 1 | 2 = node.elevationTier ?? entity.elevationTier ?? 0;
+  const layerKind: ArchitecturalLayerKind | undefined = node.layerKind ?? entity.layerKind;
+  const isFloatingGlassPlane = Boolean(
+    node.isFloatingGlassPlane ?? (isMacroAssembly && elevationTier >= 1),
   );
+  const isPhysicalInterconnect =
+    isMacroAssembly && !isFloatingGlassPlane && layerKind === 'physical-interconnect';
   const isDark = theme === 'dark';
+
+  // Hide floating holographic spec/protocol glass planes cleanly when toggled off (unless active/selected/focused)
+  if (isFloatingGlassPlane && !showSpecLayers && !isActive && !isFocused && !isSelected) {
+    return null;
+  }
 
   const canDrill = isCollapsed && totalDescendantCount > 0;
   const hasCutawayChildren = canDrill && previewChildren.length > 0;
   const isElevated = isActive || isFocused || isSelected || isHovered;
 
   const archetype = resolveSculptureArchetype(entity);
+  const isStackedCube = entity.visualArchetype === 'hbf-cube';
   const kindMeta = resolveEntityVisualKind(entity);
   const visualKind = kindMeta.kind;
 
@@ -1475,8 +1738,558 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
   const primarySpec =
     entity.specs && entity.specs.length > 0 ? entity.specs[0].value : entity.category;
 
+  const mutBadgeFactor = lodLabelFactor(zoomScale, 8.5, 1.4, 9.0);
+
+  /* ======================================================================= */
+  /* FLOATING HOLOGRAPHIC GLASS PLANE (Z+1 / Z+2 Software, Protocol & Spec)  */
+  /* ======================================================================= */
+  if (isFloatingGlassPlane) {
+    const glass = resolveFloatingGlassMaterial(layerKind, entity.planeTags, theme);
+    const activeTier: 1 | 2 = elevationTier === 2 ? 2 : 1;
+    const totalLiftY = computeFloatingPlaneLiftY(
+      activeTier,
+      node.floatingLiftPx,
+      explodeFactor,
+      cadViewPreset,
+    );
+    const hoverLiftY = isFocused ? -5 : isElevated ? -3 : 0;
+    const sheetLiftY = totalLiftY + hoverLiftY;
+    const glassThickness = 4;
+
+    const anchors =
+      node.anchorTargets && node.anchorTargets.length > 0
+        ? node.anchorTargets
+        : [{ entityId: entity.id, centerIso }];
+
+    const glassTopFace = pointsToSvgPath(extrudeTopFace(rect, glassThickness), true);
+    const glassLeftRim = pointsToSvgPath(
+      [
+        toIso(rect.x, rect.y + rect.height, glassThickness),
+        toIso(rect.x + rect.width, rect.y + rect.height, glassThickness),
+        toIso(rect.x + rect.width, rect.y + rect.height, 0),
+        toIso(rect.x, rect.y + rect.height, 0),
+      ],
+      true,
+    );
+    const glassRightRim = pointsToSvgPath(
+      [
+        toIso(rect.x + rect.width, rect.y + rect.height, glassThickness),
+        toIso(rect.x + rect.width, rect.y, glassThickness),
+        toIso(rect.x + rect.width, rect.y, 0),
+        toIso(rect.x + rect.width, rect.y + rect.height, 0),
+      ],
+      true,
+    );
+    const innerGuideFace = pointsToSvgPath(
+      extrudeTopFace(insetRect(rect, 7, 6), glassThickness + 0.15),
+      true,
+    );
+
+    const glassChildren = previewChildren.slice(0, 4);
+    const glassTileSlots: Rect2D[] =
+      glassChildren.length <= 1
+        ? [subRectFrac(rect, 0.14, 0.24, 0.72, 0.56)]
+        : glassChildren.length === 2
+          ? [
+              subRectFrac(rect, 0.08, 0.24, 0.4, 0.58),
+              subRectFrac(rect, 0.52, 0.24, 0.4, 0.58),
+            ]
+          : [
+              subRectFrac(rect, 0.08, 0.2, 0.4, 0.32),
+              subRectFrac(rect, 0.52, 0.2, 0.4, 0.32),
+              subRectFrac(rect, 0.08, 0.57, 0.4, 0.32),
+              subRectFrac(rect, 0.52, 0.57, 0.4, 0.32),
+            ];
+
+    // Floating counter-transformed `[TAG · SHORT LABEL +N 🔍]` callout pill
+    const showGlassCallout =
+      (showCalloutLabels && zoomScale >= LOD_SUBTITLE_MIN_SCALE) || isElevated;
+    const hasGlassPillContent =
+      showGlassCallout || isMutated || Boolean(stepSequenceNumbers && stepSequenceNumbers.length > 0);
+    if (!showBody && !hasGlassPillContent) {
+      return null;
+    }
+
+    const glassCalloutLabel = truncateText(rawShortLabel.toUpperCase(), 18);
+    const glassCountText = canDrill ? `+${totalDescendantCount}` : '';
+    const glassFontPx = 9.5;
+    const glassPillFactor = lodLabelFactor(zoomScale, glassFontPx, 1.44, 10.0);
+    const tagFontPx = 8.0;
+    const tagChipW = Math.max(24, Math.ceil(glass.tag.length * 5.2) + 10);
+    const labelTextW = Math.ceil(glassCalloutLabel.length * 5.85) + 6;
+    const countPillW = glassCountText ? Math.max(21, glassCountText.length * 5.4 + 8) : 0;
+    const zoomIconW = canDrill ? 14 : 0;
+    const glassPillH = 21;
+    const glassPillW =
+      14 +
+      tagChipW +
+      8 +
+      labelTextW +
+      (countPillW > 0 ? countPillW + 4 : 0) +
+      zoomIconW +
+      6;
+
+    const glassPillAnchor = getMacroNodeCalloutAnchorIso(rect, {
+      isFloatingGlassPlane: true,
+      layerKind,
+    });
+
+    const activeStrokeColor = isFocused
+      ? '#FBBF24'
+      : compareRole
+        ? COMPARE_THEME[compareRole]
+        : glass.stroke;
+
+    return (
+      <g
+        data-entity-id={showBody ? entity.id : undefined}
+        data-block-pill-id={showPill ? entity.id : undefined}
+        data-entity-kind={showBody ? visualKind : undefined}
+        data-macro-assembly={showBody ? 'true' : undefined}
+        data-floating-glass={showBody ? 'true' : undefined}
+        data-elevation-tier={activeTier}
+        data-layer-kind={layerKind}
+        data-io-focused={showBody && isFocused ? 'true' : undefined}
+        data-io-active={showBody && isActive ? 'true' : undefined}
+        data-collapsed={showBody && canDrill ? 'true' : undefined}
+        data-preview-count={
+          showBody && previewChildren.length > 0 ? previewChildren.length : undefined
+        }
+        style={{
+          cursor: 'pointer',
+          opacity: isDimmed ? 0.36 : 1,
+          transition: 'opacity 220ms ease',
+        }}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelect(entity.id);
+        }}
+        onDoubleClick={(e) => {
+          if (canDrill && onDrillDown) {
+            e.stopPropagation();
+            onDrillDown(entity.id);
+          }
+        }}
+        onMouseEnter={() => onHoverChange(entity.id)}
+        onMouseLeave={() => onHoverChange(null)}
+      >
+        {/* Vertical Dashed Alignment Projection Beams down onto Solid Physical PCBs */}
+        {showBody && (
+          <g pointerEvents="none" data-iso-ui="glass-projection-beams">
+            {anchors.map((anchor, aIdx) => {
+              const topPt = resolveGlassBeamTopIso(anchor.centerIso, rect);
+              const topY = topPt.y + sheetLiftY;
+              return (
+                <React.Fragment key={`${anchor.entityId}-${aIdx}`}>
+                  {isElevated && (
+                    <line
+                      x1={topPt.x}
+                      y1={topY}
+                      x2={anchor.centerIso.x}
+                      y2={anchor.centerIso.y}
+                      stroke={activeStrokeColor}
+                      strokeWidth={4.2}
+                      opacity={0.18}
+                      strokeLinecap="round"
+                    />
+                  )}
+                  <line
+                    x1={topPt.x}
+                    y1={topY}
+                    x2={anchor.centerIso.x}
+                    y2={anchor.centerIso.y}
+                    stroke={activeStrokeColor}
+                    strokeWidth={isElevated ? 1.8 : 1.35}
+                    strokeDasharray="4 4"
+                    opacity={isElevated ? 0.92 : 0.7}
+                  />
+                  {/* Subtle upper glass contact node */}
+                  <circle
+                    cx={topPt.x}
+                    cy={topY}
+                    r={2.3}
+                    fill={activeStrokeColor}
+                    opacity={0.85}
+                  />
+                  {/* Glowing anchor pin circle on the physical Z=0 ground floor */}
+                  <circle
+                    cx={anchor.centerIso.x}
+                    cy={anchor.centerIso.y}
+                    r={6.8}
+                    fill={activeStrokeColor}
+                    opacity={isElevated ? 0.28 : 0.16}
+                  />
+                  <circle
+                    cx={anchor.centerIso.x}
+                    cy={anchor.centerIso.y}
+                    r={3.5}
+                    fill={isDark ? '#0F172A' : '#FFFFFF'}
+                    stroke={activeStrokeColor}
+                    strokeWidth={1.55}
+                  />
+                  <circle
+                    cx={anchor.centerIso.x}
+                    cy={anchor.centerIso.y}
+                    r={1.45}
+                    fill={activeStrokeColor}
+                  />
+                </React.Fragment>
+              );
+            })}
+          </g>
+        )}
+
+        {/* Elevated Translucent Frosted Holographic Isometric Glass Sheet & Pill */}
+        <g
+          transform={`translate(0, ${sheetLiftY.toFixed(1)})`}
+          style={
+            showBody
+              ? {
+                  filter: isFocused
+                    ? 'drop-shadow(0 0 14px rgba(245, 158, 11, 0.55))'
+                    : isSelected || isHovered || isActive
+                      ? `drop-shadow(0 6px 14px ${glass.glow})`
+                      : undefined,
+                }
+              : undefined
+          }
+        >
+          {showBody && (
+            <>
+              {/* Thin 4px frosted glass prism rim */}
+              <path
+                d={glassLeftRim}
+                fill={glass.leftRimFill}
+                stroke={activeStrokeColor}
+                strokeWidth={0.85}
+                strokeOpacity={0.78}
+                strokeLinejoin="round"
+              />
+              <path
+                d={glassRightRim}
+                fill={glass.rightRimFill}
+                stroke={activeStrokeColor}
+                strokeWidth={0.85}
+                strokeOpacity={0.78}
+                strokeLinejoin="round"
+              />
+
+              {/* Translucent frosted holographic glass top diamond */}
+              <path
+                d={glassTopFace}
+                fill={glass.topFill}
+                stroke={activeStrokeColor}
+                strokeWidth={isFocused ? 2.5 : isSelected || isHovered ? 2.0 : 1.6}
+                strokeDasharray="6 4"
+                strokeLinejoin="round"
+              />
+
+              {/* Subtle diagonal glass specular sheen */}
+              <path
+                d={glassTopFace}
+                fill={`url(#${ISO_SHADER_IDS.glassSpecularSheen})`}
+                pointerEvents="none"
+              />
+
+              {/* Inner architectural blueprint dashed reticle */}
+              <path
+                d={innerGuideFace}
+                fill="none"
+                stroke={activeStrokeColor}
+                strokeWidth={0.7}
+                strokeDasharray="3 3"
+                opacity={0.34}
+                pointerEvents="none"
+              />
+
+              {/* Etched Blueprint Wireframe Tiles inside the Glass Sheet (NO dark BGA chips!) */}
+              {glassChildren.map((chip, idx) => {
+                const slot = glassTileSlots[idx];
+                if (!slot) return null;
+                return (
+                  <GlassBlueprintTile
+                    key={chip.id}
+                    rect={slot}
+                    z={glassThickness + 0.3}
+                    label={chip.label}
+                    visualArchetype={chip.visualArchetype}
+                    glass={glass}
+                    title={`Inside ${entity.name}: ${chip.label} — click to drill inside`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelect(chip.id);
+                      if (onDrillDown) {
+                        onDrillDown(entity.id);
+                      }
+                    }}
+                  />
+                );
+              })}
+
+              {/* Nested hierarchical schematic frame when a logical plane exposes a single root */}
+              {glassChildren.length <= 1 && layerKind === 'logical-plane' && (
+                <path
+                  d={pointsToSvgPath(
+                    extrudeTopFace(subRectFrac(rect, 0.22, 0.32, 0.56, 0.4), glassThickness + 0.4),
+                    true,
+                  )}
+                  fill="none"
+                  stroke={glass.stroke}
+                  strokeWidth={0.85}
+                  strokeDasharray="3 2.5"
+                  opacity={0.55}
+                  pointerEvents="none"
+                />
+              )}
+
+              {/* Active / Mutated Halo Perimeter */}
+              {isMutated && (
+                <path
+                  d={glassTopFace}
+                  fill="none"
+                  stroke={mutationColor}
+                  strokeWidth={2.5}
+                  strokeLinejoin="round"
+                  className="iso-mutation-ring"
+                  pointerEvents="none"
+                />
+              )}
+            </>
+          )}
+
+          {/* Sleek Counter-Transformed Floating `[TAG · SHORT LABEL +N 🔍]` Callout Pill */}
+          {showPill && showGlassCallout && (
+            <g
+              data-iso-ui="cad-callout-pill"
+              data-glass-callout-pill="true"
+              transform={`${getCadCounterTransform(glassPillAnchor.x, glassPillAnchor.y, cadViewPreset)} scale(${glassPillFactor.toFixed(3)}) translate(${(-glassPillW * 0.5).toFixed(1)}, ${(-glassPillH * 0.5).toFixed(1)})`}
+            >
+              <rect
+                x={0}
+                y={0}
+                width={glassPillW}
+                height={glassPillH}
+                rx={glassPillH * 0.5}
+                fill={
+                  isFocused
+                    ? '#0F172A'
+                    : isDark
+                      ? 'rgba(15, 23, 42, 0.94)'
+                      : 'rgba(255, 255, 255, 0.96)'
+                }
+                stroke={activeStrokeColor}
+                strokeWidth={isFocused ? 2.0 : isSelected || isHovered ? 1.7 : 1.3}
+                strokeDasharray={isFocused || isSelected ? undefined : '4 2'}
+                style={{
+                  filter: isDark
+                    ? `drop-shadow(0 3px 10px ${glass.glow})`
+                    : 'drop-shadow(0 3px 8px rgba(15, 23, 42, 0.14))',
+                }}
+              />
+
+              {isFocused ? (
+                <text
+                  x={8.5}
+                  y={glassPillH * 0.5 + 3.4}
+                  textAnchor="middle"
+                  fill="#FBBF24"
+                  fontSize={9.5}
+                  fontWeight={900}
+                >
+                  ⚡
+                </text>
+              ) : (
+                <circle
+                  cx={8.5}
+                  cy={glassPillH * 0.5}
+                  r={3.0}
+                  fill={compareRole ? COMPARE_THEME[compareRole] : glass.accentDot}
+                />
+              )}
+
+              {/* Colored Layer Tag Chip (SW / PROTOCOL / LOGICAL / SPEC / OOB & SEC) */}
+              <g transform={`translate(14.5, ${(glassPillH * 0.5 - 6.8).toFixed(1)})`}>
+                <rect
+                  x={0}
+                  y={0}
+                  width={tagChipW}
+                  height={13.6}
+                  rx={6.8}
+                  fill={isFocused ? 'rgba(251, 191, 36, 0.24)' : glass.pillBadgeBg}
+                />
+                <text
+                  x={tagChipW * 0.5}
+                  y={9.5}
+                  textAnchor="middle"
+                  fill={isFocused ? '#FEF08A' : glass.pillBadgeText}
+                  fontSize={tagFontPx}
+                  fontWeight={800}
+                  letterSpacing="0.04em"
+                  fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                >
+                  {glass.tag}
+                </text>
+              </g>
+
+              <text
+                x={14.5 + tagChipW + 4.5}
+                y={glassPillH * 0.5 + 3.3}
+                fill={isFocused ? '#FEF08A' : isDark ? '#F8FAFC' : '#0F172A'}
+                fontSize={glassFontPx}
+                fontWeight={700}
+                letterSpacing="0.025em"
+                fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+              >
+                {`· ${glassCalloutLabel}`}
+              </text>
+
+              {canDrill && (
+                <g
+                  transform={`translate(${14.5 + tagChipW + 8 + labelTextW + 1}, ${(glassPillH * 0.5 - 6.8).toFixed(1)})`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (onDrillDown) {
+                      onDrillDown(entity.id);
+                    } else {
+                      onSelect(entity.id);
+                    }
+                  }}
+                  style={{ cursor: onDrillDown ? 'zoom-in' : 'pointer' }}
+                >
+                  <title>{`Drill inside ${entity.name} (${totalDescendantCount} components)`}</title>
+                  <rect
+                    x={0}
+                    y={0}
+                    width={countPillW + zoomIconW - 2}
+                    height={13.6}
+                    rx={6.8}
+                    fill={
+                      isFocused
+                        ? 'rgba(251, 191, 36, 0.22)'
+                        : isDark
+                          ? '#1E293B'
+                          : '#F1F5F9'
+                    }
+                  />
+                  <text
+                    x={countPillW * 0.5}
+                    y={9.6}
+                    textAnchor="middle"
+                    fill={isFocused ? '#FEF08A' : isDark ? '#CBD5E1' : '#334155'}
+                    fontSize={7.9}
+                    fontWeight={700}
+                    fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                  >
+                    {glassCountText}
+                  </text>
+                  <g transform={`translate(${countPillW - 1}, 2.3)`}>
+                    <ZoomIn
+                      size={9}
+                      strokeWidth={2.3}
+                      color={isFocused ? '#FBBF24' : glass.stroke}
+                    />
+                  </g>
+                </g>
+              )}
+            </g>
+          )}
+
+          {/* Step Sequence Trail Numbers next to lifted Glass Callout Pill */}
+          {showPill && stepSequenceNumbers && stepSequenceNumbers.length > 0 && (
+            <g
+              transform={`${getCadCounterTransform(glassPillAnchor.x, glassPillAnchor.y, cadViewPreset)} translate(${((glassPillW * 0.5 + 10) * glassPillFactor).toFixed(1)}, 0) scale(${mutBadgeFactor.toFixed(3)})`}
+              pointerEvents="none"
+            >
+              {stepSequenceNumbers.slice(-3).map((stepNum, idx) => (
+                <g key={stepNum} transform={`translate(${(idx * 16).toFixed(1)}, 0)`}>
+                  <circle
+                    cx={0}
+                    cy={0}
+                    r={7.5}
+                    fill={
+                      isFocused && idx === stepSequenceNumbers.slice(-3).length - 1
+                        ? '#FBBF24'
+                        : glass.accentDot
+                    }
+                    stroke="#FFFFFF"
+                    strokeWidth={1.3}
+                  />
+                  <text
+                    x={0}
+                    y={2.9}
+                    textAnchor="middle"
+                    fill={
+                      isFocused && idx === stepSequenceNumbers.slice(-3).length - 1
+                        ? '#0F172A'
+                        : '#FFFFFF'
+                    }
+                    fontSize={8}
+                    fontWeight={800}
+                    fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                  >
+                    {stepNum}
+                  </text>
+                </g>
+              ))}
+            </g>
+          )}
+
+          {/* Compact Mutated Badge on lifted Glass Sheet */}
+          {showPill && isMutated && (
+            <g
+              data-iso-ui="mutation-badge"
+              transform={`${getCadCounterTransform(centerIso.x, centerIso.y + 18, cadViewPreset)} scale(${mutBadgeFactor.toFixed(3)})`}
+              pointerEvents="none"
+            >
+              <rect
+                x={-48}
+                y={-8}
+                width={96}
+                height={16}
+                rx={8}
+                fill={mutationColor}
+                stroke="#FFFFFF"
+                strokeWidth={1.2}
+              />
+              <text
+                x={0}
+                y={3}
+                textAnchor="middle"
+                fill="#FFFFFF"
+                fontSize={7.5}
+                fontWeight={800}
+                fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+              >
+                {kindMeta.mutatedBadge}
+              </text>
+            </g>
+          )}
+        </g>
+      </g>
+    );
+  }
+
   const pcb = resolvePcbSubstrateMaterial(entity, theme);
-  const macroPcbThickness = 12;
+  const macroPcbThickness = isPhysicalInterconnect ? 10 : 12;
+
+  /* ----------------------------------------------------------------------- */
+  /* Separate Floating Software Children from Physical Silicon Chips on PCB  */
+  /* ----------------------------------------------------------------------- */
+  const isSoftwarePreviewChild = (ch: IsoPreviewChild) =>
+    ch.layerKind === 'software-plane' || ch.visualArchetype === 'software-stack';
+
+  const floatingSwChildren =
+    isMacroAssembly && layerKind === 'physical-chassis'
+      ? previewChildren.filter(isSoftwarePreviewChild)
+      : [];
+  const hasMiniSwGlass = floatingSwChildren.length > 0 && showSpecLayers;
+  const physicalChildrenPool =
+    floatingSwChildren.length > 0
+      ? previewChildren.filter((ch) => !isSoftwarePreviewChild(ch))
+      : previewChildren;
+  const displayPhysicalChips = isMacroAssembly
+    ? selectRepresentativePhysicalChips(physicalChildrenPool, 5)
+    : previewChildren;
 
   /* ----------------------------------------------------------------------- */
   /* Open-Top L1 Macro Board Sub-Chip Mounting Sites (NO covering heatsink!) */
@@ -1486,14 +2299,47 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
     : rect;
 
   const macroSubChipSlots: Rect2D[] = isMacroAssembly
-    ? [
-        subRectFrac(rect, 0.57, 0.12, 0.17, 0.24),
-        subRectFrac(rect, 0.77, 0.12, 0.16, 0.24),
-        subRectFrac(rect, 0.57, 0.4, 0.17, 0.24),
-        subRectFrac(rect, 0.77, 0.4, 0.16, 0.24),
-        subRectFrac(rect, 0.57, 0.68, 0.36, 0.2),
-      ]
+    ? displayPhysicalChips.length <= 3
+      ? [
+          subRectFrac(rect, 0.57, 0.12, 0.36, 0.22),
+          subRectFrac(rect, 0.57, 0.4, 0.36, 0.22),
+          subRectFrac(rect, 0.57, 0.68, 0.36, 0.22),
+        ]
+      : displayPhysicalChips.length === 4
+        ? [
+            subRectFrac(rect, 0.57, 0.12, 0.17, 0.34),
+            subRectFrac(rect, 0.77, 0.12, 0.16, 0.34),
+            subRectFrac(rect, 0.57, 0.52, 0.17, 0.34),
+            subRectFrac(rect, 0.77, 0.52, 0.16, 0.34),
+          ]
+        : [
+            subRectFrac(rect, 0.57, 0.12, 0.17, 0.24),
+            subRectFrac(rect, 0.77, 0.12, 0.16, 0.24),
+            subRectFrac(rect, 0.57, 0.4, 0.17, 0.24),
+            subRectFrac(rect, 0.77, 0.4, 0.16, 0.24),
+            subRectFrac(rect, 0.57, 0.68, 0.36, 0.2),
+          ]
     : [];
+
+  // Physical-Interconnect Bridge Sub-Assemblies (Switch/Retimer Silicon + Card-Edge Slot)
+  const bridgeSwitchRect = isPhysicalInterconnect
+    ? subRectFrac(rect, 0.09, 0.18, 0.42, 0.64)
+    : rect;
+  const bridgeSlotHousingRect = isPhysicalInterconnect
+    ? subRectFrac(rect, 0.62, 0.11, 0.28, 0.78)
+    : rect;
+  const bridgeSlotTrenchRect = isPhysicalInterconnect
+    ? subRectFrac(bridgeSlotHousingRect, 0.28, 0.1, 0.44, 0.8)
+    : rect;
+
+  // Floating Mini-SW Glass Plate Geometry over Physical Host PCB
+  const miniSwLiftY =
+    -(44 + explodeFactor * 68) * (cadViewPreset === 'side-stack' ? 1.55 : 1);
+  const miniSwPlateRect = hasMiniSwGlass ? subRectFrac(rect, 0.08, 0.08, 0.78, 0.54) : rect;
+  const miniSwGlass = hasMiniSwGlass
+    ? resolveFloatingGlassMaterial('software-plane', entity.planeTags, theme)
+    : null;
+  const miniSwTotalChildren = floatingSwChildren.reduce((acc, ch) => acc + ch.childCount, 0);
 
   // L2 Cutaway Subsystems (!isMacroAssembly && hasCutawayChildren):
   // Light ceramic-aluminum interposer in Light mode (ZERO black base!), dark slate in Dark mode
@@ -1515,6 +2361,9 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
   const subIcLeftFill = isDark ? '#0E131B' : '#334155';
   const subIcRightFill = isDark ? '#06080C' : '#1E293B';
   const subIcStroke = isDark ? '#334155' : '#64748B';
+  const nickelTopFill = `url(#${ISO_SHADER_IDS.nickelTop}) ${isDark ? '#CBD5E1' : '#E2E8F0'}`;
+  const nickelLeftFill = `url(#${ISO_SHADER_IDS.nickelLeft}) ${isDark ? '#94A3B8' : '#CBD5E1'}`;
+  const nickelRightFill = `url(#${ISO_SHADER_IDS.nickelRight}) ${isDark ? '#64748B' : '#94A3B8'}`;
 
   /* ----------------------------------------------------------------------- */
   /* Sleek Floating White `• LABEL` 3D Callout Pill Positioning              */
@@ -1540,32 +2389,51 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
   const calloutH = isMacroAssembly ? 21 : 19;
 
   const componentTopZ = isMacroAssembly
-    ? macroPcbThickness + 20 + explodeFactor * 30
+    ? isPhysicalInterconnect
+      ? macroPcbThickness + 22
+      : macroPcbThickness + (isStackedCube ? 30 : 20) + explodeFactor * 26
     : archetype === 'dram-dimm'
       ? 42 + explodeFactor * 20
       : visualKind === 'software-fw'
         ? 22 + explodeFactor * 30
         : 17 + explodeFactor * 32;
 
-  const calloutAnchor = toIso(
-    rect.x + rect.width * 0.42,
-    rect.y + rect.height * 0.38,
-    componentTopZ + 8,
-  );
+  // All Z=0 L1 macro assemblies anchor their callout pill cleanly on the unobstructed front-south
+  // rim apron (below chips, clear of incoming north/west copper wires and overhead glass sheets!).
+  const calloutAnchor = isMacroAssembly
+    ? getMacroNodeCalloutAnchorIso(rect, { isFloatingGlassPlane: false, layerKind })
+    : toIso(
+        rect.x + rect.width * 0.42,
+        rect.y + rect.height * 0.38,
+        componentTopZ + 8,
+      );
 
   const deckZ = isMacroAssembly ? macroPcbThickness : 0.6;
   const footprintOutlinePath = pointsToSvgPath(extrudeTopFace(insetRect(rect, 1), deckZ), true);
-  const mutBadgeFactor = lodLabelFactor(zoomScale, 8.5, 1.4, 9.0);
+
+  const hasGroundPillContent =
+    showFloatingCallout ||
+    isMutated ||
+    Boolean(stepSequenceNumbers && stepSequenceNumbers.length > 0);
+  if (!showBody && !hasGroundPillContent) {
+    return null;
+  }
 
   return (
     <g
-      data-entity-id={entity.id}
-      data-entity-kind={visualKind}
-      data-macro-assembly={isMacroAssembly ? 'true' : undefined}
-      data-io-focused={isFocused ? 'true' : undefined}
-      data-io-active={isActive ? 'true' : undefined}
-      data-collapsed={canDrill ? 'true' : undefined}
-      data-preview-count={previewChildren.length > 0 ? previewChildren.length : undefined}
+      data-entity-id={showBody ? entity.id : undefined}
+      data-block-pill-id={showPill ? entity.id : undefined}
+      data-entity-kind={showBody ? visualKind : undefined}
+      data-macro-assembly={showBody && isMacroAssembly ? 'true' : undefined}
+      data-elevation-tier={elevationTier}
+      data-layer-kind={layerKind}
+      data-pcb-kind={showBody && isMacroAssembly ? pcb.kind : undefined}
+      data-io-focused={showBody && isFocused ? 'true' : undefined}
+      data-io-active={showBody && isActive ? 'true' : undefined}
+      data-collapsed={showBody && canDrill ? 'true' : undefined}
+      data-preview-count={
+        showBody && previewChildren.length > 0 ? previewChildren.length : undefined
+      }
       style={{
         cursor: 'pointer',
         opacity: isDimmed ? 0.58 : 1,
@@ -1592,17 +2460,225 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
               ? 'translateY(-4px)'
               : 'translateY(0px)',
           transition: 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
-          filter: isFocused
-            ? 'drop-shadow(0 8px 16px rgba(245, 158, 11, 0.5))'
-            : isSelected
-              ? `drop-shadow(0 7px 14px ${hexToRgba(baseColor, 0.42)})`
-              : undefined,
+          filter: showBody
+            ? isFocused
+              ? 'drop-shadow(0 8px 16px rgba(245, 158, 11, 0.5))'
+              : isSelected
+                ? `drop-shadow(0 7px 14px ${hexToRgba(baseColor, 0.42)})`
+                : undefined
+            : undefined,
         }}
       >
         {/* ================================================================= */}
-        {/* L1 HERO MACRO ASSEMBLY: Open-Top 3D Multi-Chip PCB (No Canopy!)   */}
+        {/* L1 SPECIAL PHYSICAL-INTERCONNECT BRIDGE (Switch + Reinforced Slot) */}
         {/* ================================================================= */}
-        {isMacroAssembly ? (
+        {showBody && (
+          <>
+            {isPhysicalInterconnect ? (
+          <>
+            {/* Soft studio shadow beneath the interconnect bridge */}
+            <path
+              d={pointsToSvgPath(extrudeTopFace(insetRect(rect, -2.5), -4.5), true)}
+              fill={isDark ? 'rgba(2, 6, 23, 0.42)' : 'rgba(15, 23, 42, 0.10)'}
+              opacity={xrayMode ? 0.12 : 1}
+            />
+            <path
+              d={pointsToSvgPath(extrudeTopFace(rect, -1.2), true)}
+              fill={isDark ? 'rgba(2, 6, 23, 0.55)' : 'rgba(15, 23, 42, 0.15)'}
+              opacity={xrayMode ? 0.14 : 1}
+            />
+
+            {/* Compact Interconnect Backplane PCB Strip */}
+            <CadBox
+              rect={rect}
+              z0={0}
+              z1={macroPcbThickness}
+              topFill={pcb.topFill}
+              leftFill={pcb.leftWallFill}
+              rightFill={pcb.rightWallFill}
+              stroke={isFocused ? '#FBBF24' : isSelected ? baseColor : pcb.wallStroke}
+              strokeWidth={isFocused || isSelected ? 2.1 : 1.15}
+              specularColor={pcb.rimHighlight}
+              xray={xrayMode}
+            />
+
+            {/* Internal copper lane laminate stripe */}
+            {!xrayMode && (
+              <path
+                d={pointsToSvgPath(
+                  [
+                    toIso(rect.x, rect.y + rect.height, macroPcbThickness * 0.5),
+                    toIso(rect.x + rect.width, rect.y + rect.height, macroPcbThickness * 0.5),
+                    toIso(rect.x + rect.width, rect.y, macroPcbThickness * 0.5),
+                  ],
+                  false,
+                )}
+                fill="none"
+                stroke="#D97706"
+                strokeWidth={0.95}
+                opacity={0.8}
+              />
+            )}
+
+            {/* Burnished Copper Multi-Lane Differential Traces Spanning West -> Switch -> Slot */}
+            {[0.24, 0.38, 0.52, 0.66, 0.78].map((vf, idx) => {
+              const pWest = toIso(rect.x + 2, rect.y + rect.height * vf, macroPcbThickness + 0.35);
+              const pEast = toIso(
+                bridgeSlotHousingRect.x + 2,
+                rect.y + rect.height * vf,
+                macroPcbThickness + 0.35,
+              );
+              return (
+                <line
+                  key={`lane-${idx}`}
+                  x1={pWest.x}
+                  y1={pWest.y}
+                  x2={pEast.x}
+                  y2={pEast.y}
+                  stroke="#D97706"
+                  strokeWidth={1.65}
+                  opacity={0.9}
+                  pointerEvents="none"
+                />
+              );
+            })}
+
+            {/* Golden Ingress Contact Pads on West Edge */}
+            {!xrayMode &&
+              [0.24, 0.38, 0.52, 0.66, 0.78].map((vf, idx) => (
+                <path
+                  key={`west-pad-${idx}`}
+                  d={pointsToSvgPath(
+                    extrudeTopFace(
+                      {
+                        x: rect.x + 1.2,
+                        y: rect.y + rect.height * vf - 2.6,
+                        width: 7.5,
+                        height: 5.2,
+                      },
+                      macroPcbThickness + 0.4,
+                    ),
+                    true,
+                  )}
+                  fill={`url(#${ISO_SHADER_IDS.goldTop}) #FBBF24`}
+                  stroke="#B45309"
+                  strokeWidth={0.35}
+                />
+              ))}
+
+            {/* Silver/Gunmetal Switch & Retimer FCBGA Silicon IC */}
+            <g
+              onClick={(e) => {
+                e.stopPropagation();
+                const swChip = previewChildren[0];
+                onSelect(swChip ? swChip.id : entity.id);
+                if (onDrillDown) onDrillDown(entity.id);
+              }}
+              style={{ cursor: onDrillDown ? 'zoom-in' : 'pointer' }}
+            >
+              <FullFootprintCadPackage
+                archetype="switch-fabric"
+                visualKind="silicon-hw"
+                theme={theme}
+                rect={bridgeSwitchRect}
+                zBase={macroPcbThickness}
+                label={previewChildren[0]?.label ?? rawShortLabel}
+                specText={primarySpec}
+                explodeFactor={explodeFactor}
+                xrayMode={xrayMode}
+                isHighlighted={isElevated}
+                accentColor={baseColor}
+              />
+            </g>
+
+            {/* Reinforced 3D Molded Card-Edge Connector Slot + 24K Gold Lane Contacts */}
+            <g
+              onClick={(e) => {
+                e.stopPropagation();
+                const slotChip = previewChildren.find(
+                  (c) => c.visualArchetype === 'connector-phy',
+                );
+                onSelect(slotChip ? slotChip.id : entity.id);
+                if (onDrillDown) onDrillDown(entity.id);
+              }}
+              style={{ cursor: onDrillDown ? 'zoom-in' : 'pointer' }}
+            >
+              {/* Metallic EMI Reinforcement Bracket */}
+              <CadBox
+                rect={insetRect(bridgeSlotHousingRect, -2.5, -2.5)}
+                z0={macroPcbThickness}
+                z1={macroPcbThickness + 4.4}
+                topFill={nickelTopFill}
+                leftFill={nickelLeftFill}
+                rightFill={nickelRightFill}
+                stroke="#94A3B8"
+                strokeWidth={0.65}
+              />
+              {/* Molded 3D Reinforced Card-Edge Housing (Satin Gunmetal in Light, Dark Epoxy in Dark) */}
+              <CadBox
+                rect={bridgeSlotHousingRect}
+                z0={macroPcbThickness}
+                z1={macroPcbThickness + 14.5}
+                topFill={subIcTopFill}
+                leftFill={subIcLeftFill}
+                rightFill={subIcRightFill}
+                stroke={isElevated ? baseColor : subIcStroke}
+                strokeWidth={0.95}
+                specularColor="rgba(255, 255, 255, 0.5)"
+                xray={xrayMode}
+              />
+              {/* Longitudinal Card-Edge Slot Trench */}
+              <CadBox
+                rect={bridgeSlotTrenchRect}
+                z0={macroPcbThickness + 14.5}
+                z1={macroPcbThickness + 14.8}
+                topFill={isDark ? '#0B0F17' : '#334155'}
+                leftFill="#334155"
+                rightFill="#1E293B"
+                stroke="#64748B"
+                strokeWidth={0.55}
+                specular={false}
+              />
+              {/* Twin Rows of 24K Gold Card-Edge Lane Contacts & East Exit Pins */}
+              {[0.14, 0.26, 0.38, 0.5, 0.62, 0.74, 0.86].map((vf, idx) => {
+                const pinY = bridgeSlotTrenchRect.y + bridgeSlotTrenchRect.height * vf;
+                const pTopL = toIso(
+                  bridgeSlotTrenchRect.x + bridgeSlotTrenchRect.width * 0.28,
+                  pinY,
+                  macroPcbThickness + 15.0,
+                );
+                const pTopR = toIso(
+                  bridgeSlotTrenchRect.x + bridgeSlotTrenchRect.width * 0.72,
+                  pinY,
+                  macroPcbThickness + 15.0,
+                );
+                const pEastTail = toIso(
+                  bridgeSlotHousingRect.x + bridgeSlotHousingRect.width + 2.2,
+                  pinY,
+                  macroPcbThickness + 0.8,
+                );
+                return (
+                  <React.Fragment key={`slot-pin-${idx}`}>
+                    <circle cx={pTopL.x} cy={pTopL.y} r={1.25} fill="#FBBF24" />
+                    <circle cx={pTopR.x} cy={pTopR.y} r={1.25} fill="#F59E0B" />
+                    <ellipse
+                      cx={pEastTail.x}
+                      cy={pEastTail.y}
+                      rx={2.1}
+                      ry={1.2}
+                      fill="#FBBF24"
+                      stroke="#B45309"
+                      strokeWidth={0.35}
+                    />
+                  </React.Fragment>
+                );
+              })}
+            </g>
+          </>
+        ) : isMacroAssembly ? (
+          /* ================================================================= */
+          /* L1 HERO MACRO ASSEMBLY: Open-Top 3D Multi-Chip Physical PCB       */
+          /* ================================================================= */
           <>
             {/* Soft studio shadow beneath the 3D PCB board */}
             <path
@@ -1616,7 +2692,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
               opacity={xrayMode ? 0.14 : 1}
             />
 
-            {/* Theme-Aware 3D Multi-Layer PCB Board Base (Light Titanium/Mint in Light Mode!) */}
+            {/* Theme-Aware 3D Multi-Layer PCB Board Base (Light Titanium/Mint/Teal in Light Mode!) */}
             <CadBox
               rect={rect}
               z0={0}
@@ -1648,7 +2724,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
               />
             )}
 
-            {/* Gold PCIe / EDSFF Edge-Connector Fingers on Storage / Accelerator Boards */}
+            {/* Gold Edge-Connector Fingers on Storage / Accelerator Boards */}
             {!xrayMode &&
               (pcb.hasEdgeGoldFingers || archetype === 'gpu-accelerator') &&
               [0.2, 0.32, 0.44, 0.56, 0.68, 0.8].map((vf, idx) => (
@@ -1701,8 +2777,8 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
               );
             })}
 
-            {/* Burnished Copper Microstrip Traces on the PCB connecting Hero Package to Sub-ICs */}
-            {previewChildren.slice(0, 5).map((chip, idx) => {
+            {/* Burnished Copper Microstrip Traces on the PCB connecting Hero Package to Physical Sub-ICs */}
+            {displayPhysicalChips.slice(0, 5).map((chip, idx) => {
               const slot = macroSubChipSlots[idx];
               if (!slot) return null;
               const pStart = toIso(
@@ -1737,6 +2813,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
             <FullFootprintCadPackage
               archetype={archetype}
               visualKind={visualKind}
+              isStackedCube={isStackedCube}
               theme={theme}
               rect={macroHeroRect}
               zBase={macroPcbThickness}
@@ -1748,12 +2825,65 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
               accentColor={baseColor}
             />
 
-            {/* Uncovered Clickable 3D Sub-Module ICs & PLP Tantalum Caps on Right Stage */}
-            {previewChildren.slice(0, 5).map((chip, idx) => {
+            {/* Uncovered Clickable 3D Physical Sub-Module ICs & PLP Tantalum Caps on Right Stage */}
+            {displayPhysicalChips.slice(0, 5).map((chip, idx) => {
               const slot = macroSubChipSlots[idx];
               if (!slot) return null;
-              const isPowerSlot = idx === 4 && pcb.kind === 'emerald-storage';
+              const chipArch = chip.visualArchetype;
+              const isPowerSlot =
+                chipArch === 'capacitor-pmic' ||
+                (idx === 4 && pcb.kind === 'emerald-storage' && !chipArch);
+              const isGpuSlot = chipArch === 'gpu-accelerator';
+              const isRootComplexSlot = chipArch === 'root-complex';
+              const isDramSlot = chipArch === 'dram-dimm';
+              const isFlashSlot = chipArch === 'nand-3d-stack' || chipArch === 'hbf-cube';
+              const isBmcSlot = chipArch === 'bmc-module';
               const subLift = explodeFactor * (14 + (idx % 2) * 8);
+
+              const chipTop = isPowerSlot
+                ? `url(#${ISO_SHADER_IDS.tantalumTop}) #F59E0B`
+                : isGpuSlot
+                  ? isDark
+                    ? '#115E59'
+                    : '#0F766E'
+                  : isRootComplexSlot
+                    ? nickelTopFill
+                    : isDramSlot
+                      ? isDark
+                        ? '#0369A1'
+                        : '#0284C7'
+                      : subIcTopFill;
+              const chipLeft = isPowerSlot
+                ? '#D97706'
+                : isGpuSlot
+                  ? '#134E4A'
+                  : isRootComplexSlot
+                    ? nickelLeftFill
+                    : isDramSlot
+                      ? '#1E3A5F'
+                      : subIcLeftFill;
+              const chipRight = isPowerSlot
+                ? '#B45309'
+                : isGpuSlot
+                  ? '#042F2E'
+                  : isRootComplexSlot
+                    ? nickelRightFill
+                    : isDramSlot
+                      ? '#0F172A'
+                      : subIcRightFill;
+              const chipStroke = isPowerSlot
+                ? '#92400E'
+                : isBmcSlot
+                  ? '#F59E0B'
+                  : isFlashSlot
+                    ? '#10B981'
+                    : isGpuSlot
+                      ? '#14B8A6'
+                      : isDramSlot
+                        ? '#38BDF8'
+                        : subIcStroke;
+              const chipHeight = isPowerSlot ? 7.8 : isFlashSlot ? 11.2 : 9.2;
+
               return (
                 <g
                   key={chip.id}
@@ -1770,30 +2900,203 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
                   <CadBox
                     rect={slot}
                     z0={macroPcbThickness + subLift}
-                    z1={macroPcbThickness + subLift + (isPowerSlot ? 7.8 : 9.2)}
-                    topFill={
-                      isPowerSlot
-                        ? `url(#${ISO_SHADER_IDS.tantalumTop}) #F59E0B`
-                        : subIcTopFill
-                    }
-                    leftFill={isPowerSlot ? '#D97706' : subIcLeftFill}
-                    rightFill={isPowerSlot ? '#B45309' : subIcRightFill}
-                    stroke={isPowerSlot ? '#92400E' : subIcStroke}
-                    strokeWidth={0.75}
+                    z1={macroPcbThickness + subLift + chipHeight}
+                    topFill={chipTop}
+                    leftFill={chipLeft}
+                    rightFill={chipRight}
+                    stroke={chipStroke}
+                    strokeWidth={0.8}
                     xray={xrayMode}
                   />
+                  {/* Mirror Tensor Core Accent on Miniature GPU Sub-Chip */}
+                  {isGpuSlot && !xrayMode && (
+                    <CadBox
+                      rect={insetRect(slot, slot.width * 0.22, slot.height * 0.22)}
+                      z0={macroPcbThickness + subLift + chipHeight}
+                      z1={macroPcbThickness + subLift + chipHeight + 2.4}
+                      topFill={`url(#${ISO_SHADER_IDS.tensorDieTop}) #1E293B`}
+                      leftFill="#334155"
+                      rightFill="#1E293B"
+                      stroke="#38BDF8"
+                      strokeWidth={0.6}
+                    />
+                  )}
                   {!xrayMode && (
                     <IsoLidSilkscreen
                       lidRect={slot}
-                      z={macroPcbThickness + subLift + (isPowerSlot ? 7.8 : 9.2)}
+                      z={
+                        macroPcbThickness +
+                        subLift +
+                        chipHeight +
+                        (isGpuSlot ? 2.4 : 0)
+                      }
                       primary={chip.label}
-                      textColor={isPowerSlot ? '#451A03' : '#F8FAFC'}
-                      pin1Dot={!isPowerSlot}
+                      textColor={
+                        isPowerSlot
+                          ? '#451A03'
+                          : isRootComplexSlot
+                            ? '#1E293B'
+                            : '#F8FAFC'
+                      }
+                      pin1Dot={!isPowerSlot && !isRootComplexSlot}
+                      pin1Color={isBmcSlot ? '#F59E0B' : '#FBBF24'}
                     />
                   )}
                 </g>
               );
             })}
+
+            {/* Floating Mini-SW Glass Layer hovering directly over Physical Host PCB */}
+            {hasMiniSwGlass && miniSwGlass && (
+              <g data-mini-sw-glass="true">
+                {/* Tiny vertical dashed alignment beams anchoring Mini-SW Glass onto PCB */}
+                {[
+                  [miniSwPlateRect.x + 12, miniSwPlateRect.y + miniSwPlateRect.height - 8],
+                  [
+                    miniSwPlateRect.x + miniSwPlateRect.width - 12,
+                    miniSwPlateRect.y + miniSwPlateRect.height - 8,
+                  ],
+                  [miniSwPlateRect.x + miniSwPlateRect.width * 0.5, miniSwPlateRect.y + 10],
+                ].map(([bx, by], bIdx) => {
+                  const basePt = toIso(bx, by, macroPcbThickness + 4);
+                  return (
+                    <React.Fragment key={`mini-sw-beam-${bIdx}`}>
+                      <line
+                        x1={basePt.x}
+                        y1={basePt.y + miniSwLiftY}
+                        x2={basePt.x}
+                        y2={basePt.y}
+                        stroke={miniSwGlass.beamColor}
+                        strokeWidth={1.15}
+                        strokeDasharray="3.5 3.5"
+                        opacity={0.72}
+                        pointerEvents="none"
+                      />
+                      <circle
+                        cx={basePt.x}
+                        cy={basePt.y}
+                        r={2.5}
+                        fill={isDark ? '#0F172A' : '#FFFFFF'}
+                        stroke={miniSwGlass.beamColor}
+                        strokeWidth={1.25}
+                        pointerEvents="none"
+                      />
+                    </React.Fragment>
+                  );
+                })}
+
+                <g transform={`translate(0, ${miniSwLiftY.toFixed(1)})`}>
+                  {/* Thin 3px frosted sky-blue glass rim + dashed holographic plate */}
+                  <path
+                    d={pointsToSvgPath(
+                      [
+                        toIso(
+                          miniSwPlateRect.x,
+                          miniSwPlateRect.y + miniSwPlateRect.height,
+                          macroPcbThickness + 7,
+                        ),
+                        toIso(
+                          miniSwPlateRect.x + miniSwPlateRect.width,
+                          miniSwPlateRect.y + miniSwPlateRect.height,
+                          macroPcbThickness + 7,
+                        ),
+                        toIso(
+                          miniSwPlateRect.x + miniSwPlateRect.width,
+                          miniSwPlateRect.y + miniSwPlateRect.height,
+                          macroPcbThickness + 4,
+                        ),
+                        toIso(
+                          miniSwPlateRect.x,
+                          miniSwPlateRect.y + miniSwPlateRect.height,
+                          macroPcbThickness + 4,
+                        ),
+                      ],
+                      true,
+                    )}
+                    fill={miniSwGlass.leftRimFill}
+                    stroke={miniSwGlass.stroke}
+                    strokeWidth={0.75}
+                    strokeOpacity={0.75}
+                  />
+                  <path
+                    d={pointsToSvgPath(
+                      [
+                        toIso(
+                          miniSwPlateRect.x + miniSwPlateRect.width,
+                          miniSwPlateRect.y + miniSwPlateRect.height,
+                          macroPcbThickness + 7,
+                        ),
+                        toIso(
+                          miniSwPlateRect.x + miniSwPlateRect.width,
+                          miniSwPlateRect.y,
+                          macroPcbThickness + 7,
+                        ),
+                        toIso(
+                          miniSwPlateRect.x + miniSwPlateRect.width,
+                          miniSwPlateRect.y,
+                          macroPcbThickness + 4,
+                        ),
+                        toIso(
+                          miniSwPlateRect.x + miniSwPlateRect.width,
+                          miniSwPlateRect.y + miniSwPlateRect.height,
+                          macroPcbThickness + 4,
+                        ),
+                      ],
+                      true,
+                    )}
+                    fill={miniSwGlass.rightRimFill}
+                    stroke={miniSwGlass.stroke}
+                    strokeWidth={0.75}
+                    strokeOpacity={0.75}
+                  />
+                  <path
+                    d={pointsToSvgPath(
+                      extrudeTopFace(miniSwPlateRect, macroPcbThickness + 7),
+                      true,
+                    )}
+                    fill={miniSwGlass.topFill}
+                    stroke={miniSwGlass.stroke}
+                    strokeWidth={1.45}
+                    strokeDasharray="5 3.5"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d={pointsToSvgPath(
+                      extrudeTopFace(miniSwPlateRect, macroPcbThickness + 7),
+                      true,
+                    )}
+                    fill={`url(#${ISO_SHADER_IDS.glassSpecularSheen})`}
+                    pointerEvents="none"
+                  />
+
+                  {/* Etched Wireframe Software Layer Tiles inside Mini-SW Glass Plate */}
+                  {floatingSwChildren.slice(0, 2).map((swChild, swIdx) => {
+                    const swTileRect =
+                      floatingSwChildren.length === 1
+                        ? subRectFrac(miniSwPlateRect, 0.1, 0.24, 0.8, 0.56)
+                        : swIdx === 0
+                          ? subRectFrac(miniSwPlateRect, 0.06, 0.22, 0.42, 0.62)
+                          : subRectFrac(miniSwPlateRect, 0.52, 0.22, 0.42, 0.62);
+                    return (
+                      <GlassBlueprintTile
+                        key={swChild.id}
+                        rect={swTileRect}
+                        z={macroPcbThickness + 7.25}
+                        label={swChild.label}
+                        visualArchetype={swChild.visualArchetype}
+                        glass={miniSwGlass}
+                        title={`${swChild.label} (Software Layer) — click to inspect`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelect(swChild.id);
+                          if (onDrillDown) onDrillDown(entity.id);
+                        }}
+                      />
+                    );
+                  })}
+                </g>
+              </g>
+            )}
           </>
         ) : isL2McmModule ? (
           /* ================================================================= */
@@ -1848,6 +3151,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
             <FullFootprintCadPackage
               archetype={archetype}
               visualKind={visualKind}
+              isStackedCube={isStackedCube}
               theme={theme}
               rect={l2MainChipRect}
               zBase={4.2}
@@ -1928,6 +3232,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
           <FullFootprintCadPackage
             archetype={archetype}
             visualKind={visualKind}
+            isStackedCube={isStackedCube}
             theme={theme}
             rect={rect}
             zBase={0}
@@ -1952,22 +3257,117 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
             pointerEvents="none"
           />
         )}
-        {isMutated && (
-          <path
-            d={footprintOutlinePath}
-            fill="none"
-            stroke={mutationColor}
-            strokeWidth={2.6}
-            strokeLinejoin="round"
-            className="iso-mutation-ring"
-            pointerEvents="none"
-          />
+            {isMutated && (
+              <path
+                d={footprintOutlinePath}
+                fill="none"
+                stroke={mutationColor}
+                strokeWidth={2.6}
+                strokeLinejoin="round"
+                className="iso-mutation-ring"
+                pointerEvents="none"
+              />
+            )}
+          </>
         )}
+
+        {/* ================================================================= */}
+        {/* TOPMOST FLOATING `SW · OS & APP STACK` PILL OVER PHYSICAL HOST    */}
+        {/* ================================================================= */}
+        {showPill &&
+          hasMiniSwGlass &&
+          miniSwGlass &&
+          showFloatingCallout &&
+          (() => {
+            const swPillLabel = 'SW · OS & APP STACK';
+            const swCountText = miniSwTotalChildren > 0 ? `+${miniSwTotalChildren}` : '';
+            const swFontPx = 8.8;
+            const swFactor = lodLabelFactor(zoomScale, swFontPx, 1.38, 9.2);
+            const swLabelW = Math.ceil(swPillLabel.length * 5.45) + 6;
+            const swCountW = swCountText ? Math.max(19, swCountText.length * 5.2 + 7) : 0;
+            const swPillW = 14 + swLabelW + (swCountW > 0 ? swCountW + 4 : 0) + 5;
+            const swPillH = 18.5;
+            const swPillAnchor = toIso(
+              miniSwPlateRect.x + miniSwPlateRect.width * 0.48,
+              miniSwPlateRect.y + miniSwPlateRect.height * 0.12,
+              macroPcbThickness + 13,
+            );
+            return (
+              <g transform={`translate(0, ${miniSwLiftY.toFixed(1)})`}>
+                <g
+                  data-iso-ui="cad-callout-pill"
+                  data-mini-sw-pill="true"
+                  transform={`${getCadCounterTransform(swPillAnchor.x, swPillAnchor.y, cadViewPreset)} scale(${swFactor.toFixed(3)}) translate(${(-swPillW * 0.5).toFixed(1)}, ${(-swPillH * 0.5).toFixed(1)})`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelect(floatingSwChildren[0].id);
+                  }}
+                  style={{ cursor: 'pointer' }}
+                >
+                  <rect
+                    x={0}
+                    y={0}
+                    width={swPillW}
+                    height={swPillH}
+                    rx={swPillH * 0.5}
+                    fill={
+                      isDark ? 'rgba(15, 23, 42, 0.94)' : 'rgba(240, 249, 255, 0.96)'
+                    }
+                    stroke={miniSwGlass.stroke}
+                    strokeWidth={1.25}
+                    strokeDasharray="4 2"
+                    style={{
+                      filter: isDark
+                        ? 'drop-shadow(0 2px 8px rgba(56, 189, 248, 0.35))'
+                        : 'drop-shadow(0 2px 6px rgba(14, 165, 233, 0.2))',
+                    }}
+                  />
+                  <circle cx={8} cy={swPillH * 0.5} r={2.8} fill={miniSwGlass.accentDot} />
+                  <text
+                    x={14}
+                    y={swPillH * 0.5 + 3.0}
+                    fill={isDark ? '#E0F2FE' : '#0C4A6E'}
+                    fontSize={swFontPx}
+                    fontWeight={800}
+                    letterSpacing="0.03em"
+                    fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                  >
+                    {swPillLabel}
+                  </text>
+                  {swCountText && (
+                    <g
+                      transform={`translate(${14 + swLabelW + 2}, ${(swPillH * 0.5 - 6).toFixed(1)})`}
+                    >
+                      <rect
+                        x={0}
+                        y={0}
+                        width={swCountW}
+                        height={12}
+                        rx={6}
+                        fill={miniSwGlass.pillBadgeBg}
+                      />
+                      <text
+                        x={swCountW * 0.5}
+                        y={8.6}
+                        textAnchor="middle"
+                        fill={miniSwGlass.pillBadgeText}
+                        fontSize={7.4}
+                        fontWeight={700}
+                        fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                      >
+                        {swCountText}
+                      </text>
+                    </g>
+                  )}
+                </g>
+              </g>
+            );
+          })()}
 
         {/* ================================================================= */}
         {/* SLEEK FLOATING WHITE `• LABEL` 3D CALLOUT PILL (Counter-Skewed!)  */}
         {/* ================================================================= */}
-        {showFloatingCallout && (
+        {showPill && showFloatingCallout && (
           <g
             data-iso-ui="cad-callout-pill"
             transform={`${getCadCounterTransform(calloutAnchor.x, calloutAnchor.y, cadViewPreset)} scale(${calloutFactor.toFixed(3)}) translate(${(-calloutW * 0.5).toFixed(1)}, ${(-calloutH * 0.5).toFixed(1)})`}
@@ -2088,7 +3488,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
         )}
 
         {/* Step Sequence Trail Numbers (`1`, `2`...) counter-skewed next to Callout Pill */}
-        {stepSequenceNumbers && stepSequenceNumbers.length > 0 && (
+        {showPill && stepSequenceNumbers && stepSequenceNumbers.length > 0 && (
           <g
             transform={`${getCadCounterTransform(calloutAnchor.x, calloutAnchor.y, cadViewPreset)} translate(${((calloutW * 0.5 + 10) * calloutFactor).toFixed(1)}, 0) scale(${mutBadgeFactor.toFixed(3)})`}
             pointerEvents="none"
@@ -2128,7 +3528,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
         )}
 
         {/* Compact Mutated State Pill counter-skewed below Center when `isMutated` */}
-        {isMutated && (
+        {showPill && isMutated && (
           <g
             data-iso-ui="mutation-badge"
             transform={`${getCadCounterTransform(centerIso.x, centerIso.y + 22, cadViewPreset)} scale(${mutBadgeFactor.toFixed(3)})`}

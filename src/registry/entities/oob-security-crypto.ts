@@ -13,6 +13,9 @@ export const entities: Entity[] = [
     summary:
       'Unifies out-of-band NVMe-MI management, TCG Opal SED locking, inline AES-XTS encryption, and SPDM/DICE attestation',
     layoutTier: 4,
+    layerKind: 'compliance-plane',
+    elevationTier: 2,
+    physicalAnchorIds: ['host-system', 'ssd-soc-platform'],
     visualArchetype: 'security-hsm',
     specs: [
       { label: 'OOB Transports', value: 'SMBus 400 kHz + PCIe VDM' },

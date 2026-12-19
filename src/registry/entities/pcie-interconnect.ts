@@ -116,6 +116,8 @@ export const entities: Entity[] = [
     deepDetails:
       'Layered point-to-point full-duplex serial interconnect operating up to 64.0 GT/s per lane using PAM4 signaling, 1b/1b encoding, and fixed 256-byte Flit Mode framing. Enforces split-transaction ordering, credit-based flow control, link-level Ack/Nak replay, AER fault containment, SR-IOV virtualization, DOE object exchange, and IDE TLP cryptography.',
     layoutTier: 1,
+    layerKind: 'physical-interconnect',
+    elevationTier: 0,
     visualArchetype: 'switch-fabric',
     specs: [
       { label: 'Line Rate', value: '64.0 GT/s PAM4 (1b/1b)' },

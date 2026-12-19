@@ -19,6 +19,8 @@ export const entities: Entity[] = [
     summary:
       'Complete internal SSD hardware/firmware data path from PCIe front-end through FTL/LDPC to 3D NAND dies.',
     layoutTier: 3,
+    layerKind: 'physical-chassis',
+    elevationTier: 0,
     visualArchetype: 'controller-asic',
     specs: [
       { label: 'Flash Channels', value: '2400 MT/s · 8–16 Ch ONFI 5.1' },

@@ -1,4 +1,9 @@
-import type { BusLink, InterconnectMedium, PlaneId } from '../../schema/atlas';
+import type {
+  ArchitecturalLayerKind,
+  BusLink,
+  InterconnectMedium,
+  PlaneId,
+} from '../../schema/atlas';
 
 export interface IsoPoint {
   x: number;
@@ -111,10 +116,61 @@ export function getCadCounterTransform(
     return `${pos} matrix(0.8660254, 0.5, -0.8660254, 0.5, 0, 0)`;
   }
   if (cadViewPreset === 'side-stack') {
-    // Exact inverse of `matrix(1, 0, 0, 0.52, 0, 0)`
-    return `${pos} scale(1, 1.9231)`;
+    // Exact inverse of `matrix(1, 0, 0, 0.62, 0, 0)` (keeps pills exact 1.0 aspect ratio)
+    return `${pos} scale(1, 1.6129)`;
   }
   return pos;
+}
+
+/**
+ * Shared vertical screen-space elevation (negative Y) for floating holographic Z-Stack glass planes.
+ * Keeps `IsoBlock`, `IsoLink`, and `IsoCanvas` projected bounds 100% synchronized across all presets:
+ *  - Tier 1 base: 58px at 0% -> ~97px at 35% -> 170px at 100% explode
+ *  - Tier 2 base: 118px at 0% -> ~183px at 35% -> 304px at 100% explode
+ *  - Side Stack preset multiplies lift by 1.55x to compensate for `scaleY(0.62)` compression.
+ */
+export function computeFloatingPlaneLiftY(
+  elevationTier: 0 | 1 | 2 | undefined,
+  floatingLiftPx: number | undefined,
+  explodeFactor = 0,
+  cadViewPreset: CadViewPresetKind = 'isometric',
+): number {
+  if (!elevationTier) return 0;
+  const defaultBase = elevationTier === 2 ? 118 : 58;
+  const tierDelta =
+    floatingLiftPx !== undefined && floatingLiftPx > 0
+      ? Math.max(-24, Math.min(20, floatingLiftPx - (elevationTier === 2 ? 166 : 88)))
+      : 0;
+  const base = Math.max(42, defaultBase + tierDelta);
+  const explodeBoost = explodeFactor * (elevationTier === 2 ? 186 : 112);
+  const presetMult = cadViewPreset === 'side-stack' ? 1.55 : 1;
+  return -((base + explodeBoost) * presetMult);
+}
+
+/**
+ * Shared callout pill anchor in pre-lift isometric coordinates for L1 macro assemblies.
+ *  - Physical Z=0 boards anchor cleanly on their unobstructed front-south rim apron
+ *    (clear of incoming north/west copper wires and overhead floating glass planes).
+ *  - Floating glass planes stagger `protocol-plane` (upper-left) vs `logical-plane`
+ *    (centered-south) so adjacent Tier-1 pills never collide in Side Stack or Top-Down views.
+ */
+export function getMacroNodeCalloutAnchorIso(
+  rect: Rect2D,
+  options: {
+    isFloatingGlassPlane: boolean;
+    layerKind?: ArchitecturalLayerKind;
+  },
+): IsoPoint {
+  if (options.isFloatingGlassPlane) {
+    if (options.layerKind === 'protocol-plane') {
+      return toIso(rect.x + rect.width * 0.44, rect.y + rect.height * 0.12, 14);
+    }
+    if (options.layerKind === 'logical-plane') {
+      return toIso(rect.x + rect.width * 0.52, rect.y + rect.height * 0.4, 14);
+    }
+    return toIso(rect.x + rect.width * 0.48, rect.y + rect.height * 0.16, 14);
+  }
+  return toIso(rect.x + rect.width * 0.46, rect.y + rect.height * 0.94, 16);
 }
 
 /**

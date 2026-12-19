@@ -38,6 +38,7 @@ export interface IsoZoneProps {
   showHeatsink?: boolean;
   xrayMode?: boolean;
   showCalloutLabels?: boolean;
+  showSpecLayers?: boolean;
   livePacketsActive?: boolean;
   cadViewPreset?: CadViewPresetKind;
   onSelect: (entityId: string) => void;

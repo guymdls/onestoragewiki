@@ -1,17 +1,25 @@
 import ELK from 'elkjs/lib/elk.bundled.js';
 import type { ElkExtendedEdge, ElkNode, ElkPoint } from 'elkjs/lib/elk-api';
 import {
+  computeFloatingPlaneLiftY,
   extrudeLeftFace,
   extrudeRightFace,
   extrudeTopFace,
   formatBusInterconnectBadge,
+  getMacroNodeCalloutAnchorIso,
   pointsToSvgPath,
   resolveBusMedium,
   toIso,
   type IsoPoint,
   type Rect2D,
 } from '../components/iso/isoMath';
-import type { BusLink, Entity, InterconnectMedium, PlaneId } from '../schema/atlas';
+import type {
+  ArchitecturalLayerKind,
+  BusLink,
+  Entity,
+  InterconnectMedium,
+  PlaneId,
+} from '../schema/atlas';
 
 /**
  * 3-Tier Semantic Layout Modes:
@@ -45,6 +53,14 @@ export interface IsoPreviewChild {
   label: string;
   color: string;
   childCount: number;
+  layerKind?: ArchitecturalLayerKind;
+  elevationTier?: 0 | 1 | 2;
+  visualArchetype?: string;
+}
+
+export interface IsoAnchorTarget {
+  entityId: string;
+  centerIso: IsoPoint;
 }
 
 export interface IsoLayoutNode {
@@ -71,6 +87,16 @@ export interface IsoLayoutNode {
   isOverviewZone?: boolean;
   /** Optional intermediate single-child wrapper labels auto-unwrapped into this zone in overview mode. */
   unwrappedWrappers?: string[];
+  /** Architectural vertical Z-Stack tier: 0 = physical ground floor, 1 = SW/protocol/logical, 2 = compliance/canopy. */
+  elevationTier: 0 | 1 | 2;
+  /** Optional domain-agnostic architectural layer classification from Entity.layerKind. */
+  layerKind?: ArchitecturalLayerKind;
+  /** True when this L1 macro assembly renders as a floating translucent glass plane above physical hardware. */
+  isFloatingGlassPlane: boolean;
+  /** Ground-floor Z=0 isometric centers of physicalAnchorIds this floating glass plane hovers over. */
+  anchorTargets: IsoAnchorTarget[];
+  /** Base vertical screen lift in pixels (before explodeFactor boost; 0 for tier-0 physical hardware). */
+  floatingLiftPx: number;
   isoTopFace: IsoPoint[];
   isoLeftFace: IsoPoint[];
   isoRightFace: IsoPoint[];
@@ -109,6 +135,14 @@ export interface IsoLayoutEdge {
   labelAnchorIso: IsoPoint;
   /** True inside dense drilled views when every anchor along a short trace overlaps a block or zone pill (shown on hover/active/selected). */
   labelHiddenByCollision?: boolean;
+  /** True when either visible endpoint is a floating glass plane (false for ground-floor physical wires). */
+  isCrossPlaneLink?: boolean;
+  sourceIsFloating?: boolean;
+  targetIsFloating?: boolean;
+  sourceElevationTier?: 0 | 1 | 2;
+  targetElevationTier?: 0 | 1 | 2;
+  sourceFloatingLiftPx?: number;
+  targetFloatingLiftPx?: number;
 }
 
 export interface IsoBoundaryPort {
@@ -196,6 +230,33 @@ const MACRO_BLOCK_EXTRUDE_DEPTH = 28;
 const MACRO_TIER_CORRIDOR_X = 112;
 const MACRO_TIER_GAP_Y = 52;
 const MACRO_MGMT_RAIL_CORRIDOR_Y = 94;
+
+// L1 Physical-First Multi-Plane Z-Stack proportions (100% derived from layerKind/elevationTier/topology)
+const ZSTACK_PRIMARY_CHASSIS_W = 290;
+const ZSTACK_PRIMARY_CHASSIS_H = 205;
+const ZSTACK_SECONDARY_CHASSIS_W = 250;
+const ZSTACK_SECONDARY_CHASSIS_H = 180;
+const ZSTACK_DIRECT_CHASSIS_W = 225;
+const ZSTACK_DIRECT_CHASSIS_H = 165;
+const ZSTACK_INTERCONNECT_W = 185;
+const ZSTACK_INTERCONNECT_H = 140;
+const ZSTACK_GLASS_W = 225;
+const ZSTACK_GLASS_H = 135;
+const ZSTACK_GLASS_EXTRUDE_DEPTH = 4;
+const ZSTACK_PCB_SURFACE_Z = 12;
+const ZSTACK_LIFT_TIER1_SINGLE_PX = 82;
+const ZSTACK_LIFT_TIER1_BRIDGE_PX = 94;
+const ZSTACK_LIFT_TIER2_SINGLE_PX = 166;
+const ZSTACK_LIFT_TIER2_DUAL_PX = 148;
+const ZSTACK_DEFAULT_EXPLODE = 0.35;
+
+const PHYSICAL_WIRE_MEDIUMS = new Set<InterconnectMedium>([
+  'serdes-lanes',
+  'sideband-oob',
+  'die-interposer',
+  'memory-bus',
+  'flash-channel',
+]);
 
 // L2 Drilled Subsystem Cutaway Block dimensions
 const L2_CUTAWAY_BLOCK_WIDTH = 215;
@@ -494,6 +555,7 @@ function chooseCollisionAvoidedLabelAnchor(
   zoneInteriorBoxes: LabelBox[],
   pillScale = 1.45,
   hideOnHardCollision = false,
+  onlyPillCollisionsAreHard = false,
 ): { anchor: IsoPoint; hasHardCollision: boolean } {
   if (pointsIso.length === 0) return { anchor: { x: 0, y: 0 }, hasHardCollision: false };
   if (pointsIso.length === 1) return { anchor: pointsIso[0], hasHardCollision: false };
@@ -536,12 +598,33 @@ function chooseCollisionAvoidedLabelAnchor(
             penalty += 9500 + overlap * 6;
             hardOverlap += overlap;
           }
+          // In Z-Stack macro mode, also check Top-Down orthographic projection clearance
+          // (`tx = 0.57735*x + y, ty = -0.57735*x + y`) so pills never collide when switching presets!
+          if (onlyPillCollisionsAreHard) {
+            const pCx = (placed.minX + placed.maxX) * 0.5;
+            const pCy = (placed.minY + placed.maxY) * 0.5;
+            const pHalfW = (placed.maxX - placed.minX) * 0.5 + 14;
+            const pHalfH = (placed.maxY - placed.minY) * 0.5 + 10;
+            const bHalfW = (box.maxX - box.minX) * 0.5 + 10;
+            const bHalfH = (box.maxY - box.minY) * 0.5 + 8;
+            const cTx = 0.57735 * candidate.x + candidate.y;
+            const cTy = -0.57735 * candidate.x + candidate.y;
+            const pTx = 0.57735 * pCx + pCy;
+            const pTy = -0.57735 * pCx + pCy;
+            const tdOx = Math.min(cTx + bHalfW, pTx + pHalfW) - Math.max(cTx - bHalfW, pTx - pHalfW);
+            const tdOy = Math.min(cTy + bHalfH, pTy + pHalfH) - Math.max(cTy - bHalfH, pTy - pHalfH);
+            if (tdOx > 0 && tdOy > 0) {
+              penalty += 4800 + tdOx * tdOy * 3;
+            }
+          }
         }
         for (const blockBox of blockBoxes) {
           const overlap = boxOverlapArea(box, blockBox);
           if (overlap > 0) {
-            penalty += 3800 + overlap * 3.2;
-            hardOverlap += overlap;
+            penalty += (onlyPillCollisionsAreHard ? 420 : 3800) + overlap * (onlyPillCollisionsAreHard ? 0.6 : 3.2);
+            if (!onlyPillCollisionsAreHard) {
+              hardOverlap += overlap;
+            }
           }
         }
         for (const zBox of zoneInteriorBoxes) {
@@ -1124,6 +1207,591 @@ function routeTieredOverviewEdges<T extends { elkId: string; source: string; tar
   }
 
   return routedById;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Option A: Domain-Agnostic 3D Physical-First Multi-Plane Z-Stack Layout    */
+/* ------------------------------------------------------------------------- */
+
+interface ZStackEdgeLike {
+  elkId: string;
+  source: string;
+  target: string;
+  buses: BusLink[];
+  planeCounts: Partial<Record<PlaneId, number>>;
+  dominantPlane: PlaneId;
+  bidirectional: boolean;
+  endpointNodeIds: string[];
+  isPhysicalBridge?: boolean;
+}
+
+interface PhysicalZStackResult {
+  rectsById: Map<string, Rect2D>;
+  anchorTargetsById: Map<string, IsoAnchorTarget[]>;
+  floatingLiftById: Map<string, number>;
+  synthesizedPhysicalEdges: ZStackEdgeLike[];
+  routedPoints2DById: Map<string, IsoPoint[]>;
+}
+
+/**
+ * Computes a domain-agnostic 3D Physical-First Multi-Plane Z-Stack layout for L1 macro mode:
+ *  - Ground floor (`elevationTier === 0`): real physical assemblies arranged along a horizontal
+ *    isometric spine (primary upstream chassis -> physical interconnect(s) -> primary downstream
+ *    chassis) with direct-attached sibling chassis tucked cleanly southwest/below upstream.
+ *  - Floating holographic glass planes (`elevationTier >= 1`): positioned directly over their
+ *    `physicalAnchorIds` footprint with deterministic collision-free offsets when multiple planes
+ *    share an anchor, and exact ground-floor `anchorTargets` for vertical alignment beams.
+ *  - Ground-floor physical wires: routes direct physical edges + synthesizes physical-wire
+ *    ground projections for dual-anchored floating planes so toggling off floating glass leaves
+ *    a complete, unobstructed physical hardware + wire topology.
+ */
+function placePhysicalZStackMacro(
+  topEntities: Entity[],
+  preparedEdges: ZStackEdgeLike[],
+): PhysicalZStackResult {
+  const rectsById = new Map<string, Rect2D>();
+  const anchorTargetsById = new Map<string, IsoAnchorTarget[]>();
+  const floatingLiftById = new Map<string, number>();
+  const synthesizedPhysicalEdges: ZStackEdgeLike[] = [];
+  const routedPoints2DById = new Map<string, IsoPoint[]>();
+
+  const entityById = new Map<string, Entity>(topEntities.map((e) => [e.id, e]));
+  const physicalEntities = topEntities.filter((e) => (e.elevationTier ?? 0) === 0);
+  const floatingEntities = topEntities.filter((e) => (e.elevationTier ?? 0) >= 1);
+  const physicalIdSet = new Set(physicalEntities.map((e) => e.id));
+
+  // Build undirected adjacency among physical nodes (direct edges) and across floating bridges
+  const directPhysAdj = new Map<string, Set<string>>();
+  const anchoredBridgeAdj = new Map<string, Set<string>>();
+  const totalBusDegree = new Map<string, number>();
+  const anchorRefCount = new Map<string, number>();
+  for (const p of physicalEntities) {
+    directPhysAdj.set(p.id, new Set());
+    anchoredBridgeAdj.set(p.id, new Set());
+    totalBusDegree.set(p.id, 0);
+    anchorRefCount.set(p.id, 0);
+  }
+
+  for (const edge of preparedEdges) {
+    totalBusDegree.set(edge.source, (totalBusDegree.get(edge.source) ?? 0) + edge.buses.length);
+    totalBusDegree.set(edge.target, (totalBusDegree.get(edge.target) ?? 0) + edge.buses.length);
+    if (physicalIdSet.has(edge.source) && physicalIdSet.has(edge.target)) {
+      directPhysAdj.get(edge.source)?.add(edge.target);
+      directPhysAdj.get(edge.target)?.add(edge.source);
+    }
+  }
+
+  for (const f of floatingEntities) {
+    const validAnchors = (f.physicalAnchorIds ?? []).filter((id) => physicalIdSet.has(id));
+    for (const id of validAnchors) {
+      anchorRefCount.set(id, (anchorRefCount.get(id) ?? 0) + 1);
+    }
+    if (validAnchors.length >= 2) {
+      for (let i = 0; i < validAnchors.length; i++) {
+        for (let j = i + 1; j < validAnchors.length; j++) {
+          anchoredBridgeAdj.get(validAnchors[i])?.add(validAnchors[j]);
+          anchoredBridgeAdj.get(validAnchors[j])?.add(validAnchors[i]);
+        }
+      }
+    }
+  }
+
+  // Also infer 2-hop physical bridge pairs through floating protocol-plane entities
+  const edgePeersOf = new Map<string, Set<string>>();
+  for (const edge of preparedEdges) {
+    if (!edgePeersOf.has(edge.source)) edgePeersOf.set(edge.source, new Set());
+    if (!edgePeersOf.has(edge.target)) edgePeersOf.set(edge.target, new Set());
+    edgePeersOf.get(edge.source)!.add(edge.target);
+    edgePeersOf.get(edge.target)!.add(edge.source);
+  }
+  for (const f of floatingEntities) {
+    if (f.layerKind !== 'protocol-plane') continue;
+    const physPeers = [...(edgePeersOf.get(f.id) ?? [])].filter((id) => physicalIdSet.has(id));
+    for (let i = 0; i < physPeers.length; i++) {
+      for (let j = i + 1; j < physPeers.length; j++) {
+        anchoredBridgeAdj.get(physPeers[i])?.add(physPeers[j]);
+        anchoredBridgeAdj.get(physPeers[j])?.add(physPeers[i]);
+      }
+    }
+  }
+
+  // 1. Classify ground-floor physical assemblies strictly from layerKind + layoutTier + topology
+  const interconnects = physicalEntities
+    .filter((e) => e.layerKind === 'physical-interconnect')
+    .sort((a, b) => (a.layoutTier ?? 99) - (b.layoutTier ?? 99) || a.name.localeCompare(b.name));
+  const interconnectIdSet = new Set(interconnects.map((e) => e.id));
+
+  const chassis = physicalEntities
+    .filter((e) => e.layerKind !== 'physical-interconnect')
+    .sort(
+      (a, b) =>
+        (a.layoutTier ?? 99) - (b.layoutTier ?? 99) ||
+        (totalBusDegree.get(b.id) ?? 0) - (totalBusDegree.get(a.id) ?? 0) ||
+        a.name.localeCompare(b.name),
+    );
+
+  const primaryUpstream = chassis[0] ?? null;
+  const remainingChassis = primaryUpstream ? chassis.slice(1) : [];
+
+  const isLinkedToAnyInterconnect = (entityId: string): boolean => {
+    for (const icId of interconnectIdSet) {
+      if (directPhysAdj.get(entityId)?.has(icId)) return true;
+      if (anchoredBridgeAdj.get(entityId)?.has(icId)) return true;
+    }
+    return false;
+  };
+
+  const directAttachedChassis: Entity[] = [];
+  const downstreamChassis: Entity[] = [];
+
+  for (const c of remainingChassis) {
+    const directlyConnectedToUpstream =
+      primaryUpstream !== null && Boolean(directPhysAdj.get(primaryUpstream.id)?.has(c.id));
+    const connectsViaInterconnect = isLinkedToAnyInterconnect(c.id);
+    if (directlyConnectedToUpstream && !connectsViaInterconnect) {
+      directAttachedChassis.push(c);
+    } else {
+      downstreamChassis.push(c);
+    }
+  }
+
+  // Primary downstream chassis (richest anchored floating stack / highest tier) leads the East spine
+  downstreamChassis.sort(
+    (a, b) =>
+      (anchorRefCount.get(b.id) ?? 0) - (anchorRefCount.get(a.id) ?? 0) ||
+      (b.layoutTier ?? 0) - (a.layoutTier ?? 0) ||
+      a.name.localeCompare(b.name),
+  );
+  directAttachedChassis.sort((a, b) => a.name.localeCompare(b.name));
+
+  // 2. Place Ground Floor (Z = 0) along an isometric horizontal spine (cx + cy ~ constant)
+  const spineBaseY = Math.max(245, 220 * (interconnects.length + 1));
+  let upstreamRect: Rect2D | null = null;
+  let lastSpineRect: Rect2D | null = null;
+
+  if (primaryUpstream) {
+    upstreamRect = {
+      x: 0,
+      y: spineBaseY,
+      width: ZSTACK_PRIMARY_CHASSIS_W,
+      height: ZSTACK_PRIMARY_CHASSIS_H,
+    };
+    rectsById.set(primaryUpstream.id, upstreamRect);
+    lastSpineRect = upstreamRect;
+  }
+
+  interconnects.forEach((ic, idx) => {
+    const prev = lastSpineRect;
+    const x = prev ? prev.x + prev.width + 35 : idx * (ZSTACK_INTERCONNECT_W + 70);
+    const y = prev ? Math.max(45, prev.y - 195) : spineBaseY - 195;
+    const rect: Rect2D = {
+      x,
+      y,
+      width: ZSTACK_INTERCONNECT_W,
+      height: ZSTACK_INTERCONNECT_H,
+    };
+    rectsById.set(ic.id, rect);
+    lastSpineRect = rect;
+  });
+
+  downstreamChassis.forEach((ds, idx) => {
+    const isPrimary = idx === 0;
+    const w = isPrimary ? ZSTACK_PRIMARY_CHASSIS_W : ZSTACK_SECONDARY_CHASSIS_W;
+    const h = isPrimary ? ZSTACK_PRIMARY_CHASSIS_H : ZSTACK_SECONDARY_CHASSIS_H;
+    const anchorPrev = lastSpineRect;
+    if (isPrimary) {
+      const x = anchorPrev ? anchorPrev.x + anchorPrev.width + 50 : 560;
+      const y = anchorPrev ? Math.max(15, anchorPrev.y - 230) : 15;
+      const rect: Rect2D = { x, y, width: w, height: h };
+      rectsById.set(ds.id, rect);
+      lastSpineRect = rect;
+    } else {
+      const primaryRect = rectsById.get(downstreamChassis[0].id);
+      const x = (primaryRect?.x ?? 560) + idx * 45;
+      const y = (primaryRect ? primaryRect.y + primaryRect.height : 220) + 60 + (idx - 1) * (h + 55);
+      rectsById.set(ds.id, { x, y, width: w, height: h });
+    }
+  });
+
+  // Place direct-attached chassis cleanly southwest/below primaryUpstream along a generous direct bus
+  // (126px 2D corridor gives crisp breathing room between upstream PCB, link pill, and direct-attached chassis)
+  directAttachedChassis.forEach((da, idx) => {
+    const base = upstreamRect ?? {
+      x: 0,
+      y: spineBaseY,
+      width: ZSTACK_PRIMARY_CHASSIS_W,
+      height: ZSTACK_PRIMARY_CHASSIS_H,
+    };
+    const rect: Rect2D = {
+      x: base.x + 225 + idx * (ZSTACK_DIRECT_CHASSIS_W + 48),
+      y: base.y + base.height + 126,
+      width: ZSTACK_DIRECT_CHASSIS_W,
+      height: ZSTACK_DIRECT_CHASSIS_H,
+    };
+    rectsById.set(da.id, rect);
+  });
+
+  // 3. Synthesize ground-floor physical wire projections for dual-anchored floating planes
+  //    when their two physical anchors lack a direct Z=0 edge (e.g. interconnect -> storage or sideband OOB)
+  const hasDirectPhysPair = (idA: string, idB: string): boolean =>
+    Boolean(directPhysAdj.get(idA)?.has(idB)) ||
+    synthesizedPhysicalEdges.some(
+      (e) =>
+        (e.source === idA && e.target === idB) || (e.source === idB && e.target === idA),
+    );
+
+  const findPreparedEdgeBetween = (idA: string, idB: string): ZStackEdgeLike | undefined =>
+    preparedEdges.find(
+      (e) =>
+        (e.source === idA && e.target === idB) || (e.source === idB && e.target === idA),
+    );
+
+  let bridgeSeq = 0;
+  for (const f of floatingEntities) {
+    const resolvedAnchors = (f.physicalAnchorIds ?? []).filter((id) => rectsById.has(id));
+    if (resolvedAnchors.length !== 2) continue;
+    const [aId, bId] = resolvedAnchors;
+    if (aId === bId || hasDirectPhysPair(aId, bId)) continue;
+
+    const edgeAF = findPreparedEdgeBetween(aId, f.id);
+    const edgeFB = findPreparedEdgeBetween(f.id, bId);
+    if (!edgeAF || !edgeFB) continue;
+
+    const aEnt = entityById.get(aId);
+    const bEnt = entityById.get(bId);
+    const touchesInterconnect =
+      aEnt?.layerKind === 'physical-interconnect' ||
+      bEnt?.layerKind === 'physical-interconnect';
+
+    const rawCandidates = [...edgeAF.buses, ...edgeFB.buses];
+    const physMediumCandidates = rawCandidates.filter((b) =>
+      PHYSICAL_WIRE_MEDIUMS.has(resolveBusMedium(b)),
+    );
+    let chosenBuses = physMediumCandidates.length > 0 ? physMediumCandidates : rawCandidates;
+
+    if (touchesInterconnect) {
+      const serdesOrData = chosenBuses.filter(
+        (b) => resolveBusMedium(b) === 'serdes-lanes' || b.plane === 'in-band-data',
+      );
+      if (serdesOrData.length > 0) chosenBuses = serdesOrData;
+    } else {
+      const sidebandOrOob = chosenBuses.filter(
+        (b) => resolveBusMedium(b) === 'sideband-oob' || b.plane === 'oob-management',
+      );
+      if (sidebandOrOob.length > 0) chosenBuses = sidebandOrOob;
+    }
+
+    // Deduplicate chosen buses while preserving deterministic order
+    const uniqBusMap = new Map<string, BusLink>();
+    for (const b of chosenBuses) {
+      if (!uniqBusMap.has(b.id)) uniqBusMap.set(b.id, b);
+    }
+    const bridgeBuses = [...uniqBusMap.values()];
+    if (bridgeBuses.length === 0) continue;
+
+    const planeCounts: Partial<Record<PlaneId, number>> = {};
+    for (const b of bridgeBuses) {
+      planeCounts[b.plane] = (planeCounts[b.plane] ?? 0) + 1;
+    }
+    const dominantPlane = (Object.keys(planeCounts) as PlaneId[]).sort(
+      (p, q) => (planeCounts[q] ?? 0) - (planeCounts[p] ?? 0) || planeRank(p) - planeRank(q),
+    )[0];
+
+    bridgeBuses.sort((b1, b2) => {
+      const d1 = b1.plane === dominantPlane ? 0 : 1;
+      const d2 = b2.plane === dominantPlane ? 0 : 1;
+      const t1 = b1.interconnectType ? 0 : 1;
+      const t2 = b2.interconnectType ? 0 : 1;
+      return d1 - d2 || t1 - t2 || planeRank(b1.plane) - planeRank(b2.plane) || b1.id.localeCompare(b2.id);
+    });
+
+    // Orient source -> target left-to-right along 2D X
+    const rA = rectsById.get(aId)!;
+    const rB = rectsById.get(bId)!;
+    const [srcId, tgtId] = rA.x <= rB.x ? [aId, bId] : [bId, aId];
+
+    synthesizedPhysicalEdges.push({
+      elkId: `__iso_phys_bridge_${bridgeSeq++}`,
+      buses: bridgeBuses,
+      planeCounts,
+      dominantPlane,
+      source: srcId,
+      target: tgtId,
+      bidirectional: edgeAF.bidirectional || edgeFB.bidirectional || bridgeBuses.length > 1,
+      endpointNodeIds: [srcId, tgtId],
+      isPhysicalBridge: true,
+    });
+  }
+
+  // 4. Place Floating Holographic Glass Planes (Z + 1 and Z + 2) over their physicalAnchorIds
+  const resolveAnchorIds = (ent: Entity): string[] => {
+    const explicit = (ent.physicalAnchorIds ?? []).filter((id) => rectsById.has(id));
+    if (explicit.length > 0) return explicit;
+    // Domain-agnostic fallback: pick the physical entity sharing the highest bus count with `ent`
+    let bestId: string | null = null;
+    let bestCount = -1;
+    for (const edge of preparedEdges) {
+      const peer =
+        edge.source === ent.id ? edge.target : edge.target === ent.id ? edge.source : null;
+      if (peer && rectsById.has(peer) && edge.buses.length > bestCount) {
+        bestCount = edge.buses.length;
+        bestId = peer;
+      }
+    }
+    if (bestId) return [bestId];
+    return primaryUpstream ? [primaryUpstream.id] : [];
+  };
+
+  interface FloatingAnchorMeta {
+    entity: Entity;
+    tier: 1 | 2;
+    anchors: string[];
+  }
+  const floatingMetas: FloatingAnchorMeta[] = floatingEntities.map((entity) => ({
+    entity,
+    tier: (entity.elevationTier ?? 1) >= 2 ? 2 : 1,
+    anchors: resolveAnchorIds(entity),
+  }));
+
+  // Index dual-anchor planes per (tier, anchorId) so single-anchor planes on the same tier offset cleanly away
+  const dualBridgeByTierAnchor = new Map<string, FloatingAnchorMeta>();
+  const singleGroupByTierAnchor = new Map<string, FloatingAnchorMeta[]>();
+  for (const fm of floatingMetas) {
+    if (fm.anchors.length >= 2) {
+      for (const aId of fm.anchors) {
+        dualBridgeByTierAnchor.set(`${fm.tier}::${aId}`, fm);
+      }
+    } else if (fm.anchors.length === 1) {
+      const k = `${fm.tier}::${fm.anchors[0]}`;
+      const list = singleGroupByTierAnchor.get(k) ?? [];
+      list.push(fm);
+      singleGroupByTierAnchor.set(k, list);
+    }
+  }
+
+  const rectCenter = (r: Rect2D): IsoPoint => ({
+    x: r.x + r.width * 0.5,
+    y: r.y + r.height * 0.5,
+  });
+
+  for (const fm of floatingMetas) {
+    const { entity, tier, anchors } = fm;
+    const anchorRects = anchors
+      .map((id) => ({ id, rect: rectsById.get(id)! }))
+      .filter((a) => Boolean(a.rect));
+
+    // Populate exact ground-floor PCB surface targets for vertical dashed alignment beams
+    anchorTargetsById.set(
+      entity.id,
+      anchorRects.map(({ id, rect }) => ({
+        entityId: id,
+        centerIso: toIso(
+          rect.x + rect.width * 0.5,
+          rect.y + rect.height * 0.5,
+          ZSTACK_PCB_SURFACE_Z,
+        ),
+      })),
+    );
+
+    const baseLiftPx =
+      tier === 1
+        ? anchorRects.length >= 2
+          ? ZSTACK_LIFT_TIER1_BRIDGE_PX
+          : ZSTACK_LIFT_TIER1_SINGLE_PX
+        : anchorRects.length >= 2
+          ? ZSTACK_LIFT_TIER2_DUAL_PX
+          : ZSTACK_LIFT_TIER2_SINGLE_PX;
+    floatingLiftById.set(entity.id, baseLiftPx);
+
+    let cx = 360;
+    let cy = 220;
+
+    if (anchorRects.length === 1) {
+      const a = anchorRects[0];
+      const baseC = rectCenter(a.rect);
+      cx = baseC.x;
+      cy = baseC.y;
+
+      // If a tier-1 dual-anchor bridge plane also anchors on this chassis,
+      // shift the single-anchor tier-1 plane toward the rear half away from the bridge's
+      // other anchor so same-tier glass sheets & pills NEVER collide (while tier-2 canopies stay centered)!
+      const sharedBridge = tier === 1 ? dualBridgeByTierAnchor.get(`${tier}::${a.id}`) : undefined;
+      if (sharedBridge) {
+        const otherAnchorId = sharedBridge.anchors.find((id) => id !== a.id);
+        const otherRect = otherAnchorId ? rectsById.get(otherAnchorId) : undefined;
+        if (otherRect) {
+          const otherC = rectCenter(otherRect);
+          const vx = baseC.x - otherC.x;
+          const vy = baseC.y - otherC.y;
+          const vLen = Math.max(1, Math.hypot(vx, vy));
+          cx += (vx / vLen) * 48;
+          cy += (vy / vLen) * 48;
+        } else {
+          cx += 40;
+          cy -= 24;
+        }
+      }
+
+      // Deterministic fan-out when multiple single-anchor planes share the exact same anchor & tier
+      const siblings = singleGroupByTierAnchor.get(`${tier}::${a.id}`) ?? [fm];
+      if (siblings.length > 1) {
+        const idx = siblings.indexOf(fm);
+        const shift = (idx - (siblings.length - 1) * 0.5) * 62;
+        cx += shift * 0.6;
+        cy += shift * 0.8;
+      }
+    } else if (anchorRects.length >= 2) {
+      // Order anchors along spine X ascending
+      const ordered = [...anchorRects].sort((a, b) => a.rect.x - b.rect.x);
+      const c0 = rectCenter(ordered[0].rect);
+      const c1 = rectCenter(ordered[ordered.length - 1].rect);
+
+      if (tier === 1) {
+        // Tier-1 bridge (e.g. protocol-plane bridging [interconnect, storage]):
+        // hover cleanly over the interconnect -> front-storage seam with ample horizontal clearance from rear tier-1 planes!
+        cx = c0.x * 0.64 + c1.x * 0.36;
+        cy = c0.y * 0.64 + c1.y * 0.36;
+      } else {
+        // Tier-2 cross-cutting canopy (e.g. compliance-plane spanning [host, storage]):
+        // hover cleanly along the sideband corridor clear of both upstream & direct-attached chassis
+        cx = (c0.x + c1.x) * 0.5 - 35;
+        cy = (c0.y + c1.y) * 0.5 + 75;
+      }
+    }
+
+    rectsById.set(entity.id, {
+      x: cx - ZSTACK_GLASS_W * 0.5,
+      y: cy - ZSTACK_GLASS_H * 0.5,
+      width: ZSTACK_GLASS_W,
+      height: ZSTACK_GLASS_H,
+    });
+  }
+
+  // 5. Route all ground-floor physical wires (clean orthogonal copper/interposer highways)
+  //    and cross-plane holographic links (clean direct connectors between facing rims)
+  const physRects = physicalEntities
+    .map((e) => rectsById.get(e.id))
+    .filter((r): r is Rect2D => Boolean(r));
+  const allEdges = [...preparedEdges, ...synthesizedPhysicalEdges];
+
+  for (const edge of allEdges) {
+    const sRect = rectsById.get(edge.source);
+    const tRect = rectsById.get(edge.target);
+    if (!sRect || !tRect) continue;
+
+    const srcIsFloat = !physicalIdSet.has(edge.source);
+    const tgtIsFloat = !physicalIdSet.has(edge.target);
+
+    if (srcIsFloat || tgtIsFloat) {
+      // Cross-plane link: clean direct 2-point span between inset facing edges so lifted endpoints track smoothly
+      const sC = rectCenter(sRect);
+      const tC = rectCenter(tRect);
+      const dx = tC.x - sC.x;
+      const dy = tC.y - sC.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 1) {
+        routedPoints2DById.set(edge.elkId, [sC, { x: tC.x + 1, y: tC.y }]);
+      } else {
+        const sInset = Math.min(dist * 0.24, Math.min(sRect.width, sRect.height) * 0.32);
+        const tInset = Math.min(dist * 0.24, Math.min(tRect.width, tRect.height) * 0.32);
+        routedPoints2DById.set(edge.elkId, [
+          { x: sC.x + (dx / dist) * sInset, y: sC.y + (dy / dist) * sInset },
+          { x: tC.x - (dx / dist) * tInset, y: tC.y - (dy / dist) * tInset },
+        ]);
+      }
+      continue;
+    }
+
+    // Ground-floor physical wire between two Z=0 hardware assemblies
+    const [leftR, rightR, swapped] =
+      sRect.x <= tRect.x ? [sRect, tRect, false] : [tRect, sRect, true];
+
+    // Case A: Vertically stacked direct-attached chassis (e.g. Host -> HBF below along UCIe-A)
+    const upperR = sRect.y <= tRect.y ? sRect : tRect;
+    const lowerR = sRect.y <= tRect.y ? tRect : sRect;
+    const overlapMinX = Math.max(upperR.x + 20, lowerR.x + 20);
+    const overlapMaxX = Math.min(upperR.x + upperR.width - 20, lowerR.x + lowerR.width - 20);
+    if (lowerR.y >= upperR.y + upperR.height + 24 && overlapMaxX >= overlapMinX) {
+      const dropX = (overlapMinX + overlapMaxX) * 0.5;
+      const pts: IsoPoint[] = [
+        { x: dropX, y: upperR.y + upperR.height },
+        { x: dropX, y: lowerR.y },
+      ];
+      routedPoints2DById.set(edge.elkId, sRect === upperR ? pts : pts.reverse());
+      continue;
+    }
+
+    // Check whether any third physical board sits horizontally between leftR and rightR
+    const midCorridorX = (leftR.x + leftR.width + rightR.x) * 0.5;
+    const hasObstacleBetween = physRects.some(
+      (r) =>
+        r !== leftR &&
+        r !== rightR &&
+        r.x + r.width > leftR.x + leftR.width - 10 &&
+        r.x < rightR.x + 10 &&
+        r.y < Math.max(leftR.y + leftR.height, rightR.y + rightR.height) &&
+        r.y + r.height > Math.min(leftR.y, rightR.y),
+    );
+
+    if (!hasObstacleBetween && rightR.x >= leftR.x + leftR.width + 12) {
+      // Case B: Adjacent spine boards (Host -> PCIe Fabric, PCIe Fabric -> Enterprise SSD)
+      const pStart: IsoPoint = {
+        x: leftR.x + leftR.width,
+        y: leftR.y + leftR.height * 0.34,
+      };
+      const pEnd: IsoPoint = {
+        x: rightR.x,
+        y: rightR.y + rightR.height * 0.44,
+      };
+      const pts: IsoPoint[] = [
+        pStart,
+        { x: midCorridorX, y: pStart.y },
+        { x: midCorridorX, y: pEnd.y },
+        pEnd,
+      ];
+      routedPoints2DById.set(edge.elkId, swapped ? pts.reverse() : pts);
+    } else {
+      // Case C: Non-adjacent physical bypass (e.g. Host BMC -> SSD SMBus OOB sweeping along front corridor)
+      const interveningBottom = physRects
+        .filter(
+          (r) =>
+            r !== leftR &&
+            r !== rightR &&
+            r.x + r.width > leftR.x + leftR.width - 20 &&
+            r.x < rightR.x + rightR.width * 0.5,
+        )
+        .reduce((acc, r) => Math.max(acc, r.y + r.height), leftR.y);
+
+      const lowerBoundY = physRects
+        .filter((r) => r !== leftR && r !== rightR && r.y >= leftR.y + leftR.height)
+        .reduce((acc, r) => Math.min(acc, r.y - 36), Number.POSITIVE_INFINITY);
+
+      const desiredCorridorY = Math.max(
+        leftR.y + leftR.height * 0.42,
+        interveningBottom + 135,
+      );
+      const corridorY = Number.isFinite(lowerBoundY)
+        ? Math.min(desiredCorridorY, lowerBoundY)
+        : desiredCorridorY;
+
+      const exitY = Math.min(leftR.y + leftR.height - 24, Math.max(leftR.y + 32, corridorY));
+      const entryX = rightR.x + rightR.width * 0.32;
+      const pts: IsoPoint[] = [
+        { x: leftR.x + leftR.width, y: exitY },
+        { x: entryX, y: exitY },
+        { x: entryX, y: rightR.y + rightR.height },
+      ];
+      routedPoints2DById.set(edge.elkId, swapped ? pts.reverse() : pts);
+    }
+  }
+
+  return {
+    rectsById,
+    anchorTargetsById,
+    floatingLiftById,
+    synthesizedPhysicalEdges,
+    routedPoints2DById,
+  };
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1744,6 +2412,9 @@ export async function computeIsoLayout({
       label: ch.shortLabel || ch.name,
       color: ch.zoneColor || entity.zoneColor || '#3B82F6',
       childCount: totalDescendantCountMap.get(ch.id) ?? 0,
+      layerKind: ch.layerKind,
+      elevationTier: ch.elevationTier,
+      visualArchetype: ch.visualArchetype,
     }));
   };
 
@@ -1768,10 +2439,16 @@ export async function computeIsoLayout({
 
   if (mode === 'macro' && zoomEntityId === null) {
     /* --------------------------------------------------------------------- */
-    /* Tier L1 (`macro` at Root): 8 Large Hero 3D Hardware Assembly Blocks   */
+    /* Tier L1 (`macro` at Root): Physical-First Z-Stack / Hero Assemblies   */
     /* --------------------------------------------------------------------- */
     for (const entity of topLevelEntities) {
       const totalDescendants = totalDescendantCountMap.get(entity.id) ?? 0;
+      const isFloatingGlass = (entity.elevationTier ?? 0) >= 1;
+      const extrudeDepth = isFloatingGlass
+        ? ZSTACK_GLASS_EXTRUDE_DEPTH
+        : entity.layerKind === 'physical-interconnect'
+          ? 20
+          : MACRO_BLOCK_EXTRUDE_DEPTH;
       visibleMeta.set(entity.id, {
         entity,
         depth: 1,
@@ -1780,7 +2457,7 @@ export async function computeIsoLayout({
         visibleParentId: null,
         kind: 'block',
         isMacroAssembly: true,
-        extrudeDepth: MACRO_BLOCK_EXTRUDE_DEPTH,
+        extrudeDepth,
       });
     }
   } else if (mode === 'overview' && zoomEntityId === null) {
@@ -1791,8 +2468,7 @@ export async function computeIsoLayout({
       let kids = childrenByParent.get(entity.id) ?? [];
       const unwrappedLabels: string[] = [];
 
-      // Auto-unwrap single-child wrapper chains (up to 2 hops, e.g. nvme-subsystem -> nvme-controller,
-      // nvme-storage-hierarchy -> nvme-domain -> nvme-endurance-group) so top-level zones never hide behind 1 opaque box!
+      // Auto-unwrap single-child wrapper chains (up to 2 hops) so top-level zones never hide behind a single opaque container!
       let hops = 0;
       while (kids.length === 1 && hops < 2) {
         const wrapper = kids[0];
@@ -2133,6 +2809,7 @@ export async function computeIsoLayout({
     target: string;
     bidirectional: boolean;
     endpointNodeIds: string[];
+    isPhysicalBridge?: boolean;
   }
 
   const prepared: PreparedEdge[] = [];
@@ -2205,10 +2882,25 @@ export async function computeIsoLayout({
   const absPosById = new Map<string, Rect2D>();
   const edgePoints2DById = new Map<string, IsoPoint[]>();
 
-  const addLayoutNode = (meta: VisibleMeta, rect: Rect2D): void => {
+  const addLayoutNode = (
+    meta: VisibleMeta,
+    rect: Rect2D,
+    zStackInfo?: { anchorTargets?: IsoAnchorTarget[]; floatingLiftPx?: number },
+  ): void => {
     const totalDescendantCount = totalDescendantCountMap.get(meta.entity.id) ?? 0;
     const kind = meta.kind;
     const zDepth = kind === 'block' ? (meta.extrudeDepth ?? BLOCK_EXTRUDE_DEPTH) : 0;
+    const elevationTier: 0 | 1 | 2 = meta.entity.elevationTier ?? 0;
+    const isFloatingGlassPlane = Boolean(meta.isMacroAssembly && elevationTier >= 1);
+    const defaultFloatingLiftPx = !isFloatingGlassPlane
+      ? 0
+      : elevationTier === 2
+        ? ZSTACK_LIFT_TIER2_SINGLE_PX
+        : ZSTACK_LIFT_TIER1_SINGLE_PX;
+    const floatingLiftPx = isFloatingGlassPlane
+      ? (zStackInfo?.floatingLiftPx ?? defaultFloatingLiftPx)
+      : 0;
+    const anchorTargets = isFloatingGlassPlane ? (zStackInfo?.anchorTargets ?? []) : [];
 
     const isoTopFace = extrudeTopFace(rect, zDepth);
     const isoLeftFace = kind === 'block' ? extrudeLeftFace(rect, zDepth) : [];
@@ -2232,6 +2924,11 @@ export async function computeIsoLayout({
       isMacroAssembly: meta.isMacroAssembly,
       isOverviewZone: isRootTieredBoard && mode === 'overview' && kind === 'zone',
       unwrappedWrappers: meta.unwrappedWrappers,
+      elevationTier,
+      layerKind: meta.entity.layerKind,
+      isFloatingGlassPlane,
+      anchorTargets,
+      floatingLiftPx,
       isoTopFace,
       isoLeftFace,
       isoRightFace,
@@ -2252,9 +2949,36 @@ export async function computeIsoLayout({
   };
 
   /* ----------------------------------------------------------------------- */
-  /* Branch 1: Root Structured Tiered Architectural Board (`macro`/`overview`)*/
+  /* Branch 1: Root Structured Board (Physical-First Z-Stack or Tiered)      */
   /* ----------------------------------------------------------------------- */
-  if (isRootTieredBoard) {
+  const usePhysicalZStackMacro =
+    zoomEntityId === null &&
+    mode === 'macro' &&
+    topLevelEntities.some((e) => (e.elevationTier ?? 0) === 0) &&
+    topLevelEntities.some((e) => (e.elevationTier ?? 0) >= 1);
+
+  if (usePhysicalZStackMacro) {
+    const zStack = placePhysicalZStackMacro(topLevelEntities, prepared);
+
+    for (const ent of topLevelEntities) {
+      const topRect = zStack.rectsById.get(ent.id);
+      const meta = visibleMeta.get(ent.id);
+      if (!topRect || !meta) continue;
+
+      absPosById.set(ent.id, topRect);
+      addLayoutNode(meta, topRect, {
+        anchorTargets: zStack.anchorTargetsById.get(ent.id) ?? [],
+        floatingLiftPx: zStack.floatingLiftById.get(ent.id) ?? 0,
+      });
+    }
+
+    for (const synthEdge of zStack.synthesizedPhysicalEdges) {
+      prepared.push(synthEdge);
+    }
+    for (const [elkId, pts] of zStack.routedPoints2DById) {
+      edgePoints2DById.set(elkId, pts);
+    }
+  } else if (isRootTieredBoard) {
     const sizesById = new Map<string, { width: number; height: number }>();
     if (mode === 'macro') {
       for (const ent of topLevelEntities) {
@@ -2607,8 +3331,10 @@ export async function computeIsoLayout({
 
   // Sort zones outer-to-inner (depth ascending), then painter order
   zones.sort((a, b) => a.depth - b.depth || a.painterOrder - b.painterOrder);
-  // Sort blocks back-to-front in isometric space
-  blocks.sort((a, b) => a.painterOrder - b.painterOrder);
+  // Sort blocks strictly by Z-Stack elevationTier (Z=0 physical first, then Z+1, then Z+2), then painter order
+  blocks.sort(
+    (a, b) => a.elevationTier - b.elevationTier || a.painterOrder - b.painterOrder,
+  );
 
   /* ----------------------------------------------------------------------- */
   /* Build IsoLayoutEdge[] with Rich Interconnect Type Badges & Mediums      */
@@ -2616,18 +3342,20 @@ export async function computeIsoLayout({
 
   const estEdgePillScale = 1.58;
 
-  // Full top-face + 3D CAD package + floating callout pill bounding boxes so edge pills avoid hardware blocks
-  const blockBoxes: LabelBox[] = blocks.map((b) => {
-    const allPts = [...b.isoTopFace, ...b.isoLeftFace, ...b.isoRightFace];
-    const xs = allPts.map((p) => p.x);
-    const ys = allPts.map((p) => p.y);
-    return {
-      minX: Math.min(...xs) + 4,
-      minY: Math.min(...ys) - (b.isMacroAssembly ? 36 : 26),
-      maxX: Math.max(...xs) - 4,
-      maxY: Math.max(...ys) + 8,
-    };
-  });
+  // Full top-face + 3D CAD package + floating callout pill bounding boxes so ground-floor edge pills avoid physical boards
+  const blockBoxes: LabelBox[] = blocks
+    .filter((b) => !b.isFloatingGlassPlane)
+    .map((b) => {
+      const allPts = [...b.isoTopFace, ...b.isoLeftFace, ...b.isoRightFace];
+      const xs = allPts.map((p) => p.x);
+      const ys = allPts.map((p) => p.y);
+      return {
+        minX: Math.min(...xs) + 4,
+        minY: Math.min(...ys) - (b.isMacroAssembly ? 36 : 26),
+        maxX: Math.max(...xs) - 4,
+        maxY: Math.max(...ys) + 8,
+      };
+    });
 
   // In Root overview mode, penalize placing edge pills inside zone interiors so pills sit in open corridors
   const zoneInteriorBoxes: LabelBox[] =
@@ -2644,21 +3372,49 @@ export async function computeIsoLayout({
         })
       : [];
 
-  // Exact zone header pill obstacle boxes (matching IsoZone North-West anchor, 6.85 char width, and max 1.72x LOD scale)
-  const placedLabelBoxes: LabelBox[] = zones.map((z) => {
-    const anchor = toIso(z.rect.x + Math.min(z.rect.width * 0.22, 52), z.rect.y, 0);
-    const pillScale = 1.72;
-    const rawLen = Math.min(22, (z.entity.shortLabel || z.entity.name).length);
-    const estW = (rawLen * 6.85 + 94) * pillScale;
-    const estH = 24 * pillScale;
-    const cy = anchor.y - 14 * pillScale;
-    return {
-      minX: anchor.x - estW * 0.5 - 12,
-      minY: cy - estH * 0.5 - 10,
-      maxX: anchor.x + estW * 0.5 + 12,
-      maxY: cy + estH * 0.5 + 10,
-    };
-  });
+  // Exact zone header pill & macro assembly callout pill obstacle boxes so link pills NEVER collide with node pills!
+  const placedLabelBoxes: LabelBox[] = [
+    ...zones.map((z) => {
+      const anchor = toIso(z.rect.x + Math.min(z.rect.width * 0.22, 52), z.rect.y, 0);
+      const pillScale = 1.72;
+      const rawLen = Math.min(22, (z.entity.shortLabel || z.entity.name).length);
+      const estW = (rawLen * 6.85 + 94) * pillScale;
+      const estH = 24 * pillScale;
+      const cy = anchor.y - 14 * pillScale;
+      return {
+        minX: anchor.x - estW * 0.5 - 12,
+        minY: cy - estH * 0.5 - 10,
+        maxX: anchor.x + estW * 0.5 + 12,
+        maxY: cy + estH * 0.5 + 10,
+      };
+    }),
+    ...blocks
+      .filter((b) => b.isMacroAssembly)
+      .map((b) => {
+        const pillScale = 1.48;
+        const rawLen = Math.min(20, (b.entity.shortLabel || b.entity.name).length);
+        const estW = (rawLen * 6.4 + (b.isFloatingGlassPlane ? 112 : 68)) * pillScale;
+        const estH = 24 * pillScale;
+        const anchor = getMacroNodeCalloutAnchorIso(b.rect, {
+          isFloatingGlassPlane: b.isFloatingGlassPlane,
+          layerKind: b.layerKind,
+        });
+        const liftY = b.isFloatingGlassPlane
+          ? computeFloatingPlaneLiftY(
+              b.elevationTier,
+              b.floatingLiftPx > 0 ? b.floatingLiftPx : undefined,
+              ZSTACK_DEFAULT_EXPLODE,
+            )
+          : 0;
+        const cy = anchor.y + liftY;
+        return {
+          minX: anchor.x - estW * 0.5 - 16,
+          minY: cy - estH * 0.5 - 18,
+          maxX: anchor.x + estW * 0.5 + 16,
+          maxY: cy + estH * 0.5 + 18,
+        };
+      }),
+  ];
 
   const edges: IsoLayoutEdge[] = [];
   const busToEdgeId: Record<string, string> = {};
@@ -2692,6 +3448,12 @@ export async function computeIsoLayout({
     const interconnectBadge = formatBusInterconnectBadge(representative, 23);
     const medium = resolveBusMedium(representative);
 
+    const srcNode = nodesById[info.source];
+    const tgtNode = nodesById[info.target];
+    const sourceIsFloating = Boolean(srcNode?.isFloatingGlassPlane);
+    const targetIsFloating = Boolean(tgtNode?.isFloatingGlassPlane);
+    const isCrossPlaneLink = sourceIsFloating || targetIsFloating;
+
     const pointsIso = deduped2D.map((pt) => toIso(pt.x, pt.y, EDGE_ELEVATION_Z));
     const svgPath = pointsToSvgPath(pointsIso, false);
     const { anchor: labelAnchorIso, hasHardCollision } = chooseCollisionAvoidedLabelAnchor(
@@ -2702,11 +3464,20 @@ export async function computeIsoLayout({
       blockBoxes,
       zoneInteriorBoxes,
       estEdgePillScale,
-      !isRootTieredBoard,
+      true,
+      usePhysicalZStackMacro && !isCrossPlaneLink,
     );
 
-    const edgeId = count > 1 ? `agg:${info.source}->${info.target}` : representative.id;
-    for (const b of info.buses) busToEdgeId[b.id] = edgeId;
+    const edgeId = info.isPhysicalBridge
+      ? `phys-bridge:${info.source}->${info.target}`
+      : count > 1
+        ? `agg:${info.source}->${info.target}`
+        : representative.id;
+    for (const b of info.buses) {
+      if (!info.isPhysicalBridge || !busToEdgeId[b.id]) {
+        busToEdgeId[b.id] = edgeId;
+      }
+    }
 
     edges.push({
       id: edgeId,
@@ -2726,7 +3497,16 @@ export async function computeIsoLayout({
       pointsIso,
       svgPath,
       labelAnchorIso,
-      labelHiddenByCollision: !isRootTieredBoard && hasHardCollision,
+      labelHiddenByCollision: isCrossPlaneLink
+        ? true
+        : hasHardCollision,
+      isCrossPlaneLink,
+      sourceIsFloating,
+      targetIsFloating,
+      sourceElevationTier: srcNode?.elevationTier ?? 0,
+      targetElevationTier: tgtNode?.elevationTier ?? 0,
+      sourceFloatingLiftPx: srcNode?.floatingLiftPx ?? 0,
+      targetFloatingLiftPx: tgtNode?.floatingLiftPx ?? 0,
     });
   }
 
@@ -3021,15 +3801,57 @@ export async function computeIsoLayout({
   };
 
   for (const node of [...zones, ...blocks]) {
-    for (const pt of node.isoTopFace) includePoint(pt);
-    for (const pt of node.isoLeftFace) includePoint(pt);
-    for (const pt of node.isoRightFace) includePoint(pt);
+    const defaultLiftY = node.isFloatingGlassPlane
+      ? computeFloatingPlaneLiftY(
+          node.elevationTier,
+          node.floatingLiftPx > 0 ? node.floatingLiftPx : undefined,
+          ZSTACK_DEFAULT_EXPLODE,
+        )
+      : 0;
+
+    for (const pt of node.isoTopFace) includePoint({ x: pt.x, y: pt.y + defaultLiftY });
+    for (const pt of node.isoLeftFace) includePoint({ x: pt.x, y: pt.y + defaultLiftY });
+    for (const pt of node.isoRightFace) includePoint({ x: pt.x, y: pt.y + defaultLiftY });
+    for (const anchor of node.anchorTargets) includePoint(anchor.centerIso);
+
     if (node.kind === 'block' && node.isoTopFace.length > 0) {
-      // Reserve top clearance for floating 3D CAD callout pills, tall DIMMs, and heatsinks
-      includePoint({
-        x: node.centerIso.x,
-        y: node.isoTopFace[0].y - (node.isMacroAssembly ? 32 : 24),
-      });
+      if (node.isFloatingGlassPlane) {
+        // Reserve full top & wide horizontal headroom for counter-transformed floating glass callout pills at Z+1 / Z+2
+        const pillAnchor = getMacroNodeCalloutAnchorIso(node.rect, {
+          isFloatingGlassPlane: true,
+          layerKind: node.layerKind,
+        });
+        const pillY = pillAnchor.y + defaultLiftY;
+        const topY = Math.min(node.isoTopFace[0].y + defaultLiftY - 24, pillY - 28);
+        includePoint({ x: pillAnchor.x - 195, y: topY });
+        includePoint({ x: pillAnchor.x + 210, y: topY });
+        includePoint({ x: pillAnchor.x + 210, y: pillY + 24 });
+      } else {
+        const hasFloatingSwOverlay =
+          Boolean(node.isMacroAssembly) &&
+          node.previewChildren.some(
+            (ch) =>
+              ch.layerKind === 'software-plane' || ch.visualArchetype === 'software-stack',
+          );
+        const topClearance = hasFloatingSwOverlay
+          ? 46 + ZSTACK_DEFAULT_EXPLODE * 42 + 36
+          : node.isMacroAssembly
+            ? 32
+            : 24;
+        includePoint({
+          x: node.centerIso.x,
+          y: node.isoTopFace[0].y - topClearance,
+        });
+        if (node.isMacroAssembly) {
+          // Reserve exact clearance for Z=0 front-south rim hardware callout pills
+          const frontPill = getMacroNodeCalloutAnchorIso(node.rect, {
+            isFloatingGlassPlane: false,
+            layerKind: node.layerKind,
+          });
+          includePoint({ x: frontPill.x - 135, y: frontPill.y + 26 });
+          includePoint({ x: frontPill.x + 135, y: frontPill.y + 26 });
+        }
+      }
     }
     if (node.kind === 'zone') {
       const topEdgeMid = toIso(

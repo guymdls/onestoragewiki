@@ -15,6 +15,9 @@ export const entities: Entity[] = [
     deepDetails:
       'The OCP Datacenter NVMe SSD Specification (v2.7 and v2.8 FINAL) layers hyperscale observability, fault-recovery contracts, power-loss protection, thermal throttling, and security attestation atop NVMe Base 2.4. It binds vendor-specific Log Pages (C0h–CBh) and Set/Get Features (C0h–CDh) to the canonical OCP DSSD UUID C194D55BE0944794A21D29998F56BE6Fh (UUID-1..6), defines Data Center Device Profiles A/B (DP-CFG-1..14), standardizes DSSD Asynchronous Events (Error Reporting AEN -> Log C1h, Media Ready AEN), and mandates compatibility with the Linux/Windows nvme-cli OCP plugin (v2.16+).',
     layoutTier: 2,
+    layerKind: 'compliance-plane',
+    elevationTier: 2,
+    physicalAnchorIds: ['ssd-soc-platform'],
     visualArchetype: 'bmc-module',
     specs: [
       { label: 'Spec Profile', value: 'OCP DSSD v2.8 / v2.7' },

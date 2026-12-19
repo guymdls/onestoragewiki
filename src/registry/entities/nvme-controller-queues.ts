@@ -15,6 +15,9 @@ export const entities: Entity[] = [
     deepDetails:
       'An NVM Express PCIe Subsystem encapsulates one or more PCIe physical ports, static PCIe I/O or Administrative controllers, shared or private namespaces, and power/reset boundaries. In OCP Datacenter NVMe SSD v2.8/v2.7 profiles, the subsystem exposes a single domain (CAP.CPS = 11b, Identify Controller CTRATT.MDS = 0b), supports NSSR (BAR0+20h) and Controller Reset (CC.EN 1b->0b), and reports an NQN plus at least 1,023 I/O Queue Pairs with depth >= 1,024.',
     layoutTier: 2,
+    layerKind: 'protocol-plane',
+    elevationTier: 1,
+    physicalAnchorIds: ['pcie-interconnect-root', 'ssd-soc-platform'],
     visualArchetype: 'controller-asic',
     specs: [
       { label: 'Identity', value: '256B UTF-8 SUBNQN (Static PCIe)' },
