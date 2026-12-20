@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'react';
 import {
   ArrowLeft,
+  ArrowRight,
   ArrowUp,
   Box,
   Check,
@@ -17,7 +18,7 @@ import {
 } from 'lucide-react';
 import { Entity, Flow, PlaneId } from '../../schema/atlas';
 import { buildEntityHierarchy } from './interconnectMeta';
-import { PlaneLegendList } from './PlaneLegend';
+import { PlaneLegendList, WireAndTraceLegend } from './PlaneLegend';
 import { ShortcutHelpPopover } from './ShortcutHelp';
 import { usePopover } from './usePopover';
 
@@ -47,10 +48,21 @@ export interface TopBarProps {
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   onOpenSearch: () => void;
+  /** Optional browser-style navigation history controls. */
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+  onGoBack?: () => void;
+  onGoForward?: () => void;
 }
 
-/** Compact right-aligned Plane Legend icon + popover, matching ShortcutHelpPopover. */
-function CompactPlaneLegendButton({ className = '' }: { className?: string }) {
+/** Compact right-aligned Visual Legend icon + popover, matching ShortcutHelpPopover. */
+function CompactPlaneLegendButton({
+  theme,
+  className = '',
+}: {
+  theme: 'light' | 'dark';
+  className?: string;
+}) {
   const { open, toggle, ref } = usePopover<HTMLDivElement>();
 
   return (
@@ -60,8 +72,8 @@ function CompactPlaneLegendButton({ className = '' }: { className?: string }) {
         onClick={toggle}
         aria-expanded={open}
         aria-haspopup="dialog"
-        aria-label="Plane color legend"
-        title="Semantic plane color legend"
+        aria-label="Visual legend: wires, I/O trace and planes"
+        title="Wires, I/O trace & semantic plane legend (L toggles canvas legend)"
         className={`inline-flex items-center justify-center rounded-lg border p-1.5 transition-colors ${
           open
             ? 'border-slate-400 bg-slate-100 text-slate-900 dark:border-slate-500 dark:bg-slate-800 dark:text-white'
@@ -74,15 +86,20 @@ function CompactPlaneLegendButton({ className = '' }: { className?: string }) {
       {open && (
         <div
           role="dialog"
-          aria-label="Plane color legend"
-          className="fixed left-3 right-3 z-50 mt-2 rounded-xl border border-slate-200 bg-white p-3 shadow-2xl dark:border-slate-700 dark:bg-[#0F172A] sm:absolute sm:left-auto sm:right-0 sm:w-80"
+          aria-label="Visual legend: wires, I/O trace and semantic planes"
+          className="fixed left-3 right-3 z-50 mt-2 max-h-[78vh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-3 shadow-2xl dark:border-slate-700 dark:bg-[#0F172A] sm:absolute sm:left-auto sm:right-0 sm:w-[332px]"
         >
-          <div className="mb-2 font-display text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            Semantic planes
+          <WireAndTraceLegend theme={theme} />
+
+          <div className="mt-3 border-t border-slate-200 pt-2.5 dark:border-slate-800">
+            <div className="mb-1.5 font-display text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Semantic Planes
+            </div>
+            <PlaneLegendList compact />
           </div>
-          <PlaneLegendList />
+
           <p className="mt-3 border-t border-slate-200 pt-2 text-[11px] leading-snug text-slate-600 dark:border-slate-800 dark:text-slate-300">
-            Every block and link is tagged with the planes it participates in. Filter live planes
+            Press <kbd className="rounded border border-slate-300 bg-slate-50 px-1 py-0.5 font-mono text-[10px] font-semibold text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200">L</kbd> to toggle the on-canvas legend, or filter live planes
             inside <span className="font-semibold text-slate-800 dark:text-slate-100">CAD Studio</span>.
           </p>
         </div>
@@ -111,8 +128,14 @@ export function TopBar({
   theme,
   onToggleTheme,
   onOpenSearch,
+  canGoBack = false,
+  canGoForward = false,
+  onGoBack,
+  onGoForward,
 }: TopBarProps) {
   const domainMenu = usePopover<HTMLDivElement>();
+  const backEnabled = Boolean(canGoBack && onGoBack);
+  const forwardEnabled = Boolean(canGoForward && onGoForward);
 
   useEffect(() => {
     domainMenu.close();
@@ -181,9 +204,9 @@ export function TopBar({
   );
 
   return (
-    <header className="z-30 border-b border-slate-200/90 bg-white/95 px-3 py-1.5 backdrop-blur-md dark:border-slate-800 dark:bg-[#0B1120]/95 sm:px-4">
+    <header className="relative z-[45] border-b border-slate-200/90 bg-white/95 px-3 py-1.5 backdrop-blur-md dark:border-slate-800 dark:bg-[#0B1120]/95 sm:px-4">
       <div className="flex min-h-[34px] flex-wrap items-center justify-between gap-2 lg:flex-nowrap">
-        {/* Left: Hub + Brand + Unified Breadcrumb Navigation (Up + Domain Quick-Jump) */}
+        {/* Left: Hub + Brand + History Back/Forward + Unified Breadcrumb Navigation */}
         <div className="flex min-w-0 flex-wrap items-center gap-2 lg:flex-1 lg:flex-nowrap">
           {homeHref && (
             <a
@@ -209,6 +232,50 @@ export function TopBar({
             aria-hidden
             className="hidden h-4 w-px shrink-0 bg-slate-200 dark:bg-slate-800 sm:inline-block"
           />
+
+          {/* Compact Back / Forward Navigation History */}
+          <div
+            role="group"
+            aria-label="Navigation history"
+            className="inline-flex shrink-0 items-center rounded-lg border border-slate-200/90 bg-slate-50/90 p-0.5 dark:border-slate-800 dark:bg-slate-900/70"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                if (backEnabled) onGoBack?.();
+              }}
+              disabled={!backEnabled}
+              aria-label="Go back"
+              title="Back (Alt+←)"
+              className={`inline-flex h-5 w-6 items-center justify-center rounded-md transition-colors ${
+                backEnabled
+                  ? 'cursor-pointer text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
+                  : 'cursor-not-allowed text-slate-300 dark:text-slate-600'
+              }`}
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+            </button>
+            <span
+              aria-hidden
+              className="mx-0.5 h-3.5 w-px bg-slate-200/90 dark:bg-slate-700/80"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                if (forwardEnabled) onGoForward?.();
+              }}
+              disabled={!forwardEnabled}
+              aria-label="Go forward"
+              title="Forward (Alt+→)"
+              className={`inline-flex h-5 w-6 items-center justify-center rounded-md transition-colors ${
+                forwardEnabled
+                  ? 'cursor-pointer text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
+                  : 'cursor-not-allowed text-slate-300 dark:text-slate-600'
+              }`}
+            >
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
 
           {/* Unified Navigation Breadcrumb + Up Button + Domain Quick-Jump Popover */}
           <div ref={domainMenu.ref} className="relative flex min-w-0 items-center gap-1.5">
@@ -412,12 +479,17 @@ export function TopBar({
             type="button"
             onClick={onOpenSearch}
             aria-label="Open global search"
-            title="Search blocks, links, specs and flows (⌘K or /)"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700/80 dark:bg-[#0F172A] dark:text-slate-300 dark:hover:border-slate-600 dark:hover:text-white"
+            title="Search blocks, buses, specs and flows (⌘K or /)"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200/90 bg-slate-50/90 px-2.5 py-1 text-xs text-slate-600 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] transition-colors hover:border-blue-300 hover:bg-white hover:text-slate-900 dark:border-slate-700/80 dark:bg-[#0F172A] dark:text-slate-300 dark:shadow-none dark:hover:border-blue-500/60 dark:hover:bg-slate-800 dark:hover:text-white xl:gap-2"
           >
-            <Search className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden sm:inline">Search</span>
-            <kbd className="hidden rounded border border-slate-200 bg-white px-1 font-mono text-[10px] text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400 sm:inline">
+            <Search className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-slate-400" />
+            <span className="hidden whitespace-nowrap font-medium sm:inline xl:hidden">
+              Search
+            </span>
+            <span className="hidden whitespace-nowrap text-slate-500 dark:text-slate-400 xl:inline">
+              Search blocks, buses, specs…
+            </span>
+            <kbd className="hidden shrink-0 rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-medium leading-none text-slate-500 shadow-[0_1px_0_rgba(15,23,42,0.08)] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 sm:inline">
               &#8984;K
             </kbd>
           </button>
@@ -524,7 +596,7 @@ export function TopBar({
           </div>
 
           {/* Compact Plane Legend + Keyboard Shortcut Help Icons (Desktop/Tablet) */}
-          <CompactPlaneLegendButton className="hidden sm:block" />
+          <CompactPlaneLegendButton theme={theme} className="hidden sm:block" />
           <ShortcutHelpPopover className="hidden sm:block" />
 
           {/* Theme Toggle */}

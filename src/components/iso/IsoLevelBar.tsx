@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Crosshair, Layers, Sparkles, Zap } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowRight, ArrowUp, ChevronDown, Crosshair, Layers, Sparkles, Zap } from 'lucide-react';
 import type { IsoLayoutMode, ResolvedIsoLayoutMode } from '../../layout/elkIsoLayout';
 import type { BusLink, Entity, Flow, FlowStep } from '../../schema/atlas';
 import {
@@ -15,6 +15,7 @@ export interface IsoLevelBarProps {
   buses: BusLink[];
   flows?: Flow[];
   zoomEntityId: string | null;
+  selectedEntityId?: string | null;
   layoutMode: IsoLayoutMode;
   effectiveMode: ResolvedIsoLayoutMode;
   activeFlow?: Flow | null;
@@ -31,6 +32,8 @@ export interface IsoLevelBarProps {
     options?: { preserveLayoutMode?: boolean },
   ) => void;
   onSelectEntity?: (entityId: string) => void;
+  /** Optional quick-jump handler: selects AND smoothly focuses a visible assembly on canvas. */
+  onFocusEntity?: (entityId: string) => void;
   onStartFlow?: (flowId: string) => void;
   onLocatePacket?: (entityId: string) => void;
 }
@@ -70,6 +73,7 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
   entities,
   buses,
   zoomEntityId,
+  selectedEntityId = null,
   effectiveMode,
   activeStep = null,
   activeStepDisplayNumber = 1,
@@ -77,13 +81,128 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
   visibleFocusContainerId = null,
   theme,
   onSelectLevel,
+  onZoomOut,
+  onNavigateToEntity,
+  onSelectEntity,
+  onFocusEntity,
   onLocatePacket,
 }) => {
   const palette = CANVAS_PALETTE[theme];
   const isDark = theme === 'dark';
 
-  const entityById = useMemo(() => new Map(entities.map((e) => [e.id, e])), [entities]);
+  const { entityById, childCountById } = useMemo(() => {
+    const byId = new Map<string, Entity>();
+    const counts = new Map<string, number>();
+    for (const e of entities) {
+      byId.set(e.id, e);
+      if (e.parentId !== null) {
+        counts.set(e.parentId, (counts.get(e.parentId) ?? 0) + 1);
+      }
+    }
+    return { entityById: byId, childCountById: counts };
+  }, [entities]);
   const busById = useMemo(() => new Map(buses.map((b) => [b.id, b])), [buses]);
+
+  // Dynamic L1 Quick-Jump chips: physical root assemblies (elevationTier === 0, parentId === null)
+  const physicalRootAssemblies = useMemo(() => {
+    if (zoomEntityId !== null) return [] as Entity[];
+    return entities
+      .filter((e) => e.parentId === null && (e.elevationTier ?? 0) === 0)
+      .sort((a, b) => (a.layoutTier ?? 99) - (b.layoutTier ?? 99));
+  }, [entities, zoomEntityId]);
+
+  // Dynamic L2/L3 Sibling Switcher pills (root-level scoped by elevation group; >5 overflow into +N popover)
+  const [siblingOverflowOpen, setSiblingOverflowOpen] = useState(false);
+  const siblingOverflowRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setSiblingOverflowOpen(false);
+  }, [zoomEntityId]);
+
+  useEffect(() => {
+    if (!siblingOverflowOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (
+        siblingOverflowRef.current &&
+        !siblingOverflowRef.current.contains(e.target as Node)
+      ) {
+        setSiblingOverflowOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSiblingOverflowOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [siblingOverflowOpen]);
+
+  const { currentParentId, currentParentLabel, inlineSiblings, overflowSiblings } = useMemo(() => {
+    if (zoomEntityId === null) {
+      return {
+        currentParentId: null as string | null,
+        currentParentLabel: null as string | null,
+        inlineSiblings: [] as Entity[],
+        overflowSiblings: [] as Entity[],
+      };
+    }
+    const current = entityById.get(zoomEntityId) ?? null;
+    const parentId = current?.parentId ?? null;
+    const parentEnt = parentId ? entityById.get(parentId) ?? null : null;
+    const rawSibs = entities.filter((e) => e.parentId === parentId);
+    // At root L2 level, scope siblings to the same architectural elevation group
+    // (Z=0 physical boards vs Z>=1 elevated SW/Protocol/Spec planes) so pills stay coherent & unclipped.
+    const currentIsPhysical = (current?.elevationTier ?? 0) === 0;
+    const scopedSibs =
+      parentId === null && current
+        ? rawSibs.filter((e) => ((e.elevationTier ?? 0) === 0) === currentIsPhysical)
+        : rawSibs;
+    const sorted = [...scopedSibs].sort((a, b) => {
+      const elevDiff = (a.elevationTier ?? 0) - (b.elevationTier ?? 0);
+      if (elevDiff !== 0) return elevDiff;
+      const tierDiff = (a.layoutTier ?? 99) - (b.layoutTier ?? 99);
+      if (tierDiff !== 0) return tierDiff;
+      return (childCountById.get(b.id) ?? 0) - (childCountById.get(a.id) ?? 0);
+    });
+    const drillable = sorted.filter(
+      (e) => e.id === zoomEntityId || (childCountById.get(e.id) ?? 0) > 0,
+    );
+    const pool = drillable.length >= 2 ? drillable : sorted;
+
+    const MAX_INLINE_SIBLINGS = 5;
+    let inline: Entity[];
+    let overflow: Entity[];
+    if (pool.length <= MAX_INLINE_SIBLINGS) {
+      inline = pool;
+      overflow = [];
+    } else {
+      const inlineCount = MAX_INLINE_SIBLINGS - 1;
+      inline = pool.slice(0, inlineCount);
+      overflow = pool.slice(inlineCount);
+      if (current && !inline.some((e) => e.id === current.id)) {
+        const idxInOverflow = overflow.findIndex((e) => e.id === current.id);
+        if (idxInOverflow !== -1) {
+          const displaced = inline[inline.length - 1];
+          inline = [...inline.slice(0, -1), current];
+          overflow = [
+            displaced,
+            ...overflow.slice(0, idxInOverflow),
+            ...overflow.slice(idxInOverflow + 1),
+          ];
+        }
+      }
+    }
+
+    return {
+      currentParentId: parentId,
+      currentParentLabel: parentEnt ? parentEnt.shortLabel || parentEnt.name : 'System',
+      inlineSiblings: inline,
+      overflowSiblings: overflow,
+    };
+  }, [entities, zoomEntityId, entityById, childCountById]);
 
   const packetStatus = useMemo(() => {
     if (!activeStep) return null;
@@ -124,7 +243,7 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
   return (
     <div
       data-iso-ui="level-bar"
-      className="pointer-events-none flex max-w-full flex-wrap items-center gap-2"
+      className="pointer-events-none flex max-w-full flex-nowrap items-center gap-1.5"
       onPointerDown={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
     >
@@ -132,7 +251,7 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
       <div
         role="group"
         aria-label="Semantic abstraction level"
-        className="pointer-events-auto inline-flex items-center gap-0.5 rounded-xl border p-1 shadow-md backdrop-blur-md"
+        className="pointer-events-auto inline-flex shrink-0 items-center gap-0.5 rounded-xl border p-1 shadow-md backdrop-blur-md"
         style={glassStyle}
       >
         {LEVEL_OPTIONS.map((opt) => {
@@ -149,7 +268,7 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
                   : opt.description
               }
               onClick={() => onSelectLevel(opt.id)}
-              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] font-semibold transition-all ${
+              className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11.5px] font-semibold transition-all ${
                 isActive
                   ? 'bg-[#0284C7] text-white shadow-sm'
                   : isDark
@@ -174,11 +293,241 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
         })}
       </div>
 
+      {/* L1 Desktop Quick-Jump Chips for physical Z=0 root assemblies */}
+      {zoomEntityId === null && !activeStep && physicalRootAssemblies.length > 0 && (
+        <div
+          data-iso-ui="quick-jump-bar"
+          role="group"
+          aria-label="Quick jump to physical assemblies"
+          className="pointer-events-auto hidden min-w-0 items-center gap-1 overflow-x-auto rounded-xl border p-1 shadow-md backdrop-blur-md lg:inline-flex"
+          style={glassStyle}
+        >
+          {physicalRootAssemblies.map((ent) => {
+            const isSelected = selectedEntityId === ent.id;
+            const hasChildren = (childCountById.get(ent.id) ?? 0) > 0;
+            const accent = ent.zoneColor || '#0284C7';
+            const chipLabel = truncateText(ent.shortLabel || ent.name, 16);
+
+            return (
+              <div
+                key={ent.id}
+                className={`inline-flex shrink-0 items-center rounded-lg border transition-all ${
+                  isSelected
+                    ? ''
+                    : isDark
+                      ? 'border-transparent hover:bg-white/10'
+                      : 'border-transparent hover:bg-slate-900/5'
+                }`}
+                style={
+                  isSelected
+                    ? {
+                        borderColor: hexToRgba(accent, isDark ? 0.6 : 0.45),
+                        backgroundColor: hexToRgba(accent, isDark ? 0.2 : 0.1),
+                      }
+                    : undefined
+                }
+              >
+                <button
+                  type="button"
+                  title={`Click to select & focus ${ent.name}${hasChildren ? ' · Double-click to drill into L2' : ''}`}
+                  onClick={() => {
+                    if (onFocusEntity) {
+                      onFocusEntity(ent.id);
+                    } else {
+                      onSelectEntity?.(ent.id);
+                    }
+                  }}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    if (hasChildren) onNavigateToEntity(ent.id);
+                  }}
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap px-2 py-1 text-[11px] font-semibold"
+                  style={{ color: isSelected ? (isDark ? '#F8FAFC' : '#0F172A') : palette.text }}
+                >
+                  <span
+                    className="inline-block h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: accent }}
+                  />
+                  <span>{chipLabel}</span>
+                </button>
+                {hasChildren && (
+                  <button
+                    type="button"
+                    aria-label={`Drill into ${ent.name}`}
+                    title={`Drill straight into ${ent.name} (L2)`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onNavigateToEntity(ent.id);
+                    }}
+                    className={`mr-0.5 inline-flex h-5 w-5 items-center justify-center rounded-md transition ${
+                      isDark
+                        ? 'text-slate-400 hover:bg-white/15 hover:text-white'
+                        : 'text-slate-500 hover:bg-slate-900/10 hover:text-slate-900'
+                    }`}
+                  >
+                    <ArrowRight size={11} />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* L2 / L3 Drilled Bar: ↑ Up button + 1-Click Sibling Switcher Pills */}
+      {zoomEntityId !== null && (
+        <div
+          data-iso-ui="sibling-switcher-bar"
+          className="pointer-events-auto inline-flex min-w-0 items-center gap-1 rounded-xl border p-1 shadow-md backdrop-blur-md"
+          style={glassStyle}
+        >
+          <button
+            type="button"
+            data-iso-ui="level-up-chip"
+            title={`Up to ${currentParentLabel ?? 'System'} (Backspace)`}
+            onClick={() => {
+              if (onZoomOut) {
+                onZoomOut();
+              } else {
+                onNavigateToEntity(currentParentId);
+              }
+            }}
+            className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
+              isDark
+                ? 'bg-sky-500/15 text-sky-300 hover:bg-sky-500/25 hover:text-white'
+                : 'bg-sky-50 text-[#0284C7] hover:bg-sky-100'
+            }`}
+          >
+            <ArrowUp size={11.5} />
+            <span>Up</span>
+          </button>
+
+          {!activeStep && inlineSiblings.length + overflowSiblings.length > 1 && (
+            <>
+              <span
+                aria-hidden="true"
+                className="mx-0.5 hidden h-3.5 w-px shrink-0 md:inline-block"
+                style={{ backgroundColor: isDark ? '#334155' : '#E2E8F0' }}
+              />
+              <div
+                role="group"
+                aria-label="Switch sibling board"
+                className="hidden min-w-0 max-w-[min(680px,calc(100vw-660px))] flex-nowrap items-center gap-0.5 overflow-x-auto md:inline-flex"
+              >
+                {inlineSiblings.map((sib) => {
+                  const isCurrent = sib.id === zoomEntityId;
+                  const accent = sib.zoneColor || '#0284C7';
+                  return (
+                    <button
+                      key={sib.id}
+                      type="button"
+                      aria-current={isCurrent ? 'page' : undefined}
+                      title={
+                        isCurrent
+                          ? `Current view: ${sib.name}`
+                          : `Switch directly to ${sib.name}`
+                      }
+                      onClick={() => {
+                        if (!isCurrent) {
+                          onNavigateToEntity(sib.id);
+                        }
+                      }}
+                      className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-semibold transition-all ${
+                        isCurrent
+                          ? 'shadow-sm'
+                          : isDark
+                            ? 'text-slate-300 hover:bg-white/10 hover:text-white'
+                            : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'
+                      }`}
+                      style={
+                        isCurrent
+                          ? {
+                              backgroundColor: hexToRgba(accent, isDark ? 0.24 : 0.14),
+                              color: isDark ? '#F8FAFC' : '#0F172A',
+                              boxShadow: `inset 0 0 0 1px ${hexToRgba(accent, isDark ? 0.55 : 0.45)}`,
+                            }
+                          : undefined
+                      }
+                    >
+                      <span
+                        className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: accent }}
+                      />
+                      <span>{truncateText(sib.shortLabel || sib.name, 15)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {overflowSiblings.length > 0 && (
+                <div ref={siblingOverflowRef} className="relative hidden shrink-0 md:inline-flex">
+                  <button
+                    type="button"
+                    data-iso-ui="sibling-overflow-trigger"
+                    aria-expanded={siblingOverflowOpen}
+                    aria-haspopup="menu"
+                    title={`Show ${overflowSiblings.length} more sibling ${overflowSiblings.length === 1 ? 'board' : 'boards'}`}
+                    onClick={() => setSiblingOverflowOpen((open) => !open)}
+                    className={`inline-flex items-center gap-0.5 whitespace-nowrap rounded-lg px-2 py-1 font-mono text-[10.5px] font-semibold transition ${
+                      siblingOverflowOpen
+                        ? isDark
+                          ? 'bg-white/15 text-white'
+                          : 'bg-slate-900/10 text-slate-900'
+                        : isDark
+                          ? 'text-slate-300 hover:bg-white/10 hover:text-white'
+                          : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'
+                    }`}
+                  >
+                    <span>+{overflowSiblings.length}</span>
+                    <ChevronDown size={11} />
+                  </button>
+
+                  {siblingOverflowOpen && (
+                    <div
+                      role="menu"
+                      data-iso-ui="sibling-overflow-menu"
+                      className="absolute right-0 top-full z-40 mt-1.5 flex min-w-[200px] max-w-[260px] flex-col gap-0.5 rounded-xl border p-1 shadow-xl backdrop-blur-md"
+                      style={glassStyle}
+                    >
+                      {overflowSiblings.map((sib) => {
+                        const accent = sib.zoneColor || '#0284C7';
+                        return (
+                          <button
+                            key={sib.id}
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setSiblingOverflowOpen(false);
+                              onNavigateToEntity(sib.id);
+                            }}
+                            className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold transition ${
+                              isDark
+                                ? 'text-slate-200 hover:bg-white/10 hover:text-white'
+                                : 'text-slate-700 hover:bg-slate-900/5 hover:text-slate-900'
+                            }`}
+                          >
+                            <span
+                              className="inline-block h-2 w-2 shrink-0 rounded-full"
+                              style={{ backgroundColor: accent }}
+                            />
+                            <span className="truncate">{sib.shortLabel || sib.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
       {/* Slim Guided Flow Packet Status Pill (shown ONLY when a guided flow step is active) */}
       {activeStep && packetStatus && (
         <div
           data-iso-ui="live-packet-banner"
-          className="pointer-events-auto inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11.5px] shadow-md backdrop-blur-md"
+          className="pointer-events-auto inline-flex min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden rounded-xl border px-2.5 py-1 text-[11.5px] shadow-md backdrop-blur-md"
           style={{
             ...glassStyle,
             borderColor: hexToRgba(packetStatus.planeColor, isDark ? 0.55 : 0.42),

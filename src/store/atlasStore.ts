@@ -34,6 +34,74 @@ export type CadViewPreset = 'isometric' | 'top-down' | 'side-stack';
 export type InspectorTab = 'io' | 'spec' | 'matrix';
 export type { ThemeMode };
 
+export interface NavSnapshot {
+  zoomEntityId: string | null;
+  layoutMode: IsoLayoutMode;
+  selectedEntityId: string | null;
+  selectedBusId: string | null;
+}
+
+const MAX_NAV_HISTORY = 30;
+
+const INITIAL_NAV_SNAPSHOT: NavSnapshot = {
+  zoomEntityId: null,
+  layoutMode: 'auto',
+  selectedEntityId: null,
+  selectedBusId: null,
+};
+
+function navSnapshotsEqual(a: NavSnapshot, b: NavSnapshot): boolean {
+  return (
+    a.zoomEntityId === b.zoomEntityId &&
+    a.layoutMode === b.layoutMode &&
+    a.selectedEntityId === b.selectedEntityId &&
+    a.selectedBusId === b.selectedBusId
+  );
+}
+
+function pushNavSnapshot(
+  state: Pick<
+    AtlasState,
+    | 'zoomEntityId'
+    | 'layoutMode'
+    | 'selectedEntityId'
+    | 'selectedBusId'
+    | 'navHistory'
+    | 'navHistoryIndex'
+  >,
+  nextSnap: NavSnapshot,
+): { navHistory: NavSnapshot[]; navHistoryIndex: number } {
+  const currentSnap: NavSnapshot = state.navHistory[state.navHistoryIndex] ?? {
+    zoomEntityId: state.zoomEntityId,
+    layoutMode: state.layoutMode,
+    selectedEntityId: state.selectedEntityId,
+    selectedBusId: state.selectedBusId,
+  };
+
+  if (navSnapshotsEqual(currentSnap, nextSnap)) {
+    return {
+      navHistory: state.navHistory,
+      navHistoryIndex: state.navHistoryIndex,
+    };
+  }
+
+  const truncated = state.navHistory.slice(0, state.navHistoryIndex + 1);
+  if (truncated.length === 0) {
+    truncated.push(currentSnap);
+  }
+  truncated.push(nextSnap);
+
+  const capped =
+    truncated.length > MAX_NAV_HISTORY
+      ? truncated.slice(truncated.length - MAX_NAV_HISTORY)
+      : truncated;
+
+  return {
+    navHistory: capped,
+    navHistoryIndex: capped.length - 1,
+  };
+}
+
 export interface AtlasState {
   entities: Entity[];
   buses: BusLink[];
@@ -44,6 +112,11 @@ export interface AtlasState {
   layoutMode: IsoLayoutMode;
   selectedEntityId: string | null;
   selectedBusId: string | null;
+
+  navHistory: NavSnapshot[];
+  navHistoryIndex: number;
+  showLegend: boolean;
+  fitAllNonce: number;
 
   activeFlowId: string | null;
   compareFlowId: string | null;
@@ -94,6 +167,11 @@ export interface AtlasState {
     id: string,
     suggestedZoomId: string | null,
   ) => void;
+  goBack: () => void;
+  goForward: () => void;
+  setShowLegend: (show: boolean) => void;
+  toggleLegend: () => void;
+  triggerFitAll: () => void;
 
   selectFlow: (flowId: string | null) => void;
   exitFlow: () => void;
@@ -544,6 +622,11 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   selectedEntityId: null,
   selectedBusId: null,
 
+  navHistory: [INITIAL_NAV_SNAPSHOT],
+  navHistoryIndex: 0,
+  showLegend: true,
+  fitAllNonce: 0,
+
   activeFlowId: null,
   compareFlowId: null,
   compareEnabled: false,
@@ -579,35 +662,79 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   autoFocusEnabled: true,
 
   setZoomEntityId: (entityId, options) =>
-    set((state) => ({
-      zoomEntityId: entityId,
-      layoutMode: options?.preserveLayoutMode ? state.layoutMode : 'auto',
-    })),
+    set((state) => {
+      const nextLayoutMode = options?.preserveLayoutMode
+        ? state.layoutMode
+        : 'auto';
+      const nextSnap: NavSnapshot = {
+        zoomEntityId: entityId,
+        layoutMode: nextLayoutMode,
+        selectedEntityId: state.selectedEntityId,
+        selectedBusId: state.selectedBusId,
+      };
+      return {
+        zoomEntityId: entityId,
+        layoutMode: nextLayoutMode,
+        ...pushNavSnapshot(state, nextSnap),
+      };
+    }),
 
-  setLayoutMode: (mode) => set({ layoutMode: mode }),
+  setLayoutMode: (mode) =>
+    set((state) => {
+      const nextSnap: NavSnapshot = {
+        zoomEntityId: state.zoomEntityId,
+        layoutMode: mode,
+        selectedEntityId: state.selectedEntityId,
+        selectedBusId: state.selectedBusId,
+      };
+      return {
+        layoutMode: mode,
+        ...pushNavSnapshot(state, nextSnap),
+      };
+    }),
 
   setLayoutLevel: (level) => {
     const { zoomEntityId, entities, selectedEntityId } = get();
     const { entityById } = buildHierarchyMaps(entities);
 
     if (level === 'macro') {
-      // L1 · System ALWAYS reliably up-levels to the clean top-level 8-domain system map
+      // L1 · System ALWAYS reliably up-levels to the clean top-level system map
       let highlightTopId = selectedEntityId;
       if (zoomEntityId !== null) {
         const chain = getAncestorChain(zoomEntityId, entityById);
         highlightTopId = chain[0] ?? zoomEntityId;
       }
-      set({
-        zoomEntityId: null,
-        layoutMode: 'macro',
-        selectedEntityId: highlightTopId,
+      set((state) => {
+        const nextSnap: NavSnapshot = {
+          zoomEntityId: null,
+          layoutMode: 'macro',
+          selectedEntityId: highlightTopId,
+          selectedBusId: state.selectedBusId,
+        };
+        return {
+          zoomEntityId: null,
+          layoutMode: 'macro',
+          selectedEntityId: highlightTopId,
+          ...pushNavSnapshot(state, nextSnap),
+        };
       });
       return;
     }
 
     if (level === 'overview') {
       if (zoomEntityId === null) {
-        set({ layoutMode: 'overview' });
+        set((state) => {
+          const nextSnap: NavSnapshot = {
+            zoomEntityId: null,
+            layoutMode: 'overview',
+            selectedEntityId: state.selectedEntityId,
+            selectedBusId: state.selectedBusId,
+          };
+          return {
+            layoutMode: 'overview',
+            ...pushNavSnapshot(state, nextSnap),
+          };
+        });
         return;
       }
       const depth = getEntityHierarchyDepth(zoomEntityId, entityById);
@@ -615,83 +742,187 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         // Up-level from L3 deep subsystem up to its Depth-1 domain in L2 overview mode
         const chain = getAncestorChain(zoomEntityId, entityById);
         const topDomainId = chain[0] ?? null;
-        set({
-          zoomEntityId: topDomainId,
-          layoutMode: 'overview',
-          selectedEntityId: zoomEntityId,
-          selectedBusId: null,
+        set((state) => {
+          const nextSnap: NavSnapshot = {
+            zoomEntityId: topDomainId,
+            layoutMode: 'overview',
+            selectedEntityId: zoomEntityId,
+            selectedBusId: null,
+          };
+          return {
+            zoomEntityId: topDomainId,
+            layoutMode: 'overview',
+            selectedEntityId: zoomEntityId,
+            selectedBusId: null,
+            ...pushNavSnapshot(state, nextSnap),
+          };
         });
         return;
       }
-      set({ layoutMode: 'overview' });
+      set((state) => {
+        const nextSnap: NavSnapshot = {
+          zoomEntityId: state.zoomEntityId,
+          layoutMode: 'overview',
+          selectedEntityId: state.selectedEntityId,
+          selectedBusId: state.selectedBusId,
+        };
+        return {
+          layoutMode: 'overview',
+          ...pushNavSnapshot(state, nextSnap),
+        };
+      });
       return;
     }
 
     // level === 'detailed' (`L3 · Silicon`)
-    set({ layoutMode: 'detailed' });
+    set((state) => {
+      const nextSnap: NavSnapshot = {
+        zoomEntityId: state.zoomEntityId,
+        layoutMode: 'detailed',
+        selectedEntityId: state.selectedEntityId,
+        selectedBusId: state.selectedBusId,
+      };
+      return {
+        layoutMode: 'detailed',
+        ...pushNavSnapshot(state, nextSnap),
+      };
+    });
   },
 
   locateEntityOnCanvas: (entityId) => {
     const { entities, zoomEntityId } = get();
     const nextZoom = resolveSafeZoomEntityId(entities, zoomEntityId, entityId, 'auto');
-    set((state) => ({
-      zoomEntityId: nextZoom,
-      layoutMode: 'auto',
-      selectedEntityId: entityId,
-      selectedBusId: null,
-      inspectorOpen: true,
-      activeSpecLensId: state.inspectorTab === 'matrix' ? state.activeSpecLensId : null,
-      inspectorTab: state.inspectorTab === 'matrix' ? 'matrix' : 'io',
-      zoomToFocusNonce: state.zoomToFocusNonce + 1,
-    }));
+    set((state) => {
+      const nextSnap: NavSnapshot = {
+        zoomEntityId: nextZoom,
+        layoutMode: 'auto',
+        selectedEntityId: entityId,
+        selectedBusId: null,
+      };
+      return {
+        zoomEntityId: nextZoom,
+        layoutMode: 'auto',
+        selectedEntityId: entityId,
+        selectedBusId: null,
+        inspectorOpen: true,
+        activeSpecLensId: state.inspectorTab === 'matrix' ? state.activeSpecLensId : null,
+        inspectorTab: state.inspectorTab === 'matrix' ? 'matrix' : 'io',
+        zoomToFocusNonce: state.zoomToFocusNonce + 1,
+        ...pushNavSnapshot(state, nextSnap),
+      };
+    });
   },
 
   zoomOut: () => {
     const { zoomEntityId, layoutMode, entities } = get();
     if (zoomEntityId === null) {
       if (layoutMode === 'detailed') {
-        set({ layoutMode: 'overview' });
+        set((state) => {
+          const nextSnap: NavSnapshot = {
+            zoomEntityId: null,
+            layoutMode: 'overview',
+            selectedEntityId: state.selectedEntityId,
+            selectedBusId: state.selectedBusId,
+          };
+          return {
+            layoutMode: 'overview',
+            ...pushNavSnapshot(state, nextSnap),
+          };
+        });
       } else if (layoutMode === 'overview') {
-        set({ layoutMode: 'auto' });
+        set((state) => {
+          const nextSnap: NavSnapshot = {
+            zoomEntityId: null,
+            layoutMode: 'auto',
+            selectedEntityId: state.selectedEntityId,
+            selectedBusId: state.selectedBusId,
+          };
+          return {
+            layoutMode: 'auto',
+            ...pushNavSnapshot(state, nextSnap),
+          };
+        });
       }
       return;
     }
     const current = entities.find((e) => e.id === zoomEntityId);
-    set({
-      zoomEntityId: current?.parentId ?? null,
-      layoutMode: 'auto',
-      selectedEntityId: zoomEntityId,
-      selectedBusId: null,
+    const nextZoomId = current?.parentId ?? null;
+    set((state) => {
+      const nextSnap: NavSnapshot = {
+        zoomEntityId: nextZoomId,
+        layoutMode: 'auto',
+        selectedEntityId: zoomEntityId,
+        selectedBusId: null,
+      };
+      return {
+        zoomEntityId: nextZoomId,
+        layoutMode: 'auto',
+        selectedEntityId: zoomEntityId,
+        selectedBusId: null,
+        ...pushNavSnapshot(state, nextSnap),
+      };
     });
   },
 
   selectEntity: (entityId) =>
     set((state) => {
       if (entityId === null) {
-        return { selectedEntityId: null };
+        const nextSnap: NavSnapshot = {
+          zoomEntityId: state.zoomEntityId,
+          layoutMode: state.layoutMode,
+          selectedEntityId: null,
+          selectedBusId: state.selectedBusId,
+        };
+        return {
+          selectedEntityId: null,
+          ...pushNavSnapshot(state, nextSnap),
+        };
       }
       const keepMatrix = state.inspectorTab === 'matrix';
+      const nextSnap: NavSnapshot = {
+        zoomEntityId: state.zoomEntityId,
+        layoutMode: state.layoutMode,
+        selectedEntityId: entityId,
+        selectedBusId: null,
+      };
       return {
         selectedEntityId: entityId,
         selectedBusId: null,
         inspectorOpen: true,
         activeSpecLensId: keepMatrix ? state.activeSpecLensId : null,
         inspectorTab: keepMatrix ? 'matrix' : 'io',
+        ...pushNavSnapshot(state, nextSnap),
       };
     }),
 
   selectBus: (busId) =>
     set((state) => {
       if (busId === null) {
-        return { selectedBusId: null };
+        const nextSnap: NavSnapshot = {
+          zoomEntityId: state.zoomEntityId,
+          layoutMode: state.layoutMode,
+          selectedEntityId: state.selectedEntityId,
+          selectedBusId: null,
+        };
+        return {
+          selectedBusId: null,
+          ...pushNavSnapshot(state, nextSnap),
+        };
       }
       const keepMatrix = state.inspectorTab === 'matrix';
+      const nextSnap: NavSnapshot = {
+        zoomEntityId: state.zoomEntityId,
+        layoutMode: state.layoutMode,
+        selectedEntityId: null,
+        selectedBusId: busId,
+      };
       return {
         selectedBusId: busId,
         selectedEntityId: null,
         inspectorOpen: true,
         activeSpecLensId: keepMatrix ? state.activeSpecLensId : null,
         inspectorTab: keepMatrix ? 'matrix' : 'io',
+        ...pushNavSnapshot(state, nextSnap),
       };
     }),
 
@@ -701,15 +932,23 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       const nextZoom = resolveSafeZoomEntityId(entities, zoomEntityId, id, 'auto');
       set((state) => {
         const keepMatrix = state.inspectorTab === 'matrix';
+        const nextLayoutMode = nextZoom === zoomEntityId ? layoutMode : 'auto';
+        const nextSnap: NavSnapshot = {
+          zoomEntityId: nextZoom,
+          layoutMode: nextLayoutMode,
+          selectedEntityId: id,
+          selectedBusId: null,
+        };
         return {
           selectedEntityId: id,
           selectedBusId: null,
           zoomEntityId: nextZoom,
-          layoutMode: nextZoom === zoomEntityId ? layoutMode : 'auto',
+          layoutMode: nextLayoutMode,
           inspectorOpen: true,
           activeSpecLensId: keepMatrix ? state.activeSpecLensId : null,
           inspectorTab: keepMatrix ? 'matrix' : 'io',
           zoomToFocusNonce: state.zoomToFocusNonce + 1,
+          ...pushNavSnapshot(state, nextSnap),
         };
       });
       return;
@@ -742,18 +981,77 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
     const targetZoom = resolveEndpointZoom();
     set((state) => {
       const keepMatrix = state.inspectorTab === 'matrix';
+      const nextLayoutMode = targetZoom === zoomEntityId ? layoutMode : 'auto';
+      const nextSnap: NavSnapshot = {
+        zoomEntityId: targetZoom,
+        layoutMode: nextLayoutMode,
+        selectedEntityId: null,
+        selectedBusId: id,
+      };
       return {
         selectedBusId: id,
         selectedEntityId: null,
         zoomEntityId: targetZoom,
-        layoutMode: targetZoom === zoomEntityId ? layoutMode : 'auto',
+        layoutMode: nextLayoutMode,
         inspectorOpen: true,
         activeSpecLensId: keepMatrix ? state.activeSpecLensId : null,
         inspectorTab: keepMatrix ? 'matrix' : 'io',
         zoomToFocusNonce: state.zoomToFocusNonce + 1,
+        ...pushNavSnapshot(state, nextSnap),
       };
     });
   },
+
+  goBack: () =>
+    set((state) => {
+      if (state.navHistoryIndex <= 0) return state;
+      const nextIndex = state.navHistoryIndex - 1;
+      const target = state.navHistory[nextIndex];
+      if (!target) return state;
+      const hasSelection =
+        target.selectedEntityId !== null || target.selectedBusId !== null;
+      return {
+        zoomEntityId: target.zoomEntityId,
+        layoutMode: target.layoutMode,
+        selectedEntityId: target.selectedEntityId,
+        selectedBusId: target.selectedBusId,
+        navHistoryIndex: nextIndex,
+        activeSpecLensId: hasSelection ? null : state.activeSpecLensId,
+        inspectorTab:
+          hasSelection && state.inspectorTab === 'spec'
+            ? 'io'
+            : state.inspectorTab,
+      };
+    }),
+
+  goForward: () =>
+    set((state) => {
+      if (state.navHistoryIndex >= state.navHistory.length - 1) return state;
+      const nextIndex = state.navHistoryIndex + 1;
+      const target = state.navHistory[nextIndex];
+      if (!target) return state;
+      const hasSelection =
+        target.selectedEntityId !== null || target.selectedBusId !== null;
+      return {
+        zoomEntityId: target.zoomEntityId,
+        layoutMode: target.layoutMode,
+        selectedEntityId: target.selectedEntityId,
+        selectedBusId: target.selectedBusId,
+        navHistoryIndex: nextIndex,
+        activeSpecLensId: hasSelection ? null : state.activeSpecLensId,
+        inspectorTab:
+          hasSelection && state.inspectorTab === 'spec'
+            ? 'io'
+            : state.inspectorTab,
+      };
+    }),
+
+  setShowLegend: (show) => set({ showLegend: show }),
+
+  toggleLegend: () => set((state) => ({ showLegend: !state.showLegend })),
+
+  triggerFitAll: () =>
+    set((state) => ({ fitAllNonce: state.fitAllNonce + 1 })),
 
   selectFlow: (flowId) => {
     if (!flowId) {
@@ -1013,16 +1311,42 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   setLivePacketsActive: (active) => set({ livePacketsActive: active }),
   setCadViewPreset: (preset) => set({ cadViewPreset: preset }),
   resetCadView: () =>
-    set({
-      cadViewPreset: 'isometric',
-      explodeFactor: 0.35,
-      showSpecLayers: true,
-      xrayMode: false,
-      showHeatsink: false,
-      showCalloutLabels: true,
-      activeSpecLensId: null,
-      hoverSpecLensId: null,
-      hoverMatrixEntityId: null,
+    set((state) => {
+      const nextSnap: NavSnapshot = {
+        zoomEntityId: null,
+        layoutMode: 'auto',
+        selectedEntityId: null,
+        selectedBusId: null,
+      };
+      return {
+        zoomEntityId: null,
+        layoutMode: 'auto',
+        viewMode: 'iso',
+        selectedEntityId: null,
+        selectedBusId: null,
+        activeFlowId: null,
+        compareFlowId: null,
+        compareEnabled: false,
+        triggerPath: null,
+        paramValues: {},
+        stepIndex: 0,
+        isPlaying: false,
+        activeSpecLensId: null,
+        hoverSpecLensId: null,
+        hoverMatrixEntityId: null,
+        inspectorTab: 'io',
+        cadViewPreset: 'isometric',
+        explodeFactor: 0.35,
+        showSpecLayers: true,
+        showHeatsink: false,
+        xrayMode: false,
+        showCalloutLabels: true,
+        showSpecDots: true,
+        livePacketsActive: true,
+        activePlanes: [...PlaneIdValues],
+        fitAllNonce: state.fitAllNonce + 1,
+        ...pushNavSnapshot(state, nextSnap),
+      };
     }),
 
   setActiveSpecLensId: (specId) =>
@@ -1047,12 +1371,21 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
     set((state) => ({ zoomToFocusNonce: state.zoomToFocusNonce + 1 })),
 
   clearTraceAndLens: () =>
-    set({
-      activeSpecLensId: null,
-      hoverSpecLensId: null,
-      hoverMatrixEntityId: null,
-      selectedEntityId: null,
-      selectedBusId: null,
+    set((state) => {
+      const nextSnap: NavSnapshot = {
+        zoomEntityId: state.zoomEntityId,
+        layoutMode: state.layoutMode,
+        selectedEntityId: null,
+        selectedBusId: null,
+      };
+      return {
+        activeSpecLensId: null,
+        hoverSpecLensId: null,
+        hoverMatrixEntityId: null,
+        selectedEntityId: null,
+        selectedBusId: null,
+        ...pushNavSnapshot(state, nextSnap),
+      };
     }),
 
   setSearchOpen: (open) => set({ searchOpen: open }),

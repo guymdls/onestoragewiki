@@ -1,7 +1,7 @@
 import React from 'react';
 import type { IsoLayoutEdge } from '../../layout/elkIsoLayout';
 import { DIRECTION_COLORS, type PortDirection } from '../../lib/specTrace';
-import type { InterconnectMedium, PlaneId } from '../../schema/atlas';
+import type { BusLink, InterconnectMedium, PlaneId } from '../../schema/atlas';
 import type { CompareRole } from './IsoBlock';
 import {
   CANVAS_PALETTE,
@@ -15,10 +15,13 @@ import {
   lodLabelFactor,
   pointsToSvgPath,
   resolveBusMedium,
+  resolveWireStyleFamily,
   samplePointAlongPolyline,
+  shadeHexColor,
   truncateText,
   type CadViewPresetKind,
   type IsoPoint,
+  type WireStyleFamily,
 } from './isoMath';
 import { ISO_SHADER_IDS, resolveCadPacketColor } from './isoShaders';
 
@@ -57,6 +60,8 @@ export interface IsoLinkProps {
   onEdgeClick?: (edge: IsoLayoutEdge, event: React.MouseEvent) => void;
   /** Called with the drawn edge id (`edge.id`). */
   onHoverChange: (edgeId: string | null) => void;
+  /** Optional wire hover callback reporting the hovered representative BusLink up to IsoCanvas. */
+  onHoverWire?: (bus: BusLink | null) => void;
 }
 
 export interface MediumTraceRenderOptions {
@@ -74,6 +79,25 @@ export interface MediumTraceRenderOptions {
   livePacketsActive?: boolean;
   isDark?: boolean;
   screenComp: number;
+  /** Optional pre-resolved 7-family wire style (auto-derived if omitted for backward compatibility). */
+  wireFamily?: WireStyleFamily;
+  /** Optional direct hover state for thickening & luminous halo feedback. */
+  isHovered?: boolean;
+  /** Optional flag indicating Spec Lens or Directional I/O Trace color takes priority. */
+  isTraceLit?: boolean;
+}
+
+function scaleDashArray(dashArray: string | undefined, factor: number): string | undefined {
+  if (!dashArray) return undefined;
+  const clamped = Math.min(1.45, Math.max(0.85, factor));
+  return dashArray
+    .trim()
+    .split(/\s+/)
+    .map((tok) => {
+      const n = Number(tok);
+      return Number.isFinite(n) ? (n * clamped).toFixed(1) : tok;
+    })
+    .join(' ');
 }
 
 function polylineLength(pts: IsoPoint[]): number {
@@ -149,9 +173,10 @@ export function elevatePolylineY(
 }
 
 /**
- * Renders exposed burnished copper PCB microstrip traces (parallel copper lanes for
- * high-speed SerDes/memory/flash buses, crisp golden-amber copper microstrip for OOB/control)
- * with bright glowing semantic Packet Dots streaming along active / live data paths!
+ * Renders 7-family color + line-pattern hardware traces (twin-rail PCIe, dual-track
+ * Memory/SoC, wide emerald Flash/Die-to-Die ribbon, short-dash Control/IPC, dash-dot
+ * OOB/SMBus, dotted Security/Crypto chain, and ticked Power/PLP rail) with semantic
+ * live packet dots streaming along active paths.
  */
 export function renderMediumStyledTrace({
   svgPath,
@@ -168,77 +193,91 @@ export function renderMediumStyledTrace({
   livePacketsActive = true,
   isDark = false,
   screenComp,
+  wireFamily,
+  isHovered = false,
+  isTraceLit = false,
 }: MediumTraceRenderOptions): React.ReactNode {
-  const pkt = resolveCadPacketColor(dominantPlane, medium);
-  const copperOuter = hasCompare ? strokeColor : isActive ? pkt.dot : '#D97706';
-  const copperBright = hasCompare ? strokeColor : isActive ? pkt.core : '#EA580C';
+  const theme = isDark ? 'dark' : 'light';
+  const family =
+    wireFamily ??
+    resolveWireStyleFamily(
+      { plane: dominantPlane, medium, label: '', protocolLayers: [] },
+      theme,
+    );
 
-  // ZERO black microstrip beds in Light theme — use crisp light dielectric separation!
-  const dielectricChannel = isDark ? '#171E2B' : coreBgColor;
+  const overrideColor = hasCompare || isTraceLit;
+  const primaryColor = overrideColor ? strokeColor : family.color;
+  const accentColor = overrideColor ? '#FFFFFF' : family.accentColor;
+  const glowRgba = overrideColor ? hexToRgba(strokeColor, 0.56) : family.glow;
 
-  const isDieInterposer = medium === 'die-interposer';
-  const isMultiLane =
-    medium === 'serdes-lanes' ||
-    medium === 'memory-bus' ||
-    medium === 'flash-channel';
+  const dielectricChannel = isDark ? '#111827' : coreBgColor;
+  const traceW = Math.max(1.5, baseWidth);
+  const dashScale = Math.min(1.4, Math.max(0.9, screenComp));
 
-  const shouldStreamPackets = isActive || (livePacketsActive && !isDimmed);
-  const dotScale = Math.min(1.48, Math.max(0.9, screenComp * (isActive ? 1.18 : 0.94)));
-  const animDur = isActive ? 1.25 : 2.15;
-  const packetOffsets =
-    isMultiLane || isDieInterposer ? [0, animDur * 0.34, animDur * 0.68] : [0, animDur * 0.5];
+  const isMultiTrack =
+    family.pattern === 'twin-rail' ||
+    family.pattern === 'dual-track' ||
+    family.pattern === 'wide-ribbon';
 
-  const glowFilter = isActive
-    ? `drop-shadow(0 0 6px ${pkt.glow})`
-    : isHighlighted
-      ? `drop-shadow(0 0 4px ${hexToRgba(pkt.dot, 0.42)})`
-      : undefined;
+  const shouldStreamPackets = isActive || (livePacketsActive && !isDimmed && !isTraceLit);
+  const dotScale = Math.min(1.42, Math.max(0.84, screenComp * (isActive ? 1.14 : 0.88)));
+  const animDur = isActive ? 1.25 : 2.3;
+  const packetOffsets = isMultiTrack ? [0, animDur * 0.34, animDur * 0.68] : [0, animDur * 0.5];
+
+  const glowFilter = isHovered
+    ? `drop-shadow(0 0 6px ${glowRgba})`
+    : isActive
+      ? `drop-shadow(0 0 6px ${glowRgba})`
+      : isHighlighted
+        ? `drop-shadow(0 0 4px ${hexToRgba(primaryColor, 0.44)})`
+        : undefined;
+
+  const shadowWidth =
+    family.pattern === 'wide-ribbon'
+      ? traceW * 1.85 + 1.4
+      : family.pattern === 'twin-rail' || family.pattern === 'dual-track'
+        ? traceW * 1.55 + 1.2
+        : traceW * 1.3 + 1.0;
 
   return (
     <>
-      {/* Subtle floor shadow under PCB trace ribbon */}
+      {/* Subtle floor shadow under PCB trace */}
       <path
         d={svgPath}
         fill="none"
         stroke={shadowColor}
-        strokeWidth={
-          isDieInterposer
-            ? baseWidth * 4.2 + 1.4
-            : isMultiLane
-              ? baseWidth * 3.4 + 1.2
-              : baseWidth * 1.6 + 1.0
-        }
+        strokeWidth={shadowWidth}
         strokeLinecap="round"
         strokeLinejoin="round"
-        transform="translate(0, 1.5)"
-        opacity={isDark ? 0.34 : 0.18}
+        transform="translate(0, 1.4)"
+        opacity={isDark ? 0.34 : 0.14}
       />
 
-      {isDieInterposer ? (
-        /* Wide Emerald 2.5D/3D Silicon Die-to-Die Interposer Ribbon */
+      {family.pattern === 'wide-ribbon' ? (
+        /* Flash / Die-to-Die: Wide Emerald Solid Ribbon */
         <g style={{ filter: glowFilter }}>
           <path
             d={svgPath}
             fill="none"
-            stroke={hasCompare ? hexToRgba(strokeColor, 0.28) : 'rgba(16, 185, 129, 0.28)'}
-            strokeWidth={baseWidth * 4.5}
+            stroke={hexToRgba(primaryColor, isDark ? 0.28 : 0.2)}
+            strokeWidth={traceW * 1.88}
             strokeLinecap="round"
             strokeLinejoin="round"
           />
           <path
             d={svgPath}
             fill="none"
-            stroke={hasCompare ? strokeColor : isActive ? '#34D399' : '#059669'}
-            strokeWidth={baseWidth * 3.1}
+            stroke={primaryColor}
+            strokeWidth={traceW * 1.4}
             strokeLinecap="round"
             strokeLinejoin="round"
-            strokeOpacity={isHighlighted ? 1 : 0.95}
+            strokeOpacity={isHighlighted ? 1 : 0.96}
           />
           <path
             d={svgPath}
             fill="none"
             stroke={dielectricChannel}
-            strokeWidth={baseWidth * 1.85}
+            strokeWidth={traceW * 0.64}
             strokeLinecap="round"
             strokeLinejoin="round"
             strokeOpacity={0.92}
@@ -246,117 +285,187 @@ export function renderMediumStyledTrace({
           <path
             d={svgPath}
             fill="none"
-            stroke={hasCompare ? strokeColor : isActive ? '#A7F3D0' : '#10B981'}
-            strokeWidth={baseWidth * 1.05}
+            stroke={isActive ? accentColor : primaryColor}
+            strokeWidth={Math.max(0.85, traceW * 0.3)}
             strokeLinecap="round"
             strokeLinejoin="round"
             strokeOpacity={0.98}
           />
         </g>
-      ) : isMultiLane ? (
+      ) : family.pattern === 'twin-rail' ? (
+        /* PCIe / High-Speed Data: Solid Cobalt Twin-Rail */
         <g style={{ filter: glowFilter }}>
-          {/* Subtle copper-etch bed in Dark mode, soft amber-bronze rim in Light mode (never black!) */}
           <path
             d={svgPath}
             fill="none"
-            stroke={isDark ? '#171E2B' : 'rgba(180, 83, 9, 0.24)'}
-            strokeWidth={baseWidth * 3.6}
+            stroke={hexToRgba(primaryColor, isDark ? 0.24 : 0.14)}
+            strokeWidth={traceW * 1.85}
             strokeLinecap="round"
             strokeLinejoin="round"
-            strokeOpacity={isDark ? 0.85 : 0.9}
           />
-          {/* Outer parallel copper microstrip lanes (rails 1 & 4) */}
           <path
             d={svgPath}
             fill="none"
-            stroke={copperOuter}
-            strokeWidth={baseWidth * 3.15}
+            stroke={primaryColor}
+            strokeWidth={traceW * 1.45}
             strokeLinecap="round"
             strokeLinejoin="round"
-            strokeOpacity={isHighlighted ? 1 : 0.94}
+            strokeOpacity={isHighlighted ? 1 : 0.96}
           />
-          {/* Dielectric separation channel */}
           <path
             d={svgPath}
             fill="none"
             stroke={dielectricChannel}
-            strokeWidth={baseWidth * 2.02}
+            strokeWidth={Math.max(0.95, traceW * 0.44)}
             strokeLinecap="round"
             strokeLinejoin="round"
             strokeOpacity={0.95}
           />
-          {/* Inner parallel copper microstrip lanes (rails 2 & 3) */}
+        </g>
+      ) : family.pattern === 'dual-track' ? (
+        /* Memory / SoC Fabric: Solid Deep Teal Dual-Track */
+        <g style={{ filter: glowFilter }}>
           <path
             d={svgPath}
             fill="none"
-            stroke={isActive ? copperBright : '#F59E0B'}
-            strokeWidth={baseWidth * 1.12}
+            stroke={hexToRgba(primaryColor, isDark ? 0.2 : 0.13)}
+            strokeWidth={traceW * 1.65}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d={svgPath}
+            fill="none"
+            stroke={primaryColor}
+            strokeWidth={traceW * 1.36}
             strokeLinecap="round"
             strokeLinejoin="round"
             strokeOpacity={isHighlighted ? 1 : 0.95}
           />
-          {/* Center micro-gap creating 4 distinct parallel copper microstrip traces */}
           <path
             d={svgPath}
             fill="none"
             stroke={dielectricChannel}
-            strokeWidth={Math.max(0.7, baseWidth * 0.34)}
+            strokeWidth={Math.max(0.82, traceW * 0.38)}
             strokeLinecap="round"
             strokeLinejoin="round"
             strokeOpacity={0.94}
           />
         </g>
-      ) : (
+      ) : family.pattern === 'power-ticks' ? (
+        /* Power / PLP Rail: Thick Solid Coral-Orange Rail + Subtle Voltage Ticks */
         <g style={{ filter: glowFilter }}>
-          {/* Subtle bronze copper-etch border */}
           <path
             d={svgPath}
             fill="none"
-            stroke={isDark ? '#3E250B' : 'rgba(180, 83, 9, 0.28)'}
-            strokeWidth={baseWidth * 1.75}
+            stroke={hexToRgba(primaryColor, isDark ? 0.26 : 0.18)}
+            strokeWidth={traceW * 1.65}
             strokeLinecap="round"
             strokeLinejoin="round"
-            strokeOpacity={0.7}
           />
-          {/* Crisp burnished golden-amber copper microstrip trace */}
           <path
             d={svgPath}
             fill="none"
-            stroke={
-              medium === 'sideband-oob' && !isActive && !hasCompare
-                ? '#F59E0B'
-                : isActive
-                  ? pkt.dot
-                  : '#EA580C'
-            }
-            strokeWidth={baseWidth * 1.2}
-            strokeDasharray={
-              medium === 'software-ipc'
-                ? `${(3.2 * screenComp).toFixed(1)} ${(3.4 * screenComp).toFixed(1)}`
-                : undefined
-            }
+            stroke={primaryColor}
+            strokeWidth={traceW * 1.1}
             strokeLinecap="round"
             strokeLinejoin="round"
-            strokeOpacity={isHighlighted ? 1 : 0.94}
+            strokeOpacity={isHighlighted ? 1 : 0.96}
+          />
+          <path
+            d={svgPath}
+            fill="none"
+            stroke={isDark ? '#FEF3C7' : '#FFF7ED'}
+            strokeWidth={traceW * 1.48}
+            strokeDasharray={`${(1.4 * dashScale).toFixed(1)} ${(9.6 * dashScale).toFixed(1)}`}
+            strokeLinecap="butt"
+            strokeLinejoin="round"
+            strokeOpacity={isDark ? 0.78 : 0.72}
+          />
+        </g>
+      ) : family.pattern === 'dotted-chain' ? (
+        /* Security / Crypto: Royal Violet Dotted Chain */
+        <g style={{ filter: glowFilter }}>
+          <path
+            d={svgPath}
+            fill="none"
+            stroke={hexToRgba(primaryColor, isDark ? 0.22 : 0.13)}
+            strokeWidth={traceW * 1.45}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d={svgPath}
+            fill="none"
+            stroke={primaryColor}
+            strokeWidth={traceW * 1.08}
+            strokeDasharray={scaleDashArray(family.dashArray ?? '2.5 3.5', dashScale)}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeOpacity={isHighlighted ? 1 : 0.96}
+          />
+        </g>
+      ) : family.pattern === 'dash-dot' ? (
+        /* OOB / SMBus / MCTP: Warm Amber Long Dash-Dot */
+        <g style={{ filter: glowFilter }}>
+          <path
+            d={svgPath}
+            fill="none"
+            stroke={hexToRgba(primaryColor, isDark ? 0.18 : 0.11)}
+            strokeWidth={traceW * 1.38}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d={svgPath}
+            fill="none"
+            stroke={primaryColor}
+            strokeWidth={traceW * 1.04}
+            strokeDasharray={scaleDashArray(family.dashArray ?? '10 4 2 4', dashScale)}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeOpacity={isHighlighted ? 1 : 0.95}
+          />
+        </g>
+      ) : (
+        /* Control / Admin / IPC: Magenta-Pink Crisp Short Dash */
+        <g style={{ filter: glowFilter }}>
+          <path
+            d={svgPath}
+            fill="none"
+            stroke={hexToRgba(primaryColor, isDark ? 0.18 : 0.11)}
+            strokeWidth={traceW * 1.38}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d={svgPath}
+            fill="none"
+            stroke={primaryColor}
+            strokeWidth={traceW * 1.04}
+            strokeDasharray={scaleDashArray(family.dashArray ?? '6 3.5', dashScale)}
+            strokeLinecap={family.strokeLinecap ?? 'butt'}
+            strokeLinejoin="round"
+            strokeOpacity={isHighlighted ? 1 : 0.95}
           />
         </g>
       )}
 
-      {/* Bright Glowing Semantic Packet Dots Streaming Smoothly Along Copper Traces */}
+      {/* Bright Glowing Semantic Packet Dots Streaming Smoothly Along Active / Live Traces */}
       {shouldStreamPackets &&
         packetOffsets.map((delaySec, pIdx) => (
           <g key={`pkt-dot-${pIdx}`} pointerEvents="none">
             <g>
-              <circle cx={0} cy={0} r={5.2 * dotScale} fill={pkt.dot} opacity={0.32} />
+              <circle cx={0} cy={0} r={4.6 * dotScale} fill={primaryColor} opacity={0.3} />
               <circle
                 cx={0}
                 cy={0}
-                r={3.1 * dotScale}
-                fill={pkt.dot}
-                stroke={pkt.core}
+                r={2.7 * dotScale}
+                fill={primaryColor}
+                stroke={accentColor}
                 strokeWidth={0.75 * dotScale}
               />
-              <circle cx={0} cy={0} r={1.2 * dotScale} fill="#FFFFFF" />
+              <circle cx={0} cy={0} r={1.05 * dotScale} fill="#FFFFFF" />
               <animateMotion
                 path={svgPath}
                 dur={`${animDur.toFixed(2)}s`}
@@ -410,6 +519,7 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
   onSelect,
   onEdgeClick,
   onHoverChange,
+  onHoverWire,
 }) => {
   const isCrossPlane = Boolean(edge.isCrossPlaneLink);
   const { bus, svgPath, labelAnchorIso, count, dominantPlane, pointsIso } = edge;
@@ -430,10 +540,20 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
   const palette = CANVAS_PALETTE[theme];
   const isDark = theme === 'dark';
   const medium = edge.medium ?? resolveBusMedium(bus);
+  const wireFamily = resolveWireStyleFamily(
+    {
+      plane: bus.plane ?? dominantPlane,
+      medium,
+      label: bus.label,
+      protocolLayers: bus.protocolLayers,
+      interconnectType: bus.interconnectType,
+    },
+    theme,
+  );
   const pkt = resolveCadPacketColor(dominantPlane, medium);
   const strokeColor = compareRole
     ? COMPARE_THEME[compareRole]
-    : traceColor ?? pkt.dot;
+    : traceColor ?? wireFamily.color;
   const isHighlighted =
     isActive || isSelected || isHovered || isConnectedHover || Boolean(compareRole) || isTraceLit;
   const isAggregated = count > 1;
@@ -466,8 +586,10 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
   const effectiveLabelAnchor = elevated.labelAnchorIso;
 
   const screenComp = Math.min(1.58, Math.max(1, 0.72 / Math.max(0.08, zoomScale)));
-  const bundleBonus = isAggregated ? Math.min(0.8, Math.log2(count) * 0.28) : 0;
-  const baseWidth = ((isActive || isTraceLit ? 2.3 : isHighlighted ? 2.05 : 1.6) + bundleBonus) * screenComp;
+  const bundleBonus = isAggregated ? Math.min(0.75, Math.log2(count) * 0.25) : 0;
+  const hoverWidthBoost = isHovered ? 1.6 : 0;
+  const stateWidthBoost = isActive || isTraceLit ? 0.55 : isSelected ? 0.45 : isConnectedHover ? 0.3 : 0;
+  const baseWidth = (wireFamily.width + bundleBonus + stateWidthBoost + hoverWidthBoost) * screenComp;
   const arrowScale = Math.min(1.85, screenComp * (isTraceLit ? 1.24 : isAggregated ? 1.1 : 1));
 
   // Orient directional I/O trace arrows & animated dash flow accurately relative to the traced block!
@@ -542,17 +664,30 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
     }
   };
 
-  const groupOpacity = traceDimmed
-    ? 0.14
-    : isCrossPlane
-      ? isHighlighted
-        ? 1
+  const groupOpacity = isHovered
+    ? 1
+    : traceDimmed
+      ? 0.14
+      : isCrossPlane
+        ? isHighlighted
+          ? 1
+          : isDimmed
+            ? 0.14
+            : 0.34
         : isDimmed
-          ? 0.18
-          : 0.48
-      : isDimmed
-        ? 0.34
-        : 1;
+          ? 0.32
+          : 1;
+
+  const crossPlaneRestingStroke = 1.25 * Math.min(1.25, screenComp);
+  const crossPlaneStrokeWidth = isHovered
+    ? (1.25 + 1.6) * Math.min(1.3, screenComp)
+    : isHighlighted
+      ? Math.max(2.3, (1.25 + 0.95) * screenComp)
+      : crossPlaneRestingStroke;
+  const crossPlaneDashArray = isHighlighted
+    ? `${(4.2 * screenComp).toFixed(1)} ${(3.6 * screenComp).toFixed(1)}`
+    : `${(2.5 * Math.min(1.2, screenComp)).toFixed(1)} ${(4.5 * Math.min(1.2, screenComp)).toFixed(1)}`;
+  const viaStrokeColor = shadeHexColor(strokeColor, isDark ? -0.35 : -0.32);
 
   return (
     <g
@@ -560,6 +695,7 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
       data-edge-id={edge.id}
       data-edge-count={count}
       data-edge-medium={medium}
+      data-wire-family={wireFamily.id}
       data-cross-plane-link={isCrossPlane ? 'true' : undefined}
       data-edge-active={isActive ? 'true' : undefined}
       data-trace-direction={traceDirection ?? undefined}
@@ -567,11 +703,17 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
       style={{
         cursor: 'pointer',
         opacity: groupOpacity,
-        transition: 'opacity 220ms ease',
+        transition: 'opacity 180ms ease',
       }}
       onClick={handleClick}
-      onMouseEnter={() => onHoverChange(edge.id)}
-      onMouseLeave={() => onHoverChange(null)}
+      onMouseEnter={() => {
+        onHoverChange(edge.id);
+        onHoverWire?.(bus);
+      }}
+      onMouseLeave={() => {
+        onHoverChange(null);
+        onHoverWire?.(null);
+      }}
     >
       {showPath && (
         <>
@@ -579,7 +721,7 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
             d={effectiveSvgPath}
             fill="none"
             stroke="transparent"
-            strokeWidth={Math.max(16, baseWidth * 5)}
+            strokeWidth={Math.max(16, baseWidth * 3.4)}
             strokeLinecap="round"
             strokeLinejoin="round"
           />
@@ -588,42 +730,48 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
             <path
               d={effectiveSvgPath}
               fill="none"
-              stroke={hexToRgba(strokeColor, isActive ? 0.32 : 0.2)}
-              strokeWidth={baseWidth * 3.2 + 5}
+              stroke={hexToRgba(strokeColor, isHovered ? 0.36 : isActive ? 0.3 : 0.2)}
+              strokeWidth={isCrossPlane ? crossPlaneStrokeWidth + 6.5 : baseWidth * 2.1 + 5.5}
               strokeLinecap="round"
               strokeLinejoin="round"
+              filter={isHovered ? `url(#${ISO_SHADER_IDS.traceGlowFilter})` : undefined}
             />
           )}
 
           {isCrossPlane ? (
-            /* Subtle Refined Dashed Holographic Cross-Plane Link */
+            /* Subordinate Hairline Dashed Holographic Cross-Plane Link (thickens & illuminates on hover/trace) */
             <>
               <path
                 d={effectiveSvgPath}
                 fill="none"
                 stroke={strokeColor}
-                strokeWidth={isHighlighted ? baseWidth * 1.4 : baseWidth * 0.92}
-                strokeDasharray={`${(5.2 * screenComp).toFixed(1)} ${(4.0 * screenComp).toFixed(1)}`}
+                strokeWidth={crossPlaneStrokeWidth}
+                strokeDasharray={crossPlaneDashArray}
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 className={isActive ? 'iso-packet-pulse' : undefined}
                 style={{
-                  filter: isHighlighted
-                    ? `drop-shadow(0 0 6px ${pkt.glow})`
-                    : undefined,
+                  filter:
+                    isHovered || isHighlighted
+                      ? `drop-shadow(0 0 6px ${wireFamily.glow})`
+                      : undefined,
                 }}
               />
 
-              {/* Subtle holographic endpoint ring pins */}
+              {/* Delicate holographic endpoint ring pins */}
               {[startPt, endPt].map((pt, idx) => (
                 <circle
                   key={idx}
                   cx={pt.x}
                   cy={pt.y}
-                  r={Math.min(3.4, 2.5 * screenComp)}
+                  r={
+                    isHighlighted
+                      ? Math.min(3.3, 2.5 * screenComp)
+                      : Math.min(2.4, 1.85 * screenComp)
+                  }
                   fill={isDark ? '#0F172A' : '#FFFFFF'}
                   stroke={strokeColor}
-                  strokeWidth={1.25}
+                  strokeWidth={isHighlighted ? 1.25 : 0.95}
                   pointerEvents="none"
                 />
               ))}
@@ -632,13 +780,13 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
               {(isActive || isSelected || isHovered) && (
                 <g pointerEvents="none">
                   <g>
-                    <circle cx={0} cy={0} r={4.6 * screenComp} fill={strokeColor} opacity={0.32} />
+                    <circle cx={0} cy={0} r={4.4 * screenComp} fill={strokeColor} opacity={0.32} />
                     <circle
                       cx={0}
                       cy={0}
-                      r={2.6 * screenComp}
+                      r={2.5 * screenComp}
                       fill={strokeColor}
-                      stroke={pkt.core}
+                      stroke={wireFamily.accentColor || pkt.core}
                       strokeWidth={0.7}
                     />
                     <circle cx={0} cy={0} r={1.0 * screenComp} fill="#FFFFFF" />
@@ -652,7 +800,7 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
               )}
             </>
           ) : (
-            /* Bold Physical Z=0 Hardware Interconnect Wire / Copper Highway / Interposer Ribbon */
+            /* Bold Physical Z=0 Hardware Interconnect Wire styled via 7-Family Grammar */
             <>
               {renderMediumStyledTrace({
                 svgPath: effectiveSvgPath,
@@ -669,9 +817,12 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
                 livePacketsActive: livePacketsActive && !traceDimmed && !isTraceLit,
                 isDark,
                 screenComp,
+                wireFamily,
+                isHovered,
+                isTraceLit,
               })}
 
-              {/* Annular Copper/Gold/Emerald Solder Via Pads at Physical Endpoints */}
+              {/* Annular Color-Keyed Solder Via Pads at Physical Endpoints */}
               {[startPt, endPt].map((pt, idx) => (
                 <g
                   key={idx}
@@ -681,30 +832,18 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
                   <ellipse
                     cx={0}
                     cy={0}
-                    rx={4.8}
-                    ry={2.85}
-                    fill={
-                      isActive
-                        ? strokeColor
-                        : medium === 'die-interposer'
-                          ? '#10B981'
-                          : '#F59E0B'
-                    }
-                    stroke={medium === 'die-interposer' ? '#047857' : '#92400E'}
-                    strokeWidth={0.8}
+                    rx={4.6}
+                    ry={2.7}
+                    fill={strokeColor}
+                    stroke={viaStrokeColor}
+                    strokeWidth={0.85}
                   />
                   <ellipse
                     cx={0}
                     cy={0}
-                    rx={1.9}
-                    ry={1.15}
-                    fill={
-                      isDark
-                        ? '#0F172A'
-                        : medium === 'die-interposer'
-                          ? '#065F46'
-                          : '#92400E'
-                    }
+                    rx={1.85}
+                    ry={1.1}
+                    fill={isDark ? '#0F172A' : '#FFFFFF'}
                   />
                 </g>
               ))}
@@ -718,7 +857,7 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
                 d={effectiveSvgPath}
                 fill="none"
                 stroke={traceColor}
-                strokeWidth={baseWidth * 3.6 + 4.5}
+                strokeWidth={Math.min(15, baseWidth * 2.4 + 4.5)}
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 opacity={0.34}
@@ -728,7 +867,7 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
                 d={effectiveSvgPath}
                 fill="none"
                 stroke={traceColor}
-                strokeWidth={Math.max(2.8, baseWidth * 1.48)}
+                strokeWidth={Math.max(2.8, baseWidth * 1.15)}
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 strokeDasharray={

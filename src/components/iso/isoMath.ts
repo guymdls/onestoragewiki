@@ -440,6 +440,219 @@ export const INTERCONNECT_MEDIUM_LABELS: Record<InterconnectMedium, string> = {
   'software-ipc': 'Software IPC',
 };
 
+/* ------------------------------------------------------------------------- */
+/* 7-Family Wire Color + Line-Pattern Grammar (Single Source of Truth)       */
+/* ------------------------------------------------------------------------- */
+
+export type WireStyleFamilyId =
+  | 'pcie-data'
+  | 'memory-soc'
+  | 'flash-media'
+  | 'control-ipc'
+  | 'oob-sideband'
+  | 'security-crypto'
+  | 'power-rail';
+
+export type WireTrackPattern =
+  | 'twin-rail'
+  | 'dual-track'
+  | 'wide-ribbon'
+  | 'short-dash'
+  | 'dash-dot'
+  | 'dotted-chain'
+  | 'power-ticks';
+
+export interface WireStyleFamily {
+  id: WireStyleFamilyId;
+  label: string;
+  shortLabel: string;
+  lightColor: string;
+  darkColor: string;
+  /** Resolved stroke color for the active theme (`lightColor` in catalog; themed via `resolveWireStyleFamily`). */
+  color: string;
+  /** Secondary highlight color for inner tracks, packet cores, and power-rail ticks. */
+  accentColor: string;
+  /** Soft glow halo color for hover/active illumination. */
+  glow: string;
+  width: number;
+  dashArray?: string;
+  strokeLinecap?: 'butt' | 'round' | 'square';
+  pattern: WireTrackPattern;
+}
+
+export const WIRE_STYLE_FAMILIES: readonly WireStyleFamily[] = [
+  {
+    id: 'pcie-data',
+    label: 'PCIe / High-Speed Data',
+    shortLabel: 'PCIe / Data',
+    lightColor: '#2563EB',
+    darkColor: '#38BDF8',
+    color: '#2563EB',
+    accentColor: '#93C5FD',
+    glow: 'rgba(37, 99, 235, 0.52)',
+    width: 2.8,
+    dashArray: undefined,
+    strokeLinecap: 'round',
+    pattern: 'twin-rail',
+  },
+  {
+    id: 'memory-soc',
+    label: 'Memory / SoC Fabric',
+    shortLabel: 'Memory / SoC',
+    lightColor: '#0891B2',
+    darkColor: '#22D3EE',
+    color: '#0891B2',
+    accentColor: '#A5F3FC',
+    glow: 'rgba(8, 145, 178, 0.52)',
+    width: 2.4,
+    dashArray: undefined,
+    strokeLinecap: 'round',
+    pattern: 'dual-track',
+  },
+  {
+    id: 'flash-media',
+    label: 'Flash / Die-to-Die',
+    shortLabel: 'Flash / D2D',
+    lightColor: '#059669',
+    darkColor: '#34D399',
+    color: '#059669',
+    accentColor: '#A7F3D0',
+    glow: 'rgba(5, 150, 105, 0.54)',
+    width: 3.2,
+    dashArray: undefined,
+    strokeLinecap: 'round',
+    pattern: 'wide-ribbon',
+  },
+  {
+    id: 'control-ipc',
+    label: 'Control / Admin / IPC',
+    shortLabel: 'Control / IPC',
+    lightColor: '#DB2777',
+    darkColor: '#F472B6',
+    color: '#DB2777',
+    accentColor: '#FBCFE8',
+    glow: 'rgba(219, 39, 119, 0.52)',
+    width: 2.2,
+    dashArray: '6 3.5',
+    strokeLinecap: 'butt',
+    pattern: 'short-dash',
+  },
+  {
+    id: 'oob-sideband',
+    label: 'OOB / SMBus / MCTP',
+    shortLabel: 'OOB / Sideband',
+    lightColor: '#D97706',
+    darkColor: '#FBBF24',
+    color: '#D97706',
+    accentColor: '#FDE68A',
+    glow: 'rgba(217, 119, 6, 0.52)',
+    width: 2.2,
+    dashArray: '10 4 2 4',
+    strokeLinecap: 'round',
+    pattern: 'dash-dot',
+  },
+  {
+    id: 'security-crypto',
+    label: 'Security / Crypto',
+    shortLabel: 'Security',
+    lightColor: '#7C3AED',
+    darkColor: '#A78BFA',
+    color: '#7C3AED',
+    accentColor: '#DDD6FE',
+    glow: 'rgba(124, 58, 237, 0.54)',
+    width: 2.4,
+    dashArray: '2.5 3.5',
+    strokeLinecap: 'round',
+    pattern: 'dotted-chain',
+  },
+  {
+    id: 'power-rail',
+    label: 'Power / PLP Rail',
+    shortLabel: 'Power / PLP',
+    lightColor: '#EA580C',
+    darkColor: '#FB923C',
+    color: '#EA580C',
+    accentColor: '#FED7AA',
+    glow: 'rgba(234, 88, 12, 0.54)',
+    width: 3.0,
+    dashArray: undefined,
+    strokeLinecap: 'round',
+    pattern: 'power-ticks',
+  },
+] as const;
+
+const WIRE_FAMILY_BY_ID: Record<WireStyleFamilyId, WireStyleFamily> = WIRE_STYLE_FAMILIES.reduce(
+  (acc, item) => {
+    acc[item.id] = item;
+    return acc;
+  },
+  {} as Record<WireStyleFamilyId, WireStyleFamily>,
+);
+
+const POWER_RAIL_KEYWORD_RE =
+  /\b(?:power\s+rail|holdup\s+power|hold-?up\s+(?:buck\s+)?rail|buck\s+rail|vdd|vcc|pmic\s+rail|power\s+loss|plp\s+hold-?up|plp\s+power|plp\s+rail|voltage\s+rail)\b/i;
+
+export function getWireStyleFamilyForTheme(
+  family: WireStyleFamily,
+  theme: 'light' | 'dark',
+): WireStyleFamily {
+  const color = theme === 'dark' ? family.darkColor : family.lightColor;
+  return {
+    ...family,
+    color,
+    glow: hexToRgba(color, theme === 'dark' ? 0.6 : 0.48),
+  };
+}
+
+/**
+ * Domain-agnostic classifier mapping any BusLink onto one of the 7 unmistakable
+ * color + line-pattern wire families strictly from schema fields (`medium`, `plane`,
+ * `label`, `protocolLayers`).
+ */
+export function resolveWireStyleFamily(
+  bus: Pick<BusLink, 'plane' | 'medium' | 'label' | 'protocolLayers'> & {
+    interconnectType?: string;
+  },
+  theme: 'light' | 'dark' = 'light',
+): WireStyleFamily {
+  const rawMedium = ((bus.medium as string | undefined) ?? '').trim().toLowerCase();
+  const label = (bus.label ?? '').trim();
+  const searchable = [label, bus.interconnectType ?? '', ...(bus.protocolLayers ?? [])].join(' ');
+
+  let familyId: WireStyleFamilyId;
+
+  const isPowerLabel =
+    POWER_RAIL_KEYWORD_RE.test(searchable) ||
+    (bus.plane !== 'in-band-data' &&
+      /\bplp\b/i.test(label) &&
+      !/\bfault\s+injection\b/i.test(label));
+
+  if (rawMedium === 'power-rail' || isPowerLabel) {
+    familyId = 'power-rail';
+  } else if (bus.plane === 'security-crypto') {
+    familyId = 'security-crypto';
+  } else if (bus.plane === 'oob-management' || rawMedium === 'sideband-oob') {
+    familyId = 'oob-sideband';
+  } else if (rawMedium === 'flash-channel' || rawMedium === 'die-interposer') {
+    familyId = 'flash-media';
+  } else if (bus.plane === 'control-admin' || rawMedium === 'software-ipc') {
+    familyId = 'control-ipc';
+  } else if (
+    rawMedium === 'memory-bus' ||
+    rawMedium === 'soc-fabric' ||
+    rawMedium === 'on-die-coherent' ||
+    rawMedium === 'on-die-crossbar'
+  ) {
+    familyId = 'memory-soc';
+  } else if (rawMedium === 'pcie-serdes' || rawMedium === 'serdes-lanes' || bus.plane === 'in-band-data') {
+    familyId = 'pcie-data';
+  } else {
+    familyId = 'pcie-data';
+  }
+
+  return getWireStyleFamilyForTheme(WIRE_FAMILY_BY_ID[familyId], theme);
+}
+
 /**
  * Resolve effective interconnect medium for a bus, falling back cleanly from plane/protocol
  * when `bus.medium` is omitted.

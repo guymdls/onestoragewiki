@@ -31,6 +31,8 @@ export interface SpecCatalogEntry {
   shortLabel: string;
   color: string;
   summary: string;
+  /** `true` for textbooks / reference books, `false` for formal industry specifications. */
+  isBook?: boolean;
   directEntityIds: Set<string>;
   bubbledEntityIds: Set<string>;
   directBusIds: Set<string>;
@@ -102,6 +104,34 @@ export interface ComputeTraceHighlightInput {
 }
 
 const COMPOUND_SPEC_SPLIT_RE = /\s+&\s+/;
+
+const REFERENCE_BOOK_EXCLUSION_RE =
+  /\b(?:Edition|Ed\.?|OSTEP|Perspective|Quantitative|Systems\s+Performance|MindShare|Inside\s+(?:Solid\s+State\s+Drives?|SSDs?)|Three\s+Easy\s+Pieces|Computer\s+(?:Architecture|Systems))\b/i;
+
+const FORMAL_SPEC_SIGNAL_RE =
+  /\b(?:Specification|Spec\.?|Standard|Revision|Rev\.?|Version|Ver\.?|v0\.|v2\.|v\d+\.\d+|NVMe|NVM\s+Express|PCIe?|PCI\s+Express|OCP|TCG|SPDM|DICE|HBF|IEEE|ANSI|ISO|JEDEC|CXL|ONFI|SNIA|DMTF|IETF|RFC\s*\d+)\b/i;
+
+const FEATURED_BOOK_RE = /\bInside\s+(?:Solid\s+State\s+Drives?|SSDs?)\b/i;
+
+function classifyIsPrimarySpecName(fullName: string): boolean {
+  const trimmed = fullName.trim();
+  if (!trimmed) return false;
+  if (REFERENCE_BOOK_EXCLUSION_RE.test(trimmed)) return false;
+  return FORMAL_SPEC_SIGNAL_RE.test(trimmed);
+}
+
+/**
+ * Returns `true` when `entry` represents a formal industry specification
+ * (as opposed to a general textbook or technical reference book).
+ */
+export function isPrimarySpec(
+  entry: Pick<SpecCatalogEntry, 'fullName' | 'isBook'>,
+): boolean {
+  if (typeof entry.isBook === 'boolean') {
+    return !entry.isBook;
+  }
+  return classifyIsPrimarySpecName(entry.fullName);
+}
 
 /**
  * Splits compound overlay names (e.g. `"Spec A & Spec B"`) into constituent spec strings.
@@ -421,13 +451,28 @@ export function buildSpecCatalog(
     }
   }
 
-  // 3. Sort discovered specs by coverage descending (most influential specs first)
+  // 3. Smart Primary-Spec Ordering:
+  //    - Formal industry specifications first (ordered by covered entity/bus count descending)
+  //    - Technical reference books after (`Inside Solid State Drives` first among books,
+  //      followed by the remaining reference books by coverage descending)
   const sortedMutable = Array.from(mutableById.values()).sort((a, b) => {
+    const primaryA = classifyIsPrimarySpecName(a.fullName);
+    const primaryB = classifyIsPrimarySpecName(b.fullName);
+    if (primaryA !== primaryB) return primaryA ? -1 : 1;
+
+    if (!primaryA && !primaryB) {
+      const featuredA = FEATURED_BOOK_RE.test(a.fullName);
+      const featuredB = FEATURED_BOOK_RE.test(b.fullName);
+      if (featuredA !== featuredB) return featuredA ? -1 : 1;
+    }
+
     const covDiff =
       b.directEntityIds.size +
       b.directBusIds.size -
       (a.directEntityIds.size + a.directBusIds.size);
     if (covDiff !== 0) return covDiff;
+    const entityDiff = b.directEntityIds.size - a.directEntityIds.size;
+    if (entityDiff !== 0) return entityDiff;
     const bubbleDiff = b.bubbledEntityIds.size - a.bubbledEntityIds.size;
     if (bubbleDiff !== 0) return bubbleDiff;
     return a.shortLabel.localeCompare(b.shortLabel);
@@ -454,6 +499,7 @@ export function buildSpecCatalog(
       shortLabel: m.shortLabel,
       color,
       summary,
+      isBook: !classifyIsPrimarySpecName(m.fullName),
       directEntityIds: m.directEntityIds,
       bubbledEntityIds: m.bubbledEntityIds,
       directBusIds: m.directBusIds,

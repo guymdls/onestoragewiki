@@ -492,22 +492,25 @@ export function resolveCadPacketColor(
   plane: PlaneId,
   medium?: InterconnectMedium,
 ): { dot: string; core: string; glow: string } {
-  if (plane === 'oob-management' || medium === 'sideband-oob') {
-    return { dot: '#F59E0B', core: '#FEF08A', glow: 'rgba(245, 158, 11, 0.65)' };
-  }
-  if (plane === 'control-admin' || medium === 'software-ipc') {
-    return { dot: '#EC4899', core: '#FBCFE8', glow: 'rgba(236, 72, 153, 0.65)' };
-  }
   if (plane === 'security-crypto') {
-    return { dot: '#8B5CF6', core: '#EDE9FE', glow: 'rgba(139, 92, 246, 0.65)' };
+    return { dot: '#7C3AED', core: '#EDE9FE', glow: 'rgba(124, 58, 237, 0.65)' };
   }
-  if (plane === 'mutation-fault') {
-    return { dot: '#F43F5E', core: '#FFE4E6', glow: 'rgba(244, 63, 94, 0.65)' };
+  if (plane === 'oob-management' || medium === 'sideband-oob') {
+    return { dot: '#D97706', core: '#FEF08A', glow: 'rgba(217, 119, 6, 0.65)' };
   }
   if (medium === 'flash-channel' || medium === 'die-interposer') {
-    return { dot: '#10B981', core: '#D1FAE5', glow: 'rgba(16, 185, 129, 0.64)' };
+    return { dot: '#059669', core: '#D1FAE5', glow: 'rgba(5, 150, 105, 0.64)' };
   }
-  return { dot: '#0EA5E9', core: '#E0F2FE', glow: 'rgba(14, 165, 233, 0.65)' };
+  if (plane === 'control-admin' || medium === 'software-ipc') {
+    return { dot: '#DB2777', core: '#FBCFE8', glow: 'rgba(219, 39, 119, 0.65)' };
+  }
+  if (plane === 'mutation-fault') {
+    return { dot: '#EA580C', core: '#FED7AA', glow: 'rgba(234, 88, 12, 0.65)' };
+  }
+  if (medium === 'memory-bus' || medium === 'on-die-crossbar') {
+    return { dot: '#0891B2', core: '#CFFAFE', glow: 'rgba(8, 145, 178, 0.64)' };
+  }
+  return { dot: '#2563EB', core: '#DBEAFE', glow: 'rgba(37, 99, 235, 0.65)' };
 }
 
 export interface IsoSvgDefsProps {

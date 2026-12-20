@@ -6,6 +6,7 @@ export {
   type IsoBlockTypesKeyProps,
 } from './IsoLevelBar';
 export { IsoCadControls, type IsoCadControlsProps } from './IsoCadControls';
+export { IsoLegend, type IsoLegendProps } from './IsoLegend';
 export {
   IsoSvgDefs,
   ISO_SHADER_IDS,
@@ -61,6 +62,7 @@ export {
   LOD_SUBTITLE_MIN_SCALE,
   PLANE_THEME,
   VERIFIED_MUTATION_COLOR,
+  WIRE_STYLE_FAMILIES,
   computeFloatingPlaneLiftY,
   extrudeFrontVRidgePath,
   extrudeLeftFace,
@@ -70,11 +72,13 @@ export {
   fromIso,
   getCadCounterTransform,
   getMacroNodeCalloutAnchorIso,
+  getWireStyleFamilyForTheme,
   hexToRgba,
   lodLabelFactor,
   pointsToSvgPath,
   quantizeScale,
   resolveBusMedium,
+  resolveWireStyleFamily,
   samplePointAlongPolyline,
   shadeHexColor,
   toIso,
@@ -84,4 +88,7 @@ export {
   type IsoPoint,
   type PlaneThemeEntry,
   type Rect2D,
+  type WireStyleFamily,
+  type WireStyleFamilyId,
+  type WireTrackPattern,
 } from './isoMath';

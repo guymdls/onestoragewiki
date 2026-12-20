@@ -55,6 +55,11 @@ export function App() {
   const selectedEntityId = useAtlasStore((s) => s.selectedEntityId);
   const selectedBusId = useAtlasStore((s) => s.selectedBusId);
 
+  const navHistory = useAtlasStore((s) => s.navHistory);
+  const navHistoryIndex = useAtlasStore((s) => s.navHistoryIndex);
+  const showLegend = useAtlasStore((s) => s.showLegend);
+  const fitAllNonce = useAtlasStore((s) => s.fitAllNonce);
+
   const activeFlowId = useAtlasStore((s) => s.activeFlowId);
   const compareFlowId = useAtlasStore((s) => s.compareFlowId);
   const compareEnabled = useAtlasStore((s) => s.compareEnabled);
@@ -96,6 +101,9 @@ export function App() {
   const selectEntity = useAtlasStore((s) => s.selectEntity);
   const selectBus = useAtlasStore((s) => s.selectBus);
   const selectFromSearch = useAtlasStore((s) => s.selectFromSearch);
+  const goBack = useAtlasStore((s) => s.goBack);
+  const goForward = useAtlasStore((s) => s.goForward);
+  const setShowLegend = useAtlasStore((s) => s.setShowLegend);
 
   const selectFlow = useAtlasStore((s) => s.selectFlow);
   const exitFlow = useAtlasStore((s) => s.exitFlow);
@@ -137,6 +145,9 @@ export function App() {
   const setFlowPickerOpen = useAtlasStore((s) => s.setFlowPickerOpen);
   const setComparePickerOpen = useAtlasStore((s) => s.setComparePickerOpen);
   const setInspectorOpen = useAtlasStore((s) => s.setInspectorOpen);
+
+  const canGoBack = navHistoryIndex > 0;
+  const canGoForward = navHistoryIndex < navHistory.length - 1;
 
   const specCatalog = useMemo(
     () => buildSpecCatalog(entities, buses),
@@ -252,11 +263,54 @@ export function App() {
         return;
       }
 
-      if (isTyping || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isTyping) return;
 
       const state = useAtlasStore.getState();
       if (state.searchOpen || state.flowPickerOpen || state.comparePickerOpen) {
         return;
+      }
+
+      // Browser-style Back / Forward navigation (Alt+ArrowLeft / Alt+ArrowRight)
+      if (e.altKey && !e.metaKey && !e.ctrlKey) {
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          state.goBack();
+          return;
+        }
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          state.goForward();
+          return;
+        }
+        return;
+      }
+
+      if (e.metaKey || e.ctrlKey) return;
+
+      // Full app-wide reset view shortcut (R)
+      if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        state.resetCadView();
+        return;
+      }
+
+      // 3D Iso canvas navigation & legend shortcuts (F, 0, L)
+      if (state.viewMode === 'iso') {
+        if (e.key === 'f' || e.key === 'F') {
+          e.preventDefault();
+          state.triggerZoomToSelection();
+          return;
+        }
+        if (e.key === '0') {
+          e.preventDefault();
+          state.triggerFitAll();
+          return;
+        }
+        if (e.key === 'l' || e.key === 'L') {
+          e.preventDefault();
+          state.toggleLegend();
+          return;
+        }
       }
 
       if (!state.activeFlowId) return;
@@ -305,6 +359,10 @@ export function App() {
         theme={theme}
         onToggleTheme={toggleTheme}
         onOpenSearch={() => setSearchOpen(true)}
+        canGoBack={canGoBack}
+        canGoForward={canGoForward}
+        onGoBack={goBack}
+        onGoForward={goForward}
       />
 
       {/* Spec Lens Bar & I/O Trace Legend (below TopBar in 3D Iso view) */}
@@ -391,6 +449,13 @@ export function App() {
               hoverMatrixEntityId={hoverMatrixEntityId}
               showSpecDots={showSpecDots}
               zoomToFocusNonce={zoomToFocusNonce}
+              fitAllNonce={fitAllNonce}
+              showLegend={showLegend}
+              onSetShowLegend={setShowLegend}
+              canGoBack={canGoBack}
+              canGoForward={canGoForward}
+              onGoBack={goBack}
+              onGoForward={goForward}
               onSetShowSpecDots={setShowSpecDots}
               onTriggerZoomToSelection={triggerZoomToSelection}
               onSetActiveSpecLensId={setActiveSpecLensId}
