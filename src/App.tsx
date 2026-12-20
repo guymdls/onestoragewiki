@@ -5,10 +5,15 @@ import {
   FlowPickerModal,
   GlobalSearchModal,
   InspectorDrawer,
+  SpecLensBar,
   StepScrubber,
   TopBar,
 } from './components/shell';
 import { APP_NAME, HOME_HREF, HOME_LABEL } from './config/app';
+import {
+  buildSpecCatalog,
+  getVisibleEntityIdsForView,
+} from './lib/specTrace';
 import {
   computeCompareHighlight,
   getMutatedEntityIdsForStep,
@@ -71,6 +76,13 @@ export function App() {
   const livePacketsActive = useAtlasStore((s) => s.livePacketsActive);
   const cadViewPreset = useAtlasStore((s) => s.cadViewPreset);
 
+  const activeSpecLensId = useAtlasStore((s) => s.activeSpecLensId);
+  const hoverSpecLensId = useAtlasStore((s) => s.hoverSpecLensId);
+  const hoverMatrixEntityId = useAtlasStore((s) => s.hoverMatrixEntityId);
+  const showSpecDots = useAtlasStore((s) => s.showSpecDots);
+  const inspectorTab = useAtlasStore((s) => s.inspectorTab);
+  const zoomToFocusNonce = useAtlasStore((s) => s.zoomToFocusNonce);
+
   const searchOpen = useAtlasStore((s) => s.searchOpen);
   const flowPickerOpen = useAtlasStore((s) => s.flowPickerOpen);
   const comparePickerOpen = useAtlasStore((s) => s.comparePickerOpen);
@@ -113,10 +125,23 @@ export function App() {
   const setCadViewPreset = useAtlasStore((s) => s.setCadViewPreset);
   const resetCadView = useAtlasStore((s) => s.resetCadView);
 
+  const setActiveSpecLensId = useAtlasStore((s) => s.setActiveSpecLensId);
+  const setHoverSpecLensId = useAtlasStore((s) => s.setHoverSpecLensId);
+  const setHoverMatrixEntityId = useAtlasStore((s) => s.setHoverMatrixEntityId);
+  const setShowSpecDots = useAtlasStore((s) => s.setShowSpecDots);
+  const setInspectorTab = useAtlasStore((s) => s.setInspectorTab);
+  const triggerZoomToSelection = useAtlasStore((s) => s.triggerZoomToSelection);
+  const clearTraceAndLens = useAtlasStore((s) => s.clearTraceAndLens);
+
   const setSearchOpen = useAtlasStore((s) => s.setSearchOpen);
   const setFlowPickerOpen = useAtlasStore((s) => s.setFlowPickerOpen);
   const setComparePickerOpen = useAtlasStore((s) => s.setComparePickerOpen);
   const setInspectorOpen = useAtlasStore((s) => s.setInspectorOpen);
+
+  const specCatalog = useMemo(
+    () => buildSpecCatalog(entities, buses),
+    [entities, buses],
+  );
 
   const activeFlow = useMemo(
     () => flows.find((f) => f.id === activeFlowId) ?? null,
@@ -146,6 +171,21 @@ export function App() {
     },
     [selectFlow],
   );
+
+  const handleFollowPeerEntity = useCallback((entityId: string) => {
+    const state = useAtlasStore.getState();
+    const visibleIds = getVisibleEntityIdsForView(
+      state.entities,
+      state.zoomEntityId,
+      state.layoutMode,
+    );
+    if (visibleIds.has(entityId)) {
+      state.selectEntity(entityId);
+      state.triggerZoomToSelection();
+    } else {
+      state.locateEntityOnCanvas(entityId);
+    }
+  }, []);
 
   const mutatedEntityIds = useMemo(
     () => getMutatedEntityIdsForStep(currentStep),
@@ -195,6 +235,10 @@ export function App() {
         if (state.activeFlowId) {
           e.preventDefault();
           state.exitFlow();
+          return;
+        }
+        if (state.activeSpecLensId) {
+          state.setActiveSpecLensId(null);
           return;
         }
         if (state.selectedEntityId || state.selectedBusId) {
@@ -263,6 +307,21 @@ export function App() {
         onOpenSearch={() => setSearchOpen(true)}
       />
 
+      {/* Spec Lens Bar & I/O Trace Legend (below TopBar in 3D Iso view) */}
+      {viewMode === 'iso' && (
+        <SpecLensBar
+          specCatalog={specCatalog}
+          activeSpecLensId={activeSpecLensId}
+          hoverSpecLensId={hoverSpecLensId}
+          hasActiveTraceOrSelection={Boolean(
+            activeSpecLensId || selectedEntityId || selectedBusId,
+          )}
+          onSelectSpecLens={setActiveSpecLensId}
+          onHoverSpecLens={setHoverSpecLensId}
+          onReset={clearTraceAndLens}
+        />
+      )}
+
       {/* Validation Warning Banner (if dynamic registry ever reports schema issues) */}
       {!validation.ok && (
         <div
@@ -326,6 +385,16 @@ export function App() {
               onResetCadView={resetCadView}
               onStartFlow={handleQuickStartLiveFlow}
               onLocateEntity={locateEntityOnCanvas}
+              specCatalog={specCatalog}
+              activeSpecLensId={activeSpecLensId}
+              hoverSpecLensId={hoverSpecLensId}
+              hoverMatrixEntityId={hoverMatrixEntityId}
+              showSpecDots={showSpecDots}
+              zoomToFocusNonce={zoomToFocusNonce}
+              onSetShowSpecDots={setShowSpecDots}
+              onTriggerZoomToSelection={triggerZoomToSelection}
+              onSetActiveSpecLensId={setActiveSpecLensId}
+              onClearTraceAndLens={clearTraceAndLens}
             />
           ) : (
             <Suspense fallback={<ViewLoading label="Loading micro view…" />}>
@@ -369,11 +438,22 @@ export function App() {
             paramValues={paramValues}
             onParamChange={setParamValue}
             onSelectEntity={selectEntity}
+            onSelectBus={selectBus}
             onDrillDown={setZoomEntityId}
             onJumpToStep={jumpToStep}
             onStartFlow={selectFlow}
             onOpenMicroView={() => setViewMode('micro')}
             onClose={() => setInspectorOpen(false)}
+            specCatalog={specCatalog}
+            zoomEntityId={zoomEntityId}
+            layoutMode={layoutMode}
+            activeSpecLensId={activeSpecLensId}
+            inspectorTab={inspectorTab}
+            onInspectorTabChange={setInspectorTab}
+            onSelectSpecLens={setActiveSpecLensId}
+            onHoverSpecLens={setHoverSpecLensId}
+            onHoverMatrixEntity={setHoverMatrixEntityId}
+            onFollowPeerEntity={handleFollowPeerEntity}
           />
         )}
       </div>

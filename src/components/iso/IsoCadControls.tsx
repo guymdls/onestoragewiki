@@ -18,6 +18,8 @@ export interface IsoCadControlsProps {
   onXrayModeChange: (xray: boolean) => void;
   showCalloutLabels: boolean;
   onShowCalloutLabelsChange: (show: boolean) => void;
+  showSpecDots?: boolean;
+  onShowSpecDotsChange?: (show: boolean) => void;
   livePacketsActive: boolean;
   onLivePacketsActiveChange: (active: boolean) => void;
   activePlanes: PlaneId[];
@@ -93,6 +95,8 @@ export const IsoCadControls: React.FC<IsoCadControlsProps> = ({
   onXrayModeChange,
   showCalloutLabels,
   onShowCalloutLabelsChange,
+  showSpecDots = true,
+  onShowSpecDotsChange,
   livePacketsActive,
   onLivePacketsActiveChange,
   activePlanes,
@@ -252,6 +256,32 @@ export const IsoCadControls: React.FC<IsoCadControlsProps> = ({
             onChange={() => onShowCalloutLabelsChange(!showCalloutLabels)}
             isDark={isDark}
             ariaLabel="Toggle 3D Callout Labels"
+          />
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="flex min-w-0 items-center gap-1.5 truncate">
+            <span aria-hidden className="inline-flex shrink-0 items-center gap-0.5">
+              <span
+                className="inline-block h-1.5 w-1.5 rounded-full"
+                style={{ backgroundColor: '#0284C7', opacity: showSpecDots ? 1 : 0.35 }}
+              />
+              <span
+                className="inline-block h-1.5 w-1.5 rounded-full"
+                style={{ backgroundColor: '#7C3AED', opacity: showSpecDots ? 1 : 0.35 }}
+              />
+              <span
+                className="inline-block h-1.5 w-1.5 rounded-full"
+                style={{ backgroundColor: '#059669', opacity: showSpecDots ? 1 : 0.35 }}
+              />
+            </span>
+            <span className="truncate">Spec Dots on Chips</span>
+          </span>
+          <PillSwitch
+            checked={showSpecDots}
+            onChange={() => onShowSpecDotsChange?.(!showSpecDots)}
+            activeColor="#0284C7"
+            isDark={isDark}
+            ariaLabel="Toggle Spec Dots on Chips"
           />
         </div>
       </div>

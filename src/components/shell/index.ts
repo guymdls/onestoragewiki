@@ -1,4 +1,5 @@
 export { TopBar, type TopBarProps } from './TopBar';
+export { SpecLensBar, type SpecLensBarProps } from './SpecLensBar';
 export { InspectorDrawer, type InspectorDrawerProps } from './InspectorDrawer';
 export { StepScrubber, type StepScrubberProps } from './StepScrubber';
 export {

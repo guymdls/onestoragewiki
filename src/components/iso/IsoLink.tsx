@@ -1,5 +1,6 @@
 import React from 'react';
 import type { IsoLayoutEdge } from '../../layout/elkIsoLayout';
+import { DIRECTION_COLORS, type PortDirection } from '../../lib/specTrace';
 import type { InterconnectMedium, PlaneId } from '../../schema/atlas';
 import type { CompareRole } from './IsoBlock';
 import {
@@ -14,11 +15,12 @@ import {
   lodLabelFactor,
   pointsToSvgPath,
   resolveBusMedium,
+  samplePointAlongPolyline,
   truncateText,
   type CadViewPresetKind,
   type IsoPoint,
 } from './isoMath';
-import { resolveCadPacketColor } from './isoShaders';
+import { ISO_SHADER_IDS, resolveCadPacketColor } from './isoShaders';
 
 export interface IsoLinkProps {
   edge: IsoLayoutEdge;
@@ -30,6 +32,14 @@ export interface IsoLinkProps {
   /** Highlighted because a node this edge touches is hovered. */
   isConnectedHover?: boolean;
   compareRole?: CompareRole | null;
+  /** Directional I/O Trace & Spec Lens highlight props (driven by traceHighlight). */
+  traceDirection?: PortDirection | null;
+  tracePortNumber?: number | null;
+  lensGlowColor?: string | null;
+  traceDimmed?: boolean;
+  portAnchorPoint?: IsoPoint | null;
+  /** Which visible endpoint (`source` or `target`) belongs to the traced block so arrows orient accurately. */
+  traceFocusEnd?: 'source' | 'target' | null;
   renderPart?: 'both' | 'path' | 'label';
   /** Current camera scale; drives level-of-detail for labels and stroke widths. */
   zoomScale?: number;
@@ -79,7 +89,7 @@ function polylineLength(pts: IsoPoint[]): number {
  * polyline from `srcLiftY` (at start) to `dstLiftY` (at end) so elevated glass-plane
  * endpoints track Z-Stack Explode seamlessly without detached floating line ends.
  */
-function elevatePolylineY(
+export function elevatePolylineY(
   pts: IsoPoint[],
   labelAnchor: IsoPoint,
   srcLiftY: number,
@@ -384,6 +394,12 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
   isDimmed,
   isConnectedHover = false,
   compareRole = null,
+  traceDirection = null,
+  tracePortNumber = null,
+  lensGlowColor = null,
+  traceDimmed = false,
+  portAnchorPoint = null,
+  traceFocusEnd = null,
   renderPart = 'both',
   zoomScale = 1,
   explodeFactor = 0,
@@ -399,8 +415,15 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
   const { bus, svgPath, labelAnchorIso, count, dominantPlane, pointsIso } = edge;
   if (!svgPath || pointsIso.length < 2) return null;
 
-  // Hide cross-plane holographic links cleanly when SW & Spec Glass is toggled OFF
-  if (isCrossPlane && !showSpecLayers && !isActive && !isSelected) {
+  const traceColor = lensGlowColor
+    ? lensGlowColor
+    : traceDirection
+      ? DIRECTION_COLORS[traceDirection]
+      : null;
+  const isTraceLit = Boolean(traceColor);
+
+  // Hide cross-plane holographic links cleanly when SW & Spec Glass is toggled OFF (unless active/selected/lit by lens or trace)
+  if (isCrossPlane && !showSpecLayers && !isActive && !isSelected && !isTraceLit) {
     return null;
   }
 
@@ -408,9 +431,11 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
   const isDark = theme === 'dark';
   const medium = edge.medium ?? resolveBusMedium(bus);
   const pkt = resolveCadPacketColor(dominantPlane, medium);
-  const strokeColor = compareRole ? COMPARE_THEME[compareRole] : pkt.dot;
+  const strokeColor = compareRole
+    ? COMPARE_THEME[compareRole]
+    : traceColor ?? pkt.dot;
   const isHighlighted =
-    isActive || isSelected || isHovered || isConnectedHover || Boolean(compareRole);
+    isActive || isSelected || isHovered || isConnectedHover || Boolean(compareRole) || isTraceLit;
   const isAggregated = count > 1;
 
   // Elevate cross-plane link endpoints to match their connected floating glass planes smoothly
@@ -442,14 +467,26 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
 
   const screenComp = Math.min(1.58, Math.max(1, 0.72 / Math.max(0.08, zoomScale)));
   const bundleBonus = isAggregated ? Math.min(0.8, Math.log2(count) * 0.28) : 0;
-  const baseWidth = ((isActive ? 2.3 : isHighlighted ? 2.05 : 1.6) + bundleBonus) * screenComp;
-  const arrowScale = Math.min(1.72, screenComp * (isAggregated ? 1.1 : 1));
+  const baseWidth = ((isActive || isTraceLit ? 2.3 : isHighlighted ? 2.05 : 1.6) + bundleBonus) * screenComp;
+  const arrowScale = Math.min(1.85, screenComp * (isTraceLit ? 1.24 : isAggregated ? 1.1 : 1));
 
-  const endArrow = isHighlighted ? arrowTransformAt(effectivePointsIso, true, arrowScale) : null;
-  const startArrow =
-    isHighlighted && edge.bidirectional
-      ? arrowTransformAt(effectivePointsIso, false, arrowScale)
-      : null;
+  // Orient directional I/O trace arrows & animated dash flow accurately relative to the traced block!
+  const traceFlowForward =
+    traceDirection === 'in'
+      ? traceFocusEnd === 'target'
+      : traceDirection === 'out'
+        ? traceFocusEnd !== 'target'
+        : true;
+
+  const showEndArrow = isTraceLit
+    ? traceDirection === 'bi' || (traceDirection !== null && traceFlowForward)
+    : isHighlighted;
+  const showStartArrow = isTraceLit
+    ? traceDirection === 'bi' || (traceDirection !== null && !traceFlowForward)
+    : isHighlighted && edge.bidirectional;
+
+  const endArrow = showEndArrow ? arrowTransformAt(effectivePointsIso, true, arrowScale) : null;
+  const startArrow = showStartArrow ? arrowTransformAt(effectivePointsIso, false, arrowScale) : null;
   const startPt = effectivePointsIso[0];
   const endPt = effectivePointsIso[effectivePointsIso.length - 1];
 
@@ -459,6 +496,7 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
   // Declutter resting link callouts:
   // - Cross-plane holographic links stay quiet at rest (pill shows on hover/selection/active flow)
   // - Physical Z=0 wires show crisp resting callout pills on primary highways (copper SerDes, sideband OOB, die interposer)
+  // - Dimmed wires during active I/O Trace / Spec Lens hide their resting pill so zero clutter competes!
   const traceLen = polylineLength(effectivePointsIso);
   const isPrimaryHighway =
     !isCrossPlane &&
@@ -468,12 +506,13 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
       medium === 'sideband-oob' ||
       medium === 'die-interposer');
 
-  const showText =
-    (showCalloutLabels &&
-      zoomScale >= LOD_EDGE_LABEL_MIN_SCALE &&
-      !edge.labelHiddenByCollision &&
-      isPrimaryHighway) ||
-    isHighlighted;
+  const showText = traceDimmed
+    ? isHovered || isSelected
+    : (showCalloutLabels &&
+        zoomScale >= LOD_EDGE_LABEL_MIN_SCALE &&
+        !edge.labelHiddenByCollision &&
+        isPrimaryHighway) ||
+      isHighlighted;
 
   const rawLabelText = isHighlighted
     ? truncateText(edge.interconnectBadge || formatBusInterconnectBadge(bus, 20), 20)
@@ -486,6 +525,13 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
   const pillHeight = 17;
   const pillWidth = Math.min(142, 14 + textWidth + (isAggregated ? countWidth + 4 : 4));
   const labelFactor = lodLabelFactor(zoomScale, 8.3, 1.44, 9.0);
+  const portBadgeFactor = lodLabelFactor(zoomScale, 10.5, 1.42, 10.4);
+
+  const effectivePortBadgeAnchor: IsoPoint | null =
+    tracePortNumber != null && traceDirection != null
+      ? portAnchorPoint ??
+        samplePointAlongPolyline(effectivePointsIso, traceFocusEnd !== 'target', 52, 0.18, 0.55)
+      : null;
 
   const handleClick = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -496,15 +542,17 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
     }
   };
 
-  const groupOpacity = isCrossPlane
-    ? isHighlighted
-      ? 1
+  const groupOpacity = traceDimmed
+    ? 0.14
+    : isCrossPlane
+      ? isHighlighted
+        ? 1
+        : isDimmed
+          ? 0.18
+          : 0.48
       : isDimmed
-        ? 0.18
-        : 0.48
-    : isDimmed
-      ? 0.34
-      : 1;
+        ? 0.34
+        : 1;
 
   return (
     <g
@@ -514,6 +562,8 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
       data-edge-medium={medium}
       data-cross-plane-link={isCrossPlane ? 'true' : undefined}
       data-edge-active={isActive ? 'true' : undefined}
+      data-trace-direction={traceDirection ?? undefined}
+      data-trace-port={tracePortNumber != null ? tracePortNumber : undefined}
       style={{
         cursor: 'pointer',
         opacity: groupOpacity,
@@ -614,9 +664,9 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
                 baseWidth,
                 isHighlighted,
                 isActive,
-                isDimmed,
+                isDimmed: isDimmed || traceDimmed,
                 hasCompare: Boolean(compareRole),
-                livePacketsActive,
+                livePacketsActive: livePacketsActive && !traceDimmed && !isTraceLit,
                 isDark,
                 screenComp,
               })}
@@ -661,12 +711,50 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
             </>
           )}
 
+          {/* Vivid Spec Lens or Directional I/O Trace Halo + Animated Dash Flow Overlay */}
+          {isTraceLit && traceColor && (
+            <g pointerEvents="none" data-iso-ui="trace-wire-overlay">
+              <path
+                d={effectiveSvgPath}
+                fill="none"
+                stroke={traceColor}
+                strokeWidth={baseWidth * 3.6 + 4.5}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                opacity={0.34}
+                filter={`url(#${ISO_SHADER_IDS.traceGlowFilter})`}
+              />
+              <path
+                d={effectiveSvgPath}
+                fill="none"
+                stroke={traceColor}
+                strokeWidth={Math.max(2.8, baseWidth * 1.48)}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeDasharray={
+                  lensGlowColor || traceDirection === 'in' || traceDirection === 'out'
+                    ? `${(8 * screenComp).toFixed(1)} ${(6 * screenComp).toFixed(1)}`
+                    : undefined
+                }
+                className={
+                  lensGlowColor
+                    ? 'iso-trace-flow'
+                    : traceDirection === 'in' || traceDirection === 'out'
+                      ? traceFlowForward
+                        ? 'iso-trace-flow'
+                        : 'iso-trace-flow-reverse'
+                      : undefined
+                }
+              />
+            </g>
+          )}
+
           {endArrow && (
             <polygon
               points="-7,-4 1.4,0 -7,4"
               fill={strokeColor}
               stroke={isDark ? '#0F172A' : '#FFFFFF'}
-              strokeWidth={0.7}
+              strokeWidth={isTraceLit ? 0.95 : 0.7}
               transform={endArrow}
             />
           )}
@@ -675,7 +763,7 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
               points="-7,-4 1.4,0 -7,4"
               fill={strokeColor}
               stroke={isDark ? '#0F172A' : '#FFFFFF'}
-              strokeWidth={0.7}
+              strokeWidth={isTraceLit ? 0.95 : 0.7}
               transform={startArrow}
             />
           )}
@@ -749,6 +837,41 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
           )}
         </g>
       )}
+      {/* Numbered Circular Port Badge (`①..⑨`) anchored right where the traced wire meets the focused block */}
+      {showLabel &&
+        tracePortNumber != null &&
+        traceDirection != null &&
+        effectivePortBadgeAnchor && (
+          <g
+            data-iso-ui="trace-port-badge"
+            data-port-number={tracePortNumber}
+            transform={`${getCadCounterTransform(effectivePortBadgeAnchor.x, effectivePortBadgeAnchor.y, cadViewPreset)} scale(${portBadgeFactor.toFixed(3)})`}
+          >
+            <circle
+              cx={0}
+              cy={0}
+              r={9.5}
+              fill={DIRECTION_COLORS[traceDirection]}
+              stroke="#FFFFFF"
+              strokeWidth={1.8}
+              style={{
+                filter: `drop-shadow(0 2px 6px ${hexToRgba(DIRECTION_COLORS[traceDirection], 0.55)})`,
+              }}
+            />
+            <text
+              x={0}
+              y={3.6}
+              textAnchor="middle"
+              fill="#FFFFFF"
+              fontSize={10.5}
+              fontWeight={800}
+              fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+              style={{ fontVariantNumeric: 'tabular-nums' }}
+            >
+              {tracePortNumber}
+            </text>
+          </g>
+        )}
     </g>
   );
 };

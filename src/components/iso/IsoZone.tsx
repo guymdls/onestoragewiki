@@ -30,6 +30,13 @@ export interface IsoZoneProps {
   isDimmed: boolean;
   compareRole?: CompareRole | null;
   stepSequenceNumbers?: number[];
+  /** Spec Lens & Directional I/O Trace overlays (driven 100% by specCatalog / traceHighlight). */
+  specDotColors?: string[];
+  showSpecDots?: boolean;
+  lensBadgeNumber?: number | null;
+  lensGlowColor?: string | null;
+  traceDimmed?: boolean;
+  isTraceFocus?: boolean;
   renderPart?: 'both' | 'mat' | 'pill';
   /** Current camera scale; keeps zone title pills legible >= 11px on screen. */
   zoomScale?: number;
@@ -59,6 +66,12 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
   isMutated,
   isDimmed,
   compareRole = null,
+  specDotColors,
+  showSpecDots = true,
+  lensBadgeNumber = null,
+  lensGlowColor = null,
+  traceDimmed = false,
+  isTraceFocus = false,
   renderPart = 'both',
   zoomScale = 1,
   explodeFactor = 0,
@@ -84,16 +97,25 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
     ? COMPARE_THEME[compareRole]
     : entity.zoneColor || '#0EA5E9';
 
-  const isHighlighted = isActive || isFocused || isSelected || isHovered || Boolean(compareRole);
+  const isHighlighted =
+    isActive ||
+    isFocused ||
+    isSelected ||
+    isHovered ||
+    Boolean(compareRole) ||
+    Boolean(lensGlowColor) ||
+    isTraceFocus;
   const pcb = resolvePcbSubstrateMaterial(entity, theme);
 
-  const rimStroke = isFocused
-    ? '#FBBF24'
-    : isSelected || compareRole
-      ? baseColor
-      : isHovered || isActive
-        ? shadeHexColor(baseColor, isDark ? 0.24 : -0.1)
-        : pcb.wallStroke;
+  const rimStroke = lensGlowColor
+    ? lensGlowColor
+    : isFocused
+      ? '#FBBF24'
+      : isSelected || compareRole
+        ? baseColor
+        : isHovered || isActive
+          ? shadeHexColor(baseColor, isDark ? 0.24 : -0.1)
+          : pcb.wallStroke;
 
   const mutationColor = entity.planeTags.includes('mutation-fault')
     ? '#E11D48'
@@ -228,8 +250,16 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
     : 0;
   const zoomBtnWidth = totalDescendantCount > 0 ? 18 : 0;
   const ioFlagWidth = isFocused ? 54 : 0;
+  const visibleSpecDots = showSpecDots ? (specDotColors ?? []).slice(0, 4) : [];
+  const specDotsWidth = visibleSpecDots.length > 0 ? visibleSpecDots.length * 8.0 + 4 : 0;
   const totalPillWidth =
-    14 + labelWidth + countWidth + zoomBtnWidth + (ioFlagWidth > 0 ? ioFlagWidth + 5 : 0) + 6;
+    14 +
+    labelWidth +
+    countWidth +
+    zoomBtnWidth +
+    (ioFlagWidth > 0 ? ioFlagWidth + 5 : 0) +
+    specDotsWidth +
+    6;
   const pillHeight = 20.5;
 
   const showMat = renderPart === 'both' || renderPart === 'mat';
@@ -237,16 +267,17 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
     (renderPart === 'both' || renderPart === 'pill') &&
     (showCalloutLabels || isHighlighted);
   const showCollapsedChrome = zoomScale >= LOD_SUBTITLE_MIN_SCALE;
+  const matOpacity = traceDimmed ? 0.24 : isDimmed ? 0.62 : 1;
+  const pillOpacity = traceDimmed ? 0.34 : isDimmed ? 0.62 : 1;
 
   return (
     <g
       data-zone-id={showMat ? entity.id : undefined}
       data-zone-pill-id={showPill ? entity.id : undefined}
       data-pcb-kind={pcb.kind}
+      data-lens-badge={lensBadgeNumber != null ? lensBadgeNumber : undefined}
       style={{
         cursor: 'pointer',
-        opacity: isDimmed ? 0.62 : 1,
-        transition: 'opacity 220ms ease',
       }}
       onClick={(e) => {
         e.stopPropagation();
@@ -266,6 +297,10 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
           transform={
             subZoneExplodeLift > 0 ? `translate(0, ${(-subZoneExplodeLift).toFixed(1)})` : undefined
           }
+          style={{
+            opacity: matOpacity,
+            transition: 'opacity 220ms ease',
+          }}
         >
           {/* Soft architectural studio shadows under 3D PCB slab */}
           <path
@@ -429,6 +464,33 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
             />
           )}
 
+          {/* Vivid Spec Lens Glow Perimeter Outline */}
+          {lensGlowColor && (
+            <path
+              d={topPath}
+              fill="none"
+              stroke={lensGlowColor}
+              strokeWidth={2.6}
+              strokeLinejoin="round"
+              pointerEvents="none"
+              style={{
+                filter: `drop-shadow(0 0 8px ${hexToRgba(lensGlowColor, 0.72)})`,
+              }}
+            />
+          )}
+
+          {/* Crisp I/O Trace Focus Perimeter Outline */}
+          {!lensGlowColor && isTraceFocus && (
+            <path
+              d={topPath}
+              fill="none"
+              stroke={isDark ? '#F8FAFC' : '#0F172A'}
+              strokeWidth={2.5}
+              strokeLinejoin="round"
+              pointerEvents="none"
+            />
+          )}
+
           {!hasVisibleChildren && (
             <g transform={`translate(${centerIso.x}, ${centerIso.y})`} pointerEvents="none">
               {showCollapsedChrome && (
@@ -466,37 +528,94 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
       {showPill && (
         <g
           transform={`${getCadCounterTransform(topEdgeMid.x, topEdgeMid.y - pillLiftY, cadViewPreset)} scale(${pillFactor.toFixed(3)}) translate(${(-totalPillWidth * 0.5).toFixed(1)}, ${(-pillHeight * 0.5).toFixed(1)})`}
+          style={{
+            opacity: pillOpacity,
+            transition: 'opacity 220ms ease',
+          }}
         >
+          {/* Spec Lens Numbered Square Marker (`1..N`) anchored cleanly at left side of pill */}
+          {lensBadgeNumber != null && lensGlowColor && (
+            <g transform={`translate(-22, ${(pillHeight * 0.5 - 9).toFixed(1)})`} pointerEvents="none">
+              <rect
+                x={0}
+                y={0}
+                width={18}
+                height={18}
+                rx={4.5}
+                fill={lensGlowColor}
+                stroke="#FFFFFF"
+                strokeWidth={1.3}
+                style={{
+                  filter: `drop-shadow(0 2px 6px ${hexToRgba(lensGlowColor, 0.55)})`,
+                }}
+              />
+              <text
+                x={9}
+                y={12.6}
+                textAnchor="middle"
+                fill="#FFFFFF"
+                fontSize={10.2}
+                fontWeight={800}
+                fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                style={{ fontVariantNumeric: 'tabular-nums' }}
+              >
+                {lensBadgeNumber}
+              </text>
+            </g>
+          )}
+
           <rect
             x={0}
             y={0}
             width={totalPillWidth}
             height={pillHeight}
             rx={pillHeight * 0.5}
-            fill={isDark ? 'rgba(15, 23, 42, 0.96)' : '#FFFFFF'}
-            stroke={
-              isFocused
-                ? '#FBBF24'
-                : isSelected || isHovered
-                  ? baseColor
-                  : isDark
-                    ? '#334155'
-                    : '#CBD5E1'
+            fill={
+              isTraceFocus && !lensGlowColor
+                ? isDark
+                  ? '#F8FAFC'
+                  : '#0F172A'
+                : isDark
+                  ? 'rgba(15, 23, 42, 0.96)'
+                  : '#FFFFFF'
             }
-            strokeWidth={isHovered || isSelected || isFocused ? 1.75 : 1.1}
+            stroke={
+              lensGlowColor
+                ? lensGlowColor
+                : isFocused
+                  ? '#FBBF24'
+                  : isSelected || isHovered
+                    ? baseColor
+                    : isDark
+                      ? '#334155'
+                      : '#CBD5E1'
+            }
+            strokeWidth={
+              lensGlowColor || isHovered || isSelected || isFocused ? 1.8 : 1.1
+            }
             style={{
-              filter: isDark
-                ? 'drop-shadow(0 3px 8px rgba(2, 6, 23, 0.6))'
-                : 'drop-shadow(0 3px 8px rgba(15, 23, 42, 0.12))',
+              filter: lensGlowColor
+                ? `drop-shadow(0 3px 9px ${hexToRgba(lensGlowColor, 0.38)})`
+                : isDark
+                  ? 'drop-shadow(0 3px 8px rgba(2, 6, 23, 0.6))'
+                  : 'drop-shadow(0 3px 8px rgba(15, 23, 42, 0.12))',
             }}
           />
 
-          <circle cx={10.5} cy={pillHeight * 0.5} r={3.2} fill={baseColor} />
+          <circle cx={10.5} cy={pillHeight * 0.5} r={3.2} fill={lensGlowColor ?? baseColor} />
 
           <text
             x={18.5}
             y={pillHeight * 0.5 + 3.4}
-            fill={isDark ? '#F8FAFC' : '#0F172A'}
+            fill={
+              isTraceFocus && !lensGlowColor
+                ? isDark
+                  ? '#0F172A'
+                  : '#FFFFFF'
+                : isDark
+                  ? '#F8FAFC'
+                  : '#0F172A'
+            }
             fontSize={pillFontPx}
             fontWeight={700}
             letterSpacing="0.03em"
@@ -582,6 +701,27 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
               >
                 ⚡ I/O
               </text>
+            </g>
+          )}
+
+          {/* Governing Spec Color Dots (up to 4) cleanly aligned at right end of pill */}
+          {visibleSpecDots.length > 0 && (
+            <g
+              data-iso-ui="spec-dots"
+              transform={`translate(${14 + labelWidth + countWidth + zoomBtnWidth + (ioFlagWidth > 0 ? ioFlagWidth + 5 : 0) + 4}, ${(pillHeight * 0.5).toFixed(1)})`}
+              pointerEvents="none"
+            >
+              {visibleSpecDots.map((dotColor, dIdx) => (
+                <circle
+                  key={`${dotColor}-${dIdx}`}
+                  cx={3.2 + dIdx * 8.0}
+                  cy={0}
+                  r={3.2}
+                  fill={dotColor}
+                  stroke="#FFFFFF"
+                  strokeWidth={1.1}
+                />
+              ))}
             </g>
           )}
         </g>

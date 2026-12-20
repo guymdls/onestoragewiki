@@ -88,6 +88,12 @@ export const ISO_SHADER_IDS = {
   pedestalAo: 'iso-shader-pedestal-ao',
   aoDropFilter: 'iso-filter-ao-drop',
   ledGlowFilter: 'iso-filter-led-glow',
+  traceGlowFilter: 'iso-filter-trace-glow',
+
+  // L3 Silicon Die-Floorplan SVG Pattern Textures
+  siliconDieReticle: 'iso-pattern-silicon-die-reticle',
+  sramBitcellGrid: 'iso-pattern-sram-bitcell-grid',
+  copperRdlTraces: 'iso-pattern-copper-rdl-traces',
 } as const;
 
 export type PcbBoardThemeKind =
@@ -839,6 +845,93 @@ export const IsoSvgDefs: React.FC<IsoSvgDefsProps> = React.memo(({ theme }) => {
           <feMergeNode in="SourceGraphic" />
         </feMerge>
       </filter>
+
+      {/* Directional I/O Trace & Spec Lens Halo Glow Filter */}
+      <filter id={ISO_SHADER_IDS.traceGlowFilter} x="-50%" y="-50%" width="200%" height="200%">
+        <feGaussianBlur stdDeviation="2.8" />
+      </filter>
+
+      {/* L3 Silicon Die-Floorplan Lithography Reticle Pattern (Isometric 2:1 Micro-Grid) */}
+      <pattern
+        id={ISO_SHADER_IDS.siliconDieReticle}
+        width="17.32"
+        height="10"
+        patternUnits="userSpaceOnUse"
+      >
+        <path
+          d="M 0 5 L 8.66 0 L 17.32 5 L 8.66 10 Z"
+          fill="none"
+          stroke={isDark ? 'rgba(148, 163, 184, 0.17)' : 'rgba(241, 245, 249, 0.24)'}
+          strokeWidth="0.55"
+        />
+        <path
+          d="M 4.33 2.5 L 12.99 7.5 M 12.99 2.5 L 4.33 7.5"
+          fill="none"
+          stroke={isDark ? 'rgba(56, 189, 248, 0.14)' : 'rgba(203, 213, 225, 0.16)'}
+          strokeWidth="0.4"
+        />
+        <circle
+          cx="8.66"
+          cy="5"
+          r="0.55"
+          fill={isDark ? 'rgba(125, 211, 252, 0.25)' : 'rgba(255, 255, 255, 0.34)'}
+        />
+      </pattern>
+
+      {/* L3 High-Density SRAM / DRAM Bitcell Array Pattern (Isometric Wordline/Bitline Matrix) */}
+      <pattern
+        id={ISO_SHADER_IDS.sramBitcellGrid}
+        width="13.86"
+        height="8"
+        patternUnits="userSpaceOnUse"
+      >
+        <path
+          d="M 0 4 L 6.93 0 L 13.86 4 L 6.93 8 Z"
+          fill="none"
+          stroke={isDark ? 'rgba(56, 189, 248, 0.22)' : 'rgba(2, 132, 199, 0.22)'}
+          strokeWidth="0.55"
+        />
+        <path
+          d="M 3.46 2 L 10.39 6 M 3.46 6 L 10.39 2"
+          fill="none"
+          stroke={isDark ? 'rgba(14, 165, 233, 0.16)' : 'rgba(14, 165, 233, 0.18)'}
+          strokeWidth="0.45"
+        />
+        <rect
+          x="6.2"
+          y="3.3"
+          width="1.45"
+          height="1.45"
+          fill={isDark ? 'rgba(186, 230, 253, 0.24)' : 'rgba(2, 132, 199, 0.22)'}
+        />
+      </pattern>
+
+      {/* L3 Copper Redistribution Layer (RDL) Micro-Trace Pattern with Gold Micro-Vias */}
+      <pattern
+        id={ISO_SHADER_IDS.copperRdlTraces}
+        width="20.78"
+        height="12"
+        patternUnits="userSpaceOnUse"
+      >
+        <path
+          d="M 0 6 L 10.39 0 M 10.39 12 L 20.78 6 M 0 6 L 10.39 12 M 10.39 0 L 20.78 6"
+          fill="none"
+          stroke={isDark ? 'rgba(245, 158, 11, 0.22)' : 'rgba(217, 119, 6, 0.24)'}
+          strokeWidth="0.6"
+        />
+        <path
+          d="M 3.46 4 L 13.86 10 M 6.93 2 L 17.32 8"
+          fill="none"
+          stroke={isDark ? 'rgba(251, 191, 36, 0.14)' : 'rgba(180, 83, 9, 0.16)'}
+          strokeWidth="0.45"
+        />
+        <circle
+          cx="10.39"
+          cy="6"
+          r="0.75"
+          fill={isDark ? 'rgba(251, 191, 36, 0.36)' : 'rgba(217, 119, 6, 0.34)'}
+        />
+      </pattern>
     </defs>
   );
 });

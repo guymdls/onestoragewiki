@@ -2455,7 +2455,7 @@ export const IsoHardwareSculpture: React.FC<IsoHardwareSculptureProps> = React.m
               stroke={rimStroke}
             />
 
-            {/* Silicon interposer bed */}
+            {/* Silicon interposer bed with micro-etched die reticle */}
             <MicroPrism
               x={-11.2}
               y={-10.2}
@@ -2467,6 +2467,19 @@ export const IsoHardwareSculpture: React.FC<IsoHardwareSculptureProps> = React.m
               leftFill={siliconLeft}
               rightFill={siliconRight}
               strokeWidth={0.4}
+            />
+            <path
+              d={isoPolyPath(
+                [
+                  [-10.8, -9.8, 3.88],
+                  [10.8, -9.8, 3.88],
+                  [10.8, 9.8, 3.88],
+                  [-10.8, 9.8, 3.88],
+                ],
+                true,
+              )}
+              fill={`url(#${ISO_SHADER_IDS.siliconDieReticle})`}
+              pointerEvents="none"
             />
 
             {/* Primary Compute Chiplet */}

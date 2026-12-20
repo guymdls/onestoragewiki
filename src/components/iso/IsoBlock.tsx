@@ -539,10 +539,207 @@ const ExplodeGuideLines: React.FC<{ rect: Rect2D; zFrom: number; zTo: number }> 
 /* Full-Footprint 3D CAD Hardware Package Renderer (Uncovered & Theme-Aware) */
 /* ------------------------------------------------------------------------- */
 
+interface SiliconDieFloorplanOverlayProps {
+  rect: Rect2D;
+  z: number;
+  patternId: string;
+  theme: 'light' | 'dark';
+  showPerimeterPins?: boolean;
+  showCopperRdl?: boolean;
+  pinZ?: number;
+}
+
+/**
+ * Authentic L3 Silicon Die-Floorplan detail overlay for drilled L2/L3 chips:
+ * micro-lithography pattern fill (reticle / SRAM bitcell / copper RDL),
+ * brushed metallic corner bond-pads, subtle copper redistribution lines, and
+ * 4-edge metallic pin leads where interconnect wires terminate.
+ */
+const SiliconDieFloorplanOverlay: React.FC<SiliconDieFloorplanOverlayProps> = ({
+  rect,
+  z,
+  patternId,
+  theme,
+  showPerimeterPins = true,
+  showCopperRdl = true,
+  pinZ = 0.8,
+}) => {
+  const isDark = theme === 'dark';
+  const topFacePath = pointsToSvgPath(extrudeTopFace(rect, z + 0.12), true);
+  const innerRdlRect = insetRect(
+    rect,
+    Math.max(2.5, rect.width * 0.08),
+    Math.max(2.5, rect.height * 0.08),
+  );
+  const innerRdlPath = pointsToSvgPath(extrudeTopFace(innerRdlRect, z + 0.16), true);
+
+  const padW = Math.max(3.2, Math.min(8.5, rect.width * 0.075));
+  const padH = Math.max(3.2, Math.min(8.5, rect.height * 0.075));
+  const padInsetX = Math.max(2.2, rect.width * 0.045);
+  const padInsetY = Math.max(2.2, rect.height * 0.045);
+
+  const cornerPads: Rect2D[] = [
+    { x: rect.x + padInsetX, y: rect.y + padInsetY, width: padW, height: padH },
+    {
+      x: rect.x + rect.width - padInsetX - padW,
+      y: rect.y + padInsetY,
+      width: padW,
+      height: padH,
+    },
+    {
+      x: rect.x + rect.width - padInsetX - padW,
+      y: rect.y + rect.height - padInsetY - padH,
+      width: padW,
+      height: padH,
+    },
+    {
+      x: rect.x + padInsetX,
+      y: rect.y + rect.height - padInsetY - padH,
+      width: padW,
+      height: padH,
+    },
+  ];
+
+  // Subtle horizontal/vertical copper RDL bus bars across the die street
+  const rdlMidH1 = toIso(innerRdlRect.x, innerRdlRect.y + innerRdlRect.height * 0.34, z + 0.18);
+  const rdlMidH2 = toIso(
+    innerRdlRect.x + innerRdlRect.width,
+    innerRdlRect.y + innerRdlRect.height * 0.34,
+    z + 0.18,
+  );
+  const rdlMidV1 = toIso(innerRdlRect.x + innerRdlRect.width * 0.66, innerRdlRect.y, z + 0.18);
+  const rdlMidV2 = toIso(
+    innerRdlRect.x + innerRdlRect.width * 0.66,
+    innerRdlRect.y + innerRdlRect.height,
+    z + 0.18,
+  );
+
+  const pinFracs = [0.22, 0.38, 0.54, 0.7, 0.84];
+
+  return (
+    <g pointerEvents="none" data-iso-ui="silicon-die-floorplan">
+      {/* Subtle Lithography / SRAM Bitcell / RDL SVG Pattern */}
+      <path d={topFacePath} fill={`url(#${patternId})`} opacity={isDark ? 0.92 : 0.85} />
+
+      {/* Subtle Copper Redistribution Layer (RDL) Perimeter & Street Lines */}
+      {showCopperRdl && (
+        <>
+          <path
+            d={innerRdlPath}
+            fill="none"
+            stroke={isDark ? 'rgba(245, 158, 11, 0.42)' : 'rgba(217, 119, 6, 0.45)'}
+            strokeWidth={0.75}
+            strokeDasharray="3 2"
+          />
+          <line
+            x1={rdlMidH1.x}
+            y1={rdlMidH1.y}
+            x2={rdlMidH2.x}
+            y2={rdlMidH2.y}
+            stroke={isDark ? 'rgba(251, 191, 36, 0.28)' : 'rgba(217, 119, 6, 0.3)'}
+            strokeWidth={0.65}
+          />
+          <line
+            x1={rdlMidV1.x}
+            y1={rdlMidV1.y}
+            x2={rdlMidV2.x}
+            y2={rdlMidV2.y}
+            stroke={isDark ? 'rgba(251, 191, 36, 0.24)' : 'rgba(217, 119, 6, 0.26)'}
+            strokeWidth={0.65}
+          />
+        </>
+      )}
+
+      {/* 4 Brushed Metallic Corner Bond-Pads + Micro Wire-Bond Leads */}
+      {cornerPads.map((pad, idx) => {
+        const padCenter = toIso(pad.x + pad.width * 0.5, pad.y + pad.height * 0.5, z + 0.24);
+        const outerCorner = toIso(
+          idx === 0 || idx === 3 ? rect.x + 0.8 : rect.x + rect.width - 0.8,
+          idx === 0 || idx === 1 ? rect.y + 0.8 : rect.y + rect.height - 0.8,
+          z + 0.2,
+        );
+        return (
+          <React.Fragment key={`bond-pad-${idx}`}>
+            <line
+              x1={padCenter.x}
+              y1={padCenter.y}
+              x2={outerCorner.x}
+              y2={outerCorner.y}
+              stroke="#F59E0B"
+              strokeWidth={0.7}
+              opacity={0.72}
+            />
+            <path
+              d={pointsToSvgPath(extrudeTopFace(pad, z + 0.22), true)}
+              fill={`url(#${ISO_SHADER_IDS.nickelTop}) #E2E8F0`}
+              stroke={isDark ? '#94A3B8' : '#64748B'}
+              strokeWidth={0.5}
+            />
+            <circle cx={padCenter.x} cy={padCenter.y} r={0.9} fill="#F59E0B" />
+          </React.Fragment>
+        );
+      })}
+
+      {/* Crisp 4-Edge Metallic Pin Leads Where Interconnect Wires Attach */}
+      {showPerimeterPins &&
+        pinFracs.map((frac, idx) => {
+          const pSouth = toIso(rect.x + rect.width * frac, rect.y + rect.height + 2.4, pinZ);
+          const pEast = toIso(rect.x + rect.width + 2.4, rect.y + rect.height * frac, pinZ);
+          const pNorth = toIso(rect.x + rect.width * frac, rect.y - 1.8, pinZ);
+          const pWest = toIso(rect.x - 1.8, rect.y + rect.height * frac, pinZ);
+          return (
+            <React.Fragment key={`pin-lead-${idx}`}>
+              <ellipse
+                cx={pSouth.x}
+                cy={pSouth.y}
+                rx={1.75}
+                ry={1.0}
+                fill="#E2E8F0"
+                stroke="#64748B"
+                strokeWidth={0.35}
+              />
+              <ellipse
+                cx={pEast.x}
+                cy={pEast.y}
+                rx={1.75}
+                ry={1.0}
+                fill="#CBD5E1"
+                stroke="#64748B"
+                strokeWidth={0.35}
+              />
+              <ellipse
+                cx={pNorth.x}
+                cy={pNorth.y}
+                rx={1.45}
+                ry={0.85}
+                fill="#CBD5E1"
+                stroke="#64748B"
+                strokeWidth={0.3}
+                opacity={0.85}
+              />
+              <ellipse
+                cx={pWest.x}
+                cy={pWest.y}
+                rx={1.45}
+                ry={0.85}
+                fill="#E2E8F0"
+                stroke="#64748B"
+                strokeWidth={0.3}
+                opacity={0.85}
+              />
+            </React.Fragment>
+          );
+        })}
+    </g>
+  );
+};
+
 interface FullFootprintCadPackageProps {
   archetype: HardwareSculptureArchetype;
   visualKind: EntityVisualKind;
   isStackedCube?: boolean;
+  /** True when rendered at drilled L2/L3 silicon detail level (!isMacroAssembly). */
+  isSiliconDetailLevel?: boolean;
   theme: 'light' | 'dark';
   rect: Rect2D;
   zBase: number;
@@ -558,6 +755,7 @@ const FullFootprintCadPackage: React.FC<FullFootprintCadPackageProps> = ({
   archetype,
   visualKind,
   isStackedCube = false,
+  isSiliconDetailLevel = false,
   theme,
   rect,
   zBase,
@@ -678,6 +876,17 @@ const FullFootprintCadPackage: React.FC<FullFootprintCadPackageProps> = ({
           specularColor="#FFFFFF"
           xray={xrayMode}
         />
+        {!xrayMode && isSiliconDetailLevel && (
+          <SiliconDieFloorplanOverlay
+            rect={ihsR}
+            z={zBase + 14.8 + lidLift}
+            patternId={ISO_SHADER_IDS.siliconDieReticle}
+            theme={theme}
+            showPerimeterPins={true}
+            showCopperRdl={true}
+            pinZ={zBase + 1.2}
+          />
+        )}
         {!xrayMode && (
           <IsoLidSilkscreen
             lidRect={ihsR}
@@ -705,6 +914,30 @@ const FullFootprintCadPackage: React.FC<FullFootprintCadPackageProps> = ({
     return (
       <g>
         <path d={aoShadowPath} fill={aoShadowFill} />
+        {/* Drilled L2/L3 SRAM/DRAM Memory Array Base Substrate with Bitcell Grid & Bond Pads */}
+        {isSiliconDetailLevel && !xrayMode && (
+          <>
+            <CadBox
+              rect={insetRect(rect, 2)}
+              z0={zBase}
+              z1={zBase + 1.6}
+              topFill={isDark ? '#142033' : '#E2EDF8'}
+              leftFill={isDark ? '#0D1522' : '#CBD5E1'}
+              rightFill={isDark ? '#070C14' : '#94A3B8'}
+              stroke={isDark ? '#334155' : '#94A3B8'}
+              strokeWidth={0.6}
+            />
+            <SiliconDieFloorplanOverlay
+              rect={insetRect(rect, 2)}
+              z={zBase + 1.6}
+              patternId={ISO_SHADER_IDS.sramBitcellGrid}
+              theme={theme}
+              showPerimeterPins={true}
+              showCopperRdl={false}
+              pinZ={zBase + 0.6}
+            />
+          </>
+        )}
         {Array.from({ length: stickCount }, (_, sIdx) => {
           const vFrac =
             stickCount === 2 ? (sIdx === 0 ? 0.26 : 0.68) : 0.18 + sIdx * 0.31;
@@ -854,6 +1087,16 @@ const FullFootprintCadPackage: React.FC<FullFootprintCadPackageProps> = ({
           specularColor="#BAE6FD"
           xray={xrayMode}
         />
+        {isSiliconDetailLevel && !xrayMode && (
+          <SiliconDieFloorplanOverlay
+            rect={dieR}
+            z={zBase + 15.0 + lidLift * 0.4}
+            patternId={ISO_SHADER_IDS.siliconDieReticle}
+            theme={theme}
+            showPerimeterPins={false}
+            showCopperRdl={true}
+          />
+        )}
 
         {/* Front/Right 3 HBM3e 3D Stacked Memory Cubes */}
         {hbmRows.map((vf, idx) => (
@@ -1063,6 +1306,17 @@ const FullFootprintCadPackage: React.FC<FullFootprintCadPackageProps> = ({
               stroke="rgba(251, 191, 36, 0.65)"
               strokeWidth={0.85}
             />
+            {isSiliconDetailLevel && (
+              <SiliconDieFloorplanOverlay
+                rect={pkgR}
+                z={zBase + 12.2 + lidLift * 1.25}
+                patternId={ISO_SHADER_IDS.siliconDieReticle}
+                theme={theme}
+                showPerimeterPins={true}
+                showCopperRdl={true}
+                pinZ={zBase + 1.0}
+              />
+            )}
             <IsoLidSilkscreen
               lidRect={pkgR}
               z={zBase + 12.2 + lidLift * 1.25}
@@ -1220,6 +1474,17 @@ const FullFootprintCadPackage: React.FC<FullFootprintCadPackageProps> = ({
           strokeWidth={1.1}
           dashed={true}
         />
+        {isSiliconDetailLevel && !xrayMode && (
+          <SiliconDieFloorplanOverlay
+            rect={plateR}
+            z={zBase + 3.2}
+            patternId={ISO_SHADER_IDS.sramBitcellGrid}
+            theme={theme}
+            showPerimeterPins={true}
+            showCopperRdl={true}
+            pinZ={zBase + 0.8}
+          />
+        )}
         {Array.from({ length: 10 }, (_, idx) => {
           const ang = (idx / 10) * Math.PI * 2;
           const sx = cx + Math.cos(ang) * radX - plateR.width * 0.055;
@@ -1277,6 +1542,17 @@ const FullFootprintCadPackage: React.FC<FullFootprintCadPackageProps> = ({
           stroke={isDark ? '#38BDF8' : '#0284C7'}
           strokeWidth={1.05}
         />
+        {isSiliconDetailLevel && !xrayMode && (
+          <SiliconDieFloorplanOverlay
+            rect={cardR}
+            z={zBase + 3.6}
+            patternId={ISO_SHADER_IDS.copperRdlTraces}
+            theme={theme}
+            showPerimeterPins={true}
+            showCopperRdl={true}
+            pinZ={zBase + 0.8}
+          />
+        )}
         {[0.14, 0.42, 0.7].map((vf, rIdx) =>
           [0.1, 0.32, 0.54, 0.76].map((uf, cIdx) => {
             const isSet = (rIdx + cIdx) % 2 === 0;
@@ -1408,6 +1684,17 @@ const FullFootprintCadPackage: React.FC<FullFootprintCadPackageProps> = ({
           specularColor="#FFFFFF"
           xray={xrayMode}
         />
+        {!xrayMode && isSiliconDetailLevel && (
+          <SiliconDieFloorplanOverlay
+            rect={lidR}
+            z={zBase + 12.6 + lidLift}
+            patternId={ISO_SHADER_IDS.siliconDieReticle}
+            theme={theme}
+            showPerimeterPins={true}
+            showCopperRdl={true}
+            pinZ={zBase + 1.0}
+          />
+        )}
         {!xrayMode && (
           <IsoLidSilkscreen
             lidRect={lidR}
@@ -1426,6 +1713,12 @@ const FullFootprintCadPackage: React.FC<FullFootprintCadPackageProps> = ({
 
   /* Satin Slate-Titanium (Light) / Matte-Black (Dark) QFN/BGA IC with Silver Gull-Wing Pin Leads */
   const icR = insetRect(rect, rect.width * 0.11, rect.height * 0.13);
+  const diePatternId =
+    visualKind === 'memory-buffer'
+      ? ISO_SHADER_IDS.sramBitcellGrid
+      : visualKind === 'phy-connector'
+        ? ISO_SHADER_IDS.copperRdlTraces
+        : ISO_SHADER_IDS.siliconDieReticle;
   return (
     <g>
       <path d={aoShadowPath} fill={aoShadowFill} />
@@ -1475,6 +1768,18 @@ const FullFootprintCadPackage: React.FC<FullFootprintCadPackageProps> = ({
         specularColor="rgba(255, 255, 255, 0.52)"
         xray={xrayMode}
       />
+
+      {!xrayMode && isSiliconDetailLevel && (
+        <SiliconDieFloorplanOverlay
+          rect={icR}
+          z={zBase + 10.6 + lidLift * 0.6}
+          patternId={diePatternId}
+          theme={theme}
+          showPerimeterPins={true}
+          showCopperRdl={true}
+          pinZ={zBase + 0.8}
+        />
+      )}
 
       {!xrayMode && (
         <IsoLidSilkscreen
@@ -1652,6 +1957,13 @@ export interface IsoBlockProps {
   compareRole?: CompareRole | null;
   /** Optional visited step numbers (1-based) when stepping through a flow trajectory. */
   stepSequenceNumbers?: number[];
+  /** Spec Lens & Directional I/O Trace overlays (driven 100% by specCatalog / traceHighlight). */
+  specDotColors?: string[];
+  showSpecDots?: boolean;
+  lensBadgeNumber?: number | null;
+  lensGlowColor?: string | null;
+  traceDimmed?: boolean;
+  isTraceFocus?: boolean;
   /** Split body geometry from topmost callout pills so floating glass never washes out Z=0 pills. */
   renderPart?: 'both' | 'body' | 'pill';
   /** Current camera scale; drives level-of-detail for labels, specs, and cutaway sub-trays. */
@@ -1680,6 +1992,12 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
   isDimmed,
   compareRole = null,
   stepSequenceNumbers,
+  specDotColors,
+  showSpecDots = true,
+  lensBadgeNumber = null,
+  lensGlowColor = null,
+  traceDimmed = false,
+  isTraceFocus = false,
   renderPart = 'both',
   zoomScale = 1,
   explodeFactor = 0,
@@ -1712,14 +2030,26 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
     isMacroAssembly && !isFloatingGlassPlane && layerKind === 'physical-interconnect';
   const isDark = theme === 'dark';
 
-  // Hide floating holographic spec/protocol glass planes cleanly when toggled off (unless active/selected/focused)
-  if (isFloatingGlassPlane && !showSpecLayers && !isActive && !isFocused && !isSelected) {
+  // Hide floating holographic spec/protocol glass planes cleanly when toggled off (unless active/selected/focused/lens/trace)
+  if (
+    isFloatingGlassPlane &&
+    !showSpecLayers &&
+    !isActive &&
+    !isFocused &&
+    !isSelected &&
+    !lensGlowColor &&
+    !isTraceFocus
+  ) {
     return null;
   }
 
   const canDrill = isCollapsed && totalDescendantCount > 0;
   const hasCutawayChildren = canDrill && previewChildren.length > 0;
-  const isElevated = isActive || isFocused || isSelected || isHovered;
+  const isElevated =
+    isActive || isFocused || isSelected || isHovered || Boolean(lensGlowColor) || isTraceFocus;
+  const visibleSpecDots = showSpecDots ? (specDotColors ?? []).slice(0, 4) : [];
+  const specDotsSectionW =
+    visibleSpecDots.length > 0 ? visibleSpecDots.length * 8.0 + 4 : 0;
 
   const archetype = resolveSculptureArchetype(entity);
   const isStackedCube = entity.visualArchetype === 'hbf-cube';
@@ -1827,6 +2157,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
       labelTextW +
       (countPillW > 0 ? countPillW + 4 : 0) +
       zoomIconW +
+      specDotsSectionW +
       6;
 
     const glassPillAnchor = getMacroNodeCalloutAnchorIso(rect, {
@@ -1834,11 +2165,16 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
       layerKind,
     });
 
-    const activeStrokeColor = isFocused
-      ? '#FBBF24'
-      : compareRole
-        ? COMPARE_THEME[compareRole]
-        : glass.stroke;
+    const activeStrokeColor = lensGlowColor
+      ? lensGlowColor
+      : isFocused
+        ? '#FBBF24'
+        : compareRole
+          ? COMPARE_THEME[compareRole]
+          : glass.stroke;
+
+    const glassBodyOpacity = traceDimmed ? 0.24 : isDimmed ? 0.36 : 1;
+    const glassPillOpacity = traceDimmed ? 0.34 : isDimmed ? 0.36 : 1;
 
     return (
       <g
@@ -1851,14 +2187,13 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
         data-layer-kind={layerKind}
         data-io-focused={showBody && isFocused ? 'true' : undefined}
         data-io-active={showBody && isActive ? 'true' : undefined}
+        data-lens-badge={lensBadgeNumber != null ? lensBadgeNumber : undefined}
         data-collapsed={showBody && canDrill ? 'true' : undefined}
         data-preview-count={
           showBody && previewChildren.length > 0 ? previewChildren.length : undefined
         }
         style={{
           cursor: 'pointer',
-          opacity: isDimmed ? 0.36 : 1,
-          transition: 'opacity 220ms ease',
         }}
         onClick={(e) => {
           e.stopPropagation();
@@ -1875,7 +2210,11 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
       >
         {/* Vertical Dashed Alignment Projection Beams down onto Solid Physical PCBs */}
         {showBody && (
-          <g pointerEvents="none" data-iso-ui="glass-projection-beams">
+          <g
+            pointerEvents="none"
+            data-iso-ui="glass-projection-beams"
+            style={{ opacity: glassBodyOpacity, transition: 'opacity 220ms ease' }}
+          >
             {anchors.map((anchor, aIdx) => {
               const topPt = resolveGlassBeamTopIso(anchor.centerIso, rect);
               const topY = topPt.y + sheetLiftY;
@@ -1955,7 +2294,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
           }
         >
           {showBody && (
-            <>
+            <g style={{ opacity: glassBodyOpacity, transition: 'opacity 220ms ease' }}>
               {/* Thin 4px frosted glass prism rim */}
               <path
                 d={glassLeftRim}
@@ -2054,7 +2393,34 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
                   pointerEvents="none"
                 />
               )}
-            </>
+
+              {/* Vivid Spec Lens Glow Outline on Floating Glass Rim */}
+              {lensGlowColor && (
+                <path
+                  d={glassTopFace}
+                  fill="none"
+                  stroke={lensGlowColor}
+                  strokeWidth={2.6}
+                  strokeLinejoin="round"
+                  pointerEvents="none"
+                  style={{
+                    filter: `drop-shadow(0 0 8px ${hexToRgba(lensGlowColor, 0.72)})`,
+                  }}
+                />
+              )}
+
+              {/* Crisp I/O Trace Focus Outline on Floating Glass Rim */}
+              {!lensGlowColor && isTraceFocus && (
+                <path
+                  d={glassTopFace}
+                  fill="none"
+                  stroke={isDark ? '#F8FAFC' : '#0F172A'}
+                  strokeWidth={2.6}
+                  strokeLinejoin="round"
+                  pointerEvents="none"
+                />
+              )}
+            </g>
           )}
 
           {/* Sleek Counter-Transformed Floating `[TAG · SHORT LABEL +N 🔍]` Callout Pill */}
@@ -2063,7 +2429,39 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
               data-iso-ui="cad-callout-pill"
               data-glass-callout-pill="true"
               transform={`${getCadCounterTransform(glassPillAnchor.x, glassPillAnchor.y, cadViewPreset)} scale(${glassPillFactor.toFixed(3)}) translate(${(-glassPillW * 0.5).toFixed(1)}, ${(-glassPillH * 0.5).toFixed(1)})`}
+              style={{ opacity: glassPillOpacity, transition: 'opacity 220ms ease' }}
             >
+              {/* Spec Lens Numbered Square Marker (`1..N`) cleanly anchored at left side of glass pill */}
+              {lensBadgeNumber != null && lensGlowColor && (
+                <g transform={`translate(-22, ${(glassPillH * 0.5 - 9).toFixed(1)})`} pointerEvents="none">
+                  <rect
+                    x={0}
+                    y={0}
+                    width={18}
+                    height={18}
+                    rx={4.5}
+                    fill={lensGlowColor}
+                    stroke="#FFFFFF"
+                    strokeWidth={1.3}
+                    style={{
+                      filter: `drop-shadow(0 2px 6px ${hexToRgba(lensGlowColor, 0.55)})`,
+                    }}
+                  />
+                  <text
+                    x={9}
+                    y={12.6}
+                    textAnchor="middle"
+                    fill="#FFFFFF"
+                    fontSize={10.2}
+                    fontWeight={800}
+                    fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                    style={{ fontVariantNumeric: 'tabular-nums' }}
+                  >
+                    {lensBadgeNumber}
+                  </text>
+                </g>
+              )}
+
               <rect
                 x={0}
                 y={0}
@@ -2073,17 +2471,27 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
                 fill={
                   isFocused
                     ? '#0F172A'
-                    : isDark
-                      ? 'rgba(15, 23, 42, 0.94)'
-                      : 'rgba(255, 255, 255, 0.96)'
+                    : isTraceFocus && !lensGlowColor
+                      ? isDark
+                        ? '#F8FAFC'
+                        : '#0F172A'
+                      : isDark
+                        ? 'rgba(15, 23, 42, 0.94)'
+                        : 'rgba(255, 255, 255, 0.96)'
                 }
                 stroke={activeStrokeColor}
-                strokeWidth={isFocused ? 2.0 : isSelected || isHovered ? 1.7 : 1.3}
-                strokeDasharray={isFocused || isSelected ? undefined : '4 2'}
+                strokeWidth={
+                  lensGlowColor ? 2.0 : isFocused ? 2.0 : isSelected || isHovered ? 1.7 : 1.3
+                }
+                strokeDasharray={
+                  isFocused || isSelected || lensGlowColor || isTraceFocus ? undefined : '4 2'
+                }
                 style={{
-                  filter: isDark
-                    ? `drop-shadow(0 3px 10px ${glass.glow})`
-                    : 'drop-shadow(0 3px 8px rgba(15, 23, 42, 0.14))',
+                  filter: lensGlowColor
+                    ? `drop-shadow(0 3px 10px ${hexToRgba(lensGlowColor, 0.42)})`
+                    : isDark
+                      ? `drop-shadow(0 3px 10px ${glass.glow})`
+                      : 'drop-shadow(0 3px 8px rgba(15, 23, 42, 0.14))',
                 }}
               />
 
@@ -2134,7 +2542,17 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
               <text
                 x={14.5 + tagChipW + 4.5}
                 y={glassPillH * 0.5 + 3.3}
-                fill={isFocused ? '#FEF08A' : isDark ? '#F8FAFC' : '#0F172A'}
+                fill={
+                  isFocused
+                    ? '#FEF08A'
+                    : isTraceFocus && !lensGlowColor
+                      ? isDark
+                        ? '#0F172A'
+                        : '#FFFFFF'
+                      : isDark
+                        ? '#F8FAFC'
+                        : '#0F172A'
+                }
                 fontSize={glassFontPx}
                 fontWeight={700}
                 letterSpacing="0.025em"
@@ -2189,6 +2607,27 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
                       color={isFocused ? '#FBBF24' : glass.stroke}
                     />
                   </g>
+                </g>
+              )}
+
+              {/* Governing Spec Color Dots (up to 4) cleanly aligned at right end of glass pill */}
+              {visibleSpecDots.length > 0 && (
+                <g
+                  data-iso-ui="spec-dots"
+                  transform={`translate(${14.5 + tagChipW + 8 + labelTextW + (countPillW > 0 ? countPillW + 4 : 0) + zoomIconW + 3}, ${(glassPillH * 0.5).toFixed(1)})`}
+                  pointerEvents="none"
+                >
+                  {visibleSpecDots.map((dotColor, dIdx) => (
+                    <circle
+                      key={`${dotColor}-${dIdx}`}
+                      cx={3.2 + dIdx * 8.0}
+                      cy={0}
+                      r={3.2}
+                      fill={dotColor}
+                      stroke="#FFFFFF"
+                      strokeWidth={1.1}
+                    />
+                  ))}
                 </g>
               )}
             </g>
@@ -2385,7 +2824,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
   const countPillW = countText ? Math.max(22, countText.length * 5.6 + 8) : 0;
   const zoomIconW = canDrill ? 15 : 0;
   const calloutW =
-    15 + labelTextW + (countPillW > 0 ? countPillW + 4 : 0) + zoomIconW + 6;
+    15 + labelTextW + (countPillW > 0 ? countPillW + 4 : 0) + zoomIconW + specDotsSectionW + 6;
   const calloutH = isMacroAssembly ? 21 : 19;
 
   const componentTopZ = isMacroAssembly
@@ -2419,6 +2858,9 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
     return null;
   }
 
+  const groundBodyOpacity = traceDimmed ? 0.24 : isDimmed ? 0.58 : 1;
+  const groundPillOpacity = traceDimmed ? 0.34 : isDimmed ? 0.58 : 1;
+
   return (
     <g
       data-entity-id={showBody ? entity.id : undefined}
@@ -2430,14 +2872,13 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
       data-pcb-kind={showBody && isMacroAssembly ? pcb.kind : undefined}
       data-io-focused={showBody && isFocused ? 'true' : undefined}
       data-io-active={showBody && isActive ? 'true' : undefined}
+      data-lens-badge={lensBadgeNumber != null ? lensBadgeNumber : undefined}
       data-collapsed={showBody && canDrill ? 'true' : undefined}
       data-preview-count={
         showBody && previewChildren.length > 0 ? previewChildren.length : undefined
       }
       style={{
         cursor: 'pointer',
-        opacity: isDimmed ? 0.58 : 1,
-        transition: 'opacity 220ms ease',
       }}
       onClick={(e) => {
         e.stopPropagation();
@@ -2461,11 +2902,13 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
               : 'translateY(0px)',
           transition: 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
           filter: showBody
-            ? isFocused
-              ? 'drop-shadow(0 8px 16px rgba(245, 158, 11, 0.5))'
-              : isSelected
-                ? `drop-shadow(0 7px 14px ${hexToRgba(baseColor, 0.42)})`
-                : undefined
+            ? lensGlowColor
+              ? `drop-shadow(0 0 12px ${hexToRgba(lensGlowColor, 0.52)})`
+              : isFocused
+                ? 'drop-shadow(0 8px 16px rgba(245, 158, 11, 0.5))'
+                : isSelected
+                  ? `drop-shadow(0 7px 14px ${hexToRgba(baseColor, 0.42)})`
+                  : undefined
             : undefined,
         }}
       >
@@ -2473,7 +2916,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
         {/* L1 SPECIAL PHYSICAL-INTERCONNECT BRIDGE (Switch + Reinforced Slot) */}
         {/* ================================================================= */}
         {showBody && (
-          <>
+          <g style={{ opacity: groundBodyOpacity, transition: 'opacity 220ms ease' }}>
             {isPhysicalInterconnect ? (
           <>
             {/* Soft studio shadow beneath the interconnect bridge */}
@@ -3152,6 +3595,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
               archetype={archetype}
               visualKind={visualKind}
               isStackedCube={isStackedCube}
+              isSiliconDetailLevel={true}
               theme={theme}
               rect={l2MainChipRect}
               zBase={4.2}
@@ -3233,6 +3677,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
             archetype={archetype}
             visualKind={visualKind}
             isStackedCube={isStackedCube}
+            isSiliconDetailLevel={true}
             theme={theme}
             rect={rect}
             zBase={0}
@@ -3245,8 +3690,8 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
           />
         )}
 
-        {/* Active / Focused / Mutated PCB Footprint Halo Rings */}
-        {(isFocused || isActive || isSelected) && (
+        {/* Active / Focused / Mutated / Spec Lens / Trace Focus PCB Footprint Halo Rings */}
+        {(isFocused || isActive || isSelected) && !lensGlowColor && !isTraceFocus && (
           <path
             d={footprintOutlinePath}
             fill="none"
@@ -3254,6 +3699,29 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
             strokeWidth={isFocused ? 2.8 : 2.1}
             strokeLinejoin="round"
             className={isFocused ? 'iso-mutation-ring' : undefined}
+            pointerEvents="none"
+          />
+        )}
+        {lensGlowColor && (
+          <path
+            d={footprintOutlinePath}
+            fill="none"
+            stroke={lensGlowColor}
+            strokeWidth={2.6}
+            strokeLinejoin="round"
+            pointerEvents="none"
+            style={{
+              filter: `drop-shadow(0 0 8px ${hexToRgba(lensGlowColor, 0.72)})`,
+            }}
+          />
+        )}
+        {!lensGlowColor && isTraceFocus && (
+          <path
+            d={footprintOutlinePath}
+            fill="none"
+            stroke={isDark ? '#F8FAFC' : '#0F172A'}
+            strokeWidth={2.6}
+            strokeLinejoin="round"
             pointerEvents="none"
           />
         )}
@@ -3268,7 +3736,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
                 pointerEvents="none"
               />
             )}
-          </>
+          </g>
         )}
 
         {/* ================================================================= */}
@@ -3293,7 +3761,10 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
               macroPcbThickness + 13,
             );
             return (
-              <g transform={`translate(0, ${miniSwLiftY.toFixed(1)})`}>
+              <g
+                transform={`translate(0, ${miniSwLiftY.toFixed(1)})`}
+                style={{ opacity: groundPillOpacity, transition: 'opacity 220ms ease' }}
+              >
                 <g
                   data-iso-ui="cad-callout-pill"
                   data-mini-sw-pill="true"
@@ -3371,7 +3842,39 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
           <g
             data-iso-ui="cad-callout-pill"
             transform={`${getCadCounterTransform(calloutAnchor.x, calloutAnchor.y, cadViewPreset)} scale(${calloutFactor.toFixed(3)}) translate(${(-calloutW * 0.5).toFixed(1)}, ${(-calloutH * 0.5).toFixed(1)})`}
+            style={{ opacity: groundPillOpacity, transition: 'opacity 220ms ease' }}
           >
+            {/* Spec Lens Numbered Square Marker (`1..N`) cleanly anchored at left side of pill */}
+            {lensBadgeNumber != null && lensGlowColor && (
+              <g transform={`translate(-22, ${(calloutH * 0.5 - 9).toFixed(1)})`} pointerEvents="none">
+                <rect
+                  x={0}
+                  y={0}
+                  width={18}
+                  height={18}
+                  rx={4.5}
+                  fill={lensGlowColor}
+                  stroke="#FFFFFF"
+                  strokeWidth={1.3}
+                  style={{
+                    filter: `drop-shadow(0 2px 6px ${hexToRgba(lensGlowColor, 0.55)})`,
+                  }}
+                />
+                <text
+                  x={9}
+                  y={12.6}
+                  textAnchor="middle"
+                  fill="#FFFFFF"
+                  fontSize={10.2}
+                  fontWeight={800}
+                  fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                  style={{ fontVariantNumeric: 'tabular-nums' }}
+                >
+                  {lensBadgeNumber}
+                </text>
+              </g>
+            )}
+
             <rect
               x={0}
               y={0}
@@ -3381,26 +3884,36 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
               fill={
                 isFocused
                   ? '#0F172A'
-                  : isDark
-                    ? 'rgba(15, 23, 42, 0.96)'
-                    : '#FFFFFF'
+                  : isTraceFocus && !lensGlowColor
+                    ? isDark
+                      ? '#F8FAFC'
+                      : '#0F172A'
+                    : isDark
+                      ? 'rgba(15, 23, 42, 0.96)'
+                      : '#FFFFFF'
               }
               stroke={
-                isFocused
-                  ? '#FBBF24'
-                  : isSelected || isHovered || isActive
-                    ? baseColor
-                    : isDark
-                      ? '#334155'
-                      : '#CBD5E1'
+                lensGlowColor
+                  ? lensGlowColor
+                  : isFocused
+                    ? '#FBBF24'
+                    : isSelected || isHovered || isActive
+                      ? baseColor
+                      : isDark
+                        ? '#334155'
+                        : '#CBD5E1'
               }
-              strokeWidth={isFocused ? 2.0 : isSelected || isHovered ? 1.65 : 1.1}
+              strokeWidth={
+                lensGlowColor ? 2.0 : isFocused ? 2.0 : isSelected || isHovered ? 1.65 : 1.1
+              }
               style={{
-                filter: isFocused
-                  ? 'drop-shadow(0 4px 10px rgba(245, 158, 11, 0.5))'
-                  : isDark
-                    ? 'drop-shadow(0 3px 8px rgba(2, 6, 23, 0.65))'
-                    : 'drop-shadow(0 3px 8px rgba(15, 23, 42, 0.12))',
+                filter: lensGlowColor
+                  ? `drop-shadow(0 3px 10px ${hexToRgba(lensGlowColor, 0.42)})`
+                  : isFocused
+                    ? 'drop-shadow(0 4px 10px rgba(245, 158, 11, 0.5))'
+                    : isDark
+                      ? 'drop-shadow(0 3px 8px rgba(2, 6, 23, 0.65))'
+                      : 'drop-shadow(0 3px 8px rgba(15, 23, 42, 0.12))',
               }}
             />
 
@@ -3420,14 +3933,27 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
                 cx={8.5}
                 cy={calloutH * 0.5}
                 r={3.1}
-                fill={compareRole ? COMPARE_THEME[compareRole] : kindMeta.calloutDotColor}
+                fill={
+                  lensGlowColor ??
+                  (compareRole ? COMPARE_THEME[compareRole] : kindMeta.calloutDotColor)
+                }
               />
             )}
 
             <text
               x={15.5}
               y={calloutH * 0.5 + 3.3}
-              fill={isFocused ? '#FEF08A' : isDark ? '#F8FAFC' : '#0F172A'}
+              fill={
+                isFocused
+                  ? '#FEF08A'
+                  : isTraceFocus && !lensGlowColor
+                    ? isDark
+                      ? '#0F172A'
+                      : '#FFFFFF'
+                    : isDark
+                      ? '#F8FAFC'
+                      : '#0F172A'
+              }
               fontSize={calloutFontPx}
               fontWeight={700}
               letterSpacing="0.03em"
@@ -3482,6 +4008,27 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
                     color={isFocused ? '#FBBF24' : isDark ? '#93C5FD' : '#2563EB'}
                   />
                 </g>
+              </g>
+            )}
+
+            {/* Governing Spec Color Dots (up to 4) cleanly aligned at right end of callout pill */}
+            {visibleSpecDots.length > 0 && (
+              <g
+                data-iso-ui="spec-dots"
+                transform={`translate(${15.5 + labelTextW + (countPillW > 0 ? countPillW + 4 : 0) + zoomIconW + 3}, ${(calloutH * 0.5).toFixed(1)})`}
+                pointerEvents="none"
+              >
+                {visibleSpecDots.map((dotColor, dIdx) => (
+                  <circle
+                    key={`${dotColor}-${dIdx}`}
+                    cx={3.2 + dIdx * 8.0}
+                    cy={0}
+                    r={3.2}
+                    fill={dotColor}
+                    stroke="#FFFFFF"
+                    strokeWidth={1.1}
+                  />
+                ))}
               </g>
             )}
           </g>

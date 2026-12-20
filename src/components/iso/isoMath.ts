@@ -190,6 +190,48 @@ export function pointsToSvgPath(pts: IsoPoint[], closed = true): string {
   return segments.join(' ');
 }
 
+/**
+ * Sample a point along a polyline `offsetPx` away from its start (`fromStart = true`)
+ * or end (`fromStart = false`), clamped cleanly to `[minFrac, maxFrac]` of total
+ * polyline length so port badges sit clearly outside their endpoint block pill.
+ */
+export function samplePointAlongPolyline(
+  pts: IsoPoint[],
+  fromStart: boolean,
+  offsetPx = 52,
+  minFrac = 0.18,
+  maxFrac = 0.55,
+): IsoPoint | null {
+  if (pts.length === 0) return null;
+  if (pts.length === 1) return pts[0];
+
+  const ordered = fromStart ? pts : [...pts].reverse();
+  let totalLen = 0;
+  for (let i = 1; i < ordered.length; i++) {
+    totalLen += Math.hypot(ordered[i].x - ordered[i - 1].x, ordered[i].y - ordered[i - 1].y);
+  }
+  if (totalLen < 1e-3) return ordered[0];
+
+  const minDist = totalLen * Math.max(0, Math.min(1, minFrac));
+  const maxDist = totalLen * Math.max(minFrac, Math.min(1, maxFrac));
+  const targetDist = Math.max(minDist, Math.min(maxDist, offsetPx));
+  let walked = 0;
+  for (let i = 1; i < ordered.length; i++) {
+    const a = ordered[i - 1];
+    const b = ordered[i];
+    const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+    if (walked + segLen >= targetDist && segLen > 1e-4) {
+      const t = (targetDist - walked) / segLen;
+      return {
+        x: a.x + (b.x - a.x) * t,
+        y: a.y + (b.y - a.y) * t,
+      };
+    }
+    walked += segLen;
+  }
+  return ordered[ordered.length - 1];
+}
+
 export interface PlaneThemeEntry {
   color: string;
   label: string;

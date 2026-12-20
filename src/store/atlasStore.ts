@@ -31,6 +31,7 @@ import {
 export type PlaybackSpeed = 0.5 | 1 | 2;
 export type ViewMode = 'iso' | 'micro';
 export type CadViewPreset = 'isometric' | 'top-down' | 'side-stack';
+export type InspectorTab = 'io' | 'spec' | 'matrix';
 export type { ThemeMode };
 
 export interface AtlasState {
@@ -64,6 +65,13 @@ export interface AtlasState {
   showCalloutLabels: boolean;
   livePacketsActive: boolean;
   cadViewPreset: CadViewPreset;
+
+  activeSpecLensId: string | null;
+  hoverSpecLensId: string | null;
+  hoverMatrixEntityId: string | null;
+  showSpecDots: boolean;
+  inspectorTab: InspectorTab;
+  zoomToFocusNonce: number;
 
   searchOpen: boolean;
   flowPickerOpen: boolean;
@@ -116,6 +124,14 @@ export interface AtlasState {
   setLivePacketsActive: (active: boolean) => void;
   setCadViewPreset: (preset: CadViewPreset) => void;
   resetCadView: () => void;
+
+  setActiveSpecLensId: (specId: string | null) => void;
+  setHoverSpecLensId: (specId: string | null) => void;
+  setHoverMatrixEntityId: (entityId: string | null) => void;
+  setShowSpecDots: (show: boolean) => void;
+  setInspectorTab: (tab: InspectorTab) => void;
+  triggerZoomToSelection: () => void;
+  clearTraceAndLens: () => void;
 
   setSearchOpen: (open: boolean) => void;
   setFlowPickerOpen: (open: boolean) => void;
@@ -549,6 +565,13 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   livePacketsActive: true,
   cadViewPreset: 'isometric',
 
+  activeSpecLensId: null,
+  hoverSpecLensId: null,
+  hoverMatrixEntityId: null,
+  showSpecDots: true,
+  inspectorTab: 'io',
+  zoomToFocusNonce: 0,
+
   searchOpen: false,
   flowPickerOpen: false,
   comparePickerOpen: false,
@@ -611,13 +634,16 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   locateEntityOnCanvas: (entityId) => {
     const { entities, zoomEntityId } = get();
     const nextZoom = resolveSafeZoomEntityId(entities, zoomEntityId, entityId, 'auto');
-    set({
+    set((state) => ({
       zoomEntityId: nextZoom,
       layoutMode: 'auto',
       selectedEntityId: entityId,
       selectedBusId: null,
       inspectorOpen: true,
-    });
+      activeSpecLensId: state.inspectorTab === 'matrix' ? state.activeSpecLensId : null,
+      inspectorTab: state.inspectorTab === 'matrix' ? 'matrix' : 'io',
+      zoomToFocusNonce: state.zoomToFocusNonce + 1,
+    }));
   },
 
   zoomOut: () => {
@@ -640,29 +666,51 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   },
 
   selectEntity: (entityId) =>
-    set((state) => ({
-      selectedEntityId: entityId,
-      selectedBusId: entityId ? null : state.selectedBusId,
-      inspectorOpen: entityId ? true : state.inspectorOpen,
-    })),
+    set((state) => {
+      if (entityId === null) {
+        return { selectedEntityId: null };
+      }
+      const keepMatrix = state.inspectorTab === 'matrix';
+      return {
+        selectedEntityId: entityId,
+        selectedBusId: null,
+        inspectorOpen: true,
+        activeSpecLensId: keepMatrix ? state.activeSpecLensId : null,
+        inspectorTab: keepMatrix ? 'matrix' : 'io',
+      };
+    }),
 
   selectBus: (busId) =>
-    set((state) => ({
-      selectedBusId: busId,
-      selectedEntityId: busId ? null : state.selectedEntityId,
-      inspectorOpen: busId ? true : state.inspectorOpen,
-    })),
+    set((state) => {
+      if (busId === null) {
+        return { selectedBusId: null };
+      }
+      const keepMatrix = state.inspectorTab === 'matrix';
+      return {
+        selectedBusId: busId,
+        selectedEntityId: null,
+        inspectorOpen: true,
+        activeSpecLensId: keepMatrix ? state.activeSpecLensId : null,
+        inspectorTab: keepMatrix ? 'matrix' : 'io',
+      };
+    }),
 
   selectFromSearch: (kind, id, suggestedZoomId) => {
     const { entities, buses, zoomEntityId, layoutMode } = get();
     if (kind === 'entity') {
       const nextZoom = resolveSafeZoomEntityId(entities, zoomEntityId, id, 'auto');
-      set({
-        selectedEntityId: id,
-        selectedBusId: null,
-        zoomEntityId: nextZoom,
-        layoutMode: nextZoom === zoomEntityId ? layoutMode : 'auto',
-        inspectorOpen: true,
+      set((state) => {
+        const keepMatrix = state.inspectorTab === 'matrix';
+        return {
+          selectedEntityId: id,
+          selectedBusId: null,
+          zoomEntityId: nextZoom,
+          layoutMode: nextZoom === zoomEntityId ? layoutMode : 'auto',
+          inspectorOpen: true,
+          activeSpecLensId: keepMatrix ? state.activeSpecLensId : null,
+          inspectorTab: keepMatrix ? 'matrix' : 'io',
+          zoomToFocusNonce: state.zoomToFocusNonce + 1,
+        };
       });
       return;
     }
@@ -692,12 +740,18 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
     };
 
     const targetZoom = resolveEndpointZoom();
-    set({
-      selectedBusId: id,
-      selectedEntityId: null,
-      zoomEntityId: targetZoom,
-      layoutMode: targetZoom === zoomEntityId ? layoutMode : 'auto',
-      inspectorOpen: true,
+    set((state) => {
+      const keepMatrix = state.inspectorTab === 'matrix';
+      return {
+        selectedBusId: id,
+        selectedEntityId: null,
+        zoomEntityId: targetZoom,
+        layoutMode: targetZoom === zoomEntityId ? layoutMode : 'auto',
+        inspectorOpen: true,
+        activeSpecLensId: keepMatrix ? state.activeSpecLensId : null,
+        inspectorTab: keepMatrix ? 'matrix' : 'io',
+        zoomToFocusNonce: state.zoomToFocusNonce + 1,
+      };
     });
   },
 
@@ -966,6 +1020,39 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       xrayMode: false,
       showHeatsink: false,
       showCalloutLabels: true,
+      activeSpecLensId: null,
+      hoverSpecLensId: null,
+      hoverMatrixEntityId: null,
+    }),
+
+  setActiveSpecLensId: (specId) =>
+    set((state) => ({
+      activeSpecLensId: specId,
+      inspectorOpen: specId !== null ? true : state.inspectorOpen,
+      inspectorTab:
+        specId !== null && state.inspectorTab !== 'matrix'
+          ? 'spec'
+          : state.inspectorTab,
+    })),
+
+  setHoverSpecLensId: (specId) => set({ hoverSpecLensId: specId }),
+
+  setHoverMatrixEntityId: (entityId) => set({ hoverMatrixEntityId: entityId }),
+
+  setShowSpecDots: (show) => set({ showSpecDots: show }),
+
+  setInspectorTab: (tab) => set({ inspectorTab: tab }),
+
+  triggerZoomToSelection: () =>
+    set((state) => ({ zoomToFocusNonce: state.zoomToFocusNonce + 1 })),
+
+  clearTraceAndLens: () =>
+    set({
+      activeSpecLensId: null,
+      hoverSpecLensId: null,
+      hoverMatrixEntityId: null,
+      selectedEntityId: null,
+      selectedBusId: null,
     }),
 
   setSearchOpen: (open) => set({ searchOpen: open }),

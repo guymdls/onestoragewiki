@@ -35,6 +35,7 @@ export {
 export { IsoDrilledChassis, type IsoDrilledChassisProps } from './IsoDrilledChassis';
 export {
   IsoLink,
+  elevatePolylineY,
   renderMediumStyledTrace,
   type IsoLinkProps,
   type MediumTraceRenderOptions,
@@ -74,6 +75,7 @@ export {
   pointsToSvgPath,
   quantizeScale,
   resolveBusMedium,
+  samplePointAlongPolyline,
   shadeHexColor,
   toIso,
   truncateText,
