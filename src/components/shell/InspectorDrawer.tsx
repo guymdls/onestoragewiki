@@ -61,6 +61,7 @@ import { resolveWireStyleFamily } from '../iso/isoMath';
 import { resolveEntityStateVisual, StateVisualRenderer } from '../micro';
 import { OverviewPanel } from '../overview';
 import { CopyButton } from './CopyButton';
+import { SpecRichText } from './SpecRichText';
 import { buildEntityHierarchy, getInterconnectMediumMeta } from './interconnectMeta';
 import { planeColor, planeTint, PLANE_META } from './planeMeta';
 
@@ -797,9 +798,16 @@ export function InspectorDrawer({
               : null;
 
   const selectedBusMediumMeta = getInterconnectMediumMeta(selectedBus?.medium);
+  const overlayContextEntityId =
+    effectiveMode === 'entity'
+      ? selectedEntity?.id ?? null
+      : effectiveMode === 'step'
+        ? currentStep?.focusEntityId ?? null
+        : null;
 
   return (
     <aside
+      data-inspector-drawer="true"
       aria-label="Architecture and specification inspector"
       className={`relative z-20 flex w-full min-w-0 shrink-0 flex-col rounded-t-2xl border-t border-slate-200 bg-white/95 shadow-[0_-10px_30px_-12px_rgba(15,23,42,0.25)] backdrop-blur-md dark:border-slate-800 dark:bg-[#0F172A]/95 dark:shadow-[0_-10px_30px_-12px_rgba(0,0,0,0.6)] lg:h-full lg:max-h-none lg:w-[344px] xl:w-[360px] lg:rounded-none lg:border-l lg:border-t-0 lg:shadow-none ${
         sheetExpanded ? 'h-[55%] max-h-[65vh]' : 'h-auto'
@@ -1027,7 +1035,10 @@ export function InspectorDrawer({
 
                   <div>
                     <h2 className="font-display text-sm font-semibold leading-snug text-slate-900 dark:text-slate-100">
-                      {currentStep.title}
+                      <SpecRichText
+                        text={currentStep.title}
+                        contextEntityId={currentStep.focusEntityId}
+                      />
                     </h2>
                     {stepFocusLocation && (
                       <div
@@ -1052,7 +1063,10 @@ export function InspectorDrawer({
                       </div>
                     )}
                     <p className="mt-1 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
-                      {currentStep.explanation}
+                      <SpecRichText
+                        text={currentStep.explanation}
+                        contextEntityId={currentStep.focusEntityId}
+                      />
                     </p>
                   </div>
 
@@ -1103,10 +1117,20 @@ export function InspectorDrawer({
                         Live State Micro-View &bull; {visualTargetEntity.shortLabel}
                       </span>
                     </div>
+                    {resolvedVisual.isPatchedThisStep && resolvedVisual.activePatchSummary && (
+                      <div className="flex items-start gap-2 rounded-lg border border-blue-500/35 bg-blue-500/10 px-2.5 py-1.5 text-[11.5px] text-blue-900 dark:border-blue-400/35 dark:bg-blue-500/15 dark:text-blue-100">
+                        <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
+                        <span className="leading-snug">
+                          <SpecRichText
+                            text={resolvedVisual.activePatchSummary}
+                            contextEntityId={visualTargetEntity.id}
+                          />
+                        </span>
+                      </div>
+                    )}
                     <StateVisualRenderer
                       visual={resolvedVisual.visual}
                       title={visualTargetEntity.name}
-                      activePatchSummary={resolvedVisual.activePatchSummary}
                       isPatchedThisStep={resolvedVisual.isPatchedThisStep}
                       sourceCitation={visualTargetEntity.sourceCitation}
                       paramValues={paramValues}
@@ -1129,13 +1153,18 @@ export function InspectorDrawer({
                           key={`${branch.label}:${branch.targetStepId}`}
                           type="button"
                           onClick={() => onJumpToStep(branch.targetStepId)}
-                          title={branch.condition}
-                          className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-800 transition-colors hover:bg-amber-500/20 dark:text-amber-200"
+                          className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-left text-[11px] font-medium text-amber-800 transition-colors hover:bg-amber-500/20 dark:text-amber-200"
                         >
-                          <CornerDownRight className="h-3 w-3" />
+                          <CornerDownRight className="h-3 w-3 shrink-0" />
                           <span>{branch.label}</span>
-                          <span className="font-mono text-[10px] opacity-75">
-                            ({branch.condition})
+                          <span className="font-mono text-[10px] opacity-80">
+                            (
+                            <SpecRichText
+                              text={branch.condition}
+                              contextEntityId={currentStep.focusEntityId}
+                              hoverOnly
+                            />
+                            )
                           </span>
                         </button>
                       ))}
@@ -1528,7 +1557,10 @@ export function InspectorDrawer({
                   </div>
 
                   <p className="line-clamp-2 text-[11.5px] leading-snug text-slate-700 dark:text-slate-300">
-                    {selectedEntity.summary}
+                    <SpecRichText
+                      text={selectedEntity.summary}
+                      contextEntityId={selectedEntity.id}
+                    />
                   </p>
                 </section>
 
@@ -1680,7 +1712,11 @@ export function InspectorDrawer({
                                             </span>
                                           </span>
                                           <span className="truncate font-mono text-[11px] font-semibold text-slate-900 group-hover:text-blue-700 group-hover:underline dark:text-slate-100 dark:group-hover:text-blue-300">
-                                            {busTitle}
+                                            <SpecRichText
+                                              text={busTitle}
+                                              contextEntityId={selectedEntity.id}
+                                              hoverOnly
+                                            />
                                           </span>
                                         </button>
 
@@ -1722,7 +1758,10 @@ export function InspectorDrawer({
                                           <div className="flex flex-wrap items-center gap-1 font-mono text-[9.5px] text-slate-500 dark:text-slate-400">
                                             {protoTag && (
                                               <span className="truncate max-w-[140px]">
-                                                {protoTag}
+                                                <SpecRichText
+                                                  text={protoTag}
+                                                  contextEntityId={selectedEntity.id}
+                                                />
                                               </span>
                                             )}
                                             {item.bus.bandwidth && (
@@ -1738,6 +1777,14 @@ export function InspectorDrawer({
                                               </span>
                                             )}
                                           </div>
+                                          {item.bus.summary && (
+                                            <p className="line-clamp-1 text-[10.5px] leading-snug text-slate-500 dark:text-slate-400">
+                                              <SpecRichText
+                                                text={item.bus.summary}
+                                                contextEntityId={selectedEntity.id}
+                                              />
+                                            </p>
+                                          )}
                                         </div>
 
                                         <button
@@ -1827,7 +1874,10 @@ export function InspectorDrawer({
                             {spec.label}
                           </dt>
                           <dd className="mt-0.5 break-words font-mono text-[11px] font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                            {spec.value}
+                            <SpecRichText
+                              text={spec.value}
+                              contextEntityId={selectedEntity.id}
+                            />
                           </dd>
                         </div>
                       ))}
@@ -1900,7 +1950,10 @@ export function InspectorDrawer({
                           Architecture Notes
                         </div>
                         <p className="whitespace-pre-line text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                          {selectedEntity.deepDetails}
+                          <SpecRichText
+                            text={selectedEntity.deepDetails}
+                            contextEntityId={selectedEntity.id}
+                          />
                         </p>
                       </div>
                     )}
@@ -1984,7 +2037,10 @@ export function InspectorDrawer({
 
                             {child.summary && (
                               <p className="mt-1.5 line-clamp-2 text-[11px] leading-snug text-slate-600 dark:text-slate-300">
-                                {child.summary}
+                                <SpecRichText
+                                  text={child.summary}
+                                  contextEntityId={child.id}
+                                />
                               </p>
                             )}
 
@@ -2224,7 +2280,7 @@ export function InspectorDrawer({
 
                   {/* Summary */}
                   <p className="text-xs leading-relaxed text-slate-700 dark:text-slate-300">
-                    {selectedBus.summary}
+                    <SpecRichText text={selectedBus.summary} />
                   </p>
 
                   {/* Visual OSI / Protocol Layer Stack */}
@@ -2259,7 +2315,7 @@ export function InspectorDrawer({
                                 L{layerNum}
                               </span>
                               <span className="min-w-0 flex-1 break-words font-mono text-[11px] font-medium text-slate-800 dark:text-slate-200">
-                                {layer}
+                                <SpecRichText text={layer} />
                               </span>
                             </div>
                           );
@@ -2329,10 +2385,20 @@ export function InspectorDrawer({
                     Live State Micro-View &bull; {visualTargetEntity.shortLabel}
                   </span>
                 </div>
+                {resolvedVisual.isPatchedThisStep && resolvedVisual.activePatchSummary && (
+                  <div className="flex items-start gap-2 rounded-lg border border-blue-500/35 bg-blue-500/10 px-2.5 py-1.5 text-[11.5px] text-blue-900 dark:border-blue-400/35 dark:bg-blue-500/15 dark:text-blue-100">
+                    <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
+                    <span className="leading-snug">
+                      <SpecRichText
+                        text={resolvedVisual.activePatchSummary}
+                        contextEntityId={visualTargetEntity.id}
+                      />
+                    </span>
+                  </div>
+                )}
                 <StateVisualRenderer
                   visual={resolvedVisual.visual}
                   title={visualTargetEntity.name}
-                  activePatchSummary={resolvedVisual.activePatchSummary}
                   isPatchedThisStep={resolvedVisual.isPatchedThisStep}
                   sourceCitation={visualTargetEntity.sourceCitation}
                   paramValues={paramValues}
@@ -2380,7 +2446,10 @@ export function InspectorDrawer({
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="min-w-0 break-words font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                            {overlay.sectionRef}
+                            <SpecRichText
+                              text={overlay.sectionRef}
+                              contextEntityId={overlayContextEntityId}
+                            />
                           </span>
                           <span
                             className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
@@ -2410,7 +2479,10 @@ export function InspectorDrawer({
                                     className="align-top hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
                                   >
                                     <td className="px-2 py-1.5 font-mono font-semibold text-slate-900 dark:text-slate-100">
-                                      {field.name}
+                                      <SpecRichText
+                                        text={field.name}
+                                        contextEntityId={overlayContextEntityId}
+                                      />
                                     </td>
                                     <td className="px-2 py-1.5 font-mono tabular-nums text-blue-700 dark:text-blue-300">
                                       {field.offset ?? '—'}
@@ -2422,7 +2494,10 @@ export function InspectorDrawer({
                                       {field.value ?? field.access ?? '—'}
                                     </td>
                                     <td className="px-2 py-1.5 text-slate-600 dark:text-slate-300">
-                                      {field.description}
+                                      <SpecRichText
+                                        text={field.description}
+                                        contextEntityId={overlayContextEntityId}
+                                      />
                                     </td>
                                   </tr>
                                 ))}
@@ -2433,7 +2508,10 @@ export function InspectorDrawer({
 
                         {overlay.notes && (
                           <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
-                            {overlay.notes}
+                            <SpecRichText
+                              text={overlay.notes}
+                              contextEntityId={overlayContextEntityId}
+                            />
                           </p>
                         )}
 
@@ -2516,7 +2594,7 @@ export function InspectorDrawer({
                           {activeSpecEntry.fullName}
                         </h2>
                         <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                          {activeSpecEntry.summary}
+                          <SpecRichText text={activeSpecEntry.summary} />
                         </p>
                       </div>
                     </div>
@@ -2578,12 +2656,18 @@ export function InspectorDrawer({
                               </div>
                               {summaryInfo.sectionRef && (
                                 <div className="font-mono text-[11px] font-medium text-slate-800 dark:text-slate-200">
-                                  {summaryInfo.sectionRef}
+                                  <SpecRichText
+                                    text={summaryInfo.sectionRef}
+                                    contextEntityId={ent.id}
+                                  />
                                 </div>
                               )}
                               {summaryInfo.note && (
                                 <p className="text-[11px] leading-snug text-slate-600 dark:text-slate-300">
-                                  {summaryInfo.note}
+                                  <SpecRichText
+                                    text={summaryInfo.note}
+                                    contextEntityId={ent.id}
+                                  />
                                 </p>
                               )}
                             </div>

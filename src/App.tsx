@@ -10,11 +10,14 @@ import {
   StepScrubber,
   TopBar,
 } from './components/shell';
+import { SpecGlossaryProvider } from './components/shell/SpecGlossaryContext';
 import { APP_NAME, HOME_HREF, HOME_LABEL } from './config/app';
 import {
   buildSpecCatalog,
   getVisibleEntityIdsForView,
 } from './lib/specTrace';
+import { loadAtlasRegistry } from './registry/loader';
+import type { AtlasDataset } from './schema/atlas';
 import {
   computeCompareHighlight,
   getMutatedEntityIdsForStep,
@@ -164,6 +167,28 @@ export function App() {
   const specCatalog = useMemo(
     () => buildSpecCatalog(entities, buses),
     [entities, buses],
+  );
+
+  const registryGlossary = useMemo(
+    () => loadAtlasRegistry().glossary ?? [],
+    [],
+  );
+
+  const glossaryDataset = useMemo<AtlasDataset>(
+    () => ({
+      entities,
+      buses,
+      flows,
+      glossary: registryGlossary,
+    }),
+    [entities, buses, flows, registryGlossary],
+  );
+
+  const handleGlossaryNavigateToEntity = useCallback(
+    (entityId: string) => {
+      locateEntityOnCanvas(entityId);
+    },
+    [locateEntityOnCanvas],
   );
 
   const activeFlow = useMemo(
@@ -336,7 +361,12 @@ export function App() {
       if (!state.activeFlowId) return;
 
       if (e.code === 'Space') {
-        if (target && (target.tagName === 'BUTTON' || target.tagName === 'A')) {
+        if (
+          target &&
+          (target.tagName === 'BUTTON' ||
+            target.tagName === 'A' ||
+            target.getAttribute('role') === 'button')
+        ) {
           return;
         }
         e.preventDefault();
@@ -355,7 +385,12 @@ export function App() {
   }, []);
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-canvas text-ink">
+    <SpecGlossaryProvider
+      dataset={glossaryDataset}
+      theme={theme}
+      onNavigateToEntity={handleGlossaryNavigateToEntity}
+    >
+      <div className="flex h-screen w-screen flex-col overflow-hidden bg-canvas text-ink">
       {/* Top Toolbar */}
       <TopBar
         title={APP_NAME}
@@ -651,7 +686,8 @@ export function App() {
         mode="compare"
         onSelectFlow={(flowId) => setCompareFlowId(flowId)}
       />
-    </div>
+      </div>
+    </SpecGlossaryProvider>
   );
 }
 

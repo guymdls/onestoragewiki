@@ -633,10 +633,72 @@ export const FlowSchema: z.ZodType<Flow> = z.object({
   sourceCitation: nonEmptyString,
 });
 
+export const GlossaryTermKindValues = [
+  'requirement-id',
+  'register-field',
+  'command-log',
+  'protocol-concept',
+] as const;
+
+export type GlossaryTermKind = (typeof GlossaryTermKindValues)[number];
+export const GlossaryTermKindSchema = z.enum(GlossaryTermKindValues);
+
+export interface GlossaryTerm {
+  id: string;
+  term: string;
+  aliases?: string[];
+  prefixPattern?: string;
+  kind: GlossaryTermKind;
+  fullName: string;
+  meaning: string;
+  bitsOrValues?: string;
+  specName: string;
+  sectionRef?: string;
+  sourceCitation: string;
+  relatedEntityIds?: string[];
+}
+
+const kebabCaseId = nonEmptyString.regex(
+  /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
+  'Must be a kebab-case identifier (lowercase alphanumeric segments separated by hyphens)',
+);
+
+const uppercasePrefixPattern = nonEmptyString.regex(
+  /^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*$/,
+  'Must be an uppercase family prefix (e.g. "EREC", "SMART", "DSSD-AEN")',
+);
+
+export const GlossaryTermSchema: z.ZodType<GlossaryTerm> = z
+  .object({
+    id: kebabCaseId,
+    term: nonEmptyString,
+    aliases: z.array(nonEmptyString).optional(),
+    prefixPattern: uppercasePrefixPattern.optional(),
+    kind: GlossaryTermKindSchema,
+    fullName: nonEmptyString,
+    meaning: nonEmptyString,
+    bitsOrValues: z.string().optional(),
+    specName: nonEmptyString,
+    sectionRef: z.string().optional(),
+    sourceCitation: nonEmptyString,
+    relatedEntityIds: z.array(nonEmptyString).optional(),
+  })
+  .strict()
+  .superRefine((entry, ctx) => {
+    if (entry.prefixPattern && /-\d+$/.test(entry.term.trim())) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['prefixPattern'],
+        message: `Glossary term "${entry.id}" ("${entry.term}") is a numbered entry ending in "-<digits>" and must not declare prefixPattern "${entry.prefixPattern}"; move prefixPattern onto a family-level entry`,
+      });
+    }
+  });
+
 export interface AtlasDataset {
   entities: Entity[];
   buses: BusLink[];
   flows: Flow[];
+  glossary?: GlossaryTerm[];
 }
 
 export const AtlasDatasetSchema: z.ZodType<AtlasDataset> = z
@@ -644,6 +706,7 @@ export const AtlasDatasetSchema: z.ZodType<AtlasDataset> = z
     entities: z.array(EntitySchema),
     buses: z.array(BusLinkSchema),
     flows: z.array(FlowSchema),
+    glossary: z.array(GlossaryTermSchema).optional(),
   })
   .superRefine((dataset, ctx) => {
     const entityIds = new Set(dataset.entities.map((entity) => entity.id));
@@ -665,6 +728,41 @@ export const AtlasDatasetSchema: z.ZodType<AtlasDataset> = z
         }
       });
     });
+
+    if (dataset.glossary) {
+      const seenGlossaryIds = new Set<string>();
+      dataset.glossary.forEach((entry, termIdx) => {
+        if (seenGlossaryIds.has(entry.id)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['glossary', termIdx, 'id'],
+            message: `Duplicate glossary term ID "${entry.id}"`,
+          });
+        } else {
+          seenGlossaryIds.add(entry.id);
+        }
+
+        if (entry.sourceCitation.trim().length === 0) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['glossary', termIdx, 'sourceCitation'],
+            message: `Glossary term "${entry.id}" has empty sourceCitation`,
+          });
+        }
+
+        if (entry.relatedEntityIds) {
+          entry.relatedEntityIds.forEach((relEntityId, relIdx) => {
+            if (!entityIds.has(relEntityId)) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ['glossary', termIdx, 'relatedEntityIds', relIdx],
+                message: `Glossary term "${entry.id}" references dangling relatedEntityId "${relEntityId}"`,
+              });
+            }
+          });
+        }
+      });
+    }
   });
 
 export const ManifestSpecCategoryValues = ['specification', 'book', 'links'] as const;

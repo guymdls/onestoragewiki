@@ -24,6 +24,7 @@ import {
   type EntityLocationInfo,
 } from '../../lib/flowPath';
 import type { BusLink, Entity, FlowStep, PlaneId } from '../../schema/atlas';
+import { SpecRichText } from '../shell/SpecRichText';
 import {
   CANVAS_PALETTE,
   INTERCONNECT_MEDIUM_LABELS,
@@ -1384,7 +1385,10 @@ export const IsoStepCaptionCard: React.FC<IsoStepCaptionCardProps> = ({
                 )}
               </div>
               <div className="mt-1 line-clamp-2 font-display text-[12px] font-semibold leading-snug">
-                {step.title}
+                <SpecRichText
+                  text={step.title}
+                  contextEntityId={step.focusEntityId}
+                />
               </div>
             </div>
 
@@ -1501,7 +1505,10 @@ export const IsoStepCaptionCard: React.FC<IsoStepCaptionCardProps> = ({
                   className="mt-1.5 line-clamp-2 text-[11px] leading-snug"
                   style={{ color: palette.mutedText }}
                 >
-                  {meta.why}
+                  <SpecRichText
+                    text={meta.why}
+                    contextEntityId={step.focusEntityId}
+                  />
                 </p>
               )}
             </>

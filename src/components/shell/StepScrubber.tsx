@@ -25,6 +25,7 @@ import {
   type FlowContextMode,
   type FlowViewMode,
 } from '../../store/atlasStore';
+import { SpecRichText } from './SpecRichText';
 import { usePopover } from './usePopover';
 
 export interface StepScrubberProps {
@@ -246,11 +247,12 @@ export function StepScrubber({
                 </span>
               ) : (
                 currentStep && (
-                  <span
-                    className="hidden min-w-0 flex-1 truncate text-[11px] text-slate-500 dark:text-slate-400 lg:inline"
-                    title={currentStep.title}
-                  >
-                    · {currentStep.title}
+                  <span className="hidden min-w-0 flex-1 truncate text-[11px] text-slate-500 dark:text-slate-400 lg:inline">
+                    ·{' '}
+                    <SpecRichText
+                      text={currentStep.title}
+                      contextEntityId={currentStep.focusEntityId}
+                    />
                   </span>
                 )
               )}

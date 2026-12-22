@@ -4,7 +4,7 @@ import {
   validateAtlasDataset,
   validateManifest,
 } from '../src/registry/loader';
-import type { AtlasDataset, AtlasManifest } from '../src/schema/atlas';
+import type { AtlasDataset, AtlasManifest, GlossaryTerm } from '../src/schema/atlas';
 
 function makeValidDataset(): AtlasDataset {
   return {
@@ -476,6 +476,102 @@ describe('validateAtlasDataset', () => {
     expect(result.errors.some((e) => e.includes('does not match target entity'))).toBe(true);
     expect(result.errors.some((e) => e.includes('unknown parameter key'))).toBe(true);
   });
+
+  it('accepts valid glossary entries and rejects duplicate IDs, blank citations, extra properties, and dangling relatedEntityIds', () => {
+    const validGlossary: GlossaryTerm[] = [
+      {
+        id: 'gloss-test-cc-en',
+        term: 'CC.EN',
+        aliases: ['EN'],
+        kind: 'register-field',
+        fullName: 'Controller Configuration Enable',
+        meaning: 'Enables the controller to process commands when transitioned from 0b to 1b.',
+        bitsOrValues: 'Bit 0 (RW): 0b = disabled, 1b = enabled',
+        specName: 'NVMe Base 2.4',
+        sectionRef: 'Section 3.1.4.5',
+        sourceCitation: 'NVMe Base 2.4, Section 3.1.4.5, p. 64',
+        relatedEntityIds: ['nvme-controller'],
+      },
+      {
+        id: 'gloss-test-erec-family',
+        term: 'EREC',
+        prefixPattern: 'EREC',
+        kind: 'requirement-id',
+        fullName: 'Error Recovery Requirement Family',
+        meaning: 'OCP Datacenter NVMe SSD error recovery log and host recovery workflow requirement.',
+        specName: 'OCP DSSD v2.8',
+        sectionRef: 'Section 4.8.7',
+        sourceCitation: 'OCP DSSD v2.8, Section 4.8.7, p. 42',
+        relatedEntityIds: ['nvme-controller', 'nvme-sq-1'],
+      },
+    ];
+
+    const validDataset = makeValidDataset();
+    validDataset.glossary = validGlossary;
+    expect(validateAtlasDataset(validDataset)).toEqual({ ok: true, errors: [] });
+
+    // Duplicate glossary ID
+    const dupDataset = makeValidDataset();
+    dupDataset.glossary = [validGlossary[0], { ...validGlossary[0], term: 'CC.EN.DUP' }];
+    const dupRes = validateAtlasDataset(dupDataset);
+    expect(dupRes.ok).toBe(false);
+    expect(dupRes.errors.some((e) => e.includes('Duplicate glossary term ID'))).toBe(true);
+
+    // Dangling relatedEntityIds
+    const danglingRelDataset = makeValidDataset();
+    danglingRelDataset.glossary = [
+      { ...validGlossary[0], relatedEntityIds: ['non-existent-entity'] },
+    ];
+    const danglingRelRes = validateAtlasDataset(danglingRelDataset);
+    expect(danglingRelRes.ok).toBe(false);
+    expect(danglingRelRes.errors.some((e) => e.includes('dangling relatedEntityId'))).toBe(true);
+
+    // Blank sourceCitation
+    const blankCitationDataset = makeValidDataset();
+    blankCitationDataset.glossary = [{ ...validGlossary[0], sourceCitation: '   ' }];
+    const blankCitationRes = validateAtlasDataset(blankCitationDataset);
+    expect(blankCitationRes.ok).toBe(false);
+
+    // Non-kebab-case ID rejected
+    const badIdDataset = makeValidDataset();
+    badIdDataset.glossary = [{ ...validGlossary[0], id: 'Gloss_Bad_ID' }];
+    expect(validateAtlasDataset(badIdDataset).ok).toBe(false);
+
+    // Strict schema rejects unknown fields
+    const extraPropDataset = makeValidDataset();
+    extraPropDataset.glossary = [
+      { ...validGlossary[0], unexpectedField: 'nope' } as unknown as GlossaryTerm,
+    ];
+    expect(validateAtlasDataset(extraPropDataset).ok).toBe(false);
+
+    // Rejects prefixPattern on any specific numbered requirement term ending in "-<digits>"
+    const numberedPrefixDataset = makeValidDataset();
+    numberedPrefixDataset.glossary = [
+      {
+        ...validGlossary[1],
+        id: 'gloss-test-erec-9',
+        term: 'EREC-9',
+        prefixPattern: 'EREC',
+      },
+    ];
+    const numberedPrefixRes = validateAtlasDataset(numberedPrefixDataset);
+    expect(numberedPrefixRes.ok).toBe(false);
+    expect(
+      numberedPrefixRes.errors.some((e) => e.includes('must not declare prefixPattern')),
+    ).toBe(true);
+
+    // Accepts family-level wildcard terms with prefixPattern (e.g. "EREC-*")
+    const familyWildcardDataset = makeValidDataset();
+    familyWildcardDataset.glossary = [
+      {
+        ...validGlossary[1],
+        id: 'gloss-test-erec-wildcard',
+        term: 'EREC-*',
+        prefixPattern: 'EREC',
+      },
+    ];
+    expect(validateAtlasDataset(familyWildcardDataset)).toEqual({ ok: true, errors: [] });
+  });
 });
 
 describe('validateManifest', () => {
@@ -524,6 +620,30 @@ describe('live registry and manifest on disk', () => {
     }
 
     expect(checkedAnchors).toBeGreaterThan(0);
+  });
+
+  it('validates live glossary entries for unique IDs, non-empty citations, and valid relatedEntityIds', () => {
+    const liveDataset = loadAtlasRegistry();
+    const entityIds = new Set(liveDataset.entities.map((entity) => entity.id));
+    const glossary = liveDataset.glossary ?? [];
+    const seenIds = new Set<string>();
+
+    for (const term of glossary) {
+      expect(seenIds.has(term.id)).toBe(false);
+      seenIds.add(term.id);
+      expect(term.sourceCitation.trim().length).toBeGreaterThan(0);
+      if (term.prefixPattern) {
+        expect(
+          /-\d+$/.test(term.term.trim()),
+          `Glossary term "${term.id}" ("${term.term}") ends with -<digits> and must not declare prefixPattern "${term.prefixPattern}"`,
+        ).toBe(false);
+      }
+      if (term.relatedEntityIds) {
+        for (const relId of term.relatedEntityIds) {
+          expect(entityIds.has(relId)).toBe(true);
+        }
+      }
+    }
   });
 
   it('validates src/registry/manifest.json when present on disk', () => {

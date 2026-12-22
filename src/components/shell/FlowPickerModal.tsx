@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Check, GitBranch, Layers, Search, Sliders, X } from 'lucide-react';
 import type { Entity, Flow } from '../../schema/atlas';
+import { SpecRichText } from './SpecRichText';
 
 export type FlowLayerChipId = 'App' | 'Virt' | 'Kernel' | 'HW' | 'Device';
 
@@ -530,7 +531,7 @@ export function FlowPickerModal({
                             )}
                           </div>
                           <p className="mt-1 line-clamp-2 text-xs text-slate-600 dark:text-slate-300">
-                            {flow.summary}
+                            <SpecRichText text={flow.summary} hoverOnly />
                           </p>
 
                           {/* Layer Chips touched by this flow */}

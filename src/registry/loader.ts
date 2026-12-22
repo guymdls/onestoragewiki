@@ -6,6 +6,7 @@ import {
   BusLink,
   Entity,
   Flow,
+  GlossaryTerm,
 } from '../schema/atlas';
 
 export interface ValidationResult {
@@ -42,12 +43,14 @@ function extractModuleArray<T>(modules: Record<string, RegistryModule>, primaryK
 const entityModules = import.meta.glob<RegistryModule>('./entities/*.ts', { eager: true });
 const busModules = import.meta.glob<RegistryModule>('./buses/*.ts', { eager: true });
 const flowModules = import.meta.glob<RegistryModule>('./flows/*.ts', { eager: true });
+const glossaryModules = import.meta.glob<RegistryModule>('./glossary/*.ts', { eager: true });
 
 export function loadAtlasRegistry(): AtlasDataset {
   return {
     entities: extractModuleArray<Entity>(entityModules, 'entities'),
     buses: extractModuleArray<BusLink>(busModules, 'buses'),
     flows: extractModuleArray<Flow>(flowModules, 'flows'),
+    glossary: extractModuleArray<GlossaryTerm>(glossaryModules, 'glossary'),
   };
 }
 
