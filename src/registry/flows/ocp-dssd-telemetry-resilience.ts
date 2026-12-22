@@ -66,12 +66,13 @@ export const flows: Flow[] = [
         focusEntityId: 'ocp-caps-hwcomp-logs',
         activeEntityIds: [
           'host-nvme-driver',
+          'nvme-bar0-registers',
           'nvme-controller',
           'ocp-dssd-platform',
           'ocp-caps-hwcomp-logs',
           'ocp-telemetry-engine',
         ],
-        activeLinkIds: ['bus-ctrl-to-hwcomp', 'bus-ctrl-to-telemetry'],
+        activeLinkIds: ['bus-nvme-drv-to-bar0', 'bus-bar0-to-ctrl', 'bus-ctrl-to-hwcomp', 'bus-ctrl-to-telemetry'],
         stateVisualPatches: [
           {
             targetEntityId: 'ocp-caps-hwcomp-logs',
@@ -151,13 +152,21 @@ export const flows: Flow[] = [
         activeEntityIds: [
           'host-nvme-driver',
           'host-root-complex',
+          'pcie-switch-domain',
+          'pcie-phy-flit-64gt',
+          'pcie-data-link-layer',
+          'pcie-transaction-layer',
           'nvme-bar0-registers',
-          'nvme-admin-sq',
           'nvme-controller',
+          'nvme-admin-sq',
           'ocp-telemetry-engine',
         ],
         activeLinkIds: [
           'bus-nvme-drv-to-rc',
+          'bus-rc-to-pcie-switch',
+          'bus-switch-to-phy',
+          'bus-phy-to-dll',
+          'bus-dll-to-tl',
           'bus-pcie-tl-to-bar0',
           'bus-bar0-to-ctrl',
           'bus-ctrl-to-asq',
@@ -293,12 +302,14 @@ export const flows: Flow[] = [
           'Only on error conditions (TEL-21, or injected Event 0029h EVTDEF-43 in v2.8), the controller freezes debug state into Log 08h, writes a non-zero Error ID into Reason Identifier TELRI-1 (TEL-13), increments TCDGN, flips TCDA from 00h to 01h, and completes an outstanding AER with Telemetry Log Changed (Notice AET=010b, LID=08h per TEL-12). Host reads Log 08h with RAE=0b to clear TCDA back to 00h once extraction completes.',
         focusEntityId: 'nvme-aer-cdq',
         activeEntityIds: [
+          'host-nvme-driver',
+          'nvme-bar0-registers',
           'nvme-controller',
+          'ocp-telemetry-engine',
           'nvme-aer-cdq',
           'nvme-admin-cq',
-          'ocp-telemetry-engine',
         ],
-        activeLinkIds: ['bus-ctrl-to-aer-cdq', 'bus-ctrl-to-acq', 'bus-ctrl-to-telemetry'],
+        activeLinkIds: ['bus-nvme-drv-to-bar0', 'bus-bar0-to-ctrl', 'bus-ctrl-to-telemetry', 'bus-ctrl-to-aer-cdq', 'bus-ctrl-to-acq'],
         stateVisualPatches: [
           {
             targetEntityId: 'nvme-aer-cdq',
@@ -364,12 +375,30 @@ export const flows: Flow[] = [
           'Controller DMA-transfers the 512B NVMe Telemetry Header (Data Area 1-4 Last Blocks, THS=02h subsystem scope, TELRI) plus the 32,768B Data Area 1 (Last Block 040h). Data Area 1 carries TELDF-1 Major Version (0004h in v2.8 vs 0003h in v2.7), GUID BA560A9C3043424CBC73719D87E64EFAh, TELDF-69 Telemetry Log Info (TVDFHR bit 1 / TVDPHR bit 0), String Log Size SLPS, Event FIFO 1-16 locations, a 512B copy of SMART Log 02h (bytes 1023:512), and a 512B copy of SMART Extended Log C0h (bytes 1535:1024).',
         focusEntityId: 'ocp-telemetry-engine',
         activeEntityIds: [
-          'ocp-telemetry-engine',
           'ocp-smart-extended-c0',
+          'ocp-telemetry-engine',
           'nvme-controller',
+          'nvme-prp-sgl-dma',
+          'pcie-transaction-layer',
+          'pcie-data-link-layer',
+          'pcie-phy-flit-64gt',
+          'pcie-switch-domain',
+          'rc-root-ports',
+          'host-iommu',
           'host-dram-memory',
         ],
-        activeLinkIds: ['bus-ctrl-to-telemetry', 'bus-ctrl-to-smart-c0'],
+        activeLinkIds: [
+          'bus-ctrl-to-smart-c0',
+          'bus-ctrl-to-telemetry',
+          'bus-ctrl-to-prp-dma',
+          'bus-prp-dma-to-pcie-tl',
+          'bus-dll-to-tl',
+          'bus-phy-to-dll',
+          'bus-switch-to-phy',
+          'bus-rc-ports-to-switch',
+          'bus-iommu-to-rc-root-ports',
+          'bus-iommu-to-dram',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'ocp-telemetry-engine',
@@ -497,7 +526,7 @@ export const flows: Flow[] = [
           'ocp-telemetry-stats-area',
           'ocp-log-pages-suite',
         ],
-        activeLinkIds: ['bus-telemetry-to-fifo', 'bus-telemetry-to-stats'],
+        activeLinkIds: ['bus-telemetry-to-fifo', 'bus-telemetry-to-stats', 'bus-telemetry-to-string-log-c9'],
         stateVisualPatches: [
           {
             targetEntityId: 'ocp-telemetry-event-fifo',
@@ -560,13 +589,22 @@ export const flows: Flow[] = [
           'Host reads Data Area 3 (within the NVMe 32 MiB DA1-DA3 ceiling) and Data Area 4 (extended capacity when DA4S=1b per TEL-26). In OCP DSSD v2.8, setting TVDFHR=1b (or TVDPHR=1b) makes Data Areas 3 and 4 openly decodable by the standardized Linux/Windows nvme-cli OCP plugin (95% shared codebase), eliminating vendor-only black-box blobs in v2.7 and powering closed-loop fleet predictive failure detection (tracking Write Amp outliers vs Soft ECC spikes to schedule planned drive replacement before outage).',
         focusEntityId: 'ocp-telemetry-engine',
         activeEntityIds: [
+          'host-nvme-driver',
+          'nvme-bar0-registers',
+          'nvme-controller',
           'ocp-telemetry-engine',
           'ocp-telemetry-stats-area',
           'ocp-telemetry-event-fifo',
           'ocp-log-pages-suite',
-          'host-nvme-driver',
         ],
-        activeLinkIds: ['bus-ctrl-to-telemetry', 'bus-telemetry-to-stats', 'bus-telemetry-to-fifo'],
+        activeLinkIds: [
+          'bus-nvme-drv-to-bar0',
+          'bus-bar0-to-ctrl',
+          'bus-ctrl-to-telemetry',
+          'bus-telemetry-to-stats',
+          'bus-telemetry-to-fifo',
+          'bus-telemetry-to-string-log-c9',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'ocp-telemetry-engine',
@@ -695,8 +733,8 @@ export const flows: Flow[] = [
         explanation:
           'Host issues Set Features FID C5h (SV=1b persistent) pointing to a 4096B PRP payload (LMDS-1..12). It programs Active Bucket Timer Threshold (default 07E0h in 5-min increments = 7 days), ordered Thresholds A < B < C < D (5 ms units; defaults 05h=25ms, 13h=95ms, 1Eh=150ms, 2Eh=230ms), Active Latency Configuration (ALCALM1S), Minimum Window (default 0Ah = 1.0 s), Debug Log Trigger Enable, LMFE=01h, and v2.8 LMCONFIGE PHRC/FHRC (LMDS-12 bits 1:0). Issuing C5h resets Active and Static Buckets (LMLOG-6).',
         focusEntityId: 'ocp-latency-monitor',
-        activeEntityIds: ['host-nvme-driver', 'nvme-admin-sq', 'nvme-controller', 'ocp-latency-monitor'],
-        activeLinkIds: ['bus-ctrl-to-asq', 'bus-ctrl-to-latmon'],
+        activeEntityIds: ['host-nvme-driver', 'nvme-bar0-registers', 'nvme-controller', 'nvme-admin-sq', 'ocp-latency-monitor'],
+        activeLinkIds: ['bus-nvme-drv-to-bar0', 'bus-bar0-to-ctrl', 'bus-ctrl-to-asq', 'bus-ctrl-to-latmon'],
         stateVisualPatches: [
           {
             targetEntityId: 'ocp-latency-monitor',
@@ -960,11 +998,21 @@ export const flows: Flow[] = [
         focusEntityId: 'ocp-log-pages-suite',
         activeEntityIds: [
           'host-nvme-driver',
+          'nvme-bar0-registers',
           'nvme-controller',
+          'ocp-latency-monitor',
+          'ocp-latency-active-buckets',
           'ocp-latency-static-buckets',
           'ocp-log-pages-suite',
         ],
-        activeLinkIds: ['bus-ctrl-to-latmon', 'bus-active-to-static'],
+        activeLinkIds: [
+          'bus-nvme-drv-to-bar0',
+          'bus-bar0-to-ctrl',
+          'bus-ctrl-to-latmon',
+          'bus-latmon-to-active',
+          'bus-active-to-static',
+          'bus-latmon-static-to-logs',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'ocp-log-pages-suite',
@@ -1011,10 +1059,20 @@ export const flows: Flow[] = [
           'nvme-mi-mctp-transport',
           'nvme-mi-endpoint',
           'nvme-controller',
+          'ocp-latency-monitor',
+          'ocp-latency-active-buckets',
           'ocp-latency-static-buckets',
           'ocp-log-pages-suite',
         ],
-        activeLinkIds: ['bus-bmc-to-nvme-mi', 'bus-mctp-to-mi', 'bus-mi-to-ctrl', 'bus-ctrl-to-latmon'],
+        activeLinkIds: [
+          'bus-bmc-to-nvme-mi',
+          'bus-mctp-to-mi',
+          'bus-mi-to-ctrl',
+          'bus-ctrl-to-latmon',
+          'bus-latmon-to-active',
+          'bus-active-to-static',
+          'bus-latmon-static-to-logs',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'host-bmc',
@@ -1141,8 +1199,8 @@ export const flows: Flow[] = [
         explanation:
           'During boot-time controller initialization (Step 1 of both AEN and CFS Error Recovery workflows), the host reads Error Recovery Log Page C1h (v0004h in v2.8 vs v0003h in v2.7, GUID 5A1983BA3DFD4DABAE3430FE2131D944h), caches Error Reset Wait Time (bytes 1:0 in ms), Error Reset Action bitmask (byte 2), and Device Capabilities (bytes 15:12: Error Reporting AEN & CFS Supported), and posts >=4 outstanding AER commands (NVMe-AD-24).',
         focusEntityId: 'ocp-error-recovery-c1',
-        activeEntityIds: ['host-nvme-driver', 'nvme-controller', 'ocp-error-recovery-c1', 'nvme-aer-cdq'],
-        activeLinkIds: ['bus-ctrl-to-erec-c1', 'bus-ctrl-to-aer-cdq'],
+        activeEntityIds: ['host-nvme-driver', 'nvme-bar0-registers', 'nvme-controller', 'ocp-error-recovery-c1', 'nvme-aer-cdq'],
+        activeLinkIds: ['bus-nvme-drv-to-bar0', 'bus-bar0-to-ctrl', 'bus-ctrl-to-erec-c1', 'bus-ctrl-to-aer-cdq'],
         stateVisualPatches: [
           {
             targetEntityId: 'ocp-error-recovery-c1',
@@ -1185,8 +1243,8 @@ export const flows: Flow[] = [
         explanation:
           'For validation, host submits Set Features FID C0h (non-saveable per SERRI-10; NUME=1 per SERRI-14) with a 4096B PRP buffer encoding Event Flags=11b, Event Injection Type (0001h CPU Hang, 0003h PLP Defect, or 0007h NAND Corruption), type-specific parameters (LBA range / NSID), and NRTDE (bytes 5:4) Read count. Once NRTDE Read commands complete (or immediately if 0), the event transitions from Pending (01b) to Active (10b) without corrupting real FTL metadata (ERRI-6).',
         focusEntityId: 'ocp-event-injection',
-        activeEntityIds: ['host-nvme-driver', 'nvme-admin-sq', 'ocp-event-injection', 'nvme-controller'],
-        activeLinkIds: ['bus-ctrl-to-asq', 'bus-evtinj-to-ctrl'],
+        activeEntityIds: ['host-nvme-driver', 'nvme-bar0-registers', 'nvme-controller', 'nvme-admin-sq', 'ocp-event-injection'],
+        activeLinkIds: ['bus-nvme-drv-to-bar0', 'bus-bar0-to-ctrl', 'bus-ctrl-to-asq', 'bus-evtinj-to-ctrl'],
         stateVisualPatches: [
           {
             targetEntityId: 'ocp-event-injection',
@@ -1295,8 +1353,8 @@ export const flows: Flow[] = [
         explanation:
           'When Admin CQ is still operational, the controller completes an outstanding AER with DSSD-AEN-1 (CQE DW0: AET=111b Vendor-Specific, AEI=01h, LID=C1h). The host services the AEN, logs the error event, and waits Error Reset Wait Time (cached from Log C1h bytes 1:0) before initiating resets. If AEN delivery fails because ACQ is unusable, the device falls back to asserting CSTS.CFS=1b.',
         focusEntityId: 'ocp-dssd-platform',
-        activeEntityIds: ['nvme-controller', 'nvme-aer-cdq', 'nvme-admin-cq', 'ocp-dssd-platform'],
-        activeLinkIds: ['bus-ctrl-to-aer-cdq', 'bus-ctrl-to-acq'],
+        activeEntityIds: ['nvme-controller', 'ocp-error-recovery-c1', 'ocp-dssd-platform', 'nvme-aer-cdq', 'nvme-admin-cq'],
+        activeLinkIds: ['bus-ctrl-to-erec-c1', 'bus-ctrl-to-aer-cdq', 'bus-ctrl-to-acq'],
         stateVisualPatches: [
           {
             targetEntityId: 'ocp-dssd-platform',
@@ -1354,11 +1412,11 @@ export const flows: Flow[] = [
         activeEntityIds: [
           'host-nvme-driver',
           'nvme-bar0-registers',
-          'nvme-pcie-config-space',
           'nvme-controller',
+          'nvme-pcie-config-space',
           'ocp-error-recovery-c1',
         ],
-        activeLinkIds: ['bus-bar0-to-ctrl', 'bus-nvme-cfg-to-ctrl', 'bus-ctrl-to-erec-c1'],
+        activeLinkIds: ['bus-nvme-drv-to-bar0', 'bus-bar0-to-ctrl', 'bus-nvme-cfg-to-ctrl', 'bus-ctrl-to-erec-c1'],
         stateVisualPatches: [
           {
             targetEntityId: 'nvme-controller',
@@ -1398,13 +1456,21 @@ export const flows: Flow[] = [
         focusEntityId: 'nvme-admin-sq',
         activeEntityIds: [
           'host-nvme-driver',
+          'nvme-bar0-registers',
+          'nvme-controller',
           'nvme-admin-sq',
           'nvme-admin-cq',
-          'nvme-controller',
           'ocp-firmware-boot-slot',
           'ocp-error-recovery-c1',
         ],
-        activeLinkIds: ['bus-ctrl-to-asq', 'bus-ctrl-to-acq', 'bus-ctrl-to-erec-c1'],
+        activeLinkIds: [
+          'bus-nvme-drv-to-bar0',
+          'bus-bar0-to-ctrl',
+          'bus-ctrl-to-asq',
+          'bus-ctrl-to-fw-slot',
+          'bus-ctrl-to-erec-c1',
+          'bus-ctrl-to-acq',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'nvme-controller',
@@ -1461,13 +1527,17 @@ export const flows: Flow[] = [
           'Host submits I/O commands to verify data-plane health (EREC-FUNC-3): if the device remains in error mode, it aborts all I/O with SCT=00h, SC=06h (Internal Error). Host reads Log C1h (with RAE=1b) and pulls Log 08h (Controller-Initiated Telemetry) for root cause. If Device Recovery Action 1 (byte 3) requests Format NVM (02h), VU Recovery Cmd (04h), Sanitize (20h), or flags User Data Loss (40h -> LBA Status Log 0Eh + SMART Critical Warning bit 2 per EREC-FUNC-6), host executes Action 1 + Action 2 (byte 29) reset loop.',
         focusEntityId: 'ocp-error-recovery-c1',
         activeEntityIds: [
+          'host-nvme-driver',
+          'nvme-bar0-registers',
+          'nvme-controller',
           'nvme-io-sq',
           'nvme-io-cq',
-          'nvme-controller',
           'ocp-error-recovery-c1',
           'ocp-telemetry-engine',
         ],
         activeLinkIds: [
+          'bus-nvme-drv-to-bar0',
+          'bus-bar0-to-ctrl',
           'bus-ctrl-to-iosq',
           'bus-ctrl-to-iocq',
           'bus-ctrl-to-erec-c1',
@@ -1535,11 +1605,12 @@ export const flows: Flow[] = [
         focusEntityId: 'ocp-error-recovery-c1',
         activeEntityIds: [
           'host-nvme-driver',
+          'nvme-bar0-registers',
           'nvme-controller',
           'ocp-error-recovery-c1',
           'ocp-event-injection',
         ],
-        activeLinkIds: ['bus-ctrl-to-erec-c1', 'bus-evtinj-to-ctrl'],
+        activeLinkIds: ['bus-nvme-drv-to-bar0', 'bus-bar0-to-ctrl', 'bus-ctrl-to-erec-c1', 'bus-evtinj-to-ctrl'],
         stateVisualPatches: [
           {
             targetEntityId: 'ocp-error-recovery-c1',
@@ -1665,8 +1736,13 @@ export const flows: Flow[] = [
         explanation:
           'At power-on before accepting writes (PLP-3) and periodically per Feature C6h PLP Health Check Interval (SPLPI-13 CDW11[31:16], factory default 000Fh = 15 minutes per PLP-7), the controller tests capacitor true holdup energy margin—not merely open/short faults (PLP-6)—with zero I/O latency impact (PLP-2), sufficient reserve to survive an abrupt power cut mid-test (PLP-4), and glitch-debouncing (PLP-5), updating SMART-19 Capacitor Health in Log C0h bytes 129:128.',
         focusEntityId: 'ocp-plp-capacitor-ctrl',
-        activeEntityIds: ['ocp-plp-capacitor-ctrl', 'ocp-smart-extended-c0', 'ocp-reliability-power-thermal'],
-        activeLinkIds: ['bus-ctrl-to-smart-c0'],
+        activeEntityIds: [
+          'ocp-reliability-power-thermal',
+          'ocp-plp-capacitor-ctrl',
+          'nvme-controller',
+          'ocp-smart-extended-c0',
+        ],
+        activeLinkIds: ['bus-plp-to-ctrl', 'bus-ctrl-to-smart-c0'],
         stateVisualPatches: [
           {
             targetEntityId: 'ocp-plp-capacitor-ctrl',
@@ -1719,12 +1795,13 @@ export const flows: Flow[] = [
           'Upon confirmed PLP health failure (PLP-9) or abrupt supply voltage drop (incrementing SMART-24 PLP Start Count), holdup energy drains acknowledged volatile DRAM write-buffer data and FTL journal/L2P metadata to NAND (PLP-1). The controller raises a SMART/Health Status AEN (Log 02h) and transitions per Feature C2h (SROWTM-13 CDW11[31:30]): 01b Read-Only Mode (ROM factory default ROWTM-1), 10b Write-Through Mode (WTM), or 11b Continue Normal until NAND spare EOL.',
         focusEntityId: 'ssd-dram-write-buffer',
         activeEntityIds: [
-          'ocp-plp-capacitor-ctrl',
           'ssd-dram-write-buffer',
-          'nvme-aer-cdq',
+          'ocp-plp-capacitor-ctrl',
+          'nvme-controller',
           'ocp-smart-extended-c0',
+          'nvme-aer-cdq',
         ],
-        activeLinkIds: ['bus-plp-to-dram', 'bus-ctrl-to-aer-cdq', 'bus-ctrl-to-smart-c0'],
+        activeLinkIds: ['bus-plp-to-dram', 'bus-plp-to-ctrl', 'bus-ctrl-to-smart-c0', 'bus-ctrl-to-aer-cdq'],
         stateVisualPatches: [
           {
             targetEntityId: 'ssd-dram-write-buffer',
@@ -1851,12 +1928,14 @@ export const flows: Flow[] = [
           'If Composite Temperature reaches CCTEMP = 0166h (85°C, TTHROTTLE-10 / THRMS-1), the device completes a Temperature Threshold AEN if an AER is armed (TTHROTTLE-8) and enters data-preserving Thermal Shutdown: it halts all NVM I/O commands while continuing to service safe Admin (in-band/OOB), NVMe-MI, and PCIe commands (THRMS-2). Recovery requires a main power cycle or PWRDIS power toggle (THRMS-3).',
         focusEntityId: 'ocp-thermal-throttle-ctrl',
         activeEntityIds: [
+          'ocp-reliability-power-thermal',
           'ocp-thermal-throttle-ctrl',
           'nvme-controller',
-          'ocp-reliability-power-thermal',
+          'nvme-mi-endpoint',
+          'nvme-mi-mctp-transport',
           'host-bmc',
         ],
-        activeLinkIds: ['bus-thermal-to-ctrl', 'bus-bmc-to-nvme-mi'],
+        activeLinkIds: ['bus-thermal-to-ctrl', 'bus-mi-to-ctrl', 'bus-mctp-to-mi', 'bus-bmc-to-nvme-mi'],
         stateVisualPatches: [
           {
             targetEntityId: 'ocp-thermal-throttle-ctrl',
@@ -1910,11 +1989,19 @@ export const flows: Flow[] = [
         focusEntityId: 'spdm-dice-rot',
         activeEntityIds: [
           'host-nvme-driver',
+          'nvme-bar0-registers',
+          'nvme-controller',
           'nvme-admin-sq',
           'ocp-firmware-boot-slot',
           'spdm-dice-rot',
         ],
-        activeLinkIds: ['bus-ctrl-to-asq', 'bus-fw-to-spdm'],
+        activeLinkIds: [
+          'bus-nvme-drv-to-bar0',
+          'bus-bar0-to-ctrl',
+          'bus-ctrl-to-asq',
+          'bus-ctrl-to-fw-slot',
+          'bus-fw-to-spdm',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'ocp-firmware-boot-slot',
@@ -1977,8 +2064,8 @@ export const flows: Flow[] = [
         explanation:
           'When Firmware Commit (10h) targets an image whose Security Firmware Revision (SMART-22, Log C0h bytes 151:144 / 215:208) is lower than the currently running firmware SVN, FWUP-8 and SEC-3 require the controller to abort the command with Status Code 13h (Firmware Activation Prohibited) while leaving the active slot and running I/O unaffected and logging the failed attempt in Persistent Event Log 0Dh Event 02h.',
         focusEntityId: 'ocp-firmware-boot-slot',
-        activeEntityIds: ['ocp-firmware-boot-slot', 'spdm-dice-rot', 'nvme-admin-cq'],
-        activeLinkIds: ['bus-fw-to-spdm', 'bus-ctrl-to-acq'],
+        activeEntityIds: ['spdm-dice-rot', 'ocp-firmware-boot-slot', 'nvme-controller', 'nvme-admin-cq'],
+        activeLinkIds: ['bus-fw-to-spdm', 'bus-ctrl-to-fw-slot', 'bus-ctrl-to-acq'],
         stateVisualPatches: [
           {
             targetEntityId: 'ocp-firmware-boot-slot',
@@ -2030,12 +2117,12 @@ export const flows: Flow[] = [
           'Upon Firmware Commit with CA=011b (activate immediately without reset, FWUP-3), the controller completes hitless activation onto Slot 2 within MTFA <= 0Ah (1.0 second per FWUP-7/FWUP-30). Per FWUP-11, it preserves all active I/O SQ/CQ queues, Opal locking state, Features, Timestamp, NVMe-MI/MCTP EID & MTU, LBA format, and PCIe link state, and immediately refreshes SPDM measurement blocks 01h/08h without requiring a reset (SFM-2).',
         focusEntityId: 'ocp-firmware-boot-slot',
         activeEntityIds: [
-          'ocp-firmware-boot-slot',
           'spdm-dice-rot',
+          'ocp-firmware-boot-slot',
           'nvme-controller',
           'nvme-admin-cq',
         ],
-        activeLinkIds: ['bus-fw-to-spdm', 'bus-ctrl-to-acq'],
+        activeLinkIds: ['bus-fw-to-spdm', 'bus-ctrl-to-fw-slot', 'bus-ctrl-to-acq'],
         stateVisualPatches: [
           {
             targetEntityId: 'ocp-firmware-boot-slot',
@@ -2087,11 +2174,11 @@ export const flows: Flow[] = [
         focusEntityId: 'ocp-log-pages-suite',
         activeEntityIds: [
           'ocp-firmware-boot-slot',
-          'ocp-log-pages-suite',
-          'ocp-smart-extended-c0',
           'nvme-controller',
+          'ocp-smart-extended-c0',
+          'ocp-log-pages-suite',
         ],
-        activeLinkIds: ['bus-ctrl-to-smart-c0'],
+        activeLinkIds: ['bus-ctrl-to-fw-slot', 'bus-ctrl-to-smart-c0'],
         stateVisualPatches: [
           {
             targetEntityId: 'ocp-firmware-boot-slot',

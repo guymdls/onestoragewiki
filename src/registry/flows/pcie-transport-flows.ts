@@ -497,8 +497,13 @@ export const flows: Flow[] = [
         explanation:
           'When the 8-byte Flit CRC fails after FEC decoding, the Receiver discards the corrupted TLP bytes, keeps NEXT_EXPECTED_RX_FLIT_SEQ_NUM unchanged (0x006), sets TX_ACKNAK_FLIT_SEQ_NUM = 0x005, and sets NAK_SCHEDULED=1b (with NAK_SCHEDULED_TYPE = 1b for Selective Nak or 0b for Standard Nak). Under Selective Nak, subsequent valid Flits are buffered in the RX Retry Buffer.',
         focusEntityId: 'pcie-data-link-layer',
-        activeEntityIds: ['pcie-data-link-layer', 'pcie-phy-flit-64gt', 'pcie-aer-engine'],
-        activeLinkIds: ['bus-phy-to-dll', 'bus-tl-to-aer'],
+        activeEntityIds: [
+          'pcie-phy-flit-64gt',
+          'pcie-data-link-layer',
+          'pcie-transaction-layer',
+          'pcie-aer-engine',
+        ],
+        activeLinkIds: ['bus-phy-to-dll', 'bus-dll-to-tl', 'bus-tl-to-aer'],
         stateVisualPatches: [
           {
             targetEntityId: 'pcie-data-link-layer',
@@ -628,8 +633,13 @@ export const flows: Flow[] = [
         explanation:
           'Upon Standard Nak (or REPLAY_TIMEOUT_FLIT_COUNT >= 1500), the Transmitter sets REPLAY_SCHEDULED_TYPE=STANDARD_REPLAY and replays all unacknowledged Flits from TX_REPLAY_FLIT_SEQ_NUM onward. At 64.0 GT/s, FLIT_REPLAY_NUM increments by 1 (by 2 at <=32.0 GT/s); if FLIT_REPLAY_NUM reaches 111b (7 retries without forward progress), it rolls over, logs AER REPLAY_NUM Rollover (bit 8), and enters LTSSM Recovery.',
         focusEntityId: 'pcie-data-link-layer',
-        activeEntityIds: ['pcie-data-link-layer', 'pcie-phy-flit-64gt', 'pcie-aer-engine'],
-        activeLinkIds: ['bus-phy-to-dll', 'bus-tl-to-aer'],
+        activeEntityIds: [
+          'pcie-phy-flit-64gt',
+          'pcie-data-link-layer',
+          'pcie-transaction-layer',
+          'pcie-aer-engine',
+        ],
+        activeLinkIds: ['bus-phy-to-dll', 'bus-dll-to-tl', 'bus-tl-to-aer'],
         stateVisualPatches: [
           {
             targetEntityId: 'pcie-data-link-layer',
@@ -874,8 +884,8 @@ export const flows: Flow[] = [
         explanation:
           'Hardware sets the sticky RW1CS bit in AER Correctable Error Status (AERCAP+10h): Receiver Error [0], Bad TLP [6], Bad DLLP [7], REPLAY_NUM Rollover [8], Replay Timer Timeout [12], or Advisory Non-Fatal [13]. If unmasked in AERCEM (+14h) and PXDC.CERE=1b, the Function schedules an ERR_COR Message.',
         focusEntityId: 'pcie-aer-engine',
-        activeEntityIds: ['pcie-data-link-layer', 'pcie-aer-engine'],
-        activeLinkIds: ['bus-tl-to-aer'],
+        activeEntityIds: ['pcie-data-link-layer', 'pcie-transaction-layer', 'pcie-aer-engine'],
+        activeLinkIds: ['bus-dll-to-tl', 'bus-tl-to-aer'],
         stateVisualPatches: [
           {
             targetEntityId: 'pcie-data-link-layer',
@@ -1024,8 +1034,8 @@ export const flows: Flow[] = [
         explanation:
           'If the uncorrectable error is unmasked in AERUEM (+08h), hardware records its bit position in sticky AERCC.First Error Pointer ([4:0] at AERCAP+18h) and latches the offending TLP header into AERHL (+1Ch). Under AER Capability Version 3h in Flit Mode, AERCC indicates Logged TLP was Flit Mode and Header Log Size, extending Header Log up to 14 DWs (+1Ch..5Ch) to capture Flit Base Header + OHC-A/B/C/E.',
         focusEntityId: 'pcie-aer-engine',
-        activeEntityIds: ['pcie-aer-engine', 'pcie-config-space'],
-        activeLinkIds: ['bus-tl-to-aer'],
+        activeEntityIds: ['pcie-aer-engine', 'pcie-transaction-layer', 'pcie-config-space'],
+        activeLinkIds: ['bus-tl-to-aer', 'bus-tl-to-config'],
         stateVisualPatches: [
           {
             targetEntityId: 'pcie-config-space',
@@ -1076,11 +1086,22 @@ export const flows: Flow[] = [
           'NVMe over PCIe Transport 1.4 mandates Role-Based Error Reporting (PXDCAP.RER=1b at PXCAP+04h[15]). When an intermediate Switch receives a Poisoned TLP or a Completer returns a UR/CA Completion for a Non-Posted request, it is not the ultimate agent to determine recovery; if severity is Non-Fatal, it converts the event to Advisory Non-Fatal (AERCES[13]=1b) and sends ERR_COR (if ANFEM[13]=0b) instead of ERR_NONFATAL.',
         focusEntityId: 'nvme-pcie-config-space',
         activeEntityIds: [
-          'nvme-pcie-config-space',
-          'pcie-aer-engine',
           'pcie-switch-domain',
+          'pcie-phy-flit-64gt',
+          'pcie-data-link-layer',
+          'pcie-transaction-layer',
+          'pcie-aer-engine',
+          'pcie-config-space',
+          'nvme-pcie-config-space',
         ],
-        activeLinkIds: ['bus-pcie-cfg-to-nvme-cfg', 'bus-tl-to-aer'],
+        activeLinkIds: [
+          'bus-switch-to-phy',
+          'bus-phy-to-dll',
+          'bus-dll-to-tl',
+          'bus-tl-to-aer',
+          'bus-tl-to-config',
+          'bus-pcie-cfg-to-nvme-cfg',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'nvme-pcie-config-space',
@@ -1126,13 +1147,25 @@ export const flows: Flow[] = [
           'Enabled by Device Control (PXDC bits [2:0] CERE/NFERE/FERE) or Command.SERR# Enable, the Endpoint or Switch transmits an implicit-routed ERR_COR, ERR_NONFATAL, or ERR_FATAL Message TLP upstream to the Root Port. The Root Port latches Root Error Status (AERCAP+30h), captures the Requester BDF in Error Source Identification (+34h), and fires the Advanced Error Interrupt MSI-X vector when Root Error Command (+2Ch) enables are set.',
         focusEntityId: 'host-root-complex',
         activeEntityIds: [
+          'pcie-msix-table',
+          'pcie-transaction-layer',
+          'pcie-data-link-layer',
+          'pcie-phy-flit-64gt',
           'pcie-switch-domain',
           'host-root-complex',
+          'rc-root-ports',
           'host-dma-engine',
-          'pcie-msix-table',
           'host-cpu-core',
         ],
-        activeLinkIds: ['bus-rc-to-pcie-switch', 'bus-tl-to-msix', 'bus-dma-to-cpu-irq'],
+        activeLinkIds: [
+          'bus-tl-to-msix',
+          'bus-dll-to-tl',
+          'bus-phy-to-dll',
+          'bus-switch-to-phy',
+          'bus-rc-ports-to-switch',
+          'bus-rc-ports-to-dma',
+          'bus-dma-to-cpu-irq',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'pcie-msix-table',
@@ -1182,12 +1215,20 @@ export const flows: Flow[] = [
           'While CC.EN=1b, OCP Datacenter NVMe SSDs individually log PCIERR-1..10 (Uncorrectable AER bits -> SMART-53 Bytes 373:366) and PCIERR-11..16 (Correctable AER bits -> SMART-14 Bytes 111:104) in Extended SMART Log C0h (cleared via Features C3h/CDh). OS AER recovery clears sticky RW1CS bits in AERUCES/AERCES; for Fatal link/protocol errors, the Root Port/OS executes Secondary Bus Reset (Hot Reset) or Function Level Reset (FLR) while sticky AER logs remain intact.',
         focusEntityId: 'ocp-smart-extended-c0',
         activeEntityIds: [
-          'ocp-smart-extended-c0',
-          'nvme-controller',
-          'nvme-pcie-config-space',
           'pcie-aer-engine',
+          'pcie-transaction-layer',
+          'pcie-config-space',
+          'nvme-pcie-config-space',
+          'nvme-controller',
+          'ocp-smart-extended-c0',
         ],
-        activeLinkIds: ['bus-ctrl-to-smart-c0', 'bus-nvme-cfg-to-ctrl'],
+        activeLinkIds: [
+          'bus-tl-to-aer',
+          'bus-tl-to-config',
+          'bus-pcie-cfg-to-nvme-cfg',
+          'bus-nvme-cfg-to-ctrl',
+          'bus-ctrl-to-smart-c0',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'ocp-smart-extended-c0',
@@ -1311,11 +1352,19 @@ export const flows: Flow[] = [
         activeEntityIds: [
           'host-root-complex',
           'pcie-switch-domain',
+          'pcie-phy-flit-64gt',
+          'pcie-data-link-layer',
           'pcie-transaction-layer',
           'pcie-config-space',
           'pcie-endpoint-interface',
         ],
-        activeLinkIds: ['bus-rc-to-pcie-switch', 'bus-tl-to-config'],
+        activeLinkIds: [
+          'bus-rc-to-pcie-switch',
+          'bus-switch-to-phy',
+          'bus-phy-to-dll',
+          'bus-dll-to-tl',
+          'bus-tl-to-config',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'pcie-config-space',
@@ -1432,18 +1481,33 @@ export const flows: Flow[] = [
           'Setting VF Enable=1b instantiates VF1..VFn in D0uninitialized state across the PCIe fabric (with optional 14-Bit Tag Requester Enable at bit 6). Each VF exposes its own Type 0-like Configuration Space, NVMe BAR0/BAR1 aperture, and isolated MSI-X Table/PBA (VFs shall not implement INTx). Hypervisor assigns VF1 (BDF 03:01.0) to a Guest System Image (SI).',
         focusEntityId: 'pcie-sriov-vf-array',
         activeEntityIds: [
+          'virt-kvm-hypervisor',
+          'virt-qemu-vmm',
+          'host-kernel-vfio',
           'pcie-endpoint-interface',
           'pcie-sriov-vf-array',
           'nvme-controller',
-          'pcie-msix-table',
+          'nvme-io-cq',
           'nvme-msix-coalescing',
+          'pcie-msix-table',
+          'pcie-transaction-layer',
+          'pcie-data-link-layer',
+          'pcie-phy-flit-64gt',
           'pcie-switch-domain',
         ],
         activeLinkIds: [
+          'bus-kvm-to-qemu-vmm',
+          'bus-qemu-to-vfio',
+          'bus-vfio-to-sriov-vf',
           'bus-endpoint-to-sriov',
           'bus-sriov-to-nvme-ctrl',
-          'bus-tl-to-msix',
+          'bus-ctrl-to-iocq',
+          'bus-iocq-to-coalescing',
           'bus-coalescing-to-msix',
+          'bus-tl-to-msix',
+          'bus-dll-to-tl',
+          'bus-phy-to-dll',
+          'bus-switch-to-phy',
         ],
         stateVisualPatches: [
           {
@@ -1537,12 +1601,18 @@ export const flows: Flow[] = [
           'To isolate guest DMA, the IOMMU binds VF1 Requester ID (BDF 03:01.0) and optional 20-bit PASID to guest physical address tables. When PASID Enable and Translated Requests with PASID Enable are set, VF1 issues ATS Translation Requests (AT=01b) and subsequent DMA TLPs carry PASID in Flit OHC-A1 (or PASID TLP Prefix in NFM) with AT=Translated (10b). Switch ACS (000Dh) redirects P2P requests upstream unless Direct Translated P2P is permitted.',
         focusEntityId: 'host-iommu',
         activeEntityIds: [
+          'host-dram-memory',
           'host-iommu',
           'host-dma-engine',
+          'rc-root-ports',
           'pcie-switch-domain',
-          'host-dram-memory',
         ],
-        activeLinkIds: ['bus-dma-to-iommu', 'bus-iommu-to-dram', 'bus-rc-to-pcie-switch'],
+        activeLinkIds: [
+          'bus-iommu-to-dram',
+          'bus-dma-to-iommu',
+          'bus-iommu-to-rc-root-ports',
+          'bus-rc-ports-to-switch',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'host-iommu',
@@ -1605,8 +1675,19 @@ export const flows: Flow[] = [
         explanation:
           'Without PASID/ATS, VF1 issues Untranslated Memory Requests (AT=00b) tagged solely with its unique 16-bit Requester ID (BDF 03:01.0). The IOMMU translates Guest IOVAs to Host Physical Addresses (HPA) via IOTLB/page tables and enforces ACS P2P Request/Completion Redirect across Switch Downstream Ports so peer VFs cannot bypass IOMMU isolation.',
         focusEntityId: 'host-iommu',
-        activeEntityIds: ['host-iommu', 'host-dma-engine', 'pcie-switch-domain', 'host-dram-memory'],
-        activeLinkIds: ['bus-dma-to-iommu', 'bus-iommu-to-dram', 'bus-rc-to-pcie-switch'],
+        activeEntityIds: [
+          'host-dram-memory',
+          'host-iommu',
+          'host-dma-engine',
+          'rc-root-ports',
+          'pcie-switch-domain',
+        ],
+        activeLinkIds: [
+          'bus-iommu-to-dram',
+          'bus-dma-to-iommu',
+          'bus-iommu-to-rc-root-ports',
+          'bus-rc-ports-to-switch',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'host-iommu',
@@ -1782,9 +1863,23 @@ export const flows: Flow[] = [
         activeEntityIds: [
           'pcie-endpoint-interface',
           'pcie-config-space',
+          'pcie-transaction-layer',
+          'pcie-data-link-layer',
+          'pcie-phy-flit-64gt',
+          'pcie-switch-domain',
+          'rc-root-ports',
+          'host-dma-engine',
           'host-iommu',
         ],
-        activeLinkIds: ['bus-tl-to-config', 'bus-dma-to-iommu'],
+        activeLinkIds: [
+          'bus-tl-to-config',
+          'bus-dll-to-tl',
+          'bus-phy-to-dll',
+          'bus-switch-to-phy',
+          'bus-rc-ports-to-switch',
+          'bus-rc-ports-to-dma',
+          'bus-dma-to-iommu',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'pcie-endpoint-interface',

@@ -61,8 +61,8 @@ export const flows: Flow[] = [
         explanation:
           'The host xPU splits an AI/LLM weight or KV tensor across all 16 independent UCIe-A channels in 64B increments (4 KiB * N * 16 channels total parallel read window), ensuring the 64x 64B global addresses within each 4 KiB unit are linearly complete with no duplicates or gaps. Host reads Always-On UCONFIG (0x0058) to confirm Speed Grade 3 (0x04 = 32 GT/s) and configured virtual AXI port count (NUM_AXI_PORTS).',
         focusEntityId: 'host-cpu-core',
-        activeEntityIds: ['host-cpu-core', 'host-dram-memory', 'hbf-ucie-phy-ctrl'],
-        activeLinkIds: ['bus-xpu-to-hbf-ucie'],
+        activeEntityIds: ['host-dram-memory', 'host-mmu-tlb', 'host-cpu-core', 'hbf-ucie-phy-ctrl'],
+        activeLinkIds: ['bus-tlb-to-dram', 'bus-cpu-to-tlb', 'bus-xpu-to-hbf-ucie'],
         stateVisualPatches: [
           {
             targetEntityId: 'host-cpu-core',
@@ -249,31 +249,20 @@ export const flows: Flow[] = [
         explanation:
           'Because the target 4 KiB page is already resident in one of the bank’s 2x 4 KiB Base Die Cache Buffers (BUCCAP.NCBB=0x01) with no 64B RAW hazard, the Base Die skips Core Die sensing and serves the 64B beat immediately. Host software should consume all 64x 64B beats of the first 4 KiB page before issuing a 3rd 4 KiB address to that bank to avoid evicting the first buffer.',
         focusEntityId: 'hbf-base-die-ctrl',
-        activeEntityIds: ['hbf-base-die-ctrl', 'hbf-nand-channel-bank', 'hbf-axi-link-layer'],
+        activeEntityIds: ['hbf-axi-link-layer', 'hbf-base-die-ctrl'],
         activeLinkIds: ['bus-hbf-axi-to-basedie'],
         whenParams: { cacheHit: true },
         stateVisualPatches: [
           {
-            targetEntityId: 'hbf-nand-channel-bank',
-            kind: 'CellMatrix',
-            summary: 'Die 0 Bank 0 served directly from Base Die Cache Buffer (no Core Die sense)',
-            cellUpdates: [
-              {
-                cellId: 'hbf-nand-d0-b0',
-                state: 'cached',
-                tooltip: 'D0:B0 — Base Die 2x 4 KiB Cache Hit (immediate RDATA return)',
-              },
-            ],
-          },
-          {
             targetEntityId: 'hbf-base-die-ctrl',
             kind: 'MappingTable',
-            summary: 'Cache Hit on DLU 0x00 (D0:B0)',
+            summary: 'Base Die 2x 4 KiB Cache Hit on DLU 0x00 (D0:B0) — Core Die sense bypassed',
             mappingUpdates: [
               {
                 entryId: 'hbf-map-entry-0',
-                meta: 'NCBB=0x01 Buffer Hit — Core Sense Bypassed',
+                meta: 'NCBB=0x01 Base Die 2x 4 KiB Cache Hit — Core Die Sense Bypassed (Immediate 64B RDATA)',
                 status: 'hit',
+                mutated: true,
               },
             ],
           },
@@ -415,8 +404,21 @@ export const flows: Flow[] = [
         explanation:
           'The Base Die ECC engine validates each 4 KiB page. If correctable errors cross threshold (CECC), data returns valid with RUSER[5:2]=0x5 and RUSER[8:6]=0x1 (Read Count > Max_Read_Threshold) or 0x2 (block health), signaling the host to refresh the block. If UECC requires host-driven read retry, Base Die returns RUSER[5:2]=0x6 with the retry stage in RUSER[8:6], and the host reissues the read copying RUSER[8:6] into ARUSER[8:6].',
         focusEntityId: 'hbf-base-die-ctrl',
-        activeEntityIds: ['hbf-base-die-ctrl', 'hbf-nand-channel-bank', 'hbf-axi-link-layer'],
-        activeLinkIds: ['bus-hbf-axi-to-basedie'],
+        activeEntityIds: [
+          'hbf-nand-channel-bank',
+          'hbf-tsv-channel-fabric',
+          'hbf-base-die-ctrl',
+          'hbf-axi-link-layer',
+          'hbf-ucie-phy-ctrl',
+          'host-cpu-core',
+        ],
+        activeLinkIds: [
+          'bus-hbf-tsv-to-core',
+          'bus-hbf-basedie-to-tsv',
+          'bus-hbf-axi-to-basedie',
+          'bus-hbf-ucie-to-axi',
+          'bus-xpu-to-hbf-ucie',
+        ],
         whenTriggerPaths: ['read-retry-recovery'],
         stateVisualPatches: [
           {
@@ -953,7 +955,14 @@ export const flows: Flow[] = [
         explanation:
           'Because all HBF writes are non-posted (Sec 5.4.1 #1-#2), the Base Die emits the single AXI B-channel response (BID matching AWID, BUSER[1:0]=2b00, BUSER[5:2]=0x0 Success) only after the 4 KiB page has physically committed to the Core NAND die—regardless of burst length.',
         focusEntityId: 'hbf-axi-link-layer',
-        activeEntityIds: ['hbf-nand-channel-bank', 'hbf-base-die-ctrl', 'hbf-axi-link-layer', 'hbf-ucie-phy-ctrl', 'host-cpu-core'],
+        activeEntityIds: [
+          'hbf-nand-channel-bank',
+          'hbf-tsv-channel-fabric',
+          'hbf-base-die-ctrl',
+          'hbf-axi-link-layer',
+          'hbf-ucie-phy-ctrl',
+          'host-cpu-core',
+        ],
         activeLinkIds: ['bus-hbf-tsv-to-core', 'bus-hbf-basedie-to-tsv', 'bus-hbf-axi-to-basedie', 'bus-hbf-ucie-to-axi', 'bus-xpu-to-hbf-ucie'],
         whenParams: { writeTarget: 'flash-nand' },
         stateVisualPatches: [
@@ -1106,8 +1115,23 @@ export const flows: Flow[] = [
         explanation:
           'When REDCAP[0] (0x014C) indicates reduced capacity (or after initialization/power cycle), the host issues CSR/ADMIN AR Opcode 0x0A (ARUSER[1:0]=2b10, ARADDR[15:8]=0x00 Per-Block Bitmap). The Base Die returns the 1024-bit Per-Block Bitmap (bit=1 marks a NAND block unusable, bit=0 usable) so the host excludes retired blocks such as Die 12 Bank 14 from zone mapping.',
         focusEntityId: 'hbf-base-die-ctrl',
-        activeEntityIds: ['host-cpu-core', 'hbf-axi-link-layer', 'hbf-base-die-ctrl', 'hbf-config-registers'],
-        activeLinkIds: ['bus-xpu-to-hbf-ucie', 'bus-hbf-ucie-to-axi', 'bus-hbf-axi-to-basedie'],
+        activeEntityIds: [
+          'host-cpu-core',
+          'hbf-ucie-phy-ctrl',
+          'hbf-axi-link-layer',
+          'hbf-base-die-ctrl',
+          'hbf-config-registers',
+          'hbf-tsv-channel-fabric',
+          'hbf-nand-channel-bank',
+        ],
+        activeLinkIds: [
+          'bus-xpu-to-hbf-ucie',
+          'bus-hbf-ucie-to-axi',
+          'bus-hbf-axi-to-basedie',
+          'bus-hbf-cfg-to-basedie',
+          'bus-hbf-basedie-to-tsv',
+          'bus-hbf-tsv-to-core',
+        ],
         whenParams: { auditReducedCapacity: true },
         stateVisualPatches: [
           {
@@ -1177,8 +1201,8 @@ export const flows: Flow[] = [
         explanation:
           'Host software divides each UCIe channel into N equal-sized zones (each an exact multiple of the Core Die NAND block size, e.g., separating high-churn KV-cache zones from static model-weight zones, Sec 11.4.1 & 13.3.3). Before swapping Hot Zone 2 (PEC 8,940) with Cold Zone 14 (PEC 112), the host marks both zones’ data invalid, stages active tensors in host memory, and halts all IO reads/writes to those zones.',
         focusEntityId: 'hbf-base-die-ctrl',
-        activeEntityIds: ['host-cpu-core', 'host-dram-memory', 'hbf-base-die-ctrl'],
-        activeLinkIds: ['bus-xpu-to-hbf-ucie', 'bus-hbf-axi-to-basedie'],
+        activeEntityIds: ['host-dram-memory', 'host-mmu-tlb', 'host-cpu-core', 'hbf-ucie-phy-ctrl', 'hbf-axi-link-layer', 'hbf-base-die-ctrl'],
+        activeLinkIds: ['bus-tlb-to-dram', 'bus-cpu-to-tlb', 'bus-xpu-to-hbf-ucie', 'bus-hbf-ucie-to-axi', 'bus-hbf-axi-to-basedie'],
         whenParams: { wlPolicy: 'host-controlled' },
         stateVisualPatches: [
           {
@@ -1281,8 +1305,8 @@ export const flows: Flow[] = [
         explanation:
           'The Base Die Controller validates the Zone IDs (returning BUSER[5:2]=0x1 for Invalid ZoneID or 0x2 for Invalid Remap Type) and atomically swaps the logical-to-physical mapping tables inside Base Die SRAM. HBF performs zero background Garbage Collection and copies zero user data between physical NAND blocks, completing BVALID with BUSER[5:2]=0x0 (Success).',
         focusEntityId: 'hbf-base-die-ctrl',
-        activeEntityIds: ['hbf-base-die-ctrl', 'hbf-axi-link-layer', 'hbf-nand-channel-bank'],
-        activeLinkIds: ['bus-hbf-axi-to-basedie', 'bus-hbf-basedie-to-tsv'],
+        activeEntityIds: ['hbf-axi-link-layer', 'hbf-base-die-ctrl', 'hbf-tsv-channel-fabric', 'hbf-nand-channel-bank'],
+        activeLinkIds: ['bus-hbf-axi-to-basedie', 'bus-hbf-basedie-to-tsv', 'bus-hbf-tsv-to-core'],
         whenParams: { wlPolicy: 'host-controlled' },
         stateVisualPatches: [
           {
@@ -1346,8 +1370,25 @@ export const flows: Flow[] = [
         explanation:
           'Because Opcode 0x08 updates only the logical-to-physical zone table without migrating NAND payloads, the host software sequentially rewrites active weights or KV cache from Page-0 (WL-0, Str-0) onto Zone 2’s newly assigned low-PEC physical blocks (Die 4 / Bank 2 / Blk 0x1A0), auto-erasing the target blocks and balancing wear across the channel.',
         focusEntityId: 'hbf-nand-channel-bank',
-        activeEntityIds: ['host-cpu-core', 'host-dram-memory', 'hbf-base-die-ctrl', 'hbf-tsv-channel-fabric', 'hbf-nand-channel-bank'],
-        activeLinkIds: ['bus-xpu-to-hbf-ucie', 'bus-hbf-axi-to-basedie', 'bus-hbf-basedie-to-tsv', 'bus-hbf-tsv-to-core'],
+        activeEntityIds: [
+          'host-dram-memory',
+          'host-mmu-tlb',
+          'host-cpu-core',
+          'hbf-ucie-phy-ctrl',
+          'hbf-axi-link-layer',
+          'hbf-base-die-ctrl',
+          'hbf-tsv-channel-fabric',
+          'hbf-nand-channel-bank',
+        ],
+        activeLinkIds: [
+          'bus-tlb-to-dram',
+          'bus-cpu-to-tlb',
+          'bus-xpu-to-hbf-ucie',
+          'bus-hbf-ucie-to-axi',
+          'bus-hbf-axi-to-basedie',
+          'bus-hbf-basedie-to-tsv',
+          'bus-hbf-tsv-to-core',
+        ],
         whenParams: { wlPolicy: 'host-controlled' },
         stateVisualPatches: [
           {
@@ -1393,8 +1434,8 @@ export const flows: Flow[] = [
         explanation:
           'Alternatively, when BUCC.WLS is configured to 01b (Base-Die-driven automatic wear leveling, Sec 5.9.2.3 & 11.4), the Base Die Controller manages vendor-specific block wear balancing internally without host Zone Remapping (Opcode 0x08 is only valid when WLS=10b). Host software continues to monitor MAXPEC/AVGPEC and schedule periodic 24-48 hour data refresh operations.',
         focusEntityId: 'hbf-config-registers',
-        activeEntityIds: ['hbf-config-registers', 'hbf-base-die-ctrl', 'hbf-nand-channel-bank'],
-        activeLinkIds: ['bus-hbf-ucie-sb-to-cfg', 'bus-hbf-basedie-to-tsv', 'bus-hbf-tsv-to-core'],
+        activeEntityIds: ['hbf-ucie-phy-ctrl', 'hbf-config-registers', 'hbf-base-die-ctrl', 'hbf-tsv-channel-fabric', 'hbf-nand-channel-bank'],
+        activeLinkIds: ['bus-hbf-ucie-sb-to-cfg', 'bus-hbf-cfg-to-basedie', 'bus-hbf-basedie-to-tsv', 'bus-hbf-tsv-to-core'],
         whenParams: { wlPolicy: 'base-die-auto' },
         stateVisualPatches: [
           {
@@ -1496,8 +1537,8 @@ export const flows: Flow[] = [
         explanation:
           'Before exiting Mission Mode (WRST_N=LOW, DA[12]=LOW, LOCKOUT=ENABLE), the host clears BUCC.EN=0 and stops UCIe clocks to eliminate bus contention (Table 31, Sec 8.6). IEEE 1500 mode drives WRST_N=HIGH and DA[12]=LOW with 100 MHz WRCK; Direct Access mode requires WRST_N=LOW, DA[12]=HIGH, and LOCKOUT=DISABLE (note: writing 0x01 to byte 0 of LOCKOUT 0x0140 keeps DA locked out until power-off).',
         focusEntityId: 'hbf-debug-test-ports',
-        activeEntityIds: ['hbf-ucie-phy-ctrl', 'hbf-config-registers', 'hbf-debug-test-ports'],
-        activeLinkIds: ['bus-hbf-ucie-sb-to-cfg', 'bus-hbf-debug-to-cfg'],
+        activeEntityIds: ['host-cpu-core', 'hbf-ucie-phy-ctrl', 'hbf-config-registers', 'hbf-debug-test-ports'],
+        activeLinkIds: ['bus-xpu-to-hbf-ucie', 'bus-hbf-ucie-sb-to-cfg', 'bus-hbf-debug-to-cfg'],
         stateVisualPatches: [
           {
             targetEntityId: 'hbf-config-registers',
@@ -1554,8 +1595,8 @@ export const flows: Flow[] = [
         explanation:
           'Host issues HBF_RESET (WIR=0x05), loads FW_DOWNLOAD_START (0x30, 36-bit target address in WDR), shifts MPS-aligned firmware binary chunks via FW_DOWNLOAD_DATA (0x31) using SelectWIR -> ShiftWR -> UpdateWR, and triggers FW_DOWNLOAD_COMMIT (0x32). Across tFWCOM, the Base Die verifies the image header, ECDSA/RSA digital signature, and CRC-16/32 (polled via GET_STATUS 0x36), atomically writing NVM while retaining the previous valid firmware on any verification error.',
         focusEntityId: 'hbf-debug-test-ports',
-        activeEntityIds: ['host-cpu-core', 'hbf-debug-test-ports', 'hbf-base-die-ctrl'],
-        activeLinkIds: ['bus-hbf-debug-to-cfg'],
+        activeEntityIds: ['host-cpu-core', 'hbf-debug-test-ports', 'hbf-config-registers', 'hbf-base-die-ctrl'],
+        activeLinkIds: ['bus-xpu-to-hbf-debug', 'bus-hbf-debug-to-cfg', 'bus-hbf-cfg-to-basedie'],
         whenParams: { maintenanceMode: 'ieee1500' },
         stateVisualPatches: [
           {
@@ -1609,7 +1650,7 @@ export const flows: Flow[] = [
           'With DA[12]=HIGH and LOCKOUT=DISABLE (Sec 8.3), the 30 MHz DA[39:0] port (DA[19:12] point-to-point, DA[39:20],DA[11:0] multi-drop) explicitly bypasses the Base Die Controller and firmware to directly probe Core NAND cell threshold voltages (Vt), read disturb, and PHY lanes. Passing DA tests when UCIe/IEEE 1500 fail isolates the defect to the Base Die Controller; failing DA tests confirms a Core NAND or PHY physical fault.',
         focusEntityId: 'hbf-debug-test-ports',
         activeEntityIds: ['hbf-debug-test-ports', 'hbf-core-nand-stack', 'hbf-nand-channel-bank'],
-        activeLinkIds: ['bus-hbf-debug-to-cfg'],
+        activeLinkIds: ['bus-hbf-debug-da-to-nand'],
         whenParams: { maintenanceMode: 'direct-access' },
         stateVisualPatches: [
           {
@@ -1662,8 +1703,21 @@ export const flows: Flow[] = [
         explanation:
           'Targeting all 16 channels via WIR[13:8]=0x3F, the host executes SW_BIST_EXECUTE (0x33), monitors completion via GET_STATUS (0x36), and shifts out 16-channel parallel results on WSO[15:0] using GET_RESULT (0x35) (Sec 8.9.2). If assembly thermal stress damaged a TSV or WSO microbump, the host queries HS_REP_CAP (0x19), triggers SELF_REP (0x1A) + SELF_REP_RESULTS (0x1B), and remaps damaged WSO pins onto redundant H_RM[1:0] via SOFT/HARD_LANE_REPAIR (0x12/0x13).',
         focusEntityId: 'hbf-tsv-channel-fabric',
-        activeEntityIds: ['hbf-debug-test-ports', 'hbf-tsv-channel-fabric', 'hbf-nand-channel-bank'],
-        activeLinkIds: ['bus-hbf-debug-to-cfg', 'bus-hbf-tsv-to-core'],
+        activeEntityIds: [
+          'host-cpu-core',
+          'hbf-debug-test-ports',
+          'hbf-config-registers',
+          'hbf-base-die-ctrl',
+          'hbf-tsv-channel-fabric',
+          'hbf-nand-channel-bank',
+        ],
+        activeLinkIds: [
+          'bus-xpu-to-hbf-debug',
+          'bus-hbf-debug-to-cfg',
+          'bus-hbf-cfg-to-basedie',
+          'bus-hbf-basedie-to-tsv',
+          'bus-hbf-tsv-to-core',
+        ],
         whenParams: { maintenanceMode: 'ieee1500' },
         stateVisualPatches: [
           {
@@ -1726,8 +1780,8 @@ export const flows: Flow[] = [
         explanation:
           'Host issues HBF_RESET (0x05) to boot the newly downloaded Mission Mode firmware (or exit SW BIST), pulls WRST_N=LOW and DA[12]=LOW, sets LOCKOUT=ENABLE, executes 4-stage UCIe link re-initialization (sideband init, lane repair, HBF protocol exchange, HBF config exchange), and writes BUCC.EN=1 so BUCSTS.RDY transitions HIGH.',
         focusEntityId: 'hbf-config-registers',
-        activeEntityIds: ['hbf-debug-test-ports', 'hbf-config-registers', 'hbf-ucie-phy-ctrl'],
-        activeLinkIds: ['bus-hbf-debug-to-cfg', 'bus-hbf-ucie-sb-to-cfg'],
+        activeEntityIds: ['host-cpu-core', 'hbf-debug-test-ports', 'hbf-config-registers', 'hbf-ucie-phy-ctrl'],
+        activeLinkIds: ['bus-xpu-to-hbf-debug', 'bus-hbf-debug-to-cfg', 'bus-hbf-ucie-sb-to-cfg'],
         stateVisualPatches: [
           {
             targetEntityId: 'hbf-debug-test-ports',
@@ -1789,7 +1843,7 @@ export const flows: Flow[] = [
         explanation:
           'During Mission Mode writes, if the Core NAND die encounters a program failure on page P1 of a block, the Base Die completes that 4 KiB unit with BUSER[5:2]=0x7 (Program fail, replay NAND block data) and automatically completes all subsequent pending writes to that same bank-block with BUSER[5:2]=0x6, BUSER[8:6]=0x2 (Write Order Violation due to prior page program fail).',
         focusEntityId: 'hbf-base-die-ctrl',
-        activeEntityIds: ['hbf-nand-channel-bank', 'hbf-base-die-ctrl', 'hbf-axi-link-layer'],
+        activeEntityIds: ['hbf-nand-channel-bank', 'hbf-tsv-channel-fabric', 'hbf-base-die-ctrl', 'hbf-axi-link-layer'],
         activeLinkIds: ['bus-hbf-tsv-to-core', 'bus-hbf-basedie-to-tsv', 'bus-hbf-axi-to-basedie'],
         whenParams: { faultScenario: 'program-fail-replay' },
         stateVisualPatches: [
@@ -1851,8 +1905,25 @@ export const flows: Flow[] = [
         explanation:
           'Using the Section 5.7 formula (L1=QUOTIENT(A1,R4), B1=QUOTIENT(L1,R1*R2*R3), Bank_Num=Remainder(Remainder(L1,R1*R2*R3),R1*R2), L2=B1*R1*R2*R3+Bank_Num), the host calculates the Page-0 UCIe local channel address (L2*R4, WL-0 Str-0) and replays L2, L2+R5, ... from its local DRAM copy up through the failed page (triggering auto-erase on Page-0) before continuing to subsequent pages.',
         focusEntityId: 'hbf-base-die-ctrl',
-        activeEntityIds: ['host-cpu-core', 'host-dram-memory', 'hbf-base-die-ctrl', 'hbf-nand-channel-bank'],
-        activeLinkIds: ['bus-xpu-to-hbf-ucie', 'bus-hbf-axi-to-basedie', 'bus-hbf-basedie-to-tsv', 'bus-hbf-tsv-to-core'],
+        activeEntityIds: [
+          'host-dram-memory',
+          'host-mmu-tlb',
+          'host-cpu-core',
+          'hbf-ucie-phy-ctrl',
+          'hbf-axi-link-layer',
+          'hbf-base-die-ctrl',
+          'hbf-tsv-channel-fabric',
+          'hbf-nand-channel-bank',
+        ],
+        activeLinkIds: [
+          'bus-tlb-to-dram',
+          'bus-cpu-to-tlb',
+          'bus-xpu-to-hbf-ucie',
+          'bus-hbf-ucie-to-axi',
+          'bus-hbf-axi-to-basedie',
+          'bus-hbf-basedie-to-tsv',
+          'bus-hbf-tsv-to-core',
+        ],
         whenParams: { faultScenario: 'program-fail-replay' },
         stateVisualPatches: [
           {
@@ -1907,8 +1978,24 @@ export const flows: Flow[] = [
         explanation:
           'When HBF junction temperature exceeds TTTEMP.LTT (0x0150, 60 C + val*0.5 C), TMON.LTMS (0x0018[1]) latches 1 and clocks throttle until cooling below RTT. If temperature crosses TTTEMP.STT, HBF asserts CATTRIP HIGH, latches sticky TMON.CES (0x0018[0], not cleared by HBF_RESET), completes in-flight IO with RUSER/BUSER[5:2]=0x9 & [8:6]=0x1 (Severe Throttling Error), withholds link-layer FIFO credits, and deasserts AXI Ready until temperature recovers (or enters thermal shutdown).',
         focusEntityId: 'hbf-config-registers',
-        activeEntityIds: ['hbf-core-nand-stack', 'hbf-config-registers', 'hbf-axi-link-layer', 'hbf-ucie-phy-ctrl', 'host-cpu-core'],
-        activeLinkIds: ['bus-hbf-ucie-sb-to-cfg', 'bus-hbf-ucie-to-axi', 'bus-xpu-to-hbf-ucie'],
+        activeEntityIds: [
+          'hbf-core-nand-stack',
+          'hbf-nand-channel-bank',
+          'hbf-tsv-channel-fabric',
+          'hbf-base-die-ctrl',
+          'hbf-axi-link-layer',
+          'hbf-ucie-phy-ctrl',
+          'hbf-config-registers',
+          'host-cpu-core',
+        ],
+        activeLinkIds: [
+          'bus-hbf-tsv-to-core',
+          'bus-hbf-basedie-to-tsv',
+          'bus-hbf-axi-to-basedie',
+          'bus-hbf-ucie-to-axi',
+          'bus-hbf-ucie-sb-to-cfg',
+          'bus-xpu-to-hbf-ucie',
+        ],
         whenParams: { faultScenario: 'thermal-cattrip' },
         stateVisualPatches: [
           {

@@ -329,6 +329,7 @@ export const entities: Entity[] = [
     iconType: 'arrow-left-right',
     summary:
       'Up to 16 virtual AXI interfaces per UCIe channel with 64B-granularity address interleaving and 75% link efficiency.',
+    physicalAnchorIds: ['hbf-base-die', 'hbf-ucie-phy-ctrl'],
     visualArchetype: 'queue-ring',
     specs: [
       { label: 'Link Profile', value: 'AXI over UCIe (AoU v0.8)' },
@@ -649,6 +650,7 @@ export const entities: Entity[] = [
     iconType: 'sliders',
     summary:
       'Device config, voltage format, thermal throttling, zone remapping tables, and HBF-to-Host error status registers.',
+    physicalAnchorIds: ['hbf-base-die'],
     visualArchetype: 'register-bank',
     specs: [
       { label: 'Register Banks', value: 'Always-On 0x000 + MMIO 0x000' },

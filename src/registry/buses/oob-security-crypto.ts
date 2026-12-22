@@ -456,4 +456,74 @@ export const buses: BusLink[] = [
     sourceCitation:
       'NVMe-MI Rev 2.2, Sec 2.1–2.2 (pp. 35–38) & Sec 3.2.1 (pp. 45–47); OCP DSSD v2.8 Sec 11.3 (pp. 245–248)',
   },
+  {
+    id: 'bus-mctp-to-spdm',
+    fromEntityId: 'nvme-mi-mctp-transport',
+    toEntityId: 'spdm-dice-rot',
+    plane: 'security-crypto',
+    label: 'SPDM 1.4.1 & Secured Messages over MCTP (DSP0275 / DSP0276 / DSP0277)',
+    protocolLayers: ['MCTP SMBus/I2C / I3C / PCIe VDM', 'DMTF DSP0275 (SPDM over MCTP)', 'DMTF DSP0276 / DSP0277 (Secured Msg)'],
+    interconnectType: 'MCTP-to-SPDM Security Multiplexer',
+    bandwidth: '>= 16 KiB DataTransferSize',
+    lanesOrWidth: 'MCTP MT=05h/06h Demux',
+    medium: 'sideband-oob',
+    summary:
+      'Demultiplexes DMTF SPDM 1.4.1 attestation packets (DSP0275 SPDM-over-MCTP binding, MT=05h) and Secured Messages over MCTP (DSP0276 binding / DSP0277 transport-independent protocol, MT=06h) carried over MCTP SMBus/I2C, MIPI I3C, or PCIe VDM into the DICE/SPDM Root-of-Trust engine with < 40 ms interpacket delay.',
+    specOverlays: [
+      {
+        specName: 'OCP Datacenter NVMe SSD Specification, Version 2.8',
+        sectionRef: 'Section 12.3 (SPDM-3, SPDM-4, SPDM-7, SPDM-8, SPDM-9, SPDM-12, SPDM-14, SPDM-21)',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'SPDM & Secured Messages over MCTP Bindings',
+            value: 'DSP0275 v1.0.2+ (MT=05h), DSP0276 v1.1.1+ (MT=06h), DSP0277 v1.1.1+ | <40 ms delay',
+            description:
+              'DSP0275 (SPDM-9) binds SPDM over MCTP (MT=05h), DSP0276 (SPDM-7) binds Secured Messages using SPDM over MCTP (MT=06h), and DSP0277 (SPDM-8) defines transport-independent Secured Messages for GET_VERSION, GET_CAPABILITIES, dual-bank GET_CERTIFICATE (CNSA 1.0 + ML-DSA-87), CHALLENGE, GET_MEASUREMENTS, and KEY_EXCHANGE out-of-band.',
+          },
+        ],
+        notes:
+          'Shares the physical MCTP transport engine alongside NVMe-MI (MT=4h), enabling OOB BMC attestation independent of host OS state.',
+        sourceCitation:
+          'OCP DSSD v2.8, Section 12.3 SPDM-3/4/7/8/9/12/14/21 (pp. 255–257); PCIe Base 6.0 Fig. 6-43',
+      },
+    ],
+    sourceCitation:
+      'OCP DSSD v2.8, Section 12.3 SPDM-3/4/7/8/9/12/14/21 (pp. 255–257); PCIe Base 6.0 Fig. 6-43',
+  },
+  {
+    id: 'bus-admin-to-xts',
+    fromEntityId: 'tcg-admin-sp',
+    toEntityId: 'crypto-xts-aes-engine',
+    plane: 'security-crypto',
+    label: 'Admin SP Revert / PSID Factory Reset MEK Eradication',
+    protocolLayers: ['TCG Opal Admin SP Revert()', 'PSID Authority Verify', 'ActiveDataRemovalMechanism'],
+    interconnectType: 'HSM Global Key Zeroization Trigger',
+    bandwidth: 'Atomic All-Slot Zeroize',
+    lanesOrWidth: 'Global + Band MEK Wipe',
+    medium: 'on-die-crossbar',
+    summary:
+      'Executes AdminSP.Revert() (authenticated via SID or physical-label 32-character PSID) to run ActiveDataRemovalMechanism and cryptographically zeroize all hardware AES-XTS-256 MEK keyslots including GlobalRange, restoring Original Factory State.',
+    specOverlays: [
+      {
+        specName: 'TCG Storage Security Subsystem Class (SSC): Opal, Version 2.30',
+        sectionRef: 'Section 5.1.2 (Admin SP Revert) & OCP DSSD v2.8 Section 12.1 (SEC-51) / 12.5.8 (TCG-PSID-1..5)',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'AdminSP.Revert() / PSID Zeroization',
+            value: '32-char PSID (>=160b entropy) -> Zeroize All MEKs',
+            description:
+              'Eradicates GlobalRange and all band K_AES_256 keys, reverts Locking SP to Manufactured-Inactive, and re-enables Security Protocol EEh.',
+          },
+        ],
+        notes:
+          'PSID is never stored in recoverable plaintext in firmware; verified solely via stored KDF/hash prior to hardware keyslot eradication.',
+        sourceCitation:
+          'TCG Opal v2.30, Sec 5.1.2 (pp. 93–94); OCP DSSD v2.8, Sec 12.1 SEC-51 (p. 254) & Sec 12.5.8 TCG-PSID-1..5 (p. 265)',
+      },
+    ],
+    sourceCitation:
+      'TCG Opal v2.30, Sec 5.1.2 (pp. 93–94); OCP DSSD v2.8, Sec 12.1 & 12.5.8 (pp. 254, 265)',
+  },
 ];

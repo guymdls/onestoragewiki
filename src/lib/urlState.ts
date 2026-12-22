@@ -11,7 +11,12 @@
  * Domain-agnostic: no IDs are hardcoded here.
  */
 import type { IsoLayoutMode } from '../layout/elkIsoLayout';
-import { useAtlasStore, type AtlasState, type ViewMode } from '../store/atlasStore';
+import {
+  useAtlasStore,
+  type AtlasState,
+  type FlowViewMode,
+  type ViewMode,
+} from '../store/atlasStore';
 import { applyDocumentTheme, isThemeMode, type ThemeMode } from './theme';
 
 export interface UrlState {
@@ -24,6 +29,7 @@ export interface UrlState {
   triggerPath?: string | null;
   stepIndex?: number;
   viewMode?: ViewMode;
+  flowViewMode?: FlowViewMode;
   theme?: ThemeMode;
 }
 
@@ -42,6 +48,10 @@ const KEYS = {
 
 function isViewMode(value: unknown): value is ViewMode {
   return value === 'iso' || value === 'micro';
+}
+
+function isFlowViewMode(value: unknown): value is FlowViewMode {
+  return value === 'path' || value === 'map';
 }
 
 function parseLayoutModeParam(value: string | undefined): IsoLayoutMode | undefined {
@@ -88,7 +98,12 @@ export function parseHash(hash: string): UrlState {
   }
 
   const view = str(KEYS.view);
-  if (isViewMode(view)) out.viewMode = view;
+  if (isFlowViewMode(view)) {
+    out.viewMode = 'iso';
+    out.flowViewMode = view;
+  } else if (isViewMode(view)) {
+    out.viewMode = view;
+  }
   const theme = str(KEYS.theme);
   if (isThemeMode(theme)) out.theme = theme;
 
@@ -107,6 +122,7 @@ type SerializableSlice = Pick<
   | 'triggerPath'
   | 'stepIndex'
   | 'viewMode'
+  | 'flowViewMode'
   | 'theme'
 >;
 
@@ -126,7 +142,11 @@ export function serializeState(state: SerializableSlice): string {
     if (state.triggerPath) params.set(KEYS.trig, state.triggerPath);
     params.set(KEYS.step, String(state.stepIndex));
   }
-  if (state.viewMode !== 'iso') params.set(KEYS.view, state.viewMode);
+  if (state.viewMode !== 'iso') {
+    params.set(KEYS.view, state.viewMode);
+  } else if (state.activeFlowId) {
+    params.set(KEYS.view, state.flowViewMode);
+  }
   params.set(KEYS.theme, state.theme);
   return params.toString();
 }
@@ -158,6 +178,10 @@ export function applyUrlState(url: UrlState): void {
       const clamped = Math.max(0, Math.min(url.stepIndex, flow.steps.length - 1));
       if (store.getState().stepIndex !== clamped) store.getState().setStepIndex(clamped);
     }
+    const desiredFlowView: FlowViewMode = url.flowViewMode ?? 'path';
+    if (store.getState().flowViewMode !== desiredFlowView) {
+      store.getState().setFlowViewMode(desiredFlowView);
+    }
     const cmp = url.compareFlowId
       ? flows.find((f) => f.id === url.compareFlowId && f.id !== flow.id)
       : undefined;
@@ -173,15 +197,25 @@ export function applyUrlState(url: UrlState): void {
     state.exitFlow();
   }
 
-  // The link's zoom / selection are restored exactly (absent = root / nothing).
+  // The link's zoom / selection are restored exactly (absent = root / nothing, except Map-mode flow auto-focus).
   // An unknown ID keeps whatever the flow auto-focus chose (or root without a flow).
   const patch: Partial<AtlasState> = {};
   const current = store.getState();
-  let zoom: string | null = current.zoomEntityId;
-  if (url.zoomEntityId === undefined) zoom = null;
-  else if (entityIds.has(url.zoomEntityId ?? '')) zoom = url.zoomEntityId ?? null;
-  else if (!flow) zoom = null;
-  if (current.zoomEntityId !== zoom) patch.zoomEntityId = zoom;
+  const isMapFlowAutoView = Boolean(
+    flow && current.flowViewMode === 'map' && url.zoomEntityId === undefined && url.layoutMode === undefined,
+  );
+  if (!isMapFlowAutoView) {
+    let zoom: string | null = current.zoomEntityId;
+    if (url.zoomEntityId === undefined) zoom = null;
+    else if (entityIds.has(url.zoomEntityId ?? '')) zoom = url.zoomEntityId ?? null;
+    else if (!flow) zoom = null;
+    if (current.zoomEntityId !== zoom) patch.zoomEntityId = zoom;
+
+    const nextLayoutMode: IsoLayoutMode = url.layoutMode ?? 'auto';
+    if (current.layoutMode !== nextLayoutMode) {
+      patch.layoutMode = nextLayoutMode;
+    }
+  }
 
   const selValid = url.selectedEntityId ? entityIds.has(url.selectedEntityId) : false;
   const busValid = url.selectedBusId ? busIds.has(url.selectedBusId) : false;
@@ -192,17 +226,12 @@ export function applyUrlState(url: UrlState): void {
     patch.selectedBusId = url.selectedBusId ?? null;
     patch.selectedEntityId = null;
   } else if (!flow || (url.selectedEntityId === undefined && url.selectedBusId === undefined)) {
-    if (current.selectedEntityId !== null) patch.selectedEntityId = null;
+    if (!flow && current.selectedEntityId !== null) patch.selectedEntityId = null;
     if (current.selectedBusId !== null) patch.selectedBusId = null;
   }
 
-  const nextLayoutMode: IsoLayoutMode = url.layoutMode ?? 'auto';
-  if (store.getState().layoutMode !== nextLayoutMode) {
-    patch.layoutMode = nextLayoutMode;
-  }
-
   const view: ViewMode = url.viewMode ?? 'iso';
-  if (store.getState().viewMode !== view) patch.viewMode = view;
+  if (current.viewMode !== view) patch.viewMode = view;
 
   if (Object.keys(patch).length > 0) store.setState(patch);
 }

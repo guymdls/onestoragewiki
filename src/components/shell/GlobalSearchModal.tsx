@@ -9,6 +9,12 @@ import {
   X,
 } from 'lucide-react';
 import { BusLink, Entity, EntitySpecItem, Flow, PlaneId } from '../../schema/atlas';
+import {
+  buildAtlasGraphIndex,
+  getEntityLocation,
+  type EntityLocationInfo,
+  type EntityPlaneBadge,
+} from '../../lib/flowPath';
 import { buildEntityHierarchy, getInterconnectMediumMeta } from './interconnectMeta';
 import { PLANE_META, planeColor, planeTint } from './planeMeta';
 
@@ -32,6 +38,11 @@ type SearchResultItem =
       title: string;
       subtitle: string;
       badge: string;
+      level: number;
+      locationBreadcrumb: string;
+      planeBadge: EntityPlaneBadge;
+      planeLabel: string;
+      anchorHint?: string;
       zoneColor: string;
       specPills: EntitySpecItem[];
       citation: string;
@@ -45,6 +56,8 @@ type SearchResultItem =
       title: string;
       subtitle: string;
       badge: string;
+      fromLocation?: string;
+      toLocation?: string;
       plane: PlaneId;
       mediumLabel?: string;
       mediumBadgeClass?: string;
@@ -63,6 +76,8 @@ type SearchResultItem =
       title: string;
       subtitle: string;
       badge: string;
+      level?: number;
+      locationBreadcrumb?: string;
       citation: string;
       offset?: string;
       entityId: string;
@@ -129,6 +144,43 @@ const FILTER_OPTIONS: Array<{ id: SearchCategoryFilter; label: string }> = [
   { id: 'flow', label: 'Flows' },
 ];
 
+const PLANE_BADGE_CLASS: Record<EntityPlaneBadge, string> = {
+  HW: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+  MEM: 'border-cyan-500/35 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300',
+  FABRIC: 'border-blue-500/35 bg-blue-500/10 text-blue-700 dark:text-blue-300',
+  SW: 'border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+  VIRT: 'border-indigo-500/35 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300',
+  PROTO: 'border-blue-500/35 bg-blue-500/10 text-blue-700 dark:text-blue-300',
+  LOGICAL: 'border-violet-500/35 bg-violet-500/10 text-violet-700 dark:text-violet-300',
+  SPEC: 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300',
+};
+
+function formatEntityLocationMeta(loc: EntityLocationInfo | null): {
+  level: number;
+  locationBreadcrumb: string;
+  planeBadge: EntityPlaneBadge;
+  planeLabel: string;
+  anchorHint?: string;
+} {
+  if (!loc) {
+    return {
+      level: 1,
+      locationBreadcrumb: 'System Root',
+      planeBadge: 'HW',
+      planeLabel: 'Physical HW',
+    };
+  }
+  const locationBreadcrumb = loc.parentBreadcrumb || 'Top-Level Domain';
+  const anchor = loc.effectivePhysicalAnchors[0];
+  return {
+    level: loc.level,
+    locationBreadcrumb,
+    planeBadge: loc.planeBadge,
+    planeLabel: loc.planeLabel,
+    anchorHint: anchor ? anchor.entity.shortLabel || anchor.entity.name : undefined,
+  };
+}
+
 export function GlobalSearchModal({
   isOpen,
   onClose,
@@ -155,6 +207,10 @@ export function GlobalSearchModal({
   }, [isOpen]);
 
   const hierarchy = useMemo(() => buildEntityHierarchy(entities), [entities]);
+  const graphIndex = useMemo(
+    () => buildAtlasGraphIndex({ entities, buses }),
+    [entities, buses],
+  );
 
   const allMatchingResults = useMemo<SearchResultItem[]>(() => {
     const q = query.trim().toLowerCase();
@@ -166,15 +222,17 @@ export function GlobalSearchModal({
       // Starter overview across hardware blocks, explicit interconnects, and guided flows
       for (const entity of entities.slice(0, 7)) {
         const childCount = (hierarchy.childrenByParent.get(entity.id) ?? []).length;
-        const parentName = entity.parentId ? byId.get(entity.parentId)?.shortLabel : null;
+        const loc = getEntityLocation(graphIndex, entity.id);
+        const locMeta = formatEntityLocationMeta(loc);
         items.push({
           kind: 'entity',
           id: `entity:${entity.id}`,
           title: entity.name,
-          subtitle: `${parentName ? `${parentName} / ` : ''}${entity.category}${
+          subtitle: `${entity.category}${
             childCount === 0 ? ' • leaf' : ` • ${childCount} sub-blocks`
           } — ${entity.summary}`,
           badge: entity.shortLabel,
+          ...locMeta,
           zoneColor: entity.zoneColor,
           specPills: entity.specs?.slice(0, 2) ?? [],
           citation: entity.sourceCitation,
@@ -197,6 +255,8 @@ export function GlobalSearchModal({
 
         const fromEntity = byId.get(bus.fromEntityId);
         const toEntity = byId.get(bus.toEntityId);
+        const fromLoc = getEntityLocation(graphIndex, bus.fromEntityId);
+        const toLoc = getEntityLocation(graphIndex, bus.toEntityId);
         const mediumMeta = getInterconnectMediumMeta(bus.medium);
         const commonZoom = hierarchy.findCommonZoomContainer(bus.fromEntityId, bus.toEntityId);
 
@@ -208,6 +268,8 @@ export function GlobalSearchModal({
             toEntity?.shortLabel ?? bus.toEntityId
           }${bus.interconnectType && bus.interconnectType !== bus.label ? ` • ${bus.label}` : ''}`,
           badge: PLANE_META[bus.plane].short,
+          fromLocation: fromLoc ? `L${fromLoc.level} ${fromLoc.breadcrumb}` : undefined,
+          toLocation: toLoc ? `L${toLoc.level} ${toLoc.breadcrumb}` : undefined,
           plane: bus.plane,
           mediumLabel: mediumMeta?.short,
           mediumBadgeClass: mediumMeta?.badgeClass,
@@ -240,7 +302,8 @@ export function GlobalSearchModal({
     // 1. Entities, Entity.specs, & their SpecOverlay fields/registers
     for (const entity of entities) {
       const childCount = (hierarchy.childrenByParent.get(entity.id) ?? []).length;
-      const parentName = entity.parentId ? byId.get(entity.parentId)?.name : null;
+      const loc = getEntityLocation(graphIndex, entity.id);
+      const locMeta = formatEntityLocationMeta(loc);
       const specsText =
         entity.specs?.map((s) => `${s.label} ${s.value}`).join(' ') ?? '';
 
@@ -250,6 +313,10 @@ export function GlobalSearchModal({
         entity.id,
         entity.category,
         entity.visualArchetype,
+        loc?.fullBreadcrumb,
+        loc?.breadcrumb,
+        loc?.planeLabel,
+        `L${locMeta.level}`,
         specsText,
         entity.summary,
         entity.deepDetails,
@@ -280,6 +347,7 @@ export function GlobalSearchModal({
           scoreField(entity.id, q, tokens, 8) +
           scoreField(entity.category, q, tokens, 6) +
           scoreField(entity.visualArchetype, q, tokens, 5) +
+          scoreField(loc?.breadcrumb, q, tokens, 3) +
           specScore +
           scoreField(entity.summary, q, tokens, 5) +
           scoreField(entity.deepDetails, q, tokens, 2) +
@@ -290,10 +358,11 @@ export function GlobalSearchModal({
             kind: 'entity',
             id: `entity:${entity.id}`,
             title: entity.name,
-            subtitle: `${parentName ? `${parentName} / ` : ''}${entity.category}${
+            subtitle: `${entity.category}${
               childCount === 0 ? ' • leaf' : ` • ${childCount} sub-blocks`
-            }`,
+            } — ${entity.summary}`,
             badge: entity.shortLabel,
+            ...locMeta,
             zoneColor: entity.zoneColor,
             specPills: [...matchedSpecs, ...otherSpecs].slice(0, 2),
             citation: entity.sourceCitation,
@@ -334,6 +403,8 @@ export function GlobalSearchModal({
               title: field.name,
               subtitle: `${entity.name} • ${overlay.specName} ${overlay.sectionRef}`,
               badge: field.bits ? `bits ${field.bits}` : overlay.specName,
+              level: locMeta.level,
+              locationBreadcrumb: loc?.breadcrumb ?? entity.shortLabel,
               citation: overlay.sourceCitation,
               offset: field.offset,
               entityId: entity.id,
@@ -349,6 +420,8 @@ export function GlobalSearchModal({
     for (const bus of buses) {
       const fromEntity = byId.get(bus.fromEntityId);
       const toEntity = byId.get(bus.toEntityId);
+      const fromLoc = getEntityLocation(graphIndex, bus.fromEntityId);
+      const toLoc = getEntityLocation(graphIndex, bus.toEntityId);
       const mediumMeta = getInterconnectMediumMeta(bus.medium);
       const commonZoom = hierarchy.findCommonZoomContainer(bus.fromEntityId, bus.toEntityId);
       const layersJoined = bus.protocolLayers.join(' ');
@@ -399,6 +472,8 @@ export function GlobalSearchModal({
                 : ''
             }`,
             badge: PLANE_META[bus.plane].short,
+            fromLocation: fromLoc ? `L${fromLoc.level} ${fromLoc.breadcrumb}` : undefined,
+            toLocation: toLoc ? `L${toLoc.level} ${toLoc.breadcrumb}` : undefined,
             plane: bus.plane,
             mediumLabel: mediumMeta?.short,
             mediumBadgeClass: mediumMeta?.badgeClass,
@@ -440,6 +515,11 @@ export function GlobalSearchModal({
               title: field.name,
               subtitle: `${bus.interconnectType ?? bus.label} • ${overlay.specName} ${overlay.sectionRef}`,
               badge: field.bits ? `bits ${field.bits}` : overlay.specName,
+              level: fromLoc?.level,
+              locationBreadcrumb:
+                fromLoc && toLoc
+                  ? `${fromLoc.rootEntity.shortLabel} → ${toLoc.rootEntity.shortLabel}`
+                  : fromLoc?.breadcrumb,
               citation: overlay.sourceCitation,
               offset: field.offset,
               entityId: fromEntity.id,
@@ -496,7 +576,7 @@ export function GlobalSearchModal({
     }
 
     return q ? items.sort((a, b) => b.score - a.score) : items;
-  }, [query, entities, buses, flows, hierarchy]);
+  }, [query, entities, buses, flows, hierarchy, graphIndex]);
 
   const categoryCounts = useMemo(() => {
     const counts: Record<SearchCategoryFilter, number> = {
@@ -693,12 +773,62 @@ export function GlobalSearchModal({
                         >
                           {item.title}
                         </span>
+                        {item.kind === 'entity' && (
+                          <span className="rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-slate-700 dark:bg-slate-800 dark:text-sky-300">
+                            L{item.level}
+                          </span>
+                        )}
+                        {item.kind === 'entity' && (
+                          <span
+                            className={`rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${PLANE_BADGE_CLASS[item.planeBadge]}`}
+                          >
+                            {item.planeLabel}
+                          </span>
+                        )}
                         {item.kind === 'field' && item.offset && (
                           <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-blue-700 dark:bg-slate-800 dark:text-blue-300">
                             {item.offset}
                           </span>
                         )}
                       </div>
+
+                      {/* Ancestor Location Breadcrumb + Level */}
+                      {item.kind === 'entity' && (
+                        <div
+                          data-search-location="entity"
+                          className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[10.5px] text-slate-500 dark:text-slate-400"
+                        >
+                          <span className="truncate">{item.locationBreadcrumb}</span>
+                          {item.anchorHint && (
+                            <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.2 text-[9.5px] text-slate-600 dark:bg-slate-800/90 dark:text-slate-300">
+                              → {item.anchorHint}
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {item.kind === 'field' && item.locationBreadcrumb && (
+                        <div
+                          data-search-location="field"
+                          className="mt-0.5 flex items-center gap-1.5 font-mono text-[10.5px] text-slate-500 dark:text-slate-400"
+                        >
+                          {item.level !== undefined && (
+                            <span className="shrink-0 rounded bg-slate-200/80 px-1 py-0.2 text-[9.5px] font-bold text-slate-700 dark:bg-slate-800 dark:text-sky-300">
+                              L{item.level}
+                            </span>
+                          )}
+                          <span className="truncate">{item.locationBreadcrumb}</span>
+                        </div>
+                      )}
+
+                      {item.kind === 'bus' && (item.fromLocation || item.toLocation) && (
+                        <div
+                          data-search-location="bus"
+                          className="mt-0.5 truncate font-mono text-[10px] text-slate-500 dark:text-slate-400"
+                        >
+                          {item.fromLocation} → {item.toLocation}
+                        </div>
+                      )}
 
                       <p className="mt-0.5 truncate text-xs text-slate-600 dark:text-slate-300">
                         {item.subtitle}

@@ -680,4 +680,132 @@ export const buses: BusLink[] = [
     sourceCitation:
       'OCP DSSD v2.8 FINAL, Sec. 4.11, 7.3-7.4 & 12.2 (pp. 159, 222-223, 254-255)',
   },
+  {
+    id: 'bus-cores-to-ftl',
+    fromEntityId: 'ssd-embedded-cores',
+    toEntityId: 'ssd-ftl-engine',
+    plane: 'control-admin',
+    label: 'FE/FTL/BE Embedded Core Execution & Scheduling Control',
+    protocolLayers: ['ARM/RISC-V Firmware', 'FTL L2P / RRL Policy', 'GC Preemption Control'],
+    interconnectType: 'SoC Firmware Execution Binding',
+    bandwidth: '16 GB/s Internal',
+    lanesOrWidth: 'Multi-Core FTL Runtime',
+    medium: 'on-die-crossbar',
+    summary:
+      'Firmware execution and control binding where SSD embedded FE/FTL/BE processor cores execute FTL indirection lookups, write coalescing alignment checks, Read Recovery Level (RRL) selection, and GC/refresh preemption.',
+    specOverlays: [
+      {
+        specName: 'Inside Solid State Drives (2nd Ed.)',
+        sectionRef: 'Sec. 7.3.1 & Sec. 9.1.3',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'Embedded Core -> FTL Runtime',
+            description: 'Multi-core ARM/RISC-V processors run front-end command parsing, FTL mapping/GC firmware, and backend per-die TCQ scheduling.',
+          },
+        ],
+        notes: 'Links embedded processor cluster directly to the FTL firmware engine it executes.',
+        sourceCitation:
+          'Inside Solid State Drives (2nd Ed.), Sec. 7.3.1 (p. 205) & Sec. 9.1.3 (pp. 253-259)',
+      },
+    ],
+    sourceCitation:
+      'Inside Solid State Drives (2nd Ed.), Sec. 7.3.1 (p. 205) & Sec. 9.1.3 (pp. 253-259)',
+  },
+  {
+    id: 'bus-ftl-to-nandctrl',
+    fromEntityId: 'ssd-ftl-engine',
+    toEntityId: 'ssd-nand-channel-ctrl',
+    plane: 'control-admin',
+    label: 'FTL / GC Per-Die TCQ Command Dispatch (Erase / Program / Retry)',
+    protocolLayers: ['Per-Die TCQ Descriptors', 'Block Erase / Zone Reset', 'Adaptive Vopt / Read-Retry'],
+    interconnectType: 'SoC FTL-to-Backend TCQ Control Bus',
+    bandwidth: '10M Ops/s TCQ',
+    lanesOrWidth: '8/16-Ch Per-Die TCQ',
+    medium: 'on-die-crossbar',
+    summary:
+      'Dispatches per-die Target Command Queue (TCQ) operations—block erase (Verase), GC/wear-leveling relocations, sanitize/ZNS block erases, and adaptive Vinitial/Vopt read-retry parameters—from the FTL engine to the multi-channel ONFI/Toggle NAND controller.',
+    specOverlays: [
+      {
+        specName: 'Inside Solid State Drives (2nd Ed.)',
+        sectionRef: 'Sec. 7.3.1, Sec. 9.1.2, Sec. 9.1.3.3 & Sec. 9.4.4–9.4.5',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'Per-Die TCQ & Adaptive Vopt Dispatch',
+            description: 'Schedules physical read, program, block-erase, and read-retry operations independently per channel and NAND die.',
+          },
+        ],
+        notes: 'Enables GC, FDP whole-RU deallocate, ZNS zone reset, and sanitize block erase without routing through the data-path DRAM/AES pipeline.',
+        sourceCitation:
+          'Inside Solid State Drives (2nd Ed.), Sec. 7.3.1 (p. 205), Sec. 9.1.2 (p. 252), Sec. 9.1.3.3 (pp. 255-256) & Sec. 9.4.4-9.4.5 (pp. 292-296)',
+      },
+    ],
+    sourceCitation:
+      'Inside Solid State Drives (2nd Ed.), Sec. 7.3.1 (p. 205), Sec. 9.1.2 (p. 252), Sec. 9.1.3.3 (pp. 255-256) & Sec. 9.4.4-9.4.5 (pp. 292-296)',
+  },
+  {
+    id: 'bus-nandctrl-to-pkg',
+    fromEntityId: 'ssd-nand-channel-ctrl',
+    toEntityId: 'nand-package',
+    plane: 'in-band-data',
+    label: 'ONFI / Toggle DDR Channel Bus -> Multi-Die Package (CE#)',
+    protocolLayers: ['ONFI 5.1 / Toggle 5.0 DDR', 'Shared DQ[7:0] + DQS', 'Multi-CE# Package Select'],
+    interconnectType: 'ONFI 5.1 / Toggle 5.0 Flash Channel',
+    bandwidth: '19.2 GB/s Agg',
+    lanesOrWidth: '8-Ch × 2400 MT/s (CE0#..7#)',
+    medium: 'flash-channel',
+    summary:
+      'Physical DDR flash channel carrying CLE/ALE/DQ[7:0] + DQS bursts and chip-enable (CE#) signals from the NAND channel controller to multi-die 3D NAND packages for die interleaving and superpage XOR parity reads.',
+    specOverlays: [
+      {
+        specName: 'Inside Solid State Drives (2nd Ed.)',
+        sectionRef: 'Sec. 1.4.2, Sec. 1.6, Sec. 6.3.3 & Sec. 9.1.1–9.1.2',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'Multi-Die Package Channel Attachment',
+            description: 'Shares DQ/DQS/CLE/ALE pins across stacked dies inside a NAND package while individual CE# pins multiplex interleaved targets.',
+          },
+        ],
+        notes: 'Superpage XOR RAID spans sibling dies across packages and channels.',
+        sourceCitation:
+          'Inside Solid State Drives (2nd Ed.), Sec. 1.4.2 (pp. 24-26), Sec. 1.6 (pp. 31-32), Sec. 6.3.3 (p. 160) & Sec. 9.1.1-9.1.2 (pp. 250-252)',
+      },
+    ],
+    sourceCitation:
+      'Inside Solid State Drives (2nd Ed.), Sec. 1.4.2 (pp. 24-26), Sec. 6.3.3 (p. 160) & Sec. 9.1.1-9.1.2 (pp. 250-252)',
+  },
+  {
+    id: 'bus-pkg-to-die',
+    fromEntityId: 'nand-package',
+    toEntityId: 'nand-die',
+    plane: 'in-band-data',
+    label: 'Package Internal CE# Wirebond / TSV Die Fan-Out (LUN0..7)',
+    protocolLayers: ['Internal Package Bus', 'CE# Target Select', 'Die Interleave (LUN0..7)'],
+    interconnectType: 'NAND Package Internal Die Fan-Out',
+    bandwidth: '2.4 GB/s / Die Burst',
+    lanesOrWidth: '8-Hi Stacked LUN Fan-Out',
+    medium: 'flash-channel',
+    summary:
+      'Routes shared DDR DQ/DQS signals and per-LUN CE# chip enables inside the 3D NAND flash package to individual stacked silicon dies (LUN0..LUN7).',
+    specOverlays: [
+      {
+        specName: 'Inside Solid State Drives (2nd Ed.)',
+        sectionRef: 'Sec. 6.3.3 & Sec. 9.1.1',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'Multi-LUN Package Stack',
+            description: 'Allows independent concurrent tPROG/tR array execution across sibling dies while sharing one external channel bus.',
+          },
+        ],
+        notes: 'Supports concurrent multi-die reads during Stage 3 Superpage XOR RAID reconstruction.',
+        sourceCitation:
+          'Inside Solid State Drives (2nd Ed.), Sec. 6.3.3 (p. 160) & Sec. 9.1.1 (p. 250)',
+      },
+    ],
+    sourceCitation:
+      'Inside Solid State Drives (2nd Ed.), Sec. 6.3.3 (p. 160) & Sec. 9.1.1 (p. 250)',
+  },
 ];

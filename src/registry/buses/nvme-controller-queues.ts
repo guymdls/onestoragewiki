@@ -888,4 +888,275 @@ export const buses: BusLink[] = [
     ],
     sourceCitation: 'NVM Express Base Specification, Rev 2.4, Section 8.2.7.3-8.2.7.4 (pp. 751-754)',
   },
+  {
+    id: 'bus-ctrl-to-eg',
+    fromEntityId: 'nvme-controller',
+    toEntityId: 'nvme-endurance-group',
+    plane: 'control-admin',
+    label: 'Endurance Group Config, FDP Enable (1Dh) & Logs 09h/20h–23h',
+    protocolLayers: ['NVMe Admin Feature 1Dh/1Eh', 'Log Pages 09h / 20h–23h', 'CDW11.ENDGID'],
+    interconnectType: 'Controller Logical Endurance Group Control',
+    bandwidth: 'Admin Control Plane',
+    lanesOrWidth: '16-bit ENDGID Scope',
+    medium: 'on-die-crossbar',
+    summary:
+      'Logical control-plane association linking the NVMe controller to target Endurance Groups (CDW11.ENDGID) for Endurance Group Log 09h, FDP configuration/enablement (Feature 1Dh, Logs 20h–23h), and namespace capacity allocation.',
+    specOverlays: [
+      {
+        specName: 'NVM Express Base Specification, Revision 2.4',
+        sectionRef: 'Section 3.2.3, Section 5.2.13.1.10, Sections 5.2.13.1.29–32 & Section 5.2.30.1.21',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'Set Features 1Dh (ENDGID / FDPCIDX / FDPE)',
+            offset: 'CDW11 / CDW12',
+            description: 'Enables or disables FDP on the target Endurance Group when zero namespaces exist in that Endurance Group.',
+          },
+          {
+            name: 'Log Pages 09h & 20h–23h (LSI = ENDGID)',
+            offset: 'CDW11[31:16]',
+            description: 'Queries Endurance Group health/wear (09h) and FDP Configurations, RUH Usage, Statistics, and Events (20h–23h).',
+          },
+        ],
+        notes: 'Logical association between controller Admin command processing and the Endurance Group storage model scope.',
+        sourceCitation:
+          'NVM Express Base Specification, Revision 2.4, Section 3.2.3 (pp. 82-84), Section 5.2.13.1.10, Sections 5.2.13.1.29-32 (pp. 292-297) & Section 5.2.30.1.21 (Figs. 499-500, p. 478)',
+      },
+    ],
+    sourceCitation:
+      'NVM Express Base Specification, Revision 2.4, Section 3.2.3 (pp. 82-84), Sections 5.2.13.1.29-32 (pp. 292-297) & Section 5.2.30.1.21 (p. 478)',
+  },
+  {
+    id: 'bus-ctrl-to-ftl',
+    fromEntityId: 'nvme-controller',
+    toEntityId: 'ssd-ftl-engine',
+    plane: 'control-admin',
+    label: 'Controller Front-End <-> FTL Dispatch, PLP Ack & Media Telemetry',
+    protocolLayers: ['NVMe Front-End FW', 'FTL I/O & Admin Control', 'SMART / Log C0h Counters'],
+    interconnectType: 'SoC Front-End to FTL Control & Telemetry IPC',
+    bandwidth: '64 GB/s Control/Meta',
+    lanesOrWidth: 'FE <-> FTL Internal IPC',
+    medium: 'on-die-crossbar',
+    summary:
+      'Logical-to-physical control and telemetry interface between the NVMe controller front-end and the SSD SoC FTL engine carrying command dispatch, PLP early-completion acks, FDP/sanitize/GC events, and media wear/ECC counters for SMART and OCP Log C0h.',
+    specOverlays: [
+      {
+        specName: 'Inside Solid State Drives (2nd Ed.)',
+        sectionRef: 'Section 1.5, Section 7.3.1 & Section 9.1.3.1–9.1.3.3',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'Front-End <-> FTL Dispatch & Telemetry',
+            description: 'Bridges protocol-layer NVMe command/completion state machines with FTL L2P mapping, GC/wear-leveling, and ECC/SMART telemetry aggregation.',
+          },
+        ],
+        notes: 'Also reports PLP-1 early write completion readiness and unrecovered media errors (SCT=02h SC=81h) back to controller CQE queues.',
+        sourceCitation:
+          'Inside Solid State Drives (2nd Ed.), Section 1.5 (p. 27), Section 7.3.1 (p. 205) & Sections 9.1.3.1-9.1.3.3 (pp. 253-256); OCP DSSD v2.8, Section 4.8.6 (pp. 31-36)',
+      },
+    ],
+    sourceCitation:
+      'Inside Solid State Drives (2nd Ed.), Section 1.5 (p. 27), Section 7.3.1 (p. 205) & Section 9.1.3 (pp. 253-256); NVMe Base 2.4, Section 3.2.1 (pp. 78-79); OCP DSSD v2.8, Section 4.8.6 (pp. 31-36)',
+  },
+  {
+    id: 'bus-ctrl-to-crypto',
+    fromEntityId: 'nvme-controller',
+    toEntityId: 'crypto-xts-aes-engine',
+    plane: 'security-crypto',
+    label: 'Cryptographic Erase (Format SES=010b / Sanitize 100b) & Key Control',
+    protocolLayers: ['Format NVM (80h SES=010b)', 'Sanitize Crypto Erase (84h)', 'MEK Zeroization'],
+    interconnectType: 'Controller Security Key-Management Control Bus',
+    bandwidth: 'Atomic MEK Zeroize',
+    lanesOrWidth: '256-bit Keyslot Control',
+    medium: 'on-die-crossbar',
+    summary:
+      'Delivers controller-initiated cryptographic erase key-zeroization commands (Format NVM SES=010b, Sanitize SANACT=100b) and keyslot selection to the inline AES-XTS-256 hardware encryption engine.',
+    specOverlays: [
+      {
+        specName: 'NVM Express Base Specification, Revision 2.4',
+        sectionRef: 'Section 5.2.11 (Format NVM SES=010b) & Section 8.1.27 (Sanitize Operations)',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'SES=010b / SANACT=100b MEK Zeroization',
+            description: 'Destroys media encryption keys in hardware keyslots so all encrypted user data becomes cryptographically unrecoverable.',
+          },
+        ],
+        notes: 'OCP DSSD v2.8 NVMe-AD-5 and NVMe-AD-7 mandate Cryptographic Erase support.',
+        sourceCitation:
+          'NVM Express Base Specification, Revision 2.4, Section 5.2.11 (pp. 206-209) & Section 8.1.27 (p. 707+); Inside Solid State Drives (2nd Ed.), Section 13.4 (pp. 486-487)',
+      },
+    ],
+    sourceCitation:
+      'NVM Express Base Specification, Revision 2.4, Section 5.2.11 (pp. 206-209) & Section 8.1.27 (p. 707+); Inside Solid State Drives (2nd Ed.), Section 13.4 (pp. 486-487)',
+  },
+  {
+    id: 'bus-acq-to-msix',
+    fromEntityId: 'nvme-admin-cq',
+    toEntityId: 'pcie-msix-table',
+    plane: 'control-admin',
+    label: 'Admin CQ Vector 0 Uncoalesced MSI-X Trigger',
+    protocolLayers: ['Admin CQ (QID 0)', 'MSI-X Vector 0 (Uncoalesced)', 'PCIe MWr TLP (RO=0)'],
+    interconnectType: 'PCIe 6.0 Posted MWr (Admin Vector 0 MSI-X)',
+    bandwidth: '1-DW Immediate Vector 0',
+    lanesOrWidth: 'Interrupt Vector 0 (BAR0)',
+    medium: 'on-die-crossbar',
+    summary:
+      'Triggers Interrupt Vector 0 in the BAR0 MSI-X Table immediately upon posting an Admin Completion Queue Entry (including AER completions), bypassing I/O interrupt coalescing.',
+    specOverlays: [
+      {
+        specName: 'NVMe over PCIe Transport Specification, Revision 1.4',
+        sectionRef: 'Section 3.5 (Interrupts) & Section 3.8.4 (MSI-X)',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'Admin CQ Vector 0 (No Coalescing)',
+            description: 'ACQ is implicitly bound to Interrupt Vector 0 and should not be delayed by Interrupt Coalescing (Feature 08h).',
+          },
+        ],
+        notes: 'OCP PCI-15 requires Relaxed Ordering (RO=0b) on both CQE and MSI-X MWr TLPs.',
+        sourceCitation:
+          'NVMe over PCIe Transport Specification, Revision 1.4, Section 3.5 (p. 13) & Section 3.8.4 (pp. 24-25); NVM Express Base Specification, Revision 2.4, Section 3.1.4 & Section 4.2 (p. 144)',
+      },
+    ],
+    sourceCitation:
+      'NVMe over PCIe Transport Specification, Revision 1.4, Section 3.5 (p. 13) & Section 3.8.4 (pp. 24-25); NVMe Base 2.4, Section 3.1.4 & Section 4.2 (p. 144)',
+  },
+  {
+    id: 'bus-ctrl-to-coalescing',
+    fromEntityId: 'nvme-controller',
+    toEntityId: 'nvme-msix-coalescing',
+    plane: 'control-admin',
+    label: 'Interrupt Coalescing Configuration (Features 08h / 09h)',
+    protocolLayers: ['Set Features 08h (THR / TIME)', 'Set Features 09h (IV / CD)'],
+    interconnectType: 'Controller Interrupt Configuration Bus',
+    bandwidth: 'Admin Config Register',
+    lanesOrWidth: 'THR/TIME + Per-Vector CD',
+    medium: 'on-die-crossbar',
+    summary:
+      'Configures global Interrupt Coalescing thresholds (Feature 08h THR/TIME) and per-vector Coalescing Disable overrides (Feature 09h IV/CD) from the NVMe controller Admin engine.',
+    specOverlays: [
+      {
+        specName: 'NVM Express Base Specification, Revision 2.4',
+        sectionRef: 'Section 5.2.30.2.1 (Feature 08h) & Section 5.2.30.2.2 (Feature 09h)',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'Feature 08h (THR/TIME) & Feature 09h (IV/CD)',
+            offset: 'CDW11',
+            description: 'Sets global CQE aggregation count/timer and per-vector coalescing bypass.',
+          },
+        ],
+        notes: 'Applied after Number of Queues (Feature 07h) and MSI-X Table programming.',
+        sourceCitation:
+          'NVM Express Base Specification, Revision 2.4, Sections 5.2.30.2.1-5.2.30.2.2 (Figs. 543-544, p. 512); NVMe over PCIe Transport Specification, Revision 1.4, Section 3.5 (pp. 13-16)',
+      },
+    ],
+    sourceCitation:
+      'NVM Express Base Specification, Revision 2.4, Sections 5.2.30.2.1-5.2.30.2.2 (p. 512); NVMe PCIe Transport 1.4, Section 3.5 (pp. 13-16)',
+  },
+  {
+    id: 'bus-bar0-to-cmb',
+    fromEntityId: 'nvme-bar0-registers',
+    toEntityId: 'nvme-cmb-pmr',
+    plane: 'control-admin',
+    label: 'BAR0 CMBMSC / PMRCTL Aperture Control & Status',
+    protocolLayers: ['CMBLOC / CMBSZ / CMBMSC / CMBSTS', 'PMRCAP / PMRCTL / PMRSTS'],
+    interconnectType: 'BAR0 Memory Aperture Control Register Bus',
+    bandwidth: 'Register Control Signal',
+    lanesOrWidth: 'BAR0+38h..60h & E00h..E18h',
+    medium: 'on-die-crossbar',
+    summary:
+      'Propagates BAR0 property writes for CMB (CMBMSC.CRE/CMSE/CBA) and PMR (PMRCTL.EN) aperture reveal, address validation (CMBSTS.CBAI), readiness (PMRSTS.NRDY), and PMR write barriers.',
+    specOverlays: [
+      {
+        specName: 'NVM Express Base Specification, Revision 2.4',
+        sectionRef: 'Section 3.1.4 (38h–60h, E00h–E18h) & Sections 8.2.1 / 8.2.5',
+        requirementLevel: 'optional',
+        fieldsOrRegisters: [
+          {
+            name: 'CMBMSC (50h) & PMRCTL (E04h)',
+            offset: 'BAR0+50h / E04h',
+            description: 'Controls TP4054 default-disabled CMB reveal/enable and PMR enable/barrier readiness.',
+          },
+        ],
+        notes: 'OCP DSSD v2.8 NVMe-CFG-11 mandates TP4054 disabled-by-default compliance.',
+        sourceCitation:
+          'NVM Express Base Specification, Revision 2.4, Section 3.1.4 (Figs. 54-55, 58-64, pp. 71-77) & Sections 8.2.1 (p. 738) & 8.2.5; OCP DSSD v2.8, Section 4.3 NVMe-CFG-11 (p. 9)',
+      },
+    ],
+    sourceCitation:
+      'NVM Express Base Specification, Revision 2.4, Section 3.1.4 (pp. 71-77) & Sections 8.2.1 (p. 738), 8.2.5; OCP DSSD v2.8, p. 9',
+  },
+  {
+    id: 'bus-bar0-to-subsystem',
+    fromEntityId: 'nvme-bar0-registers',
+    toEntityId: 'nvme-subsystem',
+    plane: 'mutation-fault',
+    label: 'NSSR (4E564D65h) Subsystem-Wide Reset Trigger',
+    protocolLayers: ['BAR0+20h NSSR.NSSRC', 'NVM Subsystem Reset', 'CSTS.NSSRO'],
+    interconnectType: 'Subsystem Reset Control Wire',
+    bandwidth: 'Hardware Reset Signal',
+    lanesOrWidth: '32-bit Magic 4E564D65h',
+    medium: 'on-die-crossbar',
+    summary:
+      'Propagates an NVM Subsystem Reset triggered by writing 4E564D65h ("NVMe") to NSSR.NSSRC (BAR0+20h), resetting all controllers, ports, and PMRs across the NVM subsystem and asserting CSTS.NSSRO=1b.',
+    specOverlays: [
+      {
+        specName: 'NVM Express Base Specification, Revision 2.4',
+        sectionRef: 'Section 3.1.4 (NSSR 20h) & Section 3.7.1 (NVM Subsystem Reset)',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'NSSR.NSSRC -> CSTS.NSSRO',
+            offset: 'BAR0+20h -> BAR0+1Ch[4]',
+            value: '4E564D65h',
+            description: 'Resets the entire NVM subsystem and transitions PCIe links through LTSSM Detect.',
+          },
+        ],
+        notes: 'Mandatory on PCIe enterprise SSDs per OCP DSSD v2.8 NVMeR-1.',
+        sourceCitation:
+          'NVM Express Base Specification, Revision 2.4, Section 3.1.4 (NSSR 20h) & Section 3.7.1 (pp. 120-122); NVMe over PCIe Transport Specification, Revision 1.4, Section 3.3.2 (p. 11)',
+      },
+    ],
+    sourceCitation:
+      'NVM Express Base Specification, Revision 2.4, Section 3.7.1 (pp. 120-122); NVMe PCIe Transport 1.4, Section 3.3.2 (p. 11); OCP DSSD v2.8, p. 8',
+  },
+  {
+    id: 'bus-ctrl-to-fw-slot',
+    fromEntityId: 'nvme-controller',
+    toEntityId: 'ocp-firmware-boot-slot',
+    plane: 'control-admin',
+    label: 'Firmware Image Download (11h) / Commit (10h) & Log 03h / PEL 0Dh',
+    protocolLayers: ['FW Image Download (11h)', 'FW Commit (10h CA=0..3)', 'Log 03h / PEL 0Dh Event 02h'],
+    interconnectType: 'Controller Firmware Update & Slot Control Pipe',
+    bandwidth: 'Admin FW Transfer / Hitless',
+    lanesOrWidth: '2–7 Redundant Slots · MTFA <= 1s',
+    medium: 'on-die-crossbar',
+    summary:
+      'Dispatches Admin Firmware Image Download (11h) and Firmware Commit (10h, CA=000b..011b including hitless activation) commands to dual/multi-slot firmware management and reports active/next slots via Log 03h and Persistent Event Log 0Dh Event 02h.',
+    specOverlays: [
+      {
+        specName: 'NVM Express Base Specification, Revision 2.4',
+        sectionRef: 'Section 5.2.9 (FW Commit), Section 5.2.10 (FW Image Download), Section 5.2.13.1.4 (Log 03h) & Section 5.2.13.1.14.2.2 (PEL Event 02h)',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'FW Image Download (11h) / FW Commit (10h)',
+            offset: 'CDW10 (CA[5:3] / FS[2:0])',
+            description: 'Downloads firmware chunks and commits with CA=000b..011b (011b hitless immediate activation without reset).',
+          },
+          {
+            name: 'Log 03h (AFI/FRS1..7) & PEL 0Dh Event 02h',
+            description: 'Reports active/next firmware slot revisions and records firmware commit history.',
+          },
+        ],
+        notes: 'OCP DSSD v2.8 FWUP-3..13/30/32 enforce >=2 redundant R/W slots, hitless CA=011b within MTFA <= 1.0 s, and SVN anti-rollback (SC=13h).',
+        sourceCitation:
+          'NVM Express Base Specification, Revision 2.4, Section 5.2.9 (pp. 202-205), Section 5.2.10 (pp. 205-206), Section 5.2.13.1.4 & Section 5.2.13.1.14.2.2 (Fig. 238, p. 251); OCP DSSD v2.8, Sections 4.8.4, 4.11 & 18.2.2 (pp. 29, 158-162, 275)',
+      },
+    ],
+    sourceCitation:
+      'NVM Express Base Specification, Revision 2.4, Sections 5.2.9-5.2.10 (pp. 202-206), Section 5.2.13.1.4 & Section 5.2.13.1.14.2.2 (Fig. 238, p. 251); OCP DSSD v2.8, Sections 4.8.4, 4.11 & 18.2.2 (pp. 29, 158-162, 275)',
+  },
 ];

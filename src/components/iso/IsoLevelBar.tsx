@@ -1,5 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, ArrowUp, ChevronDown, Crosshair, Layers, Sparkles, Zap } from 'lucide-react';
+import {
+  ArrowRight,
+  ArrowUp,
+  ChevronDown,
+  ChevronRight,
+  Crosshair,
+  ExternalLink,
+  Layers,
+  RotateCcw,
+  Route,
+  Sparkles,
+  Zap,
+} from 'lucide-react';
 import type { IsoLayoutMode, ResolvedIsoLayoutMode } from '../../layout/elkIsoLayout';
 import type { BusLink, Entity, Flow, FlowStep } from '../../schema/atlas';
 import {
@@ -9,6 +21,16 @@ import {
   hexToRgba,
   truncateText,
 } from './isoMath';
+
+export interface StepSpanEntityItem {
+  entity: Entity;
+  rootEntity: Entity;
+  level: number;
+  isDirectlyVisible: boolean;
+  isMappedToVisible: boolean;
+  isFocus: boolean;
+  locationBreadcrumb: string;
+}
 
 export interface IsoLevelBarProps {
   entities: Entity[];
@@ -24,6 +46,10 @@ export interface IsoLevelBarProps {
   totalVisibleSteps?: number;
   /** Visible ancestor id when the focused entity is collapsed inside an L1/L2 block. */
   visibleFocusContainerId?: string | null;
+  /** Flow Map mode helpers: ordered entities spanned by the active step (with visibility). */
+  stepSpanItems?: StepSpanEntityItem[];
+  showStepSpansChip?: boolean;
+  showReturnToStep?: boolean;
   theme: 'light' | 'dark';
   onSelectLevel: (level: ResolvedIsoLayoutMode) => void;
   onZoomOut?: () => void;
@@ -36,6 +62,8 @@ export interface IsoLevelBarProps {
   onFocusEntity?: (entityId: string) => void;
   onStartFlow?: (flowId: string) => void;
   onLocatePacket?: (entityId: string) => void;
+  onJumpToStepEntity?: (entityId: string) => void;
+  onReturnToStep?: () => void;
 }
 
 interface LevelOption {
@@ -97,6 +125,9 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
   activeStepDisplayNumber = 1,
   totalVisibleSteps = 1,
   visibleFocusContainerId = null,
+  stepSpanItems = [],
+  showStepSpansChip = false,
+  showReturnToStep = false,
   theme,
   onSelectLevel,
   onZoomOut,
@@ -104,6 +135,8 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
   onSelectEntity,
   onFocusEntity,
   onLocatePacket,
+  onJumpToStepEntity,
+  onReturnToStep,
 }) => {
   const palette = CANVAS_PALETTE[theme];
   const isDark = theme === 'dark';
@@ -418,13 +451,126 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
     color: palette.text,
   };
 
+  // Compact single-row step spans grouping: when > 4 entities span >= 2 root domains,
+  // group per spanned root domain (e.g. "Host › NVMe Ctrl › Storage Hierarchy › SSD SoC")
+  // with per-domain primary entity jump + clean "+N" dropdown for all individual entities,
+  // keeping the bar single-line with ZERO scrollbar overlap!
+  const [spanOverflowOpen, setSpanOverflowOpen] = useState(false);
+  const spanOverflowRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setSpanOverflowOpen(false);
+  }, [activeStep?.id, zoomEntityId]);
+
+  useEffect(() => {
+    if (!spanOverflowOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (spanOverflowRef.current && !spanOverflowRef.current.contains(e.target as Node)) {
+        setSpanOverflowOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSpanOverflowOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [spanOverflowOpen]);
+
+  const { compactSpanChips, extraSpanItems } = useMemo(() => {
+    if (stepSpanItems.length <= 4) {
+      return {
+        compactSpanChips: stepSpanItems.map((item) => ({
+          key: item.entity.id,
+          jumpEntityId: item.entity.id,
+          label: truncateText(item.entity.shortLabel || item.entity.name, 16),
+          accent: item.entity.zoneColor || '#0284C7',
+          isFocus: item.isFocus,
+          isDirectlyVisible: item.isDirectlyVisible,
+          countInDomain: 1,
+          title: `Jump to L${item.level} ${item.locationBreadcrumb}`,
+        })),
+        extraSpanItems: [] as StepSpanEntityItem[],
+      };
+    }
+
+    // Group by root domain in walk order
+    const domainGroups: Array<{
+      rootEntity: Entity;
+      items: StepSpanEntityItem[];
+    }> = [];
+    const byRoot = new Map<string, { rootEntity: Entity; items: StepSpanEntityItem[] }>();
+    for (const item of stepSpanItems) {
+      let g = byRoot.get(item.rootEntity.id);
+      if (!g) {
+        g = { rootEntity: item.rootEntity, items: [] };
+        byRoot.set(item.rootEntity.id, g);
+        domainGroups.push(g);
+      }
+      g.items.push(item);
+    }
+
+    if (domainGroups.length >= 2) {
+      const chips = domainGroups.slice(0, 4).map((g) => {
+        const rep =
+          g.items.find((it) => it.isFocus) ??
+          g.items.find((it) => !it.isDirectlyVisible) ??
+          g.items[0];
+        const allVisible = g.items.every((it) => it.isDirectlyVisible);
+        const domainShort = truncateText(g.rootEntity.shortLabel || g.rootEntity.name, 14);
+        const repShort = truncateText(rep.entity.shortLabel || rep.entity.name, 12);
+        const showRep =
+          g.rootEntity.id !== rep.entity.id && domainGroups.length <= 3;
+        return {
+          key: `dom:${g.rootEntity.id}`,
+          jumpEntityId: rep.entity.id,
+          label: showRep ? `${domainShort} · ${repShort}` : domainShort,
+          accent: rep.entity.zoneColor || g.rootEntity.zoneColor || '#0284C7',
+          isFocus: g.items.some((it) => it.isFocus),
+          isDirectlyVisible: allVisible,
+          countInDomain: g.items.length,
+          title: `${g.rootEntity.name}: ${g.items.map((it) => it.entity.shortLabel).join(', ')} — click to jump to ${rep.entity.shortLabel}`,
+        };
+      });
+      const shownIds = new Set(chips.map((c) => c.jumpEntityId));
+      const extras = stepSpanItems.filter((it) => !shownIds.has(it.entity.id));
+      return { compactSpanChips: chips, extraSpanItems: extras };
+    }
+
+    const head = stepSpanItems.slice(0, 4);
+    const tail = stepSpanItems.slice(4);
+    return {
+      compactSpanChips: head.map((item) => ({
+        key: item.entity.id,
+        jumpEntityId: item.entity.id,
+        label: truncateText(item.entity.shortLabel || item.entity.name, 15),
+        accent: item.entity.zoneColor || '#0284C7',
+        isFocus: item.isFocus,
+        isDirectlyVisible: item.isDirectlyVisible,
+        countInDomain: 1,
+        title: `Jump to L${item.level} ${item.locationBreadcrumb}`,
+      })),
+      extraSpanItems: tail,
+    };
+  }, [stepSpanItems]);
+
+  const hasFlowHelperRow = Boolean(
+    activeStep &&
+      ((showStepSpansChip && compactSpanChips.length > 0) ||
+        (showReturnToStep && onReturnToStep)),
+  );
+
   return (
     <div
       data-iso-ui="level-bar"
-      className="pointer-events-none flex max-w-full flex-nowrap items-center gap-1.5"
+      className="pointer-events-none flex max-w-full flex-col items-start gap-1.5"
       onPointerDown={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
     >
+      <div className="pointer-events-none flex max-w-full flex-nowrap items-center gap-1.5">
       {/* Crisp Compact Arbitrary-Depth Level Switcher (L1 System | L2 Board | L3 Subsystem | L4+ Silicon/Deep) */}
       <div
         role="group"
@@ -436,7 +582,8 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
         {visibleDepthSteps.map((step, idx) => {
           const insertEllipsisBefore = collapsedDepthSteps.length > 0 && idx === 2;
           const compactInactiveOnMobile =
-            !step.isActive && (visibleDepthSteps.length >= 4 || zoomEntityId !== null);
+            !step.isActive &&
+            (visibleDepthSteps.length >= 4 || zoomEntityId !== null || Boolean(activeStep));
           return (
             <React.Fragment key={step.key}>
               {insertEllipsisBefore && (
@@ -762,14 +909,14 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
       {activeStep && packetStatus && (
         <div
           data-iso-ui="live-packet-banner"
-          className="pointer-events-auto inline-flex min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden rounded-xl border px-2.5 py-1 text-[11.5px] shadow-md backdrop-blur-md"
+          className="pointer-events-auto inline-flex min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden rounded-xl border px-2 py-1 text-[11px] shadow-md backdrop-blur-md sm:px-2.5 sm:text-[11.5px]"
           style={{
             ...glassStyle,
             borderColor: hexToRgba(packetStatus.planeColor, isDark ? 0.55 : 0.42),
           }}
         >
           <span
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold text-white"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold text-white"
             style={{ backgroundColor: packetStatus.planeColor }}
           >
             <Zap size={10.5} className="fill-current" />
@@ -778,19 +925,21 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
             </span>
           </span>
 
-          <span className="hidden opacity-70 sm:inline">Packet at</span>
+          <span className="hidden shrink-0 opacity-70 sm:inline">Packet at</span>
 
-          <span className="inline-flex items-center gap-1 font-semibold">
+          <span className="inline-flex min-w-0 items-center gap-1 font-semibold">
             <span
-              className="inline-block h-1.5 w-1.5 rounded-full"
+              className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
               style={{
                 backgroundColor: packetStatus.focused?.zoneColor || packetStatus.planeColor,
               }}
             />
-            <span>{truncateText(packetStatus.focusedLabel, 20)}</span>
+            <span className="max-w-[96px] truncate sm:max-w-none">
+              {truncateText(packetStatus.focusedLabel, 20)}
+            </span>
             {packetStatus.containerLabel && (
               <span
-                className="hidden rounded px-1 py-0.5 font-mono text-[9.5px] font-medium md:inline"
+                className="hidden shrink-0 rounded px-1 py-0.5 font-mono text-[9.5px] font-medium md:inline"
                 style={{
                   backgroundColor: isDark
                     ? 'rgba(148, 163, 184, 0.16)'
@@ -805,7 +954,7 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
 
           {packetStatus.busBadge && (
             <span
-              className="hidden rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold lg:inline"
+              className="hidden shrink-0 rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold lg:inline"
               style={{
                 borderColor: hexToRgba(packetStatus.planeColor, 0.4),
                 backgroundColor: hexToRgba(packetStatus.planeColor, isDark ? 0.18 : 0.08),
@@ -821,10 +970,201 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
               type="button"
               title={`Center & drill directly to ${packetStatus.focused?.name ?? packetStatus.focusedLabel}`}
               onClick={() => onLocatePacket(activeStep.focusEntityId)}
-              className="inline-flex items-center gap-1 rounded-lg bg-sky-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#0284C7] ring-1 ring-inset ring-sky-500/35 transition hover:bg-sky-500/25 dark:text-sky-300"
+              className="hidden shrink-0 items-center gap-1 rounded-lg bg-sky-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#0284C7] ring-1 ring-inset ring-sky-500/35 transition hover:bg-sky-500/25 dark:text-sky-300 sm:inline-flex"
             >
               <Crosshair size={11} />
               <span>Locate</span>
+            </button>
+          )}
+        </div>
+      )}
+      </div>
+
+      {/* Flow Map Mode Helper Row: "This step spans: ..." per-entity jump chip + "Return to step" pill */}
+      {hasFlowHelperRow && (
+        <div
+          data-iso-ui="flow-map-helper-bar"
+          className="pointer-events-none flex max-w-full flex-nowrap items-center gap-1.5"
+        >
+          {showStepSpansChip && compactSpanChips.length > 0 && (
+            <div
+              data-iso-ui="step-spans-chip"
+              className="pointer-events-auto relative inline-flex min-w-0 max-w-full flex-nowrap items-center gap-1 rounded-xl border px-2 py-0.5 text-[10.5px] shadow-md backdrop-blur-md"
+              style={glassStyle}
+            >
+              <span
+                className="inline-flex shrink-0 items-center gap-1 font-mono text-[9.5px] font-semibold uppercase tracking-wider"
+                style={{ color: palette.mutedText }}
+              >
+                <Route size={11} className="text-[#0284C7] dark:text-sky-400" />
+                <span className="hidden sm:inline">This step spans:</span>
+                <span className="sm:hidden">Spans:</span>
+              </span>
+
+              <div className="inline-flex min-w-0 flex-nowrap items-center gap-0.5 overflow-hidden">
+                {compactSpanChips.map((chip, idx) => {
+                  const isSelected = selectedEntityId === chip.jumpEntityId;
+
+                  const hideOnMobile = idx >= 2;
+                  return (
+                    <React.Fragment key={chip.key}>
+                      {idx > 0 && (
+                        <ChevronRight
+                          size={10.5}
+                          className={`shrink-0 opacity-50 ${hideOnMobile ? 'hidden sm:inline' : ''}`}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <button
+                        type="button"
+                        data-step-span-entity={chip.jumpEntityId}
+                        data-step-span-visible={chip.isDirectlyVisible ? 'true' : 'false'}
+                        onClick={() => {
+                          setSpanOverflowOpen(false);
+                          if (onJumpToStepEntity) {
+                            onJumpToStepEntity(chip.jumpEntityId);
+                          } else if (onLocatePacket) {
+                            onLocatePacket(chip.jumpEntityId);
+                          } else {
+                            onSelectEntity?.(chip.jumpEntityId);
+                          }
+                        }}
+                        title={chip.title}
+                        className={`${hideOnMobile ? 'hidden sm:inline-flex' : 'inline-flex'} shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border px-1.5 py-0.5 font-medium transition ${
+                          chip.isFocus
+                            ? isDark
+                              ? 'border-amber-400/60 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                              : 'border-amber-400/75 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                            : isSelected
+                              ? isDark
+                                ? 'border-sky-400/60 bg-sky-500/20 text-sky-200'
+                                : 'border-sky-400/75 bg-sky-50 text-sky-900'
+                              : !chip.isDirectlyVisible
+                                ? isDark
+                                  ? 'border-dashed border-slate-600 bg-slate-800/75 text-slate-200 hover:border-sky-400 hover:text-white'
+                                  : 'border-dashed border-slate-300 bg-slate-50/90 text-slate-700 hover:border-sky-500 hover:bg-sky-50'
+                                : isDark
+                                  ? 'border-slate-700 bg-slate-800/50 text-slate-200 hover:border-slate-500 hover:text-white'
+                                  : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: chip.accent }}
+                        />
+                        <span className="max-w-[76px] truncate sm:max-w-[140px]">
+                          {chip.label}
+                        </span>
+                        {chip.countInDomain > 1 && (
+                          <span className="hidden rounded bg-slate-500/15 px-1 font-mono text-[8.5px] font-bold tabular-nums opacity-80 sm:inline">
+                            {chip.countInDomain}
+                          </span>
+                        )}
+                        {!chip.isDirectlyVisible && (
+                          <ExternalLink
+                            size={9}
+                            className="hidden shrink-0 opacity-65 sm:inline"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </button>
+                    </React.Fragment>
+                  );
+                })}
+              </div>
+
+              {extraSpanItems.length > 0 && (
+                <div ref={spanOverflowRef} className="relative inline-flex shrink-0">
+                  <button
+                    type="button"
+                    data-iso-ui="step-spans-all-trigger"
+                    aria-expanded={spanOverflowOpen}
+                    aria-haspopup="menu"
+                    title={`Jump to any of all ${stepSpanItems.length} entities in this step`}
+                    onClick={() => setSpanOverflowOpen((v) => !v)}
+                    className={`inline-flex cursor-pointer items-center gap-0.5 rounded-lg px-1.5 py-0.5 font-mono text-[9.5px] font-bold transition ${
+                      isDark
+                        ? 'text-sky-300 hover:bg-white/10'
+                        : 'text-[#0284C7] hover:bg-slate-900/5'
+                    }`}
+                  >
+                    <span>All {stepSpanItems.length}</span>
+                    <ChevronDown size={10} />
+                  </button>
+                  {spanOverflowOpen && (
+                    <div
+                      role="menu"
+                      data-iso-ui="step-spans-all-menu"
+                      className="absolute right-0 top-full z-40 mt-1.5 flex max-h-[260px] min-w-[230px] max-w-[280px] flex-col gap-0.5 overflow-y-auto rounded-xl border p-1 shadow-xl backdrop-blur-md"
+                      style={glassStyle}
+                    >
+                      {stepSpanItems.map((it) => (
+                        <button
+                          key={`all-span-${it.entity.id}`}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setSpanOverflowOpen(false);
+                            if (onJumpToStepEntity) {
+                              onJumpToStepEntity(it.entity.id);
+                            } else if (onLocatePacket) {
+                              onLocatePacket(it.entity.id);
+                            } else {
+                              onSelectEntity?.(it.entity.id);
+                            }
+                          }}
+                          className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-[10.5px] transition ${
+                            isDark
+                              ? 'text-slate-200 hover:bg-white/10 hover:text-white'
+                              : 'text-slate-700 hover:bg-slate-900/5 hover:text-slate-900'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 font-semibold">
+                              <span
+                                className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: it.entity.zoneColor || '#0284C7' }}
+                              />
+                              <span className="truncate">
+                                {it.entity.shortLabel || it.entity.name}
+                              </span>
+                            </div>
+                            <div
+                              className="truncate pl-3 font-mono text-[9px]"
+                              style={{ color: palette.mutedText }}
+                            >
+                              L{it.level} {it.rootEntity.shortLabel}
+                            </div>
+                          </div>
+                          {it.isFocus && (
+                            <span className="shrink-0 rounded bg-amber-500/20 px-1 py-0.2 font-mono text-[8.5px] font-bold uppercase text-amber-600 dark:text-amber-300">
+                              Focus
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {showReturnToStep && onReturnToStep && (
+            <button
+              type="button"
+              data-iso-ui="return-to-step-pill"
+              onClick={onReturnToStep}
+              title="Return to the active flow step's level and focus view"
+              className={`pointer-events-auto inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 py-1 text-[10.5px] font-semibold shadow-md backdrop-blur-md transition ${
+                isDark
+                  ? 'border-amber-400/65 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30 hover:text-white'
+                  : 'border-amber-500/60 bg-amber-50/95 text-amber-900 hover:bg-amber-100'
+              }`}
+            >
+              <RotateCcw size={11} className="shrink-0" />
+              <span>Return to step</span>
             </button>
           )}
         </div>

@@ -315,4 +315,198 @@ export const buses: BusLink[] = [
     sourceCitation:
       'NVM Express Base Specification, Revision 2.4, Sections 7.5-7.8 (pp. 597-601) & Section 8.1.25 (pp. 727-735)',
   },
+  {
+    id: 'bus-eg-to-nvmset',
+    fromEntityId: 'nvme-endurance-group',
+    toEntityId: 'nvme-nvm-set',
+    plane: 'control-admin',
+    label: 'Endurance Group -> NVM Set Capacity Partition',
+    protocolLayers: ['NVMe Storage Model', 'Identify NVM Set List (CNS 04h)', 'ENDGID -> NVMSETID'],
+    interconnectType: 'Logical Storage Hierarchy Association',
+    bandwidth: 'Admin Control Plane',
+    lanesOrWidth: '16-bit ENDGID -> NVMSETID',
+    medium: 'on-die-crossbar',
+    summary:
+      'Logical storage hierarchy association partitioning Endurance Group capacity into NVM Sets (NVMSETID) for deterministic Predictable Latency Mode isolation and namespace allocation.',
+    specOverlays: [
+      {
+        specName: 'NVM Express Base Specification, Revision 2.4',
+        sectionRef: 'Section 3.2.2 (NVM Sets) & Section 3.2.3 (Endurance Groups)',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'ENDGID -> NVMSETID Scope',
+            description: 'Each NVM Set belongs to a single Endurance Group and exposes Unallocated/Total NVM Set Capacity in Identify CNS 04h.',
+          },
+        ],
+        notes: 'Logical containment relationship inside the NVMe Storage Model Hierarchy.',
+        sourceCitation:
+          'NVM Express Base Specification, Revision 2.4, Section 3.2.2 (Figs. 67-68, p. 81) & Section 3.2.3 (pp. 82-84)',
+      },
+    ],
+    sourceCitation:
+      'NVM Express Base Specification, Revision 2.4, Sections 3.2.2-3.2.3 (pp. 81-84)',
+  },
+  {
+    id: 'bus-nvmset-to-ns',
+    fromEntityId: 'nvme-nvm-set',
+    toEntityId: 'nvme-namespace',
+    plane: 'control-admin',
+    label: 'NVM Set -> Namespace Capacity Allocation',
+    protocolLayers: ['Namespace Management (0Dh)', 'SIOCS (NSZE/NCAP/NVMSETID)', 'Identify NS'],
+    interconnectType: 'Logical Storage Hierarchy Association',
+    bandwidth: 'Admin Control Plane',
+    lanesOrWidth: 'NVMSETID -> 32-bit NSID',
+    medium: 'on-die-crossbar',
+    summary:
+      'Logical storage hierarchy association allocating formatted namespaces (NSID) from the parent NVM Set and Endurance Group during Namespace Management Create (0Dh).',
+    specOverlays: [
+      {
+        specName: 'NVM Express Base Specification, Revision 2.4',
+        sectionRef: 'Section 3.2.1–3.2.2 & Section 5.2.25 (Namespace Management)',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'Namespace Management Create (0Dh, SEL=0h)',
+            description: 'Allocates NSZE/NCAP from the target NVMSETID / ENDGID and binds the selected I/O Command Set (CSI).',
+          },
+        ],
+        notes: 'Logical containment association; deleting the namespace returns capacity to the NVM Set / Endurance Group.',
+        sourceCitation:
+          'NVM Express Base Specification, Revision 2.4, Section 3.2.1 (pp. 78-79), Section 3.2.2 (p. 81) & Section 5.2.25 (pp. 443-446)',
+      },
+    ],
+    sourceCitation:
+      'NVM Express Base Specification, Revision 2.4, Sections 3.2.1-3.2.2 (pp. 78-81) & Section 5.2.25 (pp. 443-446)',
+  },
+  {
+    id: 'bus-fdp-subsys-to-rg',
+    fromEntityId: 'nvme-fdp-subsystem',
+    toEntityId: 'nvme-fdp-reclaim-group',
+    plane: 'control-admin',
+    label: 'FDP Config (Log 20h) -> Reclaim Group Topology (NRG / RGIF)',
+    protocolLayers: ['FDP Configurations Log 20h', 'Feature 1Dh (FDPCIDX)', 'RGID Partition'],
+    interconnectType: 'Logical FDP Hierarchy Association',
+    bandwidth: 'Admin Control Plane',
+    lanesOrWidth: 'NRG Reclaim Groups · RGIF',
+    medium: 'on-die-crossbar',
+    summary:
+      'Logical FDP hierarchy association instantiating NRG Reclaim Groups (RG0..RGn-1, 1 group in FDPSRG or die-aligned groups in FDPDP) with RGIF Placement Identifier bit partitioning upon FDP enablement.',
+    specOverlays: [
+      {
+        specName: 'NVM Express Base Specification, Revision 2.4',
+        sectionRef: 'Section 3.2.4, Section 5.2.13.1.29 (Figures 294–297) & Section 8.1.12',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'Log 20h NRG / RGIF / RUNS',
+            offset: 'Bytes 02, 11:08, 23:16',
+            description: 'Defines Reclaim Group count (NRG), RG Identifier Format width (RGIF), and Reclaim Unit Nominal Size (RUNS).',
+          },
+        ],
+        notes: 'Logical FDP association realized across NAND die / failure-isolation domains by SSD FTL firmware.',
+        sourceCitation:
+          'NVM Express Base Specification, Revision 2.4, Section 3.2.4, Section 5.2.13.1.29 (Figs. 294-297, pp. 292-294) & Section 8.1.12 (pp. 643-648); OCP DSSD v2.8, Section 6.1 (pp. 216-217)',
+      },
+    ],
+    sourceCitation:
+      'NVM Express Base Specification, Revision 2.4, Section 3.2.4, Section 5.2.13.1.29 (Figs. 294-297, pp. 292-294) & Section 8.1.12 (pp. 643-648); OCP DSSD v2.8, Section 6.1 (pp. 216-217)',
+  },
+  {
+    id: 'bus-fdp-rg-to-ruh',
+    fromEntityId: 'nvme-fdp-reclaim-group',
+    toEntityId: 'nvme-fdp-ruh',
+    plane: 'control-admin',
+    label: 'Reclaim Group -> Reclaim Unit Handle Isolation Scope',
+    protocolLayers: ['FDP PID (RGID : PHNDL)', 'RUH Usage Log 21h', 'RUHT 1h / 2h'],
+    interconnectType: 'Logical FDP Placement Scope Association',
+    bandwidth: 'Line-Rate PID Decode',
+    lanesOrWidth: 'RGID + 16-bit RUHID',
+    medium: 'on-die-crossbar',
+    summary:
+      'Logical FDP hierarchy association scoping Reclaim Unit Handles (Initially Isolated 1h or Persistently Isolated 2h) to Reclaim Units within each Reclaim Group via PID = RGID:PHNDL.',
+    specOverlays: [
+      {
+        specName: 'NVM Express Base Specification, Revision 2.4',
+        sectionRef: 'Section 3.2.4, Section 5.2.13.1.30 (Figures 298–299) & Section 8.1.12',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'PID = RGID : PHNDL -> (RG, RUH)',
+            bits: '15:0',
+            description: 'Upper RGIF bits select the Reclaim Group and lower bits index the namespace Placement Handle bound to a RUHID.',
+          },
+        ],
+        notes: 'Logical association ensuring GC relocation never crosses Reclaim Group boundaries.',
+        sourceCitation:
+          'NVM Express Base Specification, Revision 2.4, Section 3.2.4, Section 5.2.13.1.30 (Figs. 298-299, pp. 294-295) & Section 8.1.12 (pp. 643-648)',
+      },
+    ],
+    sourceCitation:
+      'NVM Express Base Specification, Revision 2.4, Section 3.2.4, Section 5.2.13.1.30 (Figs. 298-299, pp. 294-295) & Section 8.1.12 (pp. 643-648)',
+  },
+  {
+    id: 'bus-fdp-subsys-to-ftl',
+    fromEntityId: 'nvme-fdp-subsystem',
+    toEntityId: 'ssd-ftl-engine',
+    plane: 'control-admin',
+    label: 'FDP Mode Enable (Feature 1Dh) -> FTL Placement Allocator',
+    protocolLayers: ['Feature 1Dh (FDPE=1b)', 'FDP Statistics Log 22h', 'FTL RU Allocator'],
+    interconnectType: 'Logical-to-Physical FDP Control Binding',
+    bandwidth: 'Admin Config / Telemetry',
+    lanesOrWidth: 'FDPCIDX + RUHT Policy',
+    medium: 'on-die-crossbar',
+    summary:
+      'Logical-to-physical control association configuring the SSD SoC FTL engine into FDP allocation mode (Feature 1Dh FDPE=1b), enforcing RUH/RU erase-unit isolation and HBMW/MBMW accounting.',
+    specOverlays: [
+      {
+        specName: 'NVM Express Base Specification, Revision 2.4',
+        sectionRef: 'Section 5.2.30.1.21 (Feature 1Dh) & Section 8.1.12 (FDP)',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'FDPE=1b FTL Mode Switch',
+            description: 'Activates Reclaim Unit boundary allocation and clears FDP Statistics Log 22h and Events Log 23h.',
+          },
+        ],
+        notes: 'Realizes the logical FDP Engine in SSD SoC FTL firmware and DRAM state tables.',
+        sourceCitation:
+          'NVM Express Base Specification, Revision 2.4, Section 5.2.30.1.21 (Figs. 499-500, p. 478) & Section 8.1.12 (pp. 643-648); OCP DSSD v2.8, Section 6.1 (pp. 216-217)',
+      },
+    ],
+    sourceCitation:
+      'NVM Express Base Specification, Revision 2.4, Section 5.2.30.1.21 (p. 478) & Section 8.1.12 (pp. 643-648); OCP DSSD v2.8, Section 6.1 (pp. 216-217)',
+  },
+  {
+    id: 'bus-zns-kv-to-ftl',
+    fromEntityId: 'nvme-zns-kv-extensions',
+    toEntityId: 'ssd-ftl-engine',
+    plane: 'in-band-data',
+    label: 'ZNS Sequential Zone / KV Extent -> FTL Mapping & Erase Engine',
+    protocolLayers: ['CSI 02h ZNS Zone Append/Reset', 'CSI 01h KV Store/Retrieve', 'FTL Block & Extent Map'],
+    interconnectType: 'Logical-to-Physical CSI Command Set Pipe',
+    bandwidth: '64 GB/s',
+    lanesOrWidth: 'Zone WP / Variable KV Extent',
+    medium: 'on-die-crossbar',
+    summary:
+      'Logical-to-physical mapping interface translating Zoned Namespace (CSI 02h) sequential Zone Append/Reset commands and Key-Value (CSI 01h) Store/Retrieve/Delete operations into FTL physical block allocations and index updates.',
+    specOverlays: [
+      {
+        specName: 'NVM Express Base Specification, Revision 2.4',
+        sectionRef: 'Figure 103 (Generic Command Status), Figure 105 (I/O Command Set Specific Status) & Figure 337 (CSI)',
+        requirementLevel: 'optional',
+        fieldsOrRegisters: [
+          {
+            name: 'ZNS Zone WP / KV Key Index -> FTL',
+            description: 'Maps sequential zone write pointers directly to NAND erase blocks and variable KV payloads to FTL extent indirection entries.',
+          },
+        ],
+        notes: 'Eliminates page-level FTL garbage collection overhead on Zone Reset.',
+        sourceCitation:
+          'NVM Express Base Specification, Revision 2.4, Figure 103 (p. 147), Figure 105 (p. 152) & Figure 337; Inside Solid State Drives (2nd Ed.), Section 9.1.3.2 (p. 254)',
+      },
+    ],
+    sourceCitation:
+      'NVM Express Base Specification, Revision 2.4, Figure 103 (p. 147), Figure 105 (p. 152) & Figure 337; Inside Solid State Drives (2nd Ed.), Section 9.1.3.2 (p. 254)',
+  },
 ];

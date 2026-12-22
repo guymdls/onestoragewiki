@@ -547,6 +547,8 @@ export const entities: Entity[] = [
     parentId: 'host-os-kernel',
     zoneColor: '#06B6D4',
     iconType: 'folder',
+    layerKind: 'software-plane',
+    physicalAnchorIds: ['host-cpu-core', 'host-dram-memory'],
     visualArchetype: 'software-stack',
     specs: [
       { label: 'Cache Granularity', value: '4 KiB Page Frames (xarray)' },
@@ -626,6 +628,8 @@ export const entities: Entity[] = [
     parentId: 'host-os-kernel',
     zoneColor: '#0EA5E9',
     iconType: 'list-ordered',
+    layerKind: 'software-plane',
+    physicalAnchorIds: ['host-cpu-core', 'host-dram-memory'],
     visualArchetype: 'queue-ring',
     specs: [
       { label: 'Staging Queues', value: 'Per-CPU Lockless ctx' },
@@ -701,6 +705,8 @@ export const entities: Entity[] = [
     parentId: 'host-os-kernel',
     zoneColor: '#2563EB',
     iconType: 'file-code',
+    layerKind: 'software-plane',
+    physicalAnchorIds: ['host-cpu-core', 'host-root-complex'],
     visualArchetype: 'software-stack',
     specs: [
       { label: 'SQE / CQE Format', value: '64B Command / 16B CQE' },

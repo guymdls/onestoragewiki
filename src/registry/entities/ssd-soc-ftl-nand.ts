@@ -834,6 +834,7 @@ export const entities: Entity[] = [
     category: 'firmware-engine',
     planeTags: ['in-band-data', 'control-admin', 'mutation-fault'],
     parentId: 'ssd-soc-platform',
+    physicalAnchorIds: ['ssd-embedded-cores', 'ssd-dram-write-buffer'],
     zoneColor: '#0D9488',
     iconType: 'workflow',
     summary:
@@ -972,6 +973,7 @@ export const entities: Entity[] = [
     category: 'mapping-table',
     planeTags: ['in-band-data', 'control-admin'],
     parentId: 'ssd-ftl-engine',
+    physicalAnchorIds: ['ssd-dram-write-buffer', 'nand-package'],
     zoneColor: '#059669',
     iconType: 'table',
     summary:
@@ -1126,6 +1128,7 @@ export const entities: Entity[] = [
     category: 'background-engine',
     planeTags: ['mutation-fault', 'control-admin', 'oob-management'],
     parentId: 'ssd-ftl-engine',
+    physicalAnchorIds: ['ssd-embedded-cores', 'nand-block'],
     zoneColor: '#D97706',
     iconType: 'activity',
     summary:

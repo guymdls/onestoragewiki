@@ -120,6 +120,7 @@ export const entities: Entity[] = [
     category: 'protocol-controller',
     planeTags: ['in-band-data', 'control-admin', 'oob-management'],
     parentId: 'nvme-subsystem',
+    physicalAnchorIds: ['ssd-host-frontend', 'ssd-embedded-cores', 'pcie-endpoint-interface'],
     zoneColor: '#2563EB',
     iconType: 'cpu',
     summary:
@@ -295,6 +296,7 @@ export const entities: Entity[] = [
     category: 'register-space',
     planeTags: ['control-admin'],
     parentId: 'nvme-controller',
+    physicalAnchorIds: ['ssd-host-frontend', 'pcie-endpoint-interface'],
     zoneColor: '#0891B2',
     iconType: 'table',
     summary:
@@ -558,6 +560,7 @@ export const entities: Entity[] = [
     category: 'register-space',
     planeTags: ['control-admin', 'security-crypto', 'mutation-fault'],
     parentId: 'nvme-controller',
+    physicalAnchorIds: ['pcie-config-space', 'pcie-endpoint-interface'],
     zoneColor: '#7C3AED',
     iconType: 'table',
     summary:
@@ -631,6 +634,7 @@ export const entities: Entity[] = [
     category: 'queue-structure',
     planeTags: ['control-admin'],
     parentId: 'nvme-controller',
+    physicalAnchorIds: ['host-dram-memory', 'ssd-host-frontend'],
     zoneColor: '#0891B2',
     iconType: 'layers',
     summary:
@@ -700,6 +704,7 @@ export const entities: Entity[] = [
     category: 'queue-structure',
     planeTags: ['control-admin'],
     parentId: 'nvme-controller',
+    physicalAnchorIds: ['host-dram-memory', 'ssd-host-frontend'],
     zoneColor: '#0891B2',
     iconType: 'list-ordered',
     summary:
@@ -769,6 +774,7 @@ export const entities: Entity[] = [
     category: 'queue-structure',
     planeTags: ['in-band-data', 'control-admin'],
     parentId: 'nvme-controller',
+    physicalAnchorIds: ['host-dram-memory', 'ssd-host-frontend'],
     zoneColor: '#2563EB',
     iconType: 'layers',
     summary:
@@ -837,6 +843,7 @@ export const entities: Entity[] = [
     category: 'arbitration-engine',
     planeTags: ['in-band-data', 'control-admin'],
     parentId: 'nvme-controller',
+    physicalAnchorIds: ['ssd-host-frontend', 'ssd-embedded-cores'],
     zoneColor: '#1d4ed8',
     iconType: 'git-merge',
     summary:
@@ -928,6 +935,7 @@ export const entities: Entity[] = [
     category: 'queue-optimization',
     planeTags: ['control-admin'],
     parentId: 'nvme-io-sq',
+    physicalAnchorIds: ['host-dram-memory', 'ssd-host-frontend'],
     zoneColor: '#0891B2',
     iconType: 'zap',
     summary:
@@ -984,6 +992,7 @@ export const entities: Entity[] = [
     category: 'queue-structure',
     planeTags: ['in-band-data', 'control-admin'],
     parentId: 'nvme-controller',
+    physicalAnchorIds: ['host-dram-memory', 'ssd-host-frontend'],
     zoneColor: '#2563EB',
     iconType: 'list-ordered',
     summary:
@@ -1051,6 +1060,7 @@ export const entities: Entity[] = [
     category: 'interrupt-controller',
     planeTags: ['control-admin'],
     parentId: 'nvme-io-cq',
+    physicalAnchorIds: ['pcie-msix-table', 'ssd-host-frontend'],
     zoneColor: '#0891B2',
     iconType: 'activity',
     summary:
@@ -1155,6 +1165,7 @@ export const entities: Entity[] = [
     category: 'dma-engine',
     planeTags: ['in-band-data'],
     parentId: 'nvme-controller',
+    physicalAnchorIds: ['ssd-host-frontend', 'ssd-axi-noc-crossbar'],
     zoneColor: '#059669',
     iconType: 'arrow-left-right',
     summary:
@@ -1269,6 +1280,7 @@ export const entities: Entity[] = [
     category: 'memory-region',
     planeTags: ['in-band-data', 'control-admin'],
     parentId: 'nvme-controller',
+    physicalAnchorIds: ['ssd-dram-write-buffer', 'ssd-host-frontend'],
     zoneColor: '#059669',
     iconType: 'memory',
     summary:
@@ -1403,6 +1415,7 @@ export const entities: Entity[] = [
     category: 'storage-region',
     planeTags: ['control-admin'],
     parentId: 'nvme-controller',
+    physicalAnchorIds: ['ssd-nor-spi-boot', 'nand-package'],
     zoneColor: '#D97706',
     iconType: 'hard-drive',
     summary:
@@ -1513,6 +1526,7 @@ export const entities: Entity[] = [
     category: 'event-mechanism',
     planeTags: ['oob-management', 'control-admin', 'mutation-fault'],
     parentId: 'nvme-controller',
+    physicalAnchorIds: ['ssd-embedded-cores', 'host-dram-memory'],
     zoneColor: '#D97706',
     iconType: 'radio',
     summary:

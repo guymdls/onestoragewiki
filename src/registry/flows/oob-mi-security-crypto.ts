@@ -281,8 +281,8 @@ export const flows: Flow[] = [
         explanation:
           'Using the Management Interface Command Set (NMIMT=1h), the BMC executes NVM Subsystem Health Status Poll (OPC=01h) to read NSHDS (NSS bits ATF/SFM/DF, inverted SMART Warnings, Composite Temp, PDLU, and CCSF) and Controller Health Status Poll (OPC=02h, NMD0 ALL/INCVF/INCPF/INCF/MAXRENT/SCTLID) for per-controller 16B CHDS and CHSCF flags (CWARNF, SPAREF, PDLUF, CTEMPF, CSF, FAF, NSSROF, TCIDAF) with Clear Change Flags (CCF=1b). Each Responder maintains independent CHSCF/CCSF instances and continues responding across controller resets.',
         focusEntityId: 'nvme-mi-endpoint',
-        activeEntityIds: ['nvme-mi-endpoint', 'nvme-controller', 'nvme-mi-aem-buffer'],
-        activeLinkIds: ['bus-mi-to-ctrl', 'bus-mi-to-aem'],
+        activeEntityIds: ['host-bmc', 'nvme-mi-mctp-transport', 'nvme-mi-endpoint', 'nvme-controller', 'nvme-mi-aem-buffer'],
+        activeLinkIds: ['bus-bmc-to-nvme-mi', 'bus-mctp-to-mi', 'bus-mi-to-ctrl', 'bus-mi-to-aem'],
         stateVisualPatches: [
           {
             targetEntityId: 'nvme-mi-endpoint',
@@ -428,8 +428,8 @@ export const flows: Flow[] = [
         explanation:
           'The BMC sends an NVMe Admin Command Request Message (NMIMT=2h) specifying Target CTLID, Admin Opcode (mandatory 02h Get Log Page, 06h Identify, 0Ah Get Features; OCP-mandated optional 10h/11h FW Update, 24h Lockdown, 80h Format, 81h/82h Security, 84h Sanitize), SQEDW1..15, and DOFST/DLEN windowing (<= 4,096 bytes per OOB response). The ME ignores Get Log Page RAE (treating RAE=1b so host AEN state is undisturbed), forwards the command to the controller, and returns NVMe-MI Byte 4 status plus 16-bit CQE DW3 Status, while rejecting I/O Queue, AER, Keep Alive, and In-Band Tunneling opcodes as Invalid Command Opcode.',
         focusEntityId: 'nvme-controller',
-        activeEntityIds: ['nvme-mi-endpoint', 'nvme-controller', 'ocp-smart-extended-c0'],
-        activeLinkIds: ['bus-mi-to-ctrl', 'bus-ctrl-to-smart-c0'],
+        activeEntityIds: ['host-bmc', 'nvme-mi-mctp-transport', 'nvme-mi-endpoint', 'nvme-controller', 'ocp-smart-extended-c0'],
+        activeLinkIds: ['bus-bmc-to-nvme-mi', 'bus-mctp-to-mi', 'bus-mi-to-ctrl', 'bus-ctrl-to-smart-c0'],
         stateVisualPatches: [
           {
             targetEntityId: 'nvme-mi-endpoint',
@@ -491,8 +491,8 @@ export const flows: Flow[] = [
         explanation:
           'When diagnosing PCIe state out-of-band, the BMC transmits an NVMe-MI PCIe Command Request (NMIMT=4h, OPC=00h PCIe Configuration Read) targeting CTLID Type 0 Configuration Space. The Management Endpoint enforces register bounds (returning Access Denied for restricted registers and PCIe Inaccessible if link is down). Per OCP NVMe-MI-15 and NVMe-MI-28, OOB PCIe Memory/IO R/W are prohibited while single-byte PCIe Config Write is restricted solely to PMCSR offset 04h.',
         focusEntityId: 'pcie-config-space',
-        activeEntityIds: ['nvme-mi-endpoint', 'pcie-config-space'],
-        activeLinkIds: ['bus-mi-to-pcie-cfg'],
+        activeEntityIds: ['host-bmc', 'nvme-mi-mctp-transport', 'nvme-mi-endpoint', 'pcie-config-space'],
+        activeLinkIds: ['bus-bmc-to-nvme-mi', 'bus-mctp-to-mi', 'bus-mi-to-pcie-cfg'],
         stateVisualPatches: [
           {
             targetEntityId: 'nvme-mi-endpoint',
@@ -597,8 +597,8 @@ export const flows: Flow[] = [
         explanation:
           'Host software (via Admin SQ PRP, PSDT=00b) or the BMC (via OOB tunneled NVMe-MI NMIMT=2h) issues Security Receive (opcode 82h, CDW10 SECP=01h, SPSP1:0=0001h) to retrieve the Level 0 Discovery header and Feature Descriptors: TPer (0001h: Sync=1, Streaming=1, ComID Mgmt), Locking (0002h: Media Encryption=1, LockingSupported=1, LockingEnabled, Locked, MBR Done/Enabled), Geometry (0003h), Opal SSC V2 (0203h), and Supported Data Removal Mechanism (0404h).',
         focusEntityId: 'tcg-session-manager',
-        activeEntityIds: ['host-nvme-driver', 'nvme-controller', 'tcg-session-manager'],
-        activeLinkIds: ['bus-nvme-drv-to-dram', 'bus-ctrl-to-tcg-sess'],
+        activeEntityIds: ['host-nvme-driver', 'nvme-bar0-registers', 'nvme-controller', 'tcg-session-manager'],
+        activeLinkIds: ['bus-nvme-drv-to-bar0', 'bus-bar0-to-ctrl', 'bus-ctrl-to-tcg-sess'],
         stateVisualPatches: [
           {
             targetEntityId: 'tcg-session-manager',
@@ -646,8 +646,8 @@ export const flows: Flow[] = [
         explanation:
           'Using Security Send (81h) + Security Receive (82h) synchronous ComPacket/Packet/Subpacket pairs (MaxComPacketSize >= 2048 B) on a dynamic ComID (1000h–FFFFh), the host reads C_PIN_MSID (0000000B 00008402) as Anybody, opens a StartSession to Admin SP (00000205 00000001) authenticating SID (enforcing OCP TryLimit=10, Persistence=FALSE, and 100–250 ms cryptographic KDF delay without blocking I/O), rotates C_PIN_SID, and calls LockingSP.Activate() to transition Locking SP (00000205 00000002) from Manufactured-Inactive to Manufactured.',
         focusEntityId: 'tcg-admin-sp',
-        activeEntityIds: ['nvme-controller', 'tcg-session-manager', 'tcg-admin-sp'],
-        activeLinkIds: ['bus-ctrl-to-tcg-sess', 'bus-tcg-sess-to-admin'],
+        activeEntityIds: ['host-nvme-driver', 'nvme-bar0-registers', 'nvme-controller', 'tcg-session-manager', 'tcg-admin-sp'],
+        activeLinkIds: ['bus-nvme-drv-to-bar0', 'bus-bar0-to-ctrl', 'bus-ctrl-to-tcg-sess', 'bus-tcg-sess-to-admin'],
         stateVisualPatches: [
           {
             targetEntityId: 'tcg-session-manager',
@@ -715,8 +715,21 @@ export const flows: Flow[] = [
         explanation:
           'In an authenticated Locking SP session (Admin1 or User1..16), the host configures Locking_Range1..N (00000802 0003NNNN) with AlignmentGranularity-aligned RangeStart/RangeLength, sets ReadLockEnabled/WriteLockEnabled, mandates Power Cycle in LockOnReset (OCP TCG-LOCKING-5 rejects removing Power Cycle), and binds write-only K_AES_256 keys (00000806 ...). Hardware loads the band MEKs into the inline XTS-AES-256 engine and masks locked range keyslots so unauthorized LBAs fail immediately.',
         focusEntityId: 'tcg-locking-sp',
-        activeEntityIds: ['tcg-session-manager', 'tcg-locking-sp', 'crypto-xts-aes-engine'],
-        activeLinkIds: ['bus-tcg-sess-to-locking', 'bus-locking-to-xts'],
+        activeEntityIds: [
+          'host-nvme-driver',
+          'nvme-bar0-registers',
+          'nvme-controller',
+          'tcg-session-manager',
+          'tcg-locking-sp',
+          'crypto-xts-aes-engine',
+        ],
+        activeLinkIds: [
+          'bus-nvme-drv-to-bar0',
+          'bus-bar0-to-ctrl',
+          'bus-ctrl-to-tcg-sess',
+          'bus-tcg-sess-to-locking',
+          'bus-locking-to-xts',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'tcg-locking-sp',
@@ -807,8 +820,19 @@ export const flows: Flow[] = [
         explanation:
           'When MBRControl (00000803 00000001) has Enable=TRUE and Done=FALSE after Power Cycle (or Programmatic reset per DoneOnReset), reads to LBA 0..128 MiB transparently redirect to the >= 128 MiB Shadow MBR byte table (00000804) containing the pre-boot authentication environment. Once the user authenticates, the pre-boot agent unlocks the OS Locking Range and sets MBRControl.Done=TRUE to expose real user LBAs.',
         focusEntityId: 'tcg-locking-sp',
-        activeEntityIds: ['tcg-session-manager', 'tcg-locking-sp'],
-        activeLinkIds: ['bus-tcg-sess-to-locking'],
+        activeEntityIds: [
+          'host-nvme-driver',
+          'nvme-bar0-registers',
+          'nvme-controller',
+          'tcg-session-manager',
+          'tcg-locking-sp',
+        ],
+        activeLinkIds: [
+          'bus-nvme-drv-to-bar0',
+          'bus-bar0-to-ctrl',
+          'bus-ctrl-to-tcg-sess',
+          'bus-tcg-sess-to-locking',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'tcg-locking-sp',
@@ -871,8 +895,21 @@ export const flows: Flow[] = [
         explanation:
           'To cryptographically erase a single tenant band without disturbing adjacent Locking Ranges, an authorized Admin/User invokes GenKey (00000006 00000010) on K_AES_256_Range1_Key (00000806 00030001). The NIST SP 800-90A/B/C DRNG (seeded with authority password entropy per TCG-CRYPTO-1) generates a fresh 256-bit key and zeroizes the prior keyslot in hardware, rendering all prior Range 1 ciphertext permanently unrecoverable.',
         focusEntityId: 'crypto-xts-aes-engine',
-        activeEntityIds: ['tcg-session-manager', 'tcg-locking-sp', 'crypto-xts-aes-engine'],
-        activeLinkIds: ['bus-tcg-sess-to-locking', 'bus-locking-to-xts'],
+        activeEntityIds: [
+          'host-nvme-driver',
+          'nvme-bar0-registers',
+          'nvme-controller',
+          'tcg-session-manager',
+          'tcg-locking-sp',
+          'crypto-xts-aes-engine',
+        ],
+        activeLinkIds: [
+          'bus-nvme-drv-to-bar0',
+          'bus-bar0-to-ctrl',
+          'bus-ctrl-to-tcg-sess',
+          'bus-tcg-sess-to-locking',
+          'bus-locking-to-xts',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'tcg-locking-sp',
@@ -938,8 +975,23 @@ export const flows: Flow[] = [
         explanation:
           'Invoking RevertSP (00000006 00000011) within an authenticated Locking SP session runs the ActiveDataRemovalMechanism (Crypto Erase / Block Erase / Overwrite), zeroizes all band MEKs (optionally preserving K_AES_256_GlobalRange_Key only when KeepGlobalRangeKey=TRUE and GlobalRange is unlocked), erases Locking SP personalization, and returns Locking SP to Manufactured-Inactive.',
         focusEntityId: 'tcg-locking-sp',
-        activeEntityIds: ['tcg-session-manager', 'tcg-admin-sp', 'tcg-locking-sp', 'crypto-xts-aes-engine'],
-        activeLinkIds: ['bus-tcg-sess-to-locking', 'bus-tcg-sess-to-admin', 'bus-locking-to-xts'],
+        activeEntityIds: [
+          'host-nvme-driver',
+          'nvme-bar0-registers',
+          'nvme-controller',
+          'tcg-session-manager',
+          'tcg-admin-sp',
+          'tcg-locking-sp',
+          'crypto-xts-aes-engine',
+        ],
+        activeLinkIds: [
+          'bus-nvme-drv-to-bar0',
+          'bus-bar0-to-ctrl',
+          'bus-ctrl-to-tcg-sess',
+          'bus-tcg-sess-to-admin',
+          'bus-tcg-sess-to-locking',
+          'bus-locking-to-xts',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'tcg-admin-sp',
@@ -1018,8 +1070,21 @@ export const flows: Flow[] = [
         explanation:
           'When SID credentials are lost, the administrator reads the 32-character PSID (>=160-bit entropy excluding ambiguous I, l, O, o, 0, 1 per OCP TCG-PSID-1..5) from the physical drive label and invokes AdminSP.Revert() authenticated as PSID (verified against the stored KDF hash). The TPer executes ActiveDataRemovalMechanism, zeroizes every hardware MEK including GlobalRange, clears all personalization, and re-enables Security Protocol EEh if previously locked out.',
         focusEntityId: 'tcg-admin-sp',
-        activeEntityIds: ['tcg-session-manager', 'tcg-admin-sp', 'crypto-xts-aes-engine'],
-        activeLinkIds: ['bus-tcg-sess-to-admin', 'bus-locking-to-xts'],
+        activeEntityIds: [
+          'host-nvme-driver',
+          'nvme-bar0-registers',
+          'nvme-controller',
+          'tcg-session-manager',
+          'tcg-admin-sp',
+          'crypto-xts-aes-engine',
+        ],
+        activeLinkIds: [
+          'bus-nvme-drv-to-bar0',
+          'bus-bar0-to-ctrl',
+          'bus-ctrl-to-tcg-sess',
+          'bus-tcg-sess-to-admin',
+          'bus-admin-to-xts',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'tcg-admin-sp',
@@ -1088,8 +1153,21 @@ export const flows: Flow[] = [
         explanation:
           'Issuing IF-SEND with Security Protocol 02h, ComID 0x0004, and non-zero Transfer Length executes TPER_RESET (with no IF-RECV response): all dynamic ComIDs return Inactive, all open sessions/uncommitted transactions abort, and Locking objects containing Programmatic in LockOnReset re-assert ReadLocked=TRUE and WriteLocked=TRUE (while Power Cycle / PERST# enforces Power Cycle / Hardware Reset LockOnReset policies).',
         focusEntityId: 'tcg-session-manager',
-        activeEntityIds: ['nvme-controller', 'tcg-session-manager', 'tcg-locking-sp', 'crypto-xts-aes-engine'],
-        activeLinkIds: ['bus-ctrl-to-tcg-sess', 'bus-tcg-sess-to-locking', 'bus-locking-to-xts'],
+        activeEntityIds: [
+          'host-nvme-driver',
+          'nvme-bar0-registers',
+          'nvme-controller',
+          'tcg-session-manager',
+          'tcg-locking-sp',
+          'crypto-xts-aes-engine',
+        ],
+        activeLinkIds: [
+          'bus-nvme-drv-to-bar0',
+          'bus-bar0-to-ctrl',
+          'bus-ctrl-to-tcg-sess',
+          'bus-tcg-sess-to-locking',
+          'bus-locking-to-xts',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'tcg-session-manager',
@@ -1248,8 +1326,27 @@ export const flows: Flow[] = [
         explanation:
           'For host-side attestation, system firmware or the OS driver writes PCI-SIG CMA/SPDM Data Objects (Vendor ID 0001h) DW-by-DW into the DOE Write Data Mailbox (+10h) of PCIe Extended Capability 002Eh, sets DOE Go (+08h[31]), waits for DOE Busy (+0Ch[0]) to clear and Data Object Ready (+0Ch[31]) or MSI-X interrupt, and drains the SPDM response via DOE Read Data Mailbox (+14h).',
         focusEntityId: 'pcie-doe-mailbox',
-        activeEntityIds: ['host-nvme-driver', 'host-root-complex', 'pcie-config-space', 'pcie-doe-mailbox', 'spdm-dice-rot'],
-        activeLinkIds: ['bus-nvme-drv-to-rc', 'bus-config-to-doe', 'bus-doe-to-spdm'],
+        activeEntityIds: [
+          'host-nvme-driver',
+          'host-root-complex',
+          'pcie-switch-domain',
+          'pcie-phy-flit-64gt',
+          'pcie-data-link-layer',
+          'pcie-transaction-layer',
+          'pcie-config-space',
+          'pcie-doe-mailbox',
+          'spdm-dice-rot',
+        ],
+        activeLinkIds: [
+          'bus-nvme-drv-to-rc',
+          'bus-rc-to-pcie-switch',
+          'bus-switch-to-phy',
+          'bus-phy-to-dll',
+          'bus-dll-to-tl',
+          'bus-tl-to-config',
+          'bus-config-to-doe',
+          'bus-doe-to-spdm',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'pcie-doe-mailbox',
@@ -1313,7 +1410,7 @@ export const flows: Flow[] = [
           'Out-of-band, the BMC exchanges DMTF SPDM 1.4.1 messages (DSP0276 v1.0.2+) and Secured Messages (DSP0277 v1.1.1+) over MCTP bound to 2-Wire SMBus/I2C, MIPI I3C (12.5 MHz SDR), or PCIe VDM, enforcing < 40 ms SPDM MCTP interpacket delay (SPDM-12) and >= 16 KiB DataTransferSize (SPDM-14).',
         focusEntityId: 'nvme-mi-mctp-transport',
         activeEntityIds: ['host-bmc', 'nvme-mi-mctp-transport', 'spdm-dice-rot'],
-        activeLinkIds: ['bus-bmc-to-nvme-mi', 'bus-doe-to-spdm'],
+        activeLinkIds: ['bus-bmc-to-nvme-mi', 'bus-mctp-to-spdm'],
         stateVisualPatches: [
           {
             targetEntityId: 'nvme-mi-mctp-transport',
@@ -1362,8 +1459,8 @@ export const flows: Flow[] = [
         explanation:
           'The Requester executes GET_VERSION (negotiating SPDM 1.4.1, backwards-compatible to 1.1+; out-of-order messages return ERROR RequestResynch 43h), GET_CAPABILITIES (requiring CERT_CAP=1, CHAL_CAP=1, MEAS_CAP=10b, ENCRYPT_CAP=1, KEY_EX_CAP=1, HBEAT_CAP=1, KEY_UPD_CAP=1, CHUNK_CAP=1, MEL_CAP=1, EVENT_CAP=1, while prohibiting HANDSHAKE_IN_THE_CLEAR_CAP=0b and PUB_KEY_ID_CAP=0b), and NEGOTIATE_ALGORITHMS.',
         focusEntityId: 'spdm-dice-rot',
-        activeEntityIds: ['spdm-dice-rot', 'pcie-doe-mailbox', 'nvme-mi-mctp-transport'],
-        activeLinkIds: ['bus-doe-to-spdm'],
+        activeEntityIds: ['pcie-doe-mailbox', 'spdm-dice-rot', 'nvme-mi-mctp-transport'],
+        activeLinkIds: ['bus-doe-to-spdm', 'bus-mctp-to-spdm'],
         stateVisualPatches: [
           {
             targetEntityId: 'spdm-dice-rot',
@@ -1536,8 +1633,8 @@ export const flows: Flow[] = [
         explanation:
           'When an operator commits a signed firmware slot with Commit Action CA=011b (activate immediately without reset, MTFA <= 1 s per OCP FWUP-3/7/11), the device validates the CNSA 1.0/2.0 signature and SVN anti-rollback (rejecting downgrades with SC=13h), records Persistent Event Log 0Dh Event 02h, and immediately updates SPDM Measurement Blocks 01h (mutable firmware) and 08h (HEM) without requiring a power cycle or reset (SFM-2).',
         focusEntityId: 'ocp-firmware-boot-slot',
-        activeEntityIds: ['ocp-firmware-boot-slot', 'spdm-dice-rot', 'nvme-controller'],
-        activeLinkIds: ['bus-fw-to-spdm'],
+        activeEntityIds: ['nvme-controller', 'ocp-firmware-boot-slot', 'spdm-dice-rot'],
+        activeLinkIds: ['bus-ctrl-to-fw-slot', 'bus-fw-to-spdm'],
         stateVisualPatches: [
           {
             targetEntityId: 'ocp-firmware-boot-slot',
@@ -1618,8 +1715,23 @@ export const flows: Flow[] = [
         explanation:
           'After attestation succeeds, the BMC issues an out-of-band tunneled Lockdown command (Admin opcode 24h, CDW10 CSEL=0h NVM Subsystem, OFI=84h Sanitize / 10h FW Commit, IFC=00b Admin Submission Queue only, PRHBT=1b, SCP=0h Admin opcode). The controller records the prohibition in Command and Feature Lockdown Log Page 14h (CFILA.CS=01b) and aborts any host in-band Admin SQ attempt with status 23h (Command Prohibited by Command and Feature Lockdown), while the OOB Management Endpoint retains authority.',
         focusEntityId: 'nvme-lockdown-sanitize',
-        activeEntityIds: ['nvme-mi-endpoint', 'nvme-lockdown-sanitize', 'nvme-controller', 'nvme-admin-sq', 'nvme-admin-cq'],
-        activeLinkIds: ['bus-mi-to-lockdown', 'bus-lockdown-to-ctrl', 'bus-ctrl-to-asq', 'bus-ctrl-to-acq'],
+        activeEntityIds: [
+          'host-bmc',
+          'nvme-mi-mctp-transport',
+          'nvme-mi-endpoint',
+          'nvme-lockdown-sanitize',
+          'nvme-controller',
+          'nvme-admin-sq',
+          'nvme-admin-cq',
+        ],
+        activeLinkIds: [
+          'bus-bmc-to-nvme-mi',
+          'bus-mctp-to-mi',
+          'bus-mi-to-lockdown',
+          'bus-lockdown-to-ctrl',
+          'bus-ctrl-to-asq',
+          'bus-ctrl-to-acq',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'nvme-lockdown-sanitize',
@@ -1694,8 +1806,8 @@ export const flows: Flow[] = [
         explanation:
           'When strict fleet freeze is required, Lockdown (Opcode 24h) is issued with IFC=01b (Admin Submission Queue and out-of-band Management Endpoint), PRHBT=1b, and SCP=0h/2h/3h (including locking down Lockdown 24h itself per OCP NVMe-MI-14). Log Page 14h reflects the entry in both CS=01b (Admin SQ) and CS=10b (OOB ME). Subsequent prohibited commands abort with SC=23h in-band and Access Denied out-of-band until NVM subsystem power cycle (or Lockdown Persistence Personality override).',
         focusEntityId: 'nvme-lockdown-sanitize',
-        activeEntityIds: ['nvme-mi-endpoint', 'nvme-lockdown-sanitize', 'nvme-controller'],
-        activeLinkIds: ['bus-mi-to-lockdown', 'bus-lockdown-to-ctrl'],
+        activeEntityIds: ['host-bmc', 'nvme-mi-mctp-transport', 'nvme-mi-endpoint', 'nvme-lockdown-sanitize', 'nvme-controller'],
+        activeLinkIds: ['bus-bmc-to-nvme-mi', 'bus-mctp-to-mi', 'bus-mi-to-lockdown', 'bus-lockdown-to-ctrl'],
         stateVisualPatches: [
           {
             targetEntityId: 'nvme-lockdown-sanitize',

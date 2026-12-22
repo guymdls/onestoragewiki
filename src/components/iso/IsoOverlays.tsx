@@ -1,6 +1,28 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeftRight, ArrowRight, Cable, ChevronDown, ChevronUp, Cpu, Layers, Sparkles, X } from 'lucide-react';
-import type { IsoLayoutEdge, IsoLayoutNode } from '../../layout/elkIsoLayout';
+import {
+  ArrowLeft,
+  ArrowLeftRight,
+  ArrowRight,
+  Cable,
+  ChevronDown,
+  ChevronUp,
+  Cpu,
+  ExternalLink,
+  Layers,
+  MapPin,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import type {
+  IsoBoundaryPort,
+  IsoLayoutEdge,
+  IsoLayoutNode,
+} from '../../layout/elkIsoLayout';
+import {
+  getEntityLocation,
+  type AtlasGraphIndex,
+  type EntityLocationInfo,
+} from '../../lib/flowPath';
 import type { BusLink, Entity, FlowStep, PlaneId } from '../../schema/atlas';
 import {
   CANVAS_PALETTE,
@@ -44,6 +66,7 @@ function clampOverlayPosition(
 
 export interface IsoNodeTooltipProps {
   node: IsoLayoutNode;
+  location?: EntityLocationInfo | null;
   anchor: AnchorPos;
   viewport: { width: number; height: number };
   theme: 'light' | 'dark';
@@ -51,6 +74,7 @@ export interface IsoNodeTooltipProps {
 
 export const IsoNodeTooltip: React.FC<IsoNodeTooltipProps> = ({
   node,
+  location = null,
   anchor,
   viewport,
   theme,
@@ -67,8 +91,11 @@ export const IsoNodeTooltip: React.FC<IsoNodeTooltipProps> = ({
   const specs = (entity.specs ?? []).slice(0, 4);
   const shownChildren = previewChildren.slice(0, 6);
   const extraChildren = Math.max(0, previewChildren.length - shownChildren.length);
+  const anchorList = location?.effectivePhysicalAnchors ?? [];
   const estH =
-    176 +
+    196 +
+    (location ? 26 : 0) +
+    (anchorList.length > 0 ? 22 : 0) +
     (specs.length > 0 ? Math.ceil(specs.length / 2) * 32 : 0) +
     (shownChildren.length > 0 ? Math.ceil(shownChildren.length / 2) * 24 + 34 : 0);
   const tooltipRef = useRef<HTMLDivElement | null>(null);
@@ -83,13 +110,13 @@ export const IsoNodeTooltip: React.FC<IsoNodeTooltipProps> = ({
     }
   }, [entity.id, estH, measuredH]);
 
-  const pos = clampOverlayPosition(anchor, viewport, 304, Math.max(estH, measuredH));
+  const pos = clampOverlayPosition(anchor, viewport, 316, Math.max(estH, measuredH));
 
   return (
     <div
       ref={tooltipRef}
       data-iso-ui="tooltip"
-      className="pointer-events-none absolute z-20 w-[304px] rounded-xl border px-3 py-2.5 shadow-xl backdrop-blur-md"
+      className="pointer-events-none absolute z-20 w-[316px] rounded-xl border px-3 py-2.5 shadow-xl backdrop-blur-md"
       style={{
         left: pos.left,
         top: pos.top,
@@ -98,6 +125,40 @@ export const IsoNodeTooltip: React.FC<IsoNodeTooltipProps> = ({
         color: palette.text,
       }}
     >
+      {/* Location Ancestor Breadcrumb + Level Header */}
+      {location && (
+        <div
+          data-tooltip-location="true"
+          className="mb-1.5 flex items-center gap-1.5 border-b pb-1.5 font-mono text-[9.5px]"
+          style={{ borderColor: palette.surfaceBorder, color: palette.mutedText }}
+        >
+          <span
+            className="shrink-0 rounded px-1 py-0.5 text-[9px] font-bold"
+            style={{
+              backgroundColor:
+                theme === 'dark' ? 'rgba(56, 189, 248, 0.18)' : 'rgba(2, 132, 199, 0.12)',
+              color: theme === 'dark' ? '#7DD3FC' : '#0369A1',
+            }}
+          >
+            L{location.level}
+          </span>
+          <MapPin size={10} className="shrink-0 opacity-70" />
+          <span className="min-w-0 flex-1 truncate">
+            {location.parentBreadcrumb || 'Top-Level Domain'}
+          </span>
+          <span
+            className="shrink-0 rounded border px-1 py-0.5 text-[8.5px] font-semibold uppercase"
+            style={{
+              borderColor: palette.surfaceBorder,
+              backgroundColor:
+                theme === 'dark' ? 'rgba(30, 41, 59, 0.7)' : 'rgba(241, 245, 249, 0.9)',
+            }}
+          >
+            {location.planeLabel}
+          </span>
+        </div>
+      )}
+
       <div className="flex items-start gap-2">
         <span
           className="mt-1 inline-block h-2.5 w-2.5 shrink-0 rounded-full"
@@ -133,6 +194,25 @@ export const IsoNodeTooltip: React.FC<IsoNodeTooltipProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Physical Anchor realization line (for logical/protocol/SW blocks) */}
+      {anchorList.length > 0 && (
+        <div
+          className="mt-1.5 flex items-center gap-1.5 rounded-lg border px-2 py-1 font-mono text-[9.5px]"
+          style={{
+            borderColor: palette.surfaceBorder,
+            backgroundColor:
+              theme === 'dark' ? 'rgba(15, 23, 42, 0.5)' : 'rgba(241, 245, 249, 0.7)',
+            color: palette.mutedText,
+          }}
+        >
+          <Cpu size={10} className="shrink-0 opacity-75" />
+          <span className="shrink-0 font-semibold">Realized by:</span>
+          <span className="min-w-0 flex-1 truncate font-medium" style={{ color: palette.text }}>
+            {anchorList.map((a) => a.breadcrumb).join(' · ')}
+          </span>
+        </div>
+      )}
 
       {/* Hardware specs 2-col quick sheet */}
       {specs.length > 0 && (
@@ -245,6 +325,7 @@ export const IsoNodeTooltip: React.FC<IsoNodeTooltipProps> = ({
 export interface IsoEdgeTooltipProps {
   edge: IsoLayoutEdge;
   entityById: Map<string, Entity>;
+  graphIndex?: AtlasGraphIndex;
   anchor: AnchorPos;
   viewport: { width: number; height: number };
   theme: 'light' | 'dark';
@@ -253,12 +334,15 @@ export interface IsoEdgeTooltipProps {
 export const IsoEdgeTooltip: React.FC<IsoEdgeTooltipProps> = ({
   edge,
   entityById,
+  graphIndex,
   anchor,
   viewport,
   theme,
 }) => {
   const palette = CANVAS_PALETTE[theme];
   const dominant = PLANE_THEME[edge.dominantPlane] ?? PLANE_THEME[edge.bus.plane];
+  const srcLoc = graphIndex ? getEntityLocation(graphIndex, edge.bus.fromEntityId) : null;
+  const tgtLoc = graphIndex ? getEntityLocation(graphIndex, edge.bus.toEntityId) : null;
   const srcName = entityById.get(edge.sourceVisibleId)?.shortLabel ?? edge.sourceVisibleId;
   const tgtName = entityById.get(edge.targetVisibleId)?.shortLabel ?? edge.targetVisibleId;
   const primaryMedium = edge.medium ?? resolveBusMedium(edge.bus);
@@ -325,6 +409,15 @@ export const IsoEdgeTooltip: React.FC<IsoEdgeTooltipProps> = ({
         )}
         <span className="truncate font-medium">{tgtName}</span>
       </div>
+
+      {edge.count === 1 && srcLoc && tgtLoc && (srcLoc.level > 1 || tgtLoc.level > 1) && (
+        <div
+          className="mt-0.5 truncate font-mono text-[9px] opacity-80"
+          style={{ color: palette.mutedText }}
+        >
+          L{srcLoc.level} {srcLoc.breadcrumb} → L{tgtLoc.level} {tgtLoc.breadcrumb}
+        </div>
+      )}
 
       {/* Explicit hardware medium, lanes/width, and bandwidth pills */}
       <div className="mt-1.5 flex flex-wrap items-center gap-1 font-mono text-[9.5px]">
@@ -645,6 +738,254 @@ export const IsoEdgeBundlePopover: React.FC<IsoEdgeBundlePopoverProps> = ({
 };
 
 /* ------------------------------------------------------------------------- */
+/* Clickable Boundary Port Bus Picker Popover (Drilled Chassis Rim Ports)    */
+/* ------------------------------------------------------------------------- */
+
+export interface IsoBoundaryPortPopoverProps {
+  port: IsoBoundaryPort;
+  graphIndex: AtlasGraphIndex;
+  internalSubtreeIds: Set<string>;
+  selectedLinkId: string | null;
+  anchor: AnchorPos;
+  viewport: { width: number; height: number };
+  theme: 'light' | 'dark';
+  onNavigateToEntity: (entityId: string) => void;
+  onSelectBus: (busId: string) => void;
+  onClose: () => void;
+}
+
+export const IsoBoundaryPortPopover: React.FC<IsoBoundaryPortPopoverProps> = ({
+  port,
+  graphIndex,
+  internalSubtreeIds,
+  selectedLinkId,
+  anchor,
+  viewport,
+  theme,
+  onNavigateToEntity,
+  onSelectBus,
+  onClose,
+}) => {
+  const palette = CANVAS_PALETTE[theme];
+  const isDark = theme === 'dark';
+  const extColor = port.externalEntity.zoneColor || '#0284C7';
+  const extLoc = getEntityLocation(graphIndex, port.externalEntity.id);
+  const boxW = Math.min(368, Math.max(280, viewport.width - 24));
+  const estH = Math.min(380, 96 + port.buses.length * 72);
+  const pos = clampOverlayPosition(anchor, viewport, boxW, estH, 10, 74);
+
+  return (
+    <div
+      data-iso-ui="boundary-port-popover"
+      data-port-id={port.id}
+      role="dialog"
+      aria-label={`External port buses to ${port.externalEntity.name}`}
+      className="pointer-events-auto absolute z-30 flex flex-col overflow-hidden rounded-xl border shadow-2xl backdrop-blur-md"
+      style={{
+        left: pos.left,
+        top: pos.top,
+        width: boxW,
+        maxHeight: Math.min(390, Math.max(200, viewport.height - 88)),
+        backgroundColor: palette.surface,
+        borderColor: palette.surfaceBorder,
+        color: palette.text,
+      }}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+      onWheel={(e) => e.stopPropagation()}
+    >
+      {/* Header */}
+      <div
+        className="flex items-start justify-between gap-2 border-b px-3 py-2.5"
+        style={{ borderColor: palette.surfaceBorder }}
+      >
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5 text-xs font-semibold">
+            <span
+              className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+              style={{ backgroundColor: extColor }}
+            />
+            <span className="truncate">{port.externalEntity.name}</span>
+            <span
+              className="shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold text-white tabular-nums"
+              style={{ backgroundColor: extColor }}
+            >
+              ×{port.count}
+            </span>
+          </div>
+          <div
+            className="mt-0.5 flex items-center gap-1 font-mono text-[9.5px]"
+            style={{ color: palette.mutedText }}
+          >
+            {extLoc && (
+              <span className="shrink-0 rounded bg-slate-500/15 px-1 py-0.2 font-bold">
+                L{extLoc.level}
+              </span>
+            )}
+            <span className="truncate">
+              Pick a bus below to jump to its far endpoint
+            </span>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            title={`Jump to ${port.externalEntity.name}`}
+            onClick={() => {
+              onNavigateToEntity(port.externalEntity.id);
+              onClose();
+            }}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-mono text-[10px] font-semibold transition ${
+              isDark
+                ? 'border-slate-700 bg-slate-800/80 text-sky-300 hover:bg-slate-700'
+                : 'border-slate-200 bg-slate-50 text-sky-700 hover:bg-sky-50'
+            }`}
+          >
+            <span>Open</span>
+            <ExternalLink size={10} />
+          </button>
+          <button
+            type="button"
+            aria-label="Close port bus list"
+            onClick={onClose}
+            className="rounded-lg p-1 opacity-70 transition hover:bg-black/5 hover:opacity-100 dark:hover:bg-white/10"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      </div>
+
+      {/* Underlying Bus List */}
+      <div className="divide-y overflow-y-auto p-1.5" style={{ borderColor: palette.surfaceBorder }}>
+        {port.buses.map((b) => {
+          const fam = resolveWireStyleFamily(b, theme);
+          const isOutbound = internalSubtreeIds.has(b.fromEntityId);
+          const localId = isOutbound ? b.fromEntityId : b.toEntityId;
+          const remoteId = isOutbound ? b.toEntityId : b.fromEntityId;
+          const localEnt = graphIndex.entityById.get(localId);
+          const remoteEnt = graphIndex.entityById.get(remoteId);
+          const remoteLoc = getEntityLocation(graphIndex, remoteId);
+          const isSel = selectedLinkId === b.id;
+
+          return (
+            <div
+              key={b.id}
+              data-port-bus-item={b.id}
+              className="flex items-stretch gap-1 rounded-lg p-1 transition hover:bg-black/[0.04] dark:hover:bg-white/[0.05]"
+              style={{
+                backgroundColor: isSel
+                  ? hexToRgba(fam.color, isDark ? 0.2 : 0.1)
+                  : undefined,
+                boxShadow: isSel
+                  ? `inset 0 0 0 1px ${hexToRgba(fam.color, 0.55)}`
+                  : undefined,
+              }}
+            >
+              <button
+                type="button"
+                data-port-bus-jump={remoteId}
+                onClick={() => {
+                  onNavigateToEntity(remoteId);
+                  onClose();
+                }}
+                className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 rounded-md px-1.5 py-1 text-left"
+                title={`Go to far end: ${remoteEnt?.name ?? remoteId}${remoteLoc ? ` (${remoteLoc.breadcrumb})` : ''}`}
+              >
+                <span
+                  aria-hidden
+                  className="mt-1 inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: fam.color }}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.2 font-mono text-[9px] font-bold uppercase"
+                      style={{
+                        backgroundColor: hexToRgba(fam.color, isDark ? 0.22 : 0.12),
+                        color: isDark ? '#F1F5F9' : fam.color,
+                      }}
+                    >
+                      {isOutbound ? <ArrowRight size={9} /> : <ArrowLeft size={9} />}
+                      <span>{isOutbound ? 'OUT' : 'IN'}</span>
+                    </span>
+                    <span className="truncate text-xs font-semibold leading-snug">
+                      {b.interconnectType ?? b.label}
+                    </span>
+                  </div>
+
+                  {/* Local <-> Far endpoint row */}
+                  <div
+                    className="mt-0.5 flex items-center gap-1 font-mono text-[10px]"
+                    style={{ color: palette.text }}
+                  >
+                    <span className="truncate opacity-75">
+                      {localEnt?.shortLabel ?? localId}
+                    </span>
+                    <ArrowRight size={9.5} className="shrink-0 opacity-65" />
+                    <span className="truncate font-semibold" style={{ color: isDark ? '#7DD3FC' : '#0369A1' }}>
+                      {remoteEnt?.shortLabel ?? remoteId}
+                    </span>
+                  </div>
+
+                  {/* Far end location breadcrumb + wire family / rate */}
+                  <div className="mt-1 flex flex-wrap items-center gap-1 font-mono text-[9px]">
+                    {remoteLoc && (
+                      <span
+                        className="inline-flex max-w-full items-center gap-1 truncate rounded px-1 py-0.2"
+                        style={{
+                          backgroundColor: isDark
+                            ? 'rgba(148, 163, 184, 0.14)'
+                            : 'rgba(15, 23, 42, 0.06)',
+                          color: palette.mutedText,
+                        }}
+                      >
+                        <span className="font-bold">L{remoteLoc.level}</span>
+                        <span className="truncate">
+                          {remoteLoc.parentBreadcrumb || remoteLoc.rootEntity.shortLabel}
+                        </span>
+                      </span>
+                    )}
+                    {b.bandwidth && (
+                      <span
+                        className="rounded px-1 py-0.2 font-semibold tabular-nums"
+                        style={{
+                          backgroundColor: isDark
+                            ? 'rgba(56, 189, 248, 0.14)'
+                            : 'rgba(37, 99, 235, 0.08)',
+                          color: isDark ? '#7DD3FC' : '#1D4ED8',
+                        }}
+                      >
+                        {b.bandwidth}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                title={`Inspect bus ${b.interconnectType ?? b.label} without leaving board`}
+                onClick={() => {
+                  onSelectBus(b.id);
+                  onClose();
+                }}
+                className={`my-auto shrink-0 cursor-pointer rounded-md border px-1.5 py-1 font-mono text-[9.5px] font-semibold transition ${
+                  isDark
+                    ? 'border-slate-700 bg-slate-900 text-slate-300 hover:border-sky-500 hover:text-white'
+                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-sky-400 hover:text-sky-700'
+                }`}
+              >
+                Bus
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+/* ------------------------------------------------------------------------- */
 /* Step Focus Caption Card (anchored near focus entity with collision-avoid) */
 /* ------------------------------------------------------------------------- */
 
@@ -715,12 +1056,13 @@ export const IsoStepCaptionCard: React.FC<IsoStepCaptionCardProps> = ({
   const palette = CANVAS_PALETTE[theme];
   const isDark = theme === 'dark';
   const cardRef = useRef<HTMLDivElement | null>(null);
-  const [collapsed, setCollapsed] = useState(false);
+  const isCompactViewport = viewport.height < 340 || viewport.width < 460;
+  const [collapsed, setCollapsed] = useState(isCompactViewport);
 
-  // Auto-reopen whenever stepping to a new step
+  // Auto-reopen on desktop whenever stepping to a new step; stay compact on cramped mobile viewports
   useEffect(() => {
-    setCollapsed(false);
-  }, [step.id]);
+    setCollapsed(isCompactViewport);
+  }, [step.id, isCompactViewport]);
 
   const cardW = Math.min(296, Math.max(216, Math.floor(viewport.width - 24)));
   const [measuredH, setMeasuredH] = useState(142);
@@ -812,7 +1154,11 @@ export const IsoStepCaptionCard: React.FC<IsoStepCaptionCardProps> = ({
 
   // Collision-avoiding anchor solver with side-flipping around focusScreenRect
   const placement = useMemo(() => {
-    const effW = collapsed ? Math.min(230, cardW) : cardW;
+    const effW = collapsed
+      ? viewport.width < 460
+        ? Math.min(206, Math.max(168, viewport.width - 168))
+        : Math.min(230, cardW)
+      : cardW;
     const effH = cardH;
     const safeMinX = safeBounds.minX;
     const safeMinY = safeBounds.minY;
@@ -951,6 +1297,12 @@ export const IsoStepCaptionCard: React.FC<IsoStepCaptionCardProps> = ({
     isFocusMode,
     hudObstacles,
   ]);
+
+  // On ultra-cramped mobile strips (390px with both Inspector sheet & StepScrubber open),
+  // StepScrubber and Inspector already display the active step cleanly without covering the canvas.
+  if (viewport.width < 460 && viewport.height < 260) {
+    return null;
+  }
 
   return (
     <>

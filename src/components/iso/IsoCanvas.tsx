@@ -4,12 +4,20 @@ import {
   computeIsoLayout,
   computeStackFloorLiftY,
   resolveEffectiveLayoutMode,
+  type IsoBoundaryPort,
   type IsoLayoutEdge,
   type IsoLayoutMode,
   type IsoLayoutNode,
   type IsoLayoutResult,
   type ResolvedIsoLayoutMode,
 } from '../../layout/elkIsoLayout';
+import {
+  analyzeStepPath,
+  buildAtlasGraphIndex,
+  getEntityConnections,
+  getEntityLocation,
+  isAncestorOf,
+} from '../../lib/flowPath';
 import {
   buildSpecCatalog,
   computeTraceHighlight,
@@ -20,10 +28,10 @@ import {
 import type { BusLink, Entity, Flow, FlowStep, PlaneId } from '../../schema/atlas';
 import { IsoBlock, resolveEntityVisualKind, type CompareRole } from './IsoBlock';
 import { IsoCadControls } from './IsoCadControls';
-import { IsoDrilledChassis } from './IsoDrilledChassis';
+import { IsoDrilledChassis, computeDecollidedBoundaryPortTabs } from './IsoDrilledChassis';
 import { resolveSculptureArchetype } from './IsoHardwareSculpture';
 import { IsoLegend } from './IsoLegend';
-import { IsoLevelBar } from './IsoLevelBar';
+import { IsoLevelBar, type StepSpanEntityItem } from './IsoLevelBar';
 import {
   IsoLink,
   resolveEdgeLiftedGeometry,
@@ -32,6 +40,7 @@ import {
 } from './IsoLink';
 import { IsoMinimap } from './IsoMinimap';
 import {
+  IsoBoundaryPortPopover,
   IsoEdgeBundlePopover,
   IsoEdgeTooltip,
   IsoNodeTooltip,
@@ -44,8 +53,11 @@ import {
   COMPARE_THEME,
   ISO_COS,
   ISO_SIN,
+  LOD_EDGE_LABEL_MIN_SCALE,
   computeFloatingPlaneLiftY,
   extrudeTopFace,
+  formatBusInterconnectBadge,
+  formatCompactCadTracePill,
   getCadCounterTransform,
   getMacroNodeCalloutAnchorIso,
   hexToRgba,
@@ -61,6 +73,8 @@ import {
 import { IsoSvgDefs, resolveFloatingGlassMaterial } from './isoShaders';
 import {
   resolveActiveStepNumbering,
+  resolveStepFocusView,
+  useAtlasStore,
   type CadViewPreset,
   type FlowContextMode,
 } from '../../store/atlasStore';
@@ -118,6 +132,7 @@ export interface IsoCanvasProps {
   flowAutoFramePaused?: boolean;
   recenterFlowNonce?: number;
   onManualPanPause?: () => void;
+  onRecenterFlow?: () => void;
   showLegend?: boolean;
   onSetShowLegend?: (show: boolean) => void;
   canGoBack?: boolean;
@@ -161,6 +176,11 @@ interface CameraState {
 
 interface BundlePopoverState {
   edgeId: string;
+  anchor: { x: number; y: number };
+}
+
+interface BoundaryPortPopoverState {
+  portId: string;
   anchor: { x: number; y: number };
 }
 
@@ -446,6 +466,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   flowAutoFramePaused = false,
   recenterFlowNonce,
   onManualPanPause,
+  onRecenterFlow,
   showLegend: showLegendProp,
   onSetShowLegend,
   onSetShowSpecDots,
@@ -491,6 +512,8 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   const [pointerPos, setPointerPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [bundlePopover, setBundlePopover] = useState<BundlePopoverState | null>(null);
+  const [boundaryPortPopover, setBoundaryPortPopover] =
+    useState<BoundaryPortPopoverState | null>(null);
   const [uncontrolledMode, setUncontrolledMode] = useState<IsoLayoutMode | null>(null);
 
   // Uncontrolled fallbacks for CAD Studio & Legend state when rendered standalone
@@ -600,6 +623,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   const [camera, setCamera] = useState<CameraState>({ x: 480, y: 320, scale: 1 });
   const cameraRef = useRef<CameraState>(camera);
   cameraRef.current = camera;
+  const [manualPanDrifted, setManualPanDrifted] = useState(false);
 
   const animFrameRef = useRef<number | null>(null);
   const lastZoomKeyRef = useRef<string | null>(null);
@@ -638,11 +662,137 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     return { entityById: map, childCountById: counts };
   }, [entities]);
 
+  const graphIndex = useMemo(
+    () => buildAtlasGraphIndex({ entities, buses }),
+    [entities, buses],
+  );
+
+  const drilledChassisSubtreeIds = useMemo(() => {
+    const set = new Set<string>();
+    const cid = layout?.chassis?.entity.id;
+    if (!cid) return set;
+    set.add(cid);
+    for (const d of graphIndex.descendantIdsByEntity.get(cid) ?? []) {
+      set.add(d);
+    }
+    return set;
+  }, [layout?.chassis?.entity.id, graphIndex]);
+
   const effectiveMode: ResolvedIsoLayoutMode = useMemo(
     () =>
       layout?.mode ??
       resolveEffectiveLayoutMode(activeLayoutMode, zoomEntityId, entityById),
     [layout?.mode, activeLayoutMode, zoomEntityId, entityById],
+  );
+
+  // Flow Map mode helpers: ordered entities spanned by the current step + "Return to step" drift detection
+  const stepPathAnalysis = useMemo(
+    () => (activeFlow && activeStep ? analyzeStepPath(graphIndex, activeFlow, activeStep) : null),
+    [graphIndex, activeFlow, activeStep],
+  );
+
+  const { stepSpanItems, showStepSpansChip } = useMemo(() => {
+    if (!activeFlow || !activeStep || compareHighlight) {
+      return { stepSpanItems: [] as StepSpanEntityItem[], showStepSpansChip: false };
+    }
+
+    const orderedIds: string[] = [];
+    const seen = new Set<string>();
+    const pushId = (id: string | null | undefined) => {
+      if (!id || seen.has(id) || !entityById.has(id)) return;
+      seen.add(id);
+      orderedIds.push(id);
+    };
+
+    if (stepPathAnalysis) {
+      for (const hop of stepPathAnalysis.orderedHops) {
+        pushId(hop.fromEntityId);
+        pushId(hop.toEntityId);
+      }
+    }
+    for (const eid of activeStep.activeEntityIds) {
+      pushId(eid);
+    }
+    pushId(activeStep.focusEntityId);
+
+    const items: StepSpanEntityItem[] = [];
+    for (const eid of orderedIds) {
+      const loc = getEntityLocation(graphIndex, eid);
+      if (!loc) continue;
+      const isDirectlyVisible = Boolean(layout?.nodesById[eid]);
+      const isMappedToVisible = Boolean(
+        layout && (layout.nodesById[eid] || layout.descendantToVisibleMap[eid]),
+      );
+      items.push({
+        entity: loc.entity,
+        rootEntity: loc.rootEntity,
+        level: loc.level,
+        isDirectlyVisible,
+        isMappedToVisible,
+        isFocus: activeStep.focusEntityId === eid,
+        locationBreadcrumb: loc.breadcrumb,
+      });
+    }
+
+    const hasOffLevelOrHidden = items.some(
+      (it) => !it.isDirectlyVisible || !it.isMappedToVisible,
+    );
+    return {
+      stepSpanItems: items,
+      showStepSpansChip: Boolean(layout && items.length > 0 && hasOffLevelOrHidden),
+    };
+  }, [activeFlow, activeStep, compareHighlight, stepPathAnalysis, entityById, graphIndex, layout]);
+
+  const showReturnToStep = useMemo(() => {
+    if (!activeFlow || !activeStep || compareHighlight) return false;
+    if (isLayouting) return false;
+    // Wait until async layout settles for the current zoomEntityId before evaluating drift
+    if (layout && (layout.chassis?.entity.id ?? null) !== zoomEntityId) return false;
+    if (manualPanDrifted) return true;
+    const expected = resolveStepFocusView(
+      entities,
+      buses,
+      activeStep,
+      zoomEntityId,
+      activeLayoutMode,
+    );
+    const expectedResolved = resolveEffectiveLayoutMode(
+      expected.layoutMode,
+      expected.zoomEntityId,
+      entityById,
+    );
+    if (zoomEntityId === expected.zoomEntityId && effectiveMode === expectedResolved) {
+      return false;
+    }
+    // When the user intentionally clicked "Show in Map" on the active step's focus block,
+    // they are directly inspecting the step focus on its home board — do not flash "Return to step"
+    // until they pan away or navigate elsewhere.
+    const isDirectlyInspectingStepFocus = Boolean(
+      layout &&
+        activeStep.focusEntityId &&
+        layout.nodesById[activeStep.focusEntityId] &&
+        selectedEntityId === activeStep.focusEntityId,
+    );
+    if (isDirectlyInspectingStepFocus) return false;
+    return true;
+  }, [
+    activeFlow,
+    activeStep,
+    compareHighlight,
+    isLayouting,
+    layout,
+    manualPanDrifted,
+    entities,
+    buses,
+    zoomEntityId,
+    activeLayoutMode,
+    entityById,
+    effectiveMode,
+    selectedEntityId,
+  ]);
+
+  const hasFlowHelperRow = Boolean(
+    activeFlow && activeStep && !compareHighlight && (showStepSpansChip || showReturnToStep),
   );
 
   // Watch document dark mode class/attribute if theme prop is omitted
@@ -730,7 +880,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     const reserveLeftCadCard = (cadControlsOpen || activeLegendOpen) && viewport.width >= 720;
     const leftPad = reserveLeftCadCard ? 236 : 20;
     const rightPad = 24;
-    const topPad = 48;
+    const topPad = hasFlowHelperRow ? 98 : 48;
     const bottomPad = viewport.width >= 720 ? 76 : 64;
     const availW = Math.max(200, viewport.width - leftPad - rightPad);
     const availH = Math.max(200, viewport.height - topPad - bottomPad);
@@ -740,7 +890,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       screenCenterX: leftPad + availW * 0.5,
       screenCenterY: topPad + availH * 0.5,
     };
-  }, [cadControlsOpen, activeLegendOpen, viewport.width, viewport.height]);
+  }, [cadControlsOpen, activeLegendOpen, hasFlowHelperRow, viewport.width, viewport.height]);
 
   const computeFitCamera = useCallback(
     (bounds: IsoLayoutResult['bounds']): CameraState => {
@@ -763,20 +913,23 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   const computeFitCameraRef = useRef(computeFitCamera);
   computeFitCameraRef.current = computeFitCamera;
 
-  // Clear ephemeral popovers / hover on zoom level, active flow, or active step change
+  // Clear ephemeral popovers / hover / manual pan drift on zoom level, active flow, or active step change
   useEffect(() => {
     setBundlePopover(null);
+    setBoundaryPortPopover(null);
     setHoveredEntityId(null);
     setHoveredEdgeId(null);
     setHoveredBusId(null);
     setHoveredPortId(null);
+    setManualPanDrifted(false);
   }, [zoomEntityId, activeLayoutMode, activeFlow?.id, activeStep?.id]);
 
-  // Dismiss bundle popover on Escape, and support Backspace up-leveling when drilled in
+  // Dismiss bundle / boundary-port popovers on Escape, and support Backspace up-leveling when drilled in
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && bundlePopover) {
+      if (e.key === 'Escape' && (bundlePopover || boundaryPortPopover)) {
         setBundlePopover(null);
+        setBoundaryPortPopover(null);
         return;
       }
 
@@ -795,6 +948,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
           if (onZoomOut) {
             e.preventDefault();
             setBundlePopover(null);
+            setBoundaryPortPopover(null);
             onZoomOut();
           }
         }
@@ -802,7 +956,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [bundlePopover, zoomEntityId, activeLayoutMode, onZoomOut]);
+  }, [bundlePopover, boundaryPortPopover, zoomEntityId, activeLayoutMode, onZoomOut]);
 
   // Run async ELK isometric layout whenever graph inputs or stacked-floor preset toggle change
   const wantStackedTierFloors = activeViewPreset !== 'top-down';
@@ -1726,6 +1880,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     if (isLayouting || !layout) return;
     lastHandledRecenterNonceRef.current = recenterFlowNonce;
     lastFramedStepKeyRef.current = stepFrameKey;
+    setManualPanDrifted(false);
     const stepCam = computeStepFocusCamera(layout);
     if (stepCam) {
       userAdjustedCameraRef.current = true;
@@ -1742,7 +1897,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       // Allow scrolling inside interactive popovers & left rail without zooming the canvas
       if (
         (e.target as Element | null)?.closest(
-          '[data-iso-ui="bundle-popover"],[data-iso-ui="left-rail"],[data-iso-ui="step-caption-card"]',
+          '[data-iso-ui="bundle-popover"],[data-iso-ui="boundary-port-popover"],[data-iso-ui="left-rail"],[data-iso-ui="step-caption-card"]',
         )
       ) {
         return;
@@ -1751,6 +1906,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       cancelAnimation();
       userAdjustedCameraRef.current = true;
       if (hasActiveFlowRef.current) {
+        setManualPanDrifted(true);
         onManualPanPause?.();
       }
 
@@ -1805,6 +1961,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       userAdjustedCameraRef.current = true;
       setIsDragging(true);
       if (hasActiveFlowRef.current) {
+        setManualPanDrifted(true);
         onManualPanPause?.();
       }
     }
@@ -1834,8 +1991,9 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         '[data-entity-id],[data-block-pill-id],[data-zone-id],[data-zone-pill-id],[data-link-id],[data-drilled-chassis-id],[data-iso-ui]',
       );
       if (!clickedInteractive) {
-        // Background click clears active selection and dismisses bundle popover
+        // Background click clears active selection and dismisses popovers
         setBundlePopover(null);
+        setBoundaryPortPopover(null);
         onSelectEntity?.(null);
         onSelectLink?.(null);
       }
@@ -1861,6 +2019,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     if (!clickedInteractive) {
       e.stopPropagation();
       setBundlePopover(null);
+      setBoundaryPortPopover(null);
       onZoomOut();
     }
   };
@@ -2039,6 +2198,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
 
   const handleResetCamera = () => {
     setBundlePopover(null);
+    setBoundaryPortPopover(null);
     userAdjustedCameraRef.current = false;
     if (onResetCadView) {
       onResetCadView();
@@ -2074,6 +2234,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       cancelAnimation();
       userAdjustedCameraRef.current = true;
       if (hasActiveFlowRef.current) {
+        setManualPanDrifted(true);
         onManualPanPause?.();
       }
       const { screenCenterX, screenCenterY } = getSafeViewportCenter();
@@ -2099,6 +2260,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   const handleSelectEntity = useCallback(
     (entityId: string) => {
       setBundlePopover(null);
+      setBoundaryPortPopover(null);
       onSelectLink?.(null);
       onSelectEntity?.(entityId);
     },
@@ -2183,6 +2345,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
 
   const handleEdgeClick = useCallback(
     (edge: IsoLayoutEdge, event: React.MouseEvent) => {
+      setBoundaryPortPopover(null);
       // Select the dominant/first bus immediately (unless one of the bundle's buses is already selected)
       const keepSelected = selectedLinkId && edge.busIds.includes(selectedLinkId);
       if (!keepSelected) {
@@ -2202,9 +2365,40 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     [handleSelectLink, selectedLinkId, viewport.height, viewport.width],
   );
 
+  const handleBoundaryPortClick = useCallback(
+    (port: IsoBoundaryPort, event: React.MouseEvent) => {
+      setBundlePopover(null);
+      const rect = containerRef.current?.getBoundingClientRect();
+      const hasClientPos =
+        typeof event.clientX === 'number' &&
+        typeof event.clientY === 'number' &&
+        (event.clientX !== 0 || event.clientY !== 0);
+      const anchor =
+        rect && hasClientPos
+          ? { x: event.clientX - rect.left, y: event.clientY - rect.top }
+          : { x: viewport.width * 0.5, y: viewport.height * 0.45 };
+      setBoundaryPortPopover((prev) =>
+        prev?.portId === port.id ? null : { portId: port.id, anchor },
+      );
+    },
+    [viewport.height, viewport.width],
+  );
+
+  const handleReturnToStep = useCallback(() => {
+    setBundlePopover(null);
+    setBoundaryPortPopover(null);
+    setManualPanDrifted(false);
+    if (onRecenterFlow) {
+      onRecenterFlow();
+      return;
+    }
+    useAtlasStore.getState().triggerRecenterFlow();
+  }, [onRecenterFlow]);
+
   const handleDrillDown = useCallback(
     (entityId: string) => {
       setBundlePopover(null);
+      setBoundaryPortPopover(null);
       const hasChildren = (childCountById.get(entityId) ?? 0) > 0;
       if (!hasChildren) {
         const ent = entityById.get(entityId);
@@ -2222,6 +2416,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   const handleSelectLevel = useCallback(
     (level: ResolvedIsoLayoutMode) => {
       setBundlePopover(null);
+      setBoundaryPortPopover(null);
       if (onSelectLevel) {
         onSelectLevel(level);
         return;
@@ -2241,6 +2436,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   const handleNavigateToEntity = useCallback(
     (targetId: string | null, options?: { preserveLayoutMode?: boolean }) => {
       setBundlePopover(null);
+      setBoundaryPortPopover(null);
       if (onNavigateToZoom) {
         onNavigateToZoom(targetId, options);
         return;
@@ -2257,6 +2453,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   const handleLocatePacket = useCallback(
     (targetEntityId: string) => {
       setBundlePopover(null);
+      setBoundaryPortPopover(null);
       if (onLocateEntity) {
         onLocateEntity(targetEntityId);
       } else {
@@ -2301,9 +2498,18 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     ],
   );
 
+  const handleJumpToStepEntity = useCallback(
+    (targetEntityId: string) => {
+      onManualPanPause?.();
+      handleLocatePacket(targetEntityId);
+    },
+    [onManualPanPause, handleLocatePacket],
+  );
+
   const handleJumpToExternalEntity = useCallback(
     (externalEntity: Entity) => {
       setBundlePopover(null);
+      setBoundaryPortPopover(null);
       onSelectLink?.(null);
       onSelectEntity?.(externalEntity.id);
       if (externalEntity.parentId !== null) {
@@ -2469,6 +2675,511 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
 
   const zoomPercent = Math.round(camera.scale * 100);
   const lodScale = quantizeScale(camera.scale);
+
+  // Unified projected-space obstacle rects for all counter-transformed static pills on the canvas:
+  // block callout pills (+ step trail circles), mutation UPDATED badges, exact decollided boundary port
+  // cards (+10px padding), chassis nameplate, and trace port circles. Shared by edge labels, hop badges,
+  // and selected-block off-screen stubs so none of them ever overlap!
+  const canvasPillObstacleModel = useMemo(() => {
+    interface ProjBox {
+      minX: number;
+      minY: number;
+      maxX: number;
+      maxY: number;
+    }
+
+    const m = presetMatrix;
+    const det = m.a * m.d - m.b * m.c || 1;
+    const toProj = (pt: IsoPoint): IsoPoint => ({
+      x: m.a * pt.x + m.c * pt.y,
+      y: m.b * pt.x + m.d * pt.y,
+    });
+    const fromProj = (pt: IsoPoint): IsoPoint => ({
+      x: (m.d * pt.x - m.c * pt.y) / det,
+      y: (-m.b * pt.x + m.a * pt.y) / det,
+    });
+
+    const allStaticBoxes: ProjBox[] = [];
+    const portCircleBoxes: ProjBox[] = [];
+
+    if (!layout) {
+      return {
+        toProj,
+        fromProj,
+        allStaticBoxes,
+        allStaticWithPortsBoxes: allStaticBoxes,
+      };
+    }
+
+    const mutBadgeFactor = lodLabelFactor(lodScale, 8.5, 1.4, 9.0);
+    const portBadgeFactor = lodLabelFactor(lodScale, 10.5, 1.42, 10.4);
+    const isTopDown = activeViewPreset === 'top-down';
+
+    for (const blk of layout.blocks) {
+      const ent = blk.entity;
+      const liftY = getFloatingPlaneLiftY(blk, effectiveExplodeFactor, activeViewPreset);
+      const isMacro = Boolean(blk.isMacroAssembly);
+      const isGlass = Boolean(blk.isFloatingGlassPlane);
+      const isFloor = Boolean(blk.isStackedFloor);
+      const isTopDownBlk = !isMacro && isTopDown;
+      const localExp = isFloor ? 0 : effectiveExplodeFactor;
+      const canDrill = blk.isCollapsed && blk.totalDescendantCount > 0;
+      const isActive = visibleActiveEntitySet.has(ent.id);
+      const isFocused = visibleFocusId === ent.id;
+      const isSelected = visibleSelectedId === ent.id;
+      const isMutated = visibleMutatedSet.has(ent.id);
+      const isElevated = isActive || isFocused || isSelected || isMutated;
+
+      // 1. Block floating callout pill (+ trailing step sequence circles)
+      if (activeShowCalloutLabels || isElevated) {
+        const label = truncateText(
+          (ent.shortLabel || ent.name).toUpperCase(),
+          isMacro ? 20 : isFloor ? 15 : isTopDownBlk ? (canDrill ? 14 : 16) : 18,
+        );
+        const fontPx = isMacro ? 10.2 : isFloor ? 9.8 : 9.3;
+        const rawFactor = lodLabelFactor(
+          lodScale,
+          fontPx,
+          isMacro ? 1.48 : isFloor ? 1.88 : 1.38,
+          isMacro ? 10.4 : isFloor ? 10.6 : 9.4,
+        );
+        const countText = canDrill ? `+${blk.totalDescendantCount}` : '';
+        const badgeW = isMacro ? 16 : 36;
+        const labelW = Math.ceil(label.length * (isMacro ? 6.25 : isFloor ? 5.95 : 5.75)) + 6;
+        const countW = countText ? Math.max(22, countText.length * 5.6 + 8) + 19 : 0;
+        const dotCount = activeShowSpecDots
+          ? Math.min(4, specDotColorsByEntityId.get(ent.id)?.length ?? 0)
+          : 0;
+        const dotsW =
+          (isFloor || isTopDownBlk) && !isElevated
+            ? 0
+            : dotCount > 0
+              ? dotCount * 8.0 + 6
+              : 0;
+        const pillW = badgeW + labelW + countW + dotsW + 10;
+        const pillH = isMacro ? 21 : isFloor ? 18.5 : 19.5;
+        const factor =
+          isTopDownBlk && !isElevated
+            ? Math.min(rawFactor, (blk.rect.width + 40) / Math.max(1, pillW))
+            : rawFactor;
+
+        const archetype = resolveSculptureArchetype(ent);
+        const visualKind = resolveEntityVisualKind(ent);
+        const componentTopZ = isMacro
+          ? 34 + localExp * 26
+          : archetype === 'dram-dimm'
+            ? 42 + localExp * 20
+            : archetype === 'container-pod'
+              ? 23 + localExp * 22
+              : archetype === 'vm-instance' || archetype === 'hypervisor-slab'
+                ? 20 + localExp * 24
+                : visualKind.typeBadge === 'SW'
+                  ? 22 + localExp * 30
+                  : 17 + localExp * 32;
+
+        const anchorIso = isGlass
+          ? getMacroNodeCalloutAnchorIso(blk.rect, {
+              isFloatingGlassPlane: true,
+              layerKind: blk.layerKind,
+            })
+          : isMacro
+            ? getMacroNodeCalloutAnchorIso(blk.rect, {
+                isFloatingGlassPlane: false,
+                layerKind: blk.layerKind,
+              })
+            : toIso(
+                blk.rect.x + blk.rect.width * (isTopDown ? 0.5 : 0.42),
+                blk.rect.y + blk.rect.height * (isTopDown ? 0.36 : 0.38),
+                componentTopZ + 8,
+              );
+
+        const p = toProj({ x: anchorIso.x, y: anchorIso.y + liftY });
+        const hoverShiftY = isElevated ? -5 : 0;
+        const halfW = pillW * 0.5 * factor;
+        const halfH = pillH * 0.5 * factor;
+        const trailCount = Math.min(3, stepSequenceNumbersByNodeId.get(ent.id)?.length ?? 0);
+        const trailExtraW =
+          trailCount > 0 ? (10 * factor + trailCount * 16 * mutBadgeFactor) : 0;
+        const pad = 6;
+
+        allStaticBoxes.push({
+          minX: p.x - halfW - pad,
+          minY: p.y + hoverShiftY - halfH - pad,
+          maxX: p.x + halfW + trailExtraW + pad,
+          maxY: p.y - hoverShiftY * 0.25 + halfH + pad,
+        });
+      }
+
+      // 2. Active mutation (`✏️ ... UPDATED`) badge below block center
+      if (isMutated) {
+        const mIso = {
+          x: blk.centerIso.x,
+          y: blk.centerIso.y + liftY + (isGlass ? 18 : 22),
+        };
+        const mp = toProj(mIso);
+        const halfW = 48 * mutBadgeFactor + 7;
+        const halfH = 8 * mutBadgeFactor + 7;
+        allStaticBoxes.push({
+          minX: mp.x - halfW,
+          minY: mp.y - halfH - 5,
+          maxX: mp.x + halfW,
+          maxY: mp.y + halfH,
+        });
+      }
+    }
+
+    // 3. Exact de-collided external boundary port cards (+10px padding) & chassis nameplate
+    if (layout.chassis) {
+      const { tabsById } = computeDecollidedBoundaryPortTabs(
+        layout.chassis.boundaryPorts,
+        lodScale,
+        Boolean(layout.chassis.isStackedFloorChassis),
+        effectiveExplodeFactor,
+        activeViewPreset,
+      );
+      const portPad = 10;
+      for (const tab of tabsById.values()) {
+        const tp = toProj(tab.liftedAnchorIso);
+        const w = tab.tabW * tab.portFactor;
+        const h = tab.tabH * tab.portFactor;
+        allStaticBoxes.push({
+          minX: (tab.side === 'left' ? tp.x - w : tp.x) - portPad,
+          minY: tp.y - h * 0.5 - portPad,
+          maxX: (tab.side === 'left' ? tp.x : tp.x + w) + portPad,
+          maxY: tp.y + h * 0.5 + portPad,
+        });
+      }
+
+      const headerFactor = lodLabelFactor(lodScale, 11.0, 1.36, 10.6);
+      const topFloorLiftY = layout.chassis.isStackedFloorChassis
+        ? computeStackFloorLiftY(
+            Math.max(0, (layout.chassis.stackFloorCount ?? 1) - 1),
+            layout.chassis.stackFloorHeight ?? 145,
+            effectiveExplodeFactor,
+            activeViewPreset,
+          )
+        : 0;
+      const np = toProj({
+        x: layout.chassis.nameplateIso.x,
+        y:
+          layout.chassis.nameplateIso.y +
+          topFloorLiftY -
+          (layout.chassis.isStackedFloorChassis ? 46 : 24) * headerFactor,
+      });
+      const plateHalfW = 148 * headerFactor + 8;
+      const plateHalfH = 20 * headerFactor + 8;
+      allStaticBoxes.push({
+        minX: np.x - plateHalfW,
+        minY: np.y - plateHalfH,
+        maxX: np.x + plateHalfW,
+        maxY: np.y + plateHalfH,
+      });
+    }
+
+    // 4. Trace port badge circles (`1`, `2`, ...) anchored on edges
+    for (const ptIso of portAnchorPointsByEdgeId.values()) {
+      const pp = toProj(ptIso);
+      const r = 10.5 * portBadgeFactor + 6;
+      portCircleBoxes.push({
+        minX: pp.x - r,
+        minY: pp.y - r,
+        maxX: pp.x + r,
+        maxY: pp.y + r,
+      });
+    }
+
+    return {
+      toProj,
+      fromProj,
+      allStaticBoxes,
+      allStaticWithPortsBoxes: [...allStaticBoxes, ...portCircleBoxes],
+    };
+  }, [
+    layout,
+    presetMatrix,
+    lodScale,
+    activeViewPreset,
+    effectiveExplodeFactor,
+    visibleActiveEntitySet,
+    visibleFocusId,
+    visibleSelectedId,
+    visibleMutatedSet,
+    activeShowCalloutLabels,
+    activeShowSpecDots,
+    specDotColorsByEntityId,
+    stepSequenceNumbersByNodeId,
+    portAnchorPointsByEdgeId,
+  ]);
+
+  // De-collide visible edge callout pills against block callout pills, UPDATED badges,
+  // boundary port cards, trace port circles, and other edge pills!
+  const decollidedEdgeLabels = useMemo(() => {
+    interface ProjBox {
+      minX: number;
+      minY: number;
+      maxX: number;
+      maxY: number;
+    }
+
+    const anchorByEdgeId = new Map<string, IsoPoint>();
+    const placedBoxes: ProjBox[] = [];
+    if (!layout) {
+      return { anchorByEdgeId, placedBoxes };
+    }
+
+    const { toProj, fromProj, allStaticWithPortsBoxes } = canvasPillObstacleModel;
+    const overlapArea = (a: ProjBox, b: ProjBox) => {
+      const ox = Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX));
+      const oy = Math.max(0, Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY));
+      return ox * oy;
+    };
+
+    const samplePoly = (
+      pts: IsoPoint[],
+      frac: number,
+    ): { pt: IsoPoint; nx: number; ny: number } => {
+      if (pts.length < 2) return { pt: pts[0] ?? { x: 0, y: 0 }, nx: 0, ny: -1 };
+      let total = 0;
+      for (let i = 1; i < pts.length; i++) {
+        total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+      }
+      if (total < 1e-3) return { pt: pts[0], nx: 0, ny: -1 };
+      const target = Math.max(0, Math.min(1, frac)) * total;
+      let walked = 0;
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1];
+        const b = pts[i];
+        const seg = Math.hypot(b.x - a.x, b.y - a.y);
+        if (walked + seg >= target && seg > 1e-4) {
+          const t = (target - walked) / seg;
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          return {
+            pt: { x: a.x + dx * t, y: a.y + dy * t },
+            nx: -dy / seg,
+            ny: dx / seg,
+          };
+        }
+        walked += seg;
+      }
+      return { pt: pts[pts.length - 1], nx: 0, ny: -1 };
+    };
+
+    const isTraceActive = traceHighlight.mode !== 'none';
+
+    interface LabeledEdgeEntry {
+      edge: IsoLayoutEdge;
+      priority: number;
+      liftedPts: IsoPoint[];
+      defaultLiftedAnchor: IsoPoint;
+      labelDy: number;
+      pillW: number;
+      pillH: number;
+      labelFactor: number;
+    }
+
+    const candidatesToPlace: LabeledEdgeEntry[] = [];
+
+    for (const edge of layout.edges) {
+      const rawState = resolveEdgeState(edge);
+      const isTrunk = Boolean(edge.isTierTrunk);
+      const trunkYieldsToFlow = isTrunk && hasActiveFlowStep && !hasCompareMode;
+      const isLitEdge =
+        !isTrunk &&
+        isTraceActive &&
+        (traceHighlight.litBusIds.has(edge.id) ||
+          edge.busIds.some((bid) => traceHighlight.litBusIds.has(bid)));
+      const traceDimmed = isTraceActive && !isLitEdge;
+      const isActive = trunkYieldsToFlow ? false : rawState.isActive;
+      const isSelected = rawState.isSelected;
+      const isHovered = rawState.isHovered;
+      const isHighlighted =
+        isActive || isSelected || isHovered || rawState.isConnectedHover || Boolean(rawState.compareRole) || isLitEdge;
+      const flowRole = trunkYieldsToFlow ? 'inactive' : rawState.flowLinkRole;
+      const isFlowHairline =
+        flowRole === 'inactive' &&
+        (flowSpotlightWireMode === 'focus-hairline' || flowSpotlightWireMode === 'focus-hidden');
+
+      const lifted = resolveEdgeLiftedGeometry(edge, effectiveExplodeFactor, activeViewPreset);
+      let traceLen = 0;
+      for (let i = 1; i < lifted.pointsIso.length; i++) {
+        traceLen += Math.hypot(
+          lifted.pointsIso[i].x - lifted.pointsIso[i - 1].x,
+          lifted.pointsIso[i].y - lifted.pointsIso[i - 1].y,
+        );
+      }
+      const isPrimaryHighway =
+        isTrunk ||
+        (!edge.isCrossPlaneLink &&
+          traceLen >= 64 &&
+          (edge.count >= 2 ||
+            edge.dominantPlane === 'in-band-data' ||
+            edge.medium === 'sideband-oob' ||
+            edge.medium === 'die-interposer'));
+
+      const willShowPill =
+        isFlowHairline || flowRole === 'prev-ghost' || flowRole === 'next-preview'
+          ? isHovered || isSelected
+          : traceDimmed
+            ? isHovered || isSelected
+            : isTrunk
+              ? (activeShowCalloutLabels && !rawState.isDimmed && !trunkYieldsToFlow) || isHighlighted
+              : (activeShowCalloutLabels &&
+                  lodScale >= LOD_EDGE_LABEL_MIN_SCALE &&
+                  !edge.labelHiddenByCollision &&
+                  isPrimaryHighway) ||
+                isHighlighted;
+
+      if (!willShowPill) continue;
+
+      const activeBusOverride =
+        flowRole === 'active'
+          ? (edge.buses.find((b) => activeLinkSet.has(b.id)) ?? null)
+          : null;
+      const wireFamily = resolveWireStyleFamily(activeBusOverride ?? edge.bus, theme);
+      const isStackedRiserTrunk = isTrunk && Boolean(edge.floorRiserWaypoints?.length);
+      const rawLabelText = activeBusOverride
+        ? truncateText(formatBusInterconnectBadge(activeBusOverride, 20), 20)
+        : isStackedRiserTrunk && !isHighlighted
+          ? wireFamily.shortLabel.slice(0, 5)
+          : isTrunk
+            ? truncateText(edge.interconnectBadge || wireFamily.shortLabel, 14)
+            : isHighlighted
+              ? truncateText(edge.interconnectBadge || formatBusInterconnectBadge(edge.bus, 20), 20)
+              : formatCompactCadTracePill(edge.bus, 15);
+      const labelText = rawLabelText.replace(/\b([A-Za-z0-9-]+)\s+\1\b/gi, '$1');
+      const isAggregated = edge.count > 1;
+      const extraCountText = isAggregated ? (isTrunk ? `×${edge.count}` : `+${edge.count - 1}`) : '';
+      const countWidth = isAggregated ? Math.max(19, extraCountText.length * 5.8 + 7) : 0;
+      const textWidth = Math.min(
+        116,
+        Math.max(isStackedRiserTrunk && !isHighlighted ? 20 : 30, labelText.length * 5.25 + 4),
+      );
+      const pillH = isTrunk ? 18 : 17;
+      const pillW = Math.min(144, 14 + textWidth + (isAggregated ? countWidth + 4 : 4));
+      const labelFactor = lodLabelFactor(
+        lodScale,
+        isTrunk ? 8.8 : 8.3,
+        isTrunk ? 1.68 : 1.44,
+        isTrunk ? 9.8 : 9.0,
+      );
+
+      candidatesToPlace.push({
+        edge,
+        priority: isActive ? 0 : isSelected || isHovered ? 1 : isLitEdge ? 2 : 3,
+        liftedPts: lifted.pointsIso,
+        defaultLiftedAnchor: lifted.labelAnchorIso,
+        labelDy: lifted.labelAnchorIso.y - edge.labelAnchorIso.y,
+        pillW,
+        pillH,
+        labelFactor,
+      });
+    }
+
+    candidatesToPlace.sort((a, b) => a.priority - b.priority);
+
+    const fracs = [0.5, 0.36, 0.64, 0.25, 0.75, 0.16, 0.84];
+    const perpDists = [0, -18, 18, -32, 32, -48, 48, -64, 64];
+
+    for (const item of candidatesToPlace) {
+      const halfW = item.pillW * 0.5 * item.labelFactor;
+      const halfH = item.pillH * 0.5 * item.labelFactor;
+      const defProj = toProj(item.defaultLiftedAnchor);
+
+      const scoreCand = (candProj: IsoPoint): number => {
+        const box: ProjBox = {
+          minX: candProj.x - halfW - 3,
+          minY: candProj.y - halfH - 3,
+          maxX: candProj.x + halfW + 3,
+          maxY: candProj.y + halfH + 3,
+        };
+        let ov = 0;
+        for (const ob of allStaticWithPortsBoxes) ov += overlapArea(box, ob);
+        for (const pb of placedBoxes) ov += overlapArea(box, pb);
+        const dist = Math.hypot(candProj.x - defProj.x, candProj.y - defProj.y);
+        return ov * 2000 + dist * 0.28;
+      };
+
+      let bestProj = defProj;
+      let bestScore = scoreCand(defProj);
+
+      // Only search alternatives if the default anchor has any collision!
+      if (bestScore >= 1) {
+        const tryList: IsoPoint[] = [];
+        // Pure vertical & horizontal shifts around default anchor first (cleanest near short traces)
+        for (const dy of [-22, 22, -38, 38, -54, 54]) {
+          tryList.push({ x: defProj.x, y: defProj.y + dy * item.labelFactor });
+        }
+        for (const dx of [-36, 36, -64, 64, -92, 92]) {
+          tryList.push({ x: defProj.x + dx * item.labelFactor, y: defProj.y });
+          tryList.push({
+            x: defProj.x + dx * item.labelFactor,
+            y: defProj.y + 22 * item.labelFactor,
+          });
+          tryList.push({
+            x: defProj.x + dx * item.labelFactor,
+            y: defProj.y - 22 * item.labelFactor,
+          });
+        }
+        // Polyline walk + perpendicular offsets
+        for (const frac of fracs) {
+          const s = samplePoly(item.liftedPts, frac);
+          const sp = toProj(s.pt);
+          const nProj = toProj({ x: s.pt.x + s.nx, y: s.pt.y + s.ny });
+          const ndx = nProj.x - sp.x;
+          const ndy = nProj.y - sp.y;
+          const nLen = Math.hypot(ndx, ndy) || 1;
+          const ux = ndx / nLen;
+          const uy = ndy / nLen;
+          for (const d of perpDists) {
+            tryList.push({
+              x: sp.x + ux * d * item.labelFactor,
+              y: sp.y + uy * d * item.labelFactor,
+            });
+          }
+        }
+
+        for (const cand of tryList) {
+          const sc = scoreCand(cand);
+          if (sc < bestScore) {
+            bestScore = sc;
+            bestProj = cand;
+          }
+        }
+      }
+
+      if (Math.hypot(bestProj.x - defProj.x, bestProj.y - defProj.y) > 0.5) {
+        const liftedIso = fromProj(bestProj);
+        anchorByEdgeId.set(item.edge.id, {
+          x: liftedIso.x,
+          y: liftedIso.y - item.labelDy,
+        });
+      }
+
+      placedBoxes.push({
+        minX: bestProj.x - halfW - 6,
+        minY: bestProj.y - halfH - 6,
+        maxX: bestProj.x + halfW + 6,
+        maxY: bestProj.y + halfH + 6,
+      });
+    }
+
+    return { anchorByEdgeId, placedBoxes };
+  }, [
+    layout,
+    canvasPillObstacleModel,
+    resolveEdgeState,
+    hasActiveFlowStep,
+    hasCompareMode,
+    traceHighlight,
+    flowSpotlightWireMode,
+    effectiveExplodeFactor,
+    activeViewPreset,
+    activeShowCalloutLabels,
+    lodScale,
+    activeLinkSet,
+    theme,
+  ]);
 
   // Build ordered hops (1 -> 2 -> 3...) along activeLinkIds in step order for numbered hop badges,
   // directional chevrons, and the synchronized hop-by-hop packet pulse.
@@ -2643,45 +3354,132 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       }
     }
 
-    const placedAnchors: IsoPoint[] = [];
-    const minSep = Math.max(24, 28 / Math.max(lodScale, 0.45));
-    const candidateFracs = [0.48, 0.36, 0.62, 0.28, 0.72, 0.54];
+    const { toProj, fromProj, allStaticWithPortsBoxes } = canvasPillObstacleModel;
+    const hopObstacles = [...allStaticWithPortsBoxes, ...decollidedEdgeLabels.placedBoxes];
+    const badgeScale = lodLabelFactor(lodScale, 10.5, 1.45, 10.6);
+    const badgeR = 12.4 * badgeScale + 5;
+    const placedBadgeBoxes: Array<{ minX: number; minY: number; maxX: number; maxY: number }> = [];
+
+    const overlapArea = (
+      a: { minX: number; minY: number; maxX: number; maxY: number },
+      b: { minX: number; minY: number; maxX: number; maxY: number },
+    ) => {
+      const ox = Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX));
+      const oy = Math.max(0, Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY));
+      return ox * oy;
+    };
+
+    const candidateFracs = [0.48, 0.35, 0.62, 0.24, 0.74, 0.16, 0.84, 0.1, 0.9, 0.55];
+    const perpOffsets = [0, -18, 18, -32, 32, -46, 46];
 
     return rawHops.map((hop, idx) => {
-      let chosen = sampleAtFraction(hop.orientedPts, candidateFracs[0]);
-      let chosenFrac = candidateFracs[0];
-      let bestMinDist = -1;
+      let bestBadgeProj = toProj(sampleAtFraction(hop.orientedPts, candidateFracs[0]).pt);
+      let bestFrac = candidateFracs[0];
+      let bestScore = Number.POSITIVE_INFINITY;
 
       for (const frac of candidateFracs) {
         const s = sampleAtFraction(hop.orientedPts, frac);
-        let nearest = Number.POSITIVE_INFINITY;
-        for (const prev of placedAnchors) {
-          const d = Math.hypot(s.pt.x - prev.x, s.pt.y - prev.y);
-          if (d < nearest) nearest = d;
-        }
-        if (nearest >= minSep) {
-          chosen = s;
-          chosenFrac = frac;
-          break;
-        }
-        if (nearest > bestMinDist) {
-          bestMinDist = nearest;
-          chosen = s;
-          chosenFrac = frac;
+        const sp = toProj(s.pt);
+        const nProj = toProj({ x: s.pt.x + s.nx, y: s.pt.y + s.ny });
+        const ndx = nProj.x - sp.x;
+        const ndy = nProj.y - sp.y;
+        const nLen = Math.hypot(ndx, ndy) || 1;
+        const ux = ndx / nLen;
+        const uy = ndy / nLen;
+
+        for (const off of perpOffsets) {
+          const candProj: IsoPoint = {
+            x: sp.x + ux * off * badgeScale,
+            y: sp.y + uy * off * badgeScale,
+          };
+          const box = {
+            minX: candProj.x - badgeR,
+            minY: candProj.y - badgeR,
+            maxX: candProj.x + badgeR,
+            maxY: candProj.y + badgeR,
+          };
+          let ov = 0;
+          for (const ob of hopObstacles) ov += overlapArea(box, ob);
+          for (const pb of placedBadgeBoxes) ov += overlapArea(box, pb) * 2.5;
+          const score = ov * 3000 + Math.abs(off) * 1.4 + Math.abs(frac - 0.48) * 10;
+          if (score < bestScore) {
+            bestScore = score;
+            bestBadgeProj = candProj;
+            bestFrac = frac;
+          }
+          if (ov === 0 && off === 0 && Math.abs(frac - 0.48) < 0.02) break;
         }
       }
 
-      placedAnchors.push(chosen.pt);
-      const chevronSample = sampleAtFraction(
-        hop.orientedPts,
-        Math.min(0.86, chosenFrac + 0.14),
-      );
+      // If still overlapping on an ultra-tight trace, also test pure vertical/horizontal escape offsets
+      if (bestScore >= 1000) {
+        const midProj = toProj(sampleAtFraction(hop.orientedPts, 0.5).pt);
+        for (const [dx, dy] of [
+          [0, -28],
+          [0, 28],
+          [-34, 0],
+          [34, 0],
+          [-34, -28],
+          [34, -28],
+          [-34, 28],
+          [34, 28],
+          [0, -48],
+          [0, 48],
+        ]) {
+          const candProj: IsoPoint = {
+            x: midProj.x + dx * badgeScale,
+            y: midProj.y + dy * badgeScale,
+          };
+          const box = {
+            minX: candProj.x - badgeR,
+            minY: candProj.y - badgeR,
+            maxX: candProj.x + badgeR,
+            maxY: candProj.y + badgeR,
+          };
+          let ov = 0;
+          for (const ob of hopObstacles) ov += overlapArea(box, ob);
+          for (const pb of placedBadgeBoxes) ov += overlapArea(box, pb) * 2.5;
+          const score = ov * 3000 + Math.hypot(dx, dy) * 1.8;
+          if (score < bestScore) {
+            bestScore = score;
+            bestBadgeProj = candProj;
+          }
+        }
+      }
+
+      placedBadgeBoxes.push({
+        minX: bestBadgeProj.x - badgeR - 3,
+        minY: bestBadgeProj.y - badgeR - 3,
+        maxX: bestBadgeProj.x + badgeR + 3,
+        maxY: bestBadgeProj.y + badgeR + 3,
+      });
+
+      const badgeAnchor = fromProj(bestBadgeProj);
+
+      // Place directional chevron cleanly along the polyline away from the hop badge
+      const chevFracCandidates = [
+        Math.min(0.88, bestFrac + 0.16),
+        Math.max(0.12, bestFrac - 0.16),
+        Math.min(0.9, bestFrac + 0.24),
+        Math.max(0.1, bestFrac - 0.24),
+      ];
+      let chevronSample = sampleAtFraction(hop.orientedPts, chevFracCandidates[0]);
+      let bestChevDist = -1;
+      for (const cf of chevFracCandidates) {
+        const s = sampleAtFraction(hop.orientedPts, cf);
+        const cp = toProj(s.pt);
+        const d = Math.hypot(cp.x - bestBadgeProj.x, cp.y - bestBadgeProj.y);
+        if (d > bestChevDist) {
+          bestChevDist = d;
+          chevronSample = s;
+        }
+      }
 
       return {
         ...hop,
         hopNumber: idx + 1,
         orientedPath: pointsToSvgPath(hop.orientedPts, false),
-        badgeAnchor: chosen.pt,
+        badgeAnchor,
         chevronAnchor: chevronSample.pt,
         angleDeg: chevronSample.angleDeg,
       };
@@ -2700,6 +3498,8 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     prevStepVisibleFocusId,
     visibleFocusId,
     lodScale,
+    canvasPillObstacleModel,
+    decollidedEdgeLabels,
   ]);
 
   const orderedHopEdgeIdSet = useMemo(() => {
@@ -2819,13 +3619,14 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       }
     }
 
+    const topHudY = hasFlowHelperRow ? 98 : 54;
     const hudObstacles: ScreenRect[] = [
-      // Top IsoLevelBar
-      { minX: 0, minY: 0, maxX: viewport.width, maxY: 54 },
+      // Top IsoLevelBar (+ optional Flow Map helper row)
+      { minX: 0, minY: 0, maxX: viewport.width, maxY: topHudY },
       // Left HUD rail (expanded or collapsed buttons)
       cadControlsOpen || activeLegendOpen
-        ? { minX: 0, minY: 48, maxX: 238, maxY: viewport.height - 44 }
-        : { minX: 6, minY: 48, maxX: 152, maxY: 128 },
+        ? { minX: 0, minY: topHudY - 2, maxX: 238, maxY: viewport.height - 44 }
+        : { minX: 6, minY: topHudY - 2, maxX: 162, maxY: topHudY + 82 },
       // Bottom-center CAD View Preset Bar
       {
         minX: Math.max(0, viewport.width * 0.5 - 245),
@@ -2844,9 +3645,9 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
 
     const safeBounds: ScreenRect = {
       minX: 12,
-      minY: 58,
+      minY: topHudY + 4,
       maxX: Math.max(250, viewport.width - 12),
-      maxY: Math.max(200, viewport.height - 68),
+      maxY: Math.max(150, viewport.height - 68),
     };
 
     const projectIsoPt = (pt: IsoPoint) => {
@@ -2904,6 +3705,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     viewport.height,
     cadControlsOpen,
     activeLegendOpen,
+    hasFlowHelperRow,
     lodScale,
     activeShowSpecDots,
     specDotColorsByEntityId,
@@ -2955,7 +3757,432 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     }
     return null;
   }, [isDragging, hoveredNode, hoveredEdge, hoveredBusId, busById, hoveredPortId, layout?.chassis]);
+  const hoveredNodeLocation = useMemo(
+    () => (hoveredNode ? getEntityLocation(graphIndex, hoveredNode.entity.id) : null),
+    [hoveredNode, graphIndex],
+  );
   const activeBundleEdge = bundlePopover ? edgesById.get(bundlePopover.edgeId) ?? null : null;
+  const activeBoundaryPort = useMemo(
+    () =>
+      boundaryPortPopover && layout?.chassis
+        ? (layout.chassis.boundaryPorts.find((p) => p.id === boundaryPortPopover.portId) ?? null)
+        : null,
+    [boundaryPortPopover, layout?.chassis],
+  );
+
+  // Selected-block off-screen link stubs: when a block is selected, draw stubs for its links
+  // whose far end is outside the current view (or clipped outside the viewport), labelled with destination location.
+  const selectedOffscreenStubs = useMemo(() => {
+    interface OffscreenLinkStub {
+      id: string;
+      side: 'left' | 'right';
+      direction: 'outbound' | 'inbound' | 'bidirectional';
+      targetEntityId: string;
+      targetLabel: string;
+      destinationLocation: string;
+      busCount: number;
+      primaryBusId: string;
+      color: string;
+      dashArray?: string;
+      originIso: IsoPoint;
+      pillAnchorIso: IsoPoint;
+    }
+
+    if (!selectedEntityId || !layout || hasCompareMode) {
+      return [] as OffscreenLinkStub[];
+    }
+    const selVisId =
+      layout.nodesById[selectedEntityId]
+        ? selectedEntityId
+        : (layout.descendantToVisibleMap[selectedEntityId] ?? null);
+    if (!selVisId) return [] as OffscreenLinkStub[];
+    const selNode = layout.nodesById[selVisId];
+    if (!selNode) return [] as OffscreenLinkStub[];
+
+    const selLiftY = getFloatingPlaneLiftY(selNode, effectiveExplodeFactor, activeViewPreset);
+    const projectScreen = (ix: number, iy: number) => {
+      const tx = presetMatrix.a * ix + presetMatrix.c * iy;
+      const ty = presetMatrix.b * ix + presetMatrix.d * iy;
+      return { x: camera.x + tx * camera.scale, y: camera.y + ty * camera.scale };
+    };
+    const selScreen = projectScreen(selNode.centerIso.x, selNode.centerIso.y + selLiftY);
+    const selInViewport =
+      selScreen.x >= -40 &&
+      selScreen.x <= viewport.width + 40 &&
+      selScreen.y >= -40 &&
+      selScreen.y <= viewport.height + 40;
+
+    const conns = getEntityConnections(graphIndex, selectedEntityId, {
+      includeDescendants: true,
+    });
+    if (conns.all.length === 0) return [] as OffscreenLinkStub[];
+
+    const selLoc = getEntityLocation(graphIndex, selectedEntityId);
+    const selTier = selLoc?.rootEntity.layoutTier ?? 4;
+
+    const topSafeY = hasFlowHelperRow ? 98 : 52;
+    const offItems = conns.all.filter((item) => {
+      // Skip strict ancestors of the selected block (e.g. unwrapped wrapper parent on the same board)
+      if (isAncestorOf(graphIndex, item.remoteEntityId, selectedEntityId)) return false;
+      // Skip links whose remote end sits inside the currently drilled chassis's unwrapped wrappers
+      if (
+        layout.chassis &&
+        isAncestorOf(graphIndex, layout.chassis.entity.id, item.remoteEntityId) &&
+        isAncestorOf(graphIndex, item.remoteEntityId, selVisId)
+      ) {
+        return false;
+      }
+      const mappedRemote =
+        layout.nodesById[item.remoteEntityId]
+          ? item.remoteEntityId
+          : (layout.descendantToVisibleMap[item.remoteEntityId] ?? null);
+      // Case A: Far end lives strictly outside the currently visible hierarchy (e.g. drilled board)
+      if (!mappedRemote) return true;
+      if (mappedRemote === selVisId) return false;
+      // Case B: Far end is in this view but clipped outside the current zoomed viewport
+      if (!selInViewport) return false;
+      const peerNode = layout.nodesById[mappedRemote];
+      if (!peerNode) return true;
+      const peerLift = getFloatingPlaneLiftY(peerNode, effectiveExplodeFactor, activeViewPreset);
+      const peerScr = projectScreen(peerNode.centerIso.x, peerNode.centerIso.y + peerLift);
+      return (
+        peerScr.x < 12 ||
+        peerScr.x > viewport.width - 12 ||
+        peerScr.y < topSafeY ||
+        peerScr.y > viewport.height - 62
+      );
+    });
+
+    if (offItems.length === 0) return [] as OffscreenLinkStub[];
+
+    interface GroupedStub {
+      key: string;
+      targetEntityId: string;
+      targetLabel: string;
+      destinationLocation: string;
+      remoteTier: number;
+      hasOut: boolean;
+      hasIn: boolean;
+      buses: BusLink[];
+    }
+
+    const byRemote = new Map<string, GroupedStub>();
+    for (const item of offItems) {
+      const existing = byRemote.get(item.remoteEntityId);
+      const destLocText =
+        item.remoteLocation.parentBreadcrumb
+          ? `L${item.remoteLocation.level} ${item.remoteLocation.parentBreadcrumb}`
+          : `L${item.remoteLocation.level} ${item.remoteLocation.rootEntity.shortLabel}`;
+      if (!existing) {
+        byRemote.set(item.remoteEntityId, {
+          key: item.remoteEntityId,
+          targetEntityId: item.remoteEntityId,
+          targetLabel: item.remoteEntity.shortLabel || item.remoteEntity.name,
+          destinationLocation: destLocText,
+          remoteTier: item.remoteLocation.rootEntity.layoutTier ?? 4,
+          hasOut: item.direction === 'outbound',
+          hasIn: item.direction === 'inbound',
+          buses: [item.bus],
+        });
+      } else {
+        if (item.direction === 'outbound') existing.hasOut = true;
+        else existing.hasIn = true;
+        if (!existing.buses.some((b) => b.id === item.bus.id)) {
+          existing.buses.push(item.bus);
+        }
+      }
+    }
+
+    let groups = Array.from(byRemote.values()).sort(
+      (a, b) => b.buses.length - a.buses.length || a.targetLabel.localeCompare(b.targetLabel),
+    );
+
+    // Keep at most 6 clean, legible stubs by consolidating overflow entries per root domain
+    if (groups.length > 6) {
+      const kept = groups.slice(0, 4);
+      const overflowByRoot = new Map<string, GroupedStub>();
+      for (const extra of groups.slice(4)) {
+        const loc = getEntityLocation(graphIndex, extra.targetEntityId);
+        const rootEnt = loc?.rootEntity;
+        const rootId = rootEnt?.id ?? extra.targetEntityId;
+        const prev = overflowByRoot.get(rootId);
+        if (!prev) {
+          overflowByRoot.set(rootId, {
+            key: `root:${rootId}`,
+            targetEntityId: extra.targetEntityId,
+            targetLabel: rootEnt?.shortLabel || extra.targetLabel,
+            destinationLocation: rootEnt ? `L1 ${rootEnt.name}` : extra.destinationLocation,
+            remoteTier: extra.remoteTier,
+            hasOut: extra.hasOut,
+            hasIn: extra.hasIn,
+            buses: [...extra.buses],
+          });
+        } else {
+          prev.hasOut = prev.hasOut || extra.hasOut;
+          prev.hasIn = prev.hasIn || extra.hasIn;
+          for (const b of extra.buses) {
+            if (!prev.buses.some((e) => e.id === b.id)) prev.buses.push(b);
+          }
+        }
+      }
+      groups = [...kept, ...Array.from(overflowByRoot.values()).slice(0, 2)];
+    }
+
+    const stubFactor = lodLabelFactor(lodScale, 9.0, 1.48, 9.4);
+    const zMid = selNode.kind === 'zone' ? 2 : selNode.isMacroAssembly ? 14 : 10;
+    // Anchor off the upper-north-east and upper-north-west flanks so stubs project cleanly
+    // into open airspace above neighboring sibling blocks instead of crossing over them!
+    const rawLeftOrigin = toIso(
+      selNode.rect.x,
+      selNode.rect.y + selNode.rect.height * 0.32,
+      zMid,
+    );
+    const rawRightOrigin = toIso(
+      selNode.rect.x + selNode.rect.width,
+      selNode.rect.y + selNode.rect.height * 0.28,
+      zMid,
+    );
+    const leftOrigin: IsoPoint = { x: rawLeftOrigin.x, y: rawLeftOrigin.y + selLiftY };
+    const rightOrigin: IsoPoint = { x: rawRightOrigin.x, y: rawRightOrigin.y + selLiftY };
+
+    const { toProj, fromProj, allStaticBoxes } = canvasPillObstacleModel;
+    const badgeScale = lodLabelFactor(lodScale, 10.5, 1.45, 10.6);
+
+    // Collect sibling block footprints + ALL static pill boxes (including exact decollided boundary port
+    // cards with +10px padding!), edge callout pills, and active hop badges in projected space!
+    const stubObstacles: Array<{ minX: number; minY: number; maxX: number; maxY: number }> = [
+      ...allStaticBoxes,
+      ...decollidedEdgeLabels.placedBoxes,
+    ];
+
+    for (const blk of layout.blocks) {
+      if (blk.entity.id === selVisId) continue;
+      const bLift = getFloatingPlaneLiftY(blk, effectiveExplodeFactor, activeViewPreset);
+      let minX = Number.POSITIVE_INFINITY;
+      let minY = Number.POSITIVE_INFINITY;
+      let maxX = Number.NEGATIVE_INFINITY;
+      let maxY = Number.NEGATIVE_INFINITY;
+      for (const pt of blk.isoTopFace) {
+        const p = toProj({ x: pt.x, y: pt.y + bLift });
+        if (p.x < minX) minX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y > maxY) maxY = p.y;
+      }
+      stubObstacles.push({ minX: minX - 8, minY: minY - 12, maxX: maxX + 8, maxY: maxY + 10 });
+    }
+
+    for (const hop of orderedFlowHops) {
+      const hp = toProj(hop.badgeAnchor);
+      const r = 12.4 * badgeScale + 8;
+      stubObstacles.push({ minX: hp.x - r, minY: hp.y - r, maxX: hp.x + r, maxY: hp.y + r });
+    }
+
+    // Also avoid floating HUD bars & viewport edges so off-screen stubs never slip under the bottom preset bar!
+    const safeCamScale = Math.max(0.12, camera.scale);
+    const screenRectToProj = (minX: number, minY: number, maxX: number, maxY: number) => ({
+      minX: (minX - camera.x) / safeCamScale,
+      minY: (minY - camera.y) / safeCamScale,
+      maxX: (maxX - camera.x) / safeCamScale,
+      maxY: (maxY - camera.y) / safeCamScale,
+    });
+    // Top level bar + helper row
+    stubObstacles.push(screenRectToProj(-2000, -2000, viewport.width + 2000, topSafeY + 6));
+    // Bottom viewport edge & HUD preset/camera strip (keep stubs cleanly above the floating bottom bars!)
+    stubObstacles.push(
+      screenRectToProj(
+        Math.max(0, viewport.width * 0.5 - 260),
+        viewport.height - 72,
+        Math.min(viewport.width, viewport.width * 0.5 + 260),
+        viewport.height + 2000,
+      ),
+    );
+    stubObstacles.push(
+      screenRectToProj(
+        Math.max(0, viewport.width - 200),
+        viewport.height - 72,
+        viewport.width + 2000,
+        viewport.height + 2000,
+      ),
+    );
+    // Hard bottom / right / left viewport edges
+    stubObstacles.push(screenRectToProj(-2000, viewport.height - 10, viewport.width + 2000, viewport.height + 2000));
+    stubObstacles.push(screenRectToProj(viewport.width - 12, -2000, viewport.width + 2000, viewport.height + 2000));
+    stubObstacles.push(screenRectToProj(-2000, -2000, 12, viewport.height + 2000));
+
+    const leftList: GroupedStub[] = [];
+    const rightList: GroupedStub[] = [];
+    for (const g of groups) {
+      const preferLeft =
+        g.remoteTier < selTier
+          ? true
+          : g.remoteTier > selTier
+            ? false
+            : g.hasIn && !g.hasOut;
+      if (preferLeft) leftList.push(g);
+      else rightList.push(g);
+    }
+
+    const computeStubPillW = (g: GroupedStub): number => {
+      const arrowChar = g.hasOut && g.hasIn ? '↔' : g.hasOut ? '→' : '←';
+      const titleStr = `${arrowChar} ${truncateText(g.targetLabel, 17)}`;
+      const countStr = g.buses.length > 1 ? `×${g.buses.length}` : '';
+      const locStr = truncateText(g.destinationLocation, 24);
+      const countW = countStr ? Math.max(19, countStr.length * 5.2 + 7) : 0;
+      const topLineW = Math.ceil(titleStr.length * 5.65) + 18 + countW;
+      const locLineW = Math.ceil(locStr.length * 4.95) + 16;
+      return Math.min(182, Math.max(106, topLineW, locLineW));
+    };
+
+    const placedStubBoxes: Array<{ minX: number; minY: number; maxX: number; maxY: number }> = [];
+    const calcBoxOverlap = (
+      box: { minX: number; minY: number; maxX: number; maxY: number },
+    ): number => {
+      let ov = 0;
+      for (const sb of stubObstacles) {
+        const ox = Math.max(0, Math.min(box.maxX, sb.maxX) - Math.max(box.minX, sb.minX));
+        const oy = Math.max(0, Math.min(box.maxY, sb.maxY) - Math.max(box.minY, sb.minY));
+        ov += ox * oy;
+      }
+      for (const pb of placedStubBoxes) {
+        const ox = Math.max(0, Math.min(box.maxX, pb.maxX) - Math.max(box.minX, pb.minX));
+        const oy = Math.max(0, Math.min(box.maxY, pb.maxY) - Math.max(box.minY, pb.minY));
+        ov += ox * oy * 2;
+      }
+      return ov;
+    };
+
+    const out: OffscreenLinkStub[] = [];
+    const placeSide = (list: GroupedStub[], side: 'left' | 'right') => {
+      if (list.length === 0) return;
+      const origin = side === 'left' ? leftOrigin : rightOrigin;
+      const originProj = toProj(origin);
+      const outDir = side === 'left' ? -1 : 1;
+      const stepY = 33 * stubFactor;
+      const pillH = 27 * stubFactor;
+      const pillWidths = list.map((g) => computeStubPillW(g) * stubFactor);
+
+      // Search contiguous vertical/horizontal stack placements first (preferring closest 0-overlap)
+      const offsets = [-28, 48, -60, 82, -92, 114, -124, 146, 0, -160, 178, -196, 210];
+      const outDists = [48, 72, 98, 128, 162, 198];
+      let bestCand = { offset: offsets[0] * stubFactor, outDist: outDists[0] * stubFactor };
+      let bestOverlap = Number.POSITIVE_INFINITY;
+      let bestDistPenalty = Number.POSITIVE_INFINITY;
+
+      for (const od of outDists) {
+        for (const off of offsets) {
+          const outDist = od * stubFactor;
+          const offset = off * stubFactor;
+          let ov = 0;
+          const baseY = originProj.y + offset - ((list.length - 1) * stepY) * 0.5;
+          for (let i = 0; i < list.length; i++) {
+            const ax = originProj.x + outDir * outDist;
+            const ay = baseY + i * stepY;
+            const w = pillWidths[i];
+            const box = {
+              minX: (side === 'left' ? ax - w : ax) - 3,
+              minY: ay - pillH * 0.5 - 3,
+              maxX: (side === 'left' ? ax : ax + w) + 3,
+              maxY: ay + pillH * 0.5 + 3,
+            };
+            ov += calcBoxOverlap(box);
+          }
+          const distPenalty = Math.abs(off) + (od - 48) * 1.5;
+          if (ov < bestOverlap || (ov === bestOverlap && distPenalty < bestDistPenalty)) {
+            bestOverlap = ov;
+            bestDistPenalty = distPenalty;
+            bestCand = { offset, outDist };
+          }
+        }
+        if (bestOverlap === 0) break;
+      }
+
+      const startY = originProj.y + bestCand.offset - ((list.length - 1) * stepY) * 0.5;
+
+      list.forEach((g, idx) => {
+        const repBus = g.buses[0];
+        const fam = resolveWireStyleFamily(repBus, theme);
+        const dir: 'outbound' | 'inbound' | 'bidirectional' =
+          g.hasOut && g.hasIn ? 'bidirectional' : g.hasOut ? 'outbound' : 'inbound';
+        const w = pillWidths[idx];
+        let anchorProj: IsoPoint = {
+          x: originProj.x + outDir * bestCand.outDist,
+          y: startY + idx * stepY,
+        };
+
+        // Per-stub escape fallback if a crowded rim still caused any overlap on this individual stub
+        const makeBox = (ap: IsoPoint) => ({
+          minX: (side === 'left' ? ap.x - w : ap.x) - 3,
+          minY: ap.y - pillH * 0.5 - 3,
+          maxX: (side === 'left' ? ap.x : ap.x + w) + 3,
+          maxY: ap.y + pillH * 0.5 + 3,
+        });
+        if (calcBoxOverlap(makeBox(anchorProj)) > 0) {
+          let bestLocal = anchorProj;
+          let bestLocalOv = calcBoxOverlap(makeBox(anchorProj));
+          for (const extraOut of [0, 26, 56, 88]) {
+            for (const dySteps of [1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6]) {
+              const cand: IsoPoint = {
+                x: anchorProj.x + outDir * extraOut * stubFactor,
+                y: anchorProj.y + dySteps * stepY,
+              };
+              const ov = calcBoxOverlap(makeBox(cand));
+              if (ov < bestLocalOv) {
+                bestLocalOv = ov;
+                bestLocal = cand;
+                if (ov === 0) break;
+              }
+            }
+            if (bestLocalOv === 0) break;
+          }
+          anchorProj = bestLocal;
+        }
+
+        placedStubBoxes.push(makeBox(anchorProj));
+
+        out.push({
+          id: `stub:${side}:${g.key}`,
+          side,
+          direction: dir,
+          targetEntityId: g.targetEntityId,
+          targetLabel: g.targetLabel,
+          destinationLocation: g.destinationLocation,
+          busCount: g.buses.length,
+          primaryBusId: repBus.id,
+          color: fam.color,
+          dashArray: fam.dashArray,
+          originIso: origin,
+          pillAnchorIso: fromProj(anchorProj),
+        });
+      });
+    };
+
+    placeSide(leftList, 'left');
+    placeSide(rightList, 'right');
+    return out;
+  }, [
+    selectedEntityId,
+    layout,
+    hasCompareMode,
+    effectiveExplodeFactor,
+    activeViewPreset,
+    presetMatrix.a,
+    presetMatrix.b,
+    presetMatrix.c,
+    presetMatrix.d,
+    camera.x,
+    camera.y,
+    camera.scale,
+    viewport.width,
+    viewport.height,
+    graphIndex,
+    hasFlowHelperRow,
+    lodScale,
+    theme,
+    canvasPillObstacleModel,
+    decollidedEdgeLabels,
+    orderedFlowHops,
+  ]);
 
   // Partition blocks & edges into ground vs floating planes, and compute layered-tier wire de-clutter sets
   const {
@@ -3401,10 +4628,15 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         ? (edge.buses.find((b) => activeLinkSet.has(b.id)) ?? null)
         : null;
 
+    const overriddenLabelAnchor = decollidedEdgeLabels.anchorByEdgeId.get(edge.id);
+    const resolvedEdge = overriddenLabelAnchor
+      ? { ...edge, labelAnchorIso: overriddenLabelAnchor }
+      : edge;
+
     return (
       <IsoLink
         key={`${renderPart}-${edge.id}`}
-        edge={edge}
+        edge={resolvedEdge}
         theme={theme}
         isActive={state.isActive}
         isSelected={state.isSelected}
@@ -3551,6 +4783,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
                 activeLinkSet={activeLinkSet}
                 compareLinkRoleMap={compareLinkRoleMap}
                 hoveredPortId={hoveredPortId}
+                activeBoundaryPortId={boundaryPortPopover?.portId ?? null}
                 renderPart="slab"
                 explodeFactor={effectiveExplodeFactor}
                 showHeatsink={activeShowHeatsink}
@@ -3561,6 +4794,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
                 onSelectEntity={handleSelectEntity}
                 onSelectBus={handleSelectLink}
                 onJumpToExternalEntity={handleJumpToExternalEntity}
+                onBoundaryPortClick={handleBoundaryPortClick}
                 onZoomOut={onZoomOut}
                 onHoverPortChange={setHoveredPortId}
               />
@@ -3703,6 +4937,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
                 activeLinkSet={activeLinkSet}
                 compareLinkRoleMap={compareLinkRoleMap}
                 hoveredPortId={hoveredPortId}
+                activeBoundaryPortId={boundaryPortPopover?.portId ?? null}
                 renderPart="overlay"
                 explodeFactor={effectiveExplodeFactor}
                 showHeatsink={activeShowHeatsink}
@@ -3713,6 +4948,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
                 onSelectEntity={handleSelectEntity}
                 onSelectBus={handleSelectLink}
                 onJumpToExternalEntity={handleJumpToExternalEntity}
+                onBoundaryPortClick={handleBoundaryPortClick}
                 onZoomOut={onZoomOut}
                 onHoverPortChange={setHoveredPortId}
               />
@@ -4013,6 +5249,141 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
                 })}
               </g>
             )}
+
+            {/* Layer 4e: Selected-Block Off-Screen Link Stubs (labelled with destination location) */}
+            {selectedOffscreenStubs.length > 0 && (
+              <g data-iso-ui="selected-offscreen-stubs">
+                {selectedOffscreenStubs.map((stub) => {
+                  const stubFactor = lodLabelFactor(lodScale, 9.0, 1.48, 9.4);
+                  const arrowChar =
+                    stub.direction === 'bidirectional'
+                      ? '↔'
+                      : stub.direction === 'outbound'
+                        ? '→'
+                        : '←';
+                  const titleStr = `${arrowChar} ${truncateText(stub.targetLabel, 17)}`;
+                  const countStr = stub.busCount > 1 ? `×${stub.busCount}` : '';
+                  const locStr = truncateText(stub.destinationLocation, 24);
+                  const countW = countStr ? Math.max(19, countStr.length * 5.2 + 7) : 0;
+                  const topLineW = Math.ceil(titleStr.length * 5.65) + 18 + countW;
+                  const locLineW = Math.ceil(locStr.length * 4.95) + 16;
+                  const pillW = Math.min(182, Math.max(106, topLineW, locLineW));
+                  const pillH = 27;
+                  const localX = stub.side === 'left' ? -pillW : 0;
+                  const isDark = theme === 'dark';
+                  const midX = (stub.originIso.x + stub.pillAnchorIso.x) * 0.5;
+                  const pathD = `M ${stub.originIso.x.toFixed(1)} ${stub.originIso.y.toFixed(1)} L ${midX.toFixed(1)} ${stub.originIso.y.toFixed(1)} L ${midX.toFixed(1)} ${stub.pillAnchorIso.y.toFixed(1)} L ${stub.pillAnchorIso.x.toFixed(1)} ${stub.pillAnchorIso.y.toFixed(1)}`;
+
+                  return (
+                    <g
+                      key={stub.id}
+                      data-iso-ui="offscreen-link-stub"
+                      data-stub-target={stub.targetEntityId}
+                    >
+                      <path
+                        d={pathD}
+                        fill="none"
+                        stroke={stub.color}
+                        strokeWidth={1.75}
+                        strokeDasharray={stub.dashArray ?? '5 3'}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        pointerEvents="none"
+                      />
+                      <circle
+                        cx={stub.originIso.x}
+                        cy={stub.originIso.y}
+                        r={3}
+                        fill={stub.color}
+                        stroke={isDark ? '#0F172A' : '#FFFFFF'}
+                        strokeWidth={1.2}
+                        pointerEvents="none"
+                      />
+                      <g
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Off-screen link to ${stub.targetLabel} (${stub.destinationLocation}) — click to jump`}
+                        transform={`${getCadCounterTransform(stub.pillAnchorIso.x, stub.pillAnchorIso.y, activeViewPreset)} scale(${stubFactor.toFixed(3)}) translate(${localX.toFixed(1)}, ${(-pillH * 0.5).toFixed(1)})`}
+                        style={{ cursor: 'pointer' }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleLocatePacket(stub.targetEntityId);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleLocatePacket(stub.targetEntityId);
+                          }
+                        }}
+                      >
+                        <title>{`Jump to ${stub.targetLabel} (${stub.destinationLocation}) — ${stub.busCount} ${stub.busCount === 1 ? 'link' : 'links'}`}</title>
+                        <rect
+                          x={0}
+                          y={0}
+                          width={pillW}
+                          height={pillH}
+                          rx={7}
+                          fill={isDark ? 'rgba(15, 23, 42, 0.96)' : 'rgba(255, 255, 255, 0.98)'}
+                          stroke={stub.color}
+                          strokeWidth={1.45}
+                          strokeDasharray="4 2"
+                          style={{
+                            filter: isDark
+                              ? 'drop-shadow(0 3px 8px rgba(2, 6, 23, 0.65))'
+                              : 'drop-shadow(0 3px 8px rgba(15, 23, 42, 0.14))',
+                          }}
+                        />
+                        <circle cx={7.5} cy={9.5} r={2.6} fill={stub.color} />
+                        <text
+                          x={13.5}
+                          y={12.0}
+                          fill={isDark ? '#F8FAFC' : '#0F172A'}
+                          fontSize={8.4}
+                          fontWeight={700}
+                          fontFamily="var(--font-display, 'Space Grotesk', sans-serif)"
+                        >
+                          {titleStr}
+                        </text>
+                        {countStr && (
+                          <g transform={`translate(${pillW - countW - 3.5}, 3.6)`}>
+                            <rect
+                              x={0}
+                              y={0}
+                              width={countW}
+                              height={10.8}
+                              rx={5.4}
+                              fill={stub.color}
+                            />
+                            <text
+                              x={countW * 0.5}
+                              y={8.0}
+                              textAnchor="middle"
+                              fill="#FFFFFF"
+                              fontSize={7.2}
+                              fontWeight={800}
+                              fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                            >
+                              {countStr}
+                            </text>
+                          </g>
+                        )}
+                        <text
+                          x={7.5}
+                          y={22.2}
+                          fill={isDark ? '#94A3B8' : '#475569'}
+                          fontSize={7.2}
+                          fontWeight={600}
+                          fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                        >
+                          {locStr}
+                        </text>
+                      </g>
+                    </g>
+                  );
+                })}
+              </g>
+            )}
           </g>
         </g>
       </svg>
@@ -4042,6 +5413,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       {hoveredNode && (
         <IsoNodeTooltip
           node={hoveredNode}
+          location={hoveredNodeLocation}
           anchor={pointerPos}
           viewport={viewport}
           theme={theme}
@@ -4053,6 +5425,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         <IsoEdgeTooltip
           edge={hoveredEdge}
           entityById={entityById}
+          graphIndex={graphIndex}
           anchor={pointerPos}
           viewport={viewport}
           theme={theme}
@@ -4073,8 +5446,24 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         />
       )}
 
-      {/* Top HUD Bar: L1/L2/L3 Switcher + Quick-Jump / Sibling Switcher */}
-      <div className="pointer-events-none absolute top-3 left-3 right-16 z-20 flex items-center">
+      {/* Interactive Boundary Port Bus Picker Popover (click a consolidated external port on a drilled board) */}
+      {activeBoundaryPort && boundaryPortPopover && (
+        <IsoBoundaryPortPopover
+          port={activeBoundaryPort}
+          graphIndex={graphIndex}
+          internalSubtreeIds={drilledChassisSubtreeIds}
+          selectedLinkId={selectedLinkId}
+          anchor={boundaryPortPopover.anchor}
+          viewport={viewport}
+          theme={theme}
+          onNavigateToEntity={handleLocatePacket}
+          onSelectBus={handleSelectLink}
+          onClose={() => setBoundaryPortPopover(null)}
+        />
+      )}
+
+      {/* Top HUD Bar: L1/L2/L3 Switcher + Quick-Jump / Sibling Switcher + Flow Map Helpers */}
+      <div className="pointer-events-none absolute top-3 left-3 right-16 z-20 flex items-start">
         <IsoLevelBar
           entities={entities}
           buses={buses}
@@ -4088,6 +5477,9 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
           activeStepDisplayNumber={activeStepDisplayNumber}
           totalVisibleSteps={totalVisibleSteps}
           visibleFocusContainerId={visibleFocusId}
+          stepSpanItems={stepSpanItems}
+          showStepSpansChip={showStepSpansChip}
+          showReturnToStep={showReturnToStep}
           theme={theme}
           onSelectLevel={handleSelectLevel}
           onZoomOut={onZoomOut}
@@ -4096,13 +5488,19 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
           onFocusEntity={handleQuickFocusEntity}
           onStartFlow={onStartFlow}
           onLocatePacket={handleLocatePacket}
+          onJumpToStepEntity={handleJumpToStepEntity}
+          onReturnToStep={handleReturnToStep}
         />
       </div>
 
       {/* Left HUD Rail: CAD Studio Controls + Collapsible Visual Legend + Compare Legend */}
       <div
         data-iso-ui="left-rail"
-        className="pointer-events-none absolute top-[52px] left-3 z-20 flex max-h-[calc(100%-108px)] flex-col items-start gap-1.5 overflow-y-auto pr-0.5"
+        className={`pointer-events-none absolute left-3 z-20 flex flex-col items-start gap-1.5 overflow-y-auto pr-0.5 transition-[top] duration-150 ${
+          hasFlowHelperRow
+            ? 'top-[96px] max-h-[calc(100%-152px)]'
+            : 'top-[52px] max-h-[calc(100%-108px)]'
+        }`}
       >
         <IsoCadControls
           theme={theme}
@@ -4245,9 +5643,24 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
                     className="inline-block h-2 w-2 shrink-0 rounded-full"
                     style={{ backgroundColor: accent }}
                   />
-                  <span className="max-w-[220px] truncate font-semibold sm:max-w-[300px]">
+                  <span className="max-w-[200px] truncate font-semibold sm:max-w-[260px]">
                     {ent.name}
                   </span>
+                  {hoveredNodeLocation && (
+                    <span
+                      className="hidden shrink-0 items-center gap-1 font-mono text-[9.5px] md:inline-flex"
+                      style={{ color: palette.mutedText }}
+                    >
+                      <span className="rounded bg-slate-500/15 px-1 py-0.2 font-bold">
+                        L{hoveredNodeLocation.level}
+                      </span>
+                      {hoveredNodeLocation.parentBreadcrumb && (
+                        <span className="max-w-[180px] truncate">
+                          {hoveredNodeLocation.parentBreadcrumb}
+                        </span>
+                      )}
+                    </span>
+                  )}
                   <span
                     className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[9.5px] font-bold uppercase tracking-wide"
                     style={{

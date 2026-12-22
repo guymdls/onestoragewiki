@@ -17,12 +17,119 @@ import {
   toIso,
   truncateText,
   type CadViewPresetKind,
+  type IsoPoint,
 } from './isoMath';
 import {
   ISO_SHADER_IDS,
   resolveCadPacketColor,
   resolvePcbSubstrateMaterial,
 } from './isoShaders';
+
+export interface DecollidedBoundaryPortTab {
+  portId: string;
+  side: 'left' | 'right';
+  anchorIso: IsoPoint;
+  liftedAnchorIso: IsoPoint;
+  tabW: number;
+  tabH: number;
+  portFactor: number;
+  dirText: string;
+  extraCount: string;
+}
+
+/**
+ * Computes exact de-collided external boundary port card geometry along left/right
+ * chassis rims so `IsoDrilledChassis` rendering and `IsoCanvas` collision avoidance
+ * (off-screen stubs, hop badges, edge callouts) share 100% identical bounding boxes.
+ */
+export function computeDecollidedBoundaryPortTabs(
+  boundaryPorts: IsoBoundaryPort[],
+  zoomScale: number,
+  isStackedFloorChassis: boolean,
+  explodeFactor: number,
+  cadViewPreset: CadViewPresetKind = 'isometric',
+): {
+  portFactor: number;
+  tabsById: Map<string, DecollidedBoundaryPortTab>;
+} {
+  const leftPorts = boundaryPorts.filter((p) => p.side === 'left');
+  const rightPorts = boundaryPorts.filter((p) => p.side === 'right');
+  const maxSideCount = Math.max(leftPorts.length, rightPorts.length);
+
+  const portFactor = lodLabelFactor(
+    zoomScale,
+    9.0,
+    maxSideCount >= 6 ? 1.28 : 1.62,
+    maxSideCount >= 6 ? 9.2 : 10.0,
+  );
+
+  const tabsById = new Map<string, DecollidedBoundaryPortTab>();
+
+  const spreadSide = (ports: IsoBoundaryPort[], side: 'left' | 'right') => {
+    if (ports.length === 0) return;
+    const sorted = [...ports].sort((a, b) => a.portIso.y - b.portIso.y);
+    const minStepY = 18.5 * portFactor;
+    const ys = sorted.map((p) => p.portIso.y);
+
+    for (let i = 1; i < ys.length; i++) {
+      if (ys[i] - ys[i - 1] < minStepY) {
+        ys[i] = ys[i - 1] + minStepY;
+      }
+    }
+    const origMean = sorted.reduce((acc, p) => acc + p.portIso.y, 0) / sorted.length;
+    const newMean = ys.reduce((acc, v) => acc + v, 0) / ys.length;
+    const shiftY = origMean - newMean;
+
+    sorted.forEach((port, idx) => {
+      const outDir = side === 'left' ? -1 : 1;
+      const staggerX = sorted.length >= 5 ? (idx % 2) * 10 * outDir : 0;
+      const anchorIso: IsoPoint = {
+        x: port.portIso.x + outDir * 14 * portFactor + staggerX,
+        y: ys[idx] + shiftY,
+      };
+      const portLiftY = isStackedFloorChassis
+        ? computeStackFloorLiftY(
+            port.internalFloorLevel,
+            port.stackFloorHeight,
+            explodeFactor,
+            cadViewPreset,
+          )
+        : 0;
+      const peerLabel = truncateText(
+        port.externalEntity.shortLabel || port.externalEntity.name,
+        18,
+      );
+      const dirText = port.bidirectional
+        ? `↔ ${peerLabel}`
+        : port.side === 'left'
+          ? `← ${peerLabel}`
+          : `→ ${peerLabel}`;
+      const extraCount = port.count > 1 ? `×${port.count}` : '';
+      const countW = extraCount ? Math.max(20, extraCount.length * 5.6 + 8) : 0;
+      const chevronW = 10;
+      const tabW = Math.min(
+        174,
+        Math.max(92, Math.ceil(dirText.length * 5.45) + 20 + countW + chevronW),
+      );
+      tabsById.set(port.id, {
+        portId: port.id,
+        side,
+        anchorIso,
+        liftedAnchorIso: { x: anchorIso.x, y: anchorIso.y + portLiftY },
+        tabW,
+        tabH: 19,
+        portFactor,
+        dirText,
+        extraCount,
+      });
+    });
+  };
+
+  spreadSide(leftPorts, 'left');
+  spreadSide(rightPorts, 'right');
+
+  return { portFactor, tabsById };
+}
 
 export interface IsoDrilledChassisProps {
   chassis: IsoDrilledChassisLayout;
@@ -33,6 +140,7 @@ export interface IsoDrilledChassisProps {
   activeLinkSet: Set<string>;
   compareLinkRoleMap?: Map<string, CompareRole>;
   hoveredPortId?: string | null;
+  activeBoundaryPortId?: string | null;
   renderPart?: 'both' | 'slab' | 'overlay';
   /** CAD Studio optional controls. */
   explodeFactor?: number;
@@ -44,6 +152,7 @@ export interface IsoDrilledChassisProps {
   onSelectEntity: (entityId: string) => void;
   onSelectBus: (busId: string) => void;
   onJumpToExternalEntity: (externalEntity: Entity) => void;
+  onBoundaryPortClick?: (port: IsoBoundaryPort, event: React.MouseEvent) => void;
   onZoomOut?: () => void;
   onHoverPortChange?: (portId: string | null) => void;
 }
@@ -57,6 +166,7 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
   activeLinkSet,
   compareLinkRoleMap,
   hoveredPortId = null,
+  activeBoundaryPortId = null,
   renderPart = 'both',
   explodeFactor = 0,
   xrayMode = false,
@@ -66,6 +176,7 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
   onSelectEntity,
   onSelectBus,
   onJumpToExternalEntity,
+  onBoundaryPortClick,
   onHoverPortChange,
 }) => {
   const {
@@ -156,53 +267,18 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
   const plateW = 46 + bodyW + 14;
   const plateH = specChips.length > 0 ? 38 : 26;
 
-  const leftPorts = boundaryPorts.filter((p) => p.side === 'left');
-  const rightPorts = boundaryPorts.filter((p) => p.side === 'right');
-  const maxSideCount = Math.max(leftPorts.length, rightPorts.length);
-
-  const portFactor = lodLabelFactor(
-    zoomScale,
-    9.0,
-    maxSideCount >= 6 ? 1.28 : 1.62,
-    maxSideCount >= 6 ? 9.2 : 10.0,
+  const { portFactor, tabsById: decollidedTabsById } = useMemo(
+    () =>
+      computeDecollidedBoundaryPortTabs(
+        boundaryPorts,
+        zoomScale,
+        Boolean(isStackedFloorChassis),
+        explodeFactor,
+        cadViewPreset,
+      ),
+    [boundaryPorts, zoomScale, isStackedFloorChassis, explodeFactor, cadViewPreset],
   );
   const screenComp = Math.min(1.55, Math.max(1, 0.75 / Math.max(0.08, zoomScale)));
-
-  // De-collide external boundary port label Y positions along left and right isometric rims
-  // so adjacent tabs NEVER touch or overlap on dense chassis rims!
-  const decollidedTabAnchorById = useMemo(() => {
-    const map = new Map<string, { x: number; y: number }>();
-    const spreadSide = (ports: IsoBoundaryPort[], side: 'left' | 'right') => {
-      if (ports.length === 0) return;
-      const sorted = [...ports].sort((a, b) => a.portIso.y - b.portIso.y);
-      const minStepY = 18.5 * portFactor;
-      const ys = sorted.map((p) => p.portIso.y);
-
-      // Forward sweep enforcing minimum vertical clearance
-      for (let i = 1; i < ys.length; i++) {
-        if (ys[i] - ys[i - 1] < minStepY) {
-          ys[i] = ys[i - 1] + minStepY;
-        }
-      }
-      // Recenter around original centroid so the stack stays balanced along the rim
-      const origMean = sorted.reduce((acc, p) => acc + p.portIso.y, 0) / sorted.length;
-      const newMean = ys.reduce((acc, v) => acc + v, 0) / ys.length;
-      const shiftY = origMean - newMean;
-
-      sorted.forEach((p, idx) => {
-        const outDir = side === 'left' ? -1 : 1;
-        const staggerX = sorted.length >= 5 ? (idx % 2) * 10 * outDir : 0;
-        map.set(p.id, {
-          x: p.portIso.x + outDir * 14 * portFactor + staggerX,
-          y: ys[idx] + shiftY,
-        });
-      });
-    };
-
-    spreadSide(leftPorts, 'left');
-    spreadSide(rightPorts, 'right');
-    return map;
-  }, [leftPorts, rightPorts, portFactor]);
 
   const resolvePortState = (port: IsoBoundaryPort) => {
     let compareRole: CompareRole | null = null;
@@ -217,7 +293,9 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
       }
     }
     const isActive = port.busIds.some((id) => activeLinkSet.has(id));
-    const isSelected = selectedLinkId !== null && port.busIds.includes(selectedLinkId);
+    const isSelected =
+      (selectedLinkId !== null && port.busIds.includes(selectedLinkId)) ||
+      activeBoundaryPortId === port.id;
     const isHovered = hoveredPortId === port.id;
     const pkt = resolveCadPacketColor(port.dominantPlane, port.medium);
     const strokeColor = compareRole ? COMPARE_THEME[compareRole] : pkt.dot;
@@ -516,22 +594,20 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
               resolvePortState(port);
             const isHighlighted = isActive || isSelected || isHovered || Boolean(compareRole);
 
-            const peerLabel = truncateText(
-              port.externalEntity.shortLabel || port.externalEntity.name,
-              18,
-            );
-            const dirText = port.bidirectional
-              ? port.side === 'left'
-                ? `↔ ${peerLabel}`
-                : `↔ ${peerLabel}`
-              : port.side === 'left'
-                ? `← ${peerLabel}`
-                : `→ ${peerLabel}`;
-
-            const extraCount = port.count > 1 ? `×${port.count}` : '';
+            const computedTab = decollidedTabsById.get(port.id);
+            const dirText =
+              computedTab?.dirText ??
+              (port.bidirectional
+                ? `↔ ${truncateText(port.externalEntity.shortLabel || port.externalEntity.name, 18)}`
+                : port.side === 'left'
+                  ? `← ${truncateText(port.externalEntity.shortLabel || port.externalEntity.name, 18)}`
+                  : `→ ${truncateText(port.externalEntity.shortLabel || port.externalEntity.name, 18)}`);
+            const extraCount = computedTab?.extraCount ?? (port.count > 1 ? `×${port.count}` : '');
             const countW = extraCount ? Math.max(20, extraCount.length * 5.6 + 8) : 0;
-            const tabW = Math.min(162, Math.max(84, Math.ceil(dirText.length * 5.45) + 20 + countW));
-            const tabH = 18;
+            const chevronW = 10;
+            const tabW = computedTab?.tabW ?? 110;
+            const tabH = computedTab?.tabH ?? 19;
+            const isPortOpen = activeBoundaryPortId === port.id;
             const extColor = port.externalEntity.zoneColor || strokeColor;
             const portLiftY = isStackedFloorChassis
               ? computeStackFloorLiftY(
@@ -542,7 +618,7 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
                 )
               : 0;
 
-            const tabAnchor = decollidedTabAnchorById.get(port.id) ?? {
+            const tabAnchor = computedTab?.anchorIso ?? {
               x: port.portIso.x + (port.side === 'left' ? -14 : 14),
               y: port.portIso.y,
             };
@@ -580,7 +656,11 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
                   style={{ cursor: 'pointer' }}
                   onClick={(e) => {
                     e.stopPropagation();
-                    onSelectBus(port.bus.id);
+                    if (onBoundaryPortClick) {
+                      onBoundaryPortClick(port, e);
+                    } else {
+                      onSelectBus(port.bus.id);
+                    }
                   }}
                 >
                   <polygon
@@ -601,75 +681,99 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
                   />
                 </g>
 
-                {/* Compact Non-Overlapping External Peer Callout Tab (Counter-Transformed!) */}
+                {/* Compact Non-Overlapping Clickable External Peer Port Group Button (Counter-Transformed!) */}
                 {(showCalloutLabels || isHighlighted) && (
                   <g
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`External port group ${port.externalEntity.name} (${port.count} ${port.count === 1 ? 'bus' : 'buses'}) — click to view underlying buses`}
+                    aria-expanded={isPortOpen}
                     data-iso-ui="boundary-port-card"
+                    data-boundary-port-id={port.id}
+                    data-port-bus-count={port.count}
                     transform={`${getCadCounterTransform(tabAnchor.x, tabAnchor.y, cadViewPreset)} scale(${portFactor.toFixed(3)}) translate(${localCardX.toFixed(1)}, ${(-tabH * 0.5).toFixed(1)})`}
+                    style={{ cursor: 'pointer' }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (onBoundaryPortClick) {
+                        onBoundaryPortClick(port, e);
+                      } else {
+                        onJumpToExternalEntity(port.externalEntity);
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (onBoundaryPortClick) {
+                          onBoundaryPortClick(
+                            port,
+                            e as unknown as React.MouseEvent,
+                          );
+                        } else {
+                          onJumpToExternalEntity(port.externalEntity);
+                        }
+                      }
+                    }}
                   >
-                    <title>{`${port.externalEntity.name} — ${port.interconnectBadge} (click peer to jump, badge to inspect bus)`}</title>
+                    <title>{`${port.externalEntity.name} (${port.count} ${port.count === 1 ? 'bus' : 'buses'}) — click to view buses & jump to far end`}</title>
                     <rect
                       x={0}
                       y={0}
                       width={tabW}
                       height={tabH}
                       rx={tabH * 0.5}
-                      fill={isDark ? 'rgba(15, 23, 42, 0.96)' : '#FFFFFF'}
+                      fill={
+                        isPortOpen
+                          ? isDark
+                            ? 'rgba(2, 132, 199, 0.28)'
+                            : '#EFF6FF'
+                          : isDark
+                            ? 'rgba(15, 23, 42, 0.96)'
+                            : '#FFFFFF'
+                      }
                       stroke={
-                        isHighlighted
+                        isPortOpen || isHighlighted
                           ? strokeColor
                           : isDark
                             ? '#334155'
                             : '#CBD5E1'
                       }
-                      strokeWidth={isHighlighted ? 1.65 : 1.05}
+                      strokeWidth={isPortOpen ? 1.9 : isHighlighted ? 1.65 : 1.1}
                       style={{
-                        cursor: 'pointer',
                         filter: isDark
                           ? 'drop-shadow(0 2px 6px rgba(2, 6, 23, 0.58))'
                           : 'drop-shadow(0 2px 6px rgba(15, 23, 42, 0.11))',
                       }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onJumpToExternalEntity(port.externalEntity);
-                      }}
                     />
-                    <circle cx={8} cy={tabH * 0.5} r={2.6} fill={extColor} />
+                    <circle cx={8.5} cy={tabH * 0.5} r={2.6} fill={extColor} />
                     <text
-                      x={14}
+                      x={14.5}
                       y={tabH * 0.5 + 3.0}
                       fill={isDark ? '#F8FAFC' : '#0F172A'}
                       fontSize={8.5}
                       fontWeight={700}
                       fontFamily="var(--font-display, 'Space Grotesk', sans-serif)"
-                      style={{ cursor: 'pointer' }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onJumpToExternalEntity(port.externalEntity);
-                      }}
+                      pointerEvents="none"
                     >
                       {dirText}
                     </text>
                     {extraCount && (
                       <g
-                        transform={`translate(${tabW - countW - 3}, 3.2)`}
-                        style={{ cursor: 'pointer' }}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onSelectBus(port.bus.id);
-                        }}
+                        transform={`translate(${tabW - countW - chevronW - 2}, 3.6)`}
+                        pointerEvents="none"
                       >
                         <rect
                           x={0}
                           y={0}
                           width={countW}
-                          height={11.6}
-                          rx={5.8}
+                          height={11.8}
+                          rx={5.9}
                           fill={strokeColor}
                         />
                         <text
                           x={countW * 0.5}
-                          y={8.4}
+                          y={8.6}
                           textAnchor="middle"
                           fill="#FFFFFF"
                           fontSize={7.6}
@@ -681,6 +785,16 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
                         </text>
                       </g>
                     )}
+                    {/* Subtle dropdown chevron signaling interactive bus picker */}
+                    <path
+                      d={`M ${(tabW - 8.5).toFixed(1)} ${(tabH * 0.5 - 1.5).toFixed(1)} L ${(tabW - 6.0).toFixed(1)} ${(tabH * 0.5 + 1.5).toFixed(1)} L ${(tabW - 3.5).toFixed(1)} ${(tabH * 0.5 - 1.5).toFixed(1)}`}
+                      fill="none"
+                      stroke={isHighlighted || isPortOpen ? strokeColor : isDark ? '#94A3B8' : '#64748B'}
+                      strokeWidth={1.3}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      pointerEvents="none"
+                    />
                   </g>
                 )}
               </g>

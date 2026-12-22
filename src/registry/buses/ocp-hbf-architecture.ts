@@ -331,4 +331,87 @@ export const buses: BusLink[] = [
     ],
     sourceCitation: 'OCP HBF Specification v0.7.0, Section 8.3-8.9, Tables 25-32 (pp.86-105)',
   },
+  {
+    id: 'bus-hbf-cfg-to-basedie',
+    fromEntityId: 'hbf-config-registers',
+    toEntityId: 'hbf-base-die-ctrl',
+    plane: 'control-admin',
+    label: 'MMIO / Always-On Config, Wear-Level & Thermal Control Bus',
+    protocolLayers: [
+      'MMIO Control Registers (BUCC.EN/WLS/MOCS, TMR, TTTEMP, LOCKOUT)',
+      'Status & Endurance Telemetry (BUCSTS, TMON, MAXPEC, AVGPEC, REDCAP)',
+      'Base Die Firmware Config & Commit Control',
+    ],
+    interconnectType: 'Base Die APB / CSR Control Bus',
+    bandwidth: '32/64-bit CSR',
+    lanesOrWidth: '16-Ch Shadowed CSR Bank',
+    medium: 'on-die-crossbar',
+    summary:
+      'Couples Always-On and MMIO configuration/status registers to the Base Die Controller to govern channel enable (BUCC.EN), wear-leveling mode (BUCC.WLS), 4 KiB accumulation timeout (TMR), thermal throttle/CATTRIP latching (TMON/TTTEMP), endurance counters (MAXPEC/AVGPEC/REDCAP), and IEEE 1500 firmware commit/BIST execution.',
+    specOverlays: [
+      {
+        specName: SPEC_NAME,
+        sectionRef: 'Section 5.9, Tables 15-16 (pp.65-77); Section 8.8-8.9 (pp.101-105); Section 9.2 (pp.106-108)',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'BUCC (0x000C) & BUCSTS (0x0010)',
+            offset: 'MMIO 0x000C / 0x0010',
+            bits: 'BUCC[0] EN, [7:6] WLS, [27:24] MOCS; BUCSTS[0] RDY',
+            description:
+              'Controls channel enablement, Base-Die Auto vs Host-Controlled wear leveling, and controller readiness.',
+          },
+          {
+            name: 'TMON (0x0018), MAXPEC/AVGPEC/REDCAP (0x0144-0x014C) & TTTEMP (0x0150)',
+            offset: 'MMIO 0x0018 / 0x0144–0x0150',
+            description:
+              'Links Base Die thermal monitor, CATTRIP sticky status, and per-channel PEC/bad-block state to host-readable CSRs.',
+          },
+        ],
+        notes:
+          'Registers shadowed across UCIe Sideband, mainband Opcode 0x20, and IEEE 1500 WIR 0x20-0x23 drive Base Die Controller behavior directly.',
+        sourceCitation:
+          'OCP HBF Specification v0.7.0, Section 5.9 Tables 15-16 (pp.65-77), Sections 8.8-8.9 (pp.101-105) & Section 9.2 (pp.106-108)',
+      },
+    ],
+    sourceCitation:
+      'OCP HBF Specification v0.7.0, Section 5.9 (pp.65-77), Sections 8.8-8.9 (pp.101-105) & Section 9.2 (pp.106-108)',
+  },
+  {
+    id: 'bus-hbf-debug-da-to-nand',
+    fromEntityId: 'hbf-debug-test-ports',
+    toEntityId: 'hbf-nand-channel-bank',
+    plane: 'oob-management',
+    label: 'Direct Access DA[39:0] 30 MHz Core NAND / PHY Bypass',
+    protocolLayers: [
+      'Direct Access Port DA[39:0] @ 30 MHz',
+      'DA[19:12] Point-to-Point + DA[39:20],DA[11:0] Multi-Drop',
+      'Core NAND Cell Vt & PHY Fault Isolation Bypass',
+    ],
+    interconnectType: 'Direct Access DA[39:0] Bypass',
+    bandwidth: '30 MHz Test Bus',
+    lanesOrWidth: '40-Pin DA[39:0] (8 P2P + 32 MD)',
+    medium: 'sideband-oob',
+    summary:
+      'Bypasses the Base Die Controller and firmware when WRST_N=LOW, DA[12]=HIGH, and LOCKOUT=DISABLE to give external testers direct 30 MHz access to the Core NAND dies/banks and PHY lanes for cell Vt and defect isolation.',
+    specOverlays: [
+      {
+        specName: SPEC_NAME,
+        sectionRef: 'Section 8.3 Table 26 (pp.87-89) & Section 8.6 Table 31 (pp.98-99)',
+        requirementLevel: 'optional',
+        fieldsOrRegisters: [
+          {
+            name: 'DA[39:0] Bypass Mode Gating',
+            bits: 'WRST_N=0, DA[12]=1, LOCKOUT (0x0140)=DISABLE',
+            description:
+              'Directly probes Core NAND arrays and PHY lanes bypassing Base Die Controller logic while UCIe clocks are stopped.',
+          },
+        ],
+        notes:
+          'Passing DA tests when UCIe/IEEE 1500 fail isolates the defect to the Base Die Controller; failing DA tests isolates Core NAND or PHY.',
+        sourceCitation: 'OCP HBF Specification v0.7.0, Section 8.3 Table 26 (pp.87-89) & Section 8.6 Table 31 (pp.98-99)',
+      },
+    ],
+    sourceCitation: 'OCP HBF Specification v0.7.0, Section 8.3 Table 26 (pp.87-89) & Section 8.6 Table 31 (pp.98-99)',
+  },
 ];

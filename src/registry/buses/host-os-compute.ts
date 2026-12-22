@@ -1504,4 +1504,144 @@ export const buses: BusLink[] = [
     sourceCitation:
       'NVIDIA Magnum IO GPUDirect Storage Documentation; NVIDIA MIG User Guide; AMD Instinct Virtualization Documentation',
   },
+  {
+    id: 'bus-nvme-drv-to-bar0',
+    fromEntityId: 'host-nvme-driver',
+    toEntityId: 'nvme-bar0-registers',
+    plane: 'control-admin',
+    label: 'Host NVMe Driver BAR0 MMIO Property & Doorbell Access',
+    protocolLayers: ['Uncacheable MMIO Store', 'PCIe BAR0 + 0000h..1000h+', 'CC / AQA / SQyTDBL / CQyHDBL'],
+    interconnectType: 'PCIe 6.0 Posted MMIO Doorbell & Properties',
+    bandwidth: '32/64-bit UC MMIO',
+    lanesOrWidth: 'BAR0 MLBAR/MUBAR (PCD=1)',
+    medium: 'serdes-lanes',
+    summary:
+      'Host kernel NVMe driver executes uncacheable MMIO reads/writes to NVMe BAR0 controller properties (CAP, CC, CSTS, AQA, ASQ, ACQ, NSSR) and write-only uncacheable MMIO stores to SQyTDBL/CQyHDBL doorbell registers over PCIe (NVMe/PCIe 1.4 Sec. 3.1.2 discourages reading doorbells).',
+    specOverlays: [
+      {
+        specName: 'NVM Express over PCIe Transport Specification, Revision 1.4',
+        sectionRef: 'Section 3.1.2 (Doorbells at BAR0 + 1000h, Sec. 3.1.2.1-3.1.2.2) & Annex A',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'BAR0 Controller Properties & SQyTDBL / CQyHDBL',
+            offset: 'BAR0 + 0000h..0FFFh (Properties); BAR0 + 1000h+ (Doorbells)',
+            size: '32-bit / 64-bit aligned',
+            access: 'RW / WO',
+            description:
+              'Host driver configures controller properties and rings Submission Queue Tail and Completion Queue Head doorbells via uncacheable PCIe Posted Memory Writes.',
+          },
+        ],
+        notes:
+          'Kernel-driver counterpart to direct user-space VFIO BAR0 doorbell writes for in-band NVMe Admin and I/O command initiation.',
+        sourceCitation:
+          'nvme-pcie-transport Sec. 3.1.2 (pp. 9-11), Annex A (pp. 47-48); nvme-base-2.4 Sec. 3.1.4 & 3.3',
+      },
+    ],
+    sourceCitation:
+      'nvme-pcie-transport Sec. 3.1.2 (pp. 9-11), Annex A (pp. 47-48); nvme-base-2.4 Sec. 3.1.4 & 3.3',
+  },
+  {
+    id: 'bus-xpu-to-hbf-debug',
+    fromEntityId: 'host-cpu-core',
+    toEntityId: 'hbf-debug-test-ports',
+    plane: 'oob-management',
+    label: 'xPU <-> HBF IEEE 1500 Test & Signed FW Port (100 MHz)',
+    protocolLayers: ['IEEE 1500 Wrapper (14-bit WIR)', 'H_WRCK / H_WSI / H_WSO[15:0]', 'FW Download (0x30-0x32) & SW BIST'],
+    interconnectType: 'IEEE 1500 On-Package Sideband Test Bus',
+    bandwidth: '100 MHz · 16-bit WSO',
+    lanesOrWidth: 'H_WRST_n/WRCK/WSI/WSO[15:0]',
+    medium: 'sideband-oob',
+    summary:
+      'Internal 100 MHz xPU-connected IEEE 1500 maintenance interface operating while UCIe mission clocks are stopped for HBF signed firmware download (0x30-0x32), broadcast SW BIST (0x33/0x35/0x36), TSV self-repair (0x19-0x1B), and config register access.',
+    specOverlays: [
+      {
+        specName: 'OCP High Bandwidth Flash (HBF) Specification, Revision 0.7.0',
+        sectionRef: 'Section 4.5.3 Table 7 (IEEE 1500 Pin List) & Sections 8.4-8.9 Tables 27-32',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'IEEE 1500 14-bit WIR[13:0] & H_WSO[15:0]',
+            size: '14-bit Instruction / 16-bit Data Out',
+            description:
+              'Drives single-channel or broadcast (0x3F) IEEE 1500 maintenance instructions when UCIe link clocks are gated.',
+          },
+        ],
+        notes:
+          'Operates while UCIe mission clocks are stopped; per Section 8.3.4 & Table 31 (p. 98), setting LOCKOUT=ENABLE disables the Direct Access (DA) port while IEEE 1500 maintenance runs.',
+        sourceCitation:
+          'OCP HBF Specification v0.7.0, Section 4.5.3 Table 7 (pp. 20-22), Section 8.3.4 (p. 88) & Sections 8.4-8.9 Tables 27-32 (pp. 89-99)',
+      },
+    ],
+    sourceCitation:
+      'OCP HBF Specification v0.7.0, Section 4.5.3 Table 7 (pp. 20-22), Section 8.3.4 (p. 88) & Sections 8.4-8.9 Tables 27-32 (pp. 89-99)',
+  },
+  {
+    id: 'bus-rc-ports-to-dma',
+    fromEntityId: 'rc-root-ports',
+    toEntityId: 'host-dma-engine',
+    plane: 'in-band-data',
+    label: 'Root Port Inbound DMA TLP -> RC DMA & Coherency Engine',
+    protocolLayers: ['PCIe 6.0 Inbound MRd/MWr TLP', 'Root Port Ingress Decode', 'RC Internal DMA Fabric'],
+    interconnectType: 'Root Complex Internal DMA Crossbar',
+    bandwidth: '128 GB/s per x16 Root Port',
+    lanesOrWidth: '512-bit Internal RC Data Path',
+    medium: 'on-die-crossbar',
+    summary:
+      'Routes inbound endpoint-initiated PCIe Memory Read/Write DMA TLPs and ATS requests arriving at the Root Port ingress into the Root Complex DMA engine for IOMMU translation and coherent memory access.',
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: 'Section 1.3.1 (Root Complex) & Section 2.2 (TLP Address Routing)',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'Inbound DMA TLP Ingress (MRd / MWr / ATS)',
+            description:
+              'Root Port validates Requester ID / ACS policy and forwards inbound DMA memory transactions into the Root Complex DMA & translation pipeline.',
+          },
+        ],
+        notes:
+          'Bridges PCIe Switch/Root Port physical ingress to internal Root Complex DMA and IOMMU translation hardware.',
+        sourceCitation:
+          'pcie-base-6.0 Sec. 1.3.1 (pp. 42-45), Sec. 2.2 (pp. 121-130); book-ostep Ch. 36 Sec. 36.5 (p. 415)',
+      },
+    ],
+    sourceCitation:
+      'pcie-base-6.0 Sec. 1.3.1 (pp. 42-45), Sec. 2.2 (pp. 121-130); book-ostep Ch. 36 Sec. 36.5 (p. 415)',
+  },
+  {
+    id: 'bus-ai-framework-to-gpu-tenancy',
+    fromEntityId: 'host-app-ai-framework',
+    toEntityId: 'virt-gpu-tenancy',
+    plane: 'control-admin',
+    label: 'AI Workload GPU Tenant Allocation & Isolation Context',
+    protocolLayers: ['CUDA / ROCm Runtime Context', 'Container / VM GPU Device Binding', 'Tenant Slice / VF Handle'],
+    interconnectType: 'GPU Virtualization Runtime Control IPC',
+    bandwidth: 'Control-Plane Binding',
+    lanesOrWidth: 'Scoped GPU Tenant Handle',
+    medium: 'software-ipc',
+    summary:
+      'Binds a tenant AI framework process to its assigned GPU virtualization isolation boundary (1:1 VFIO passthrough, NVIDIA MIG slice, NVIDIA vGPU time-slice, or AMD MxGPU SR-IOV VF).',
+    specOverlays: [
+      {
+        specName: 'NVIDIA MIG / vGPU & AMD MxGPU Virtualization Guides',
+        sectionRef: 'Multi-Tenant GPU Device Assignment & Partition Scoping',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'Tenant GPU Device Handle (MIG GI / vGPU / VF)',
+            description:
+              'Scopes AI framework HBM allocations and BAR1 peer-memory registration strictly within the tenant GPU partition.',
+          },
+        ],
+        notes:
+          'Ensures cuFile / dma-buf tensor buffers map only into the tenant-authorized HBM aperture.',
+        sourceCitation:
+          'NVIDIA MIG User Guide, "MIG Architecture"; NVIDIA Virtual GPU Software User Guide; AMD Instinct Virtualization Documentation',
+      },
+    ],
+    sourceCitation:
+      'NVIDIA MIG User Guide; NVIDIA Virtual GPU Software User Guide; AMD Instinct Virtualization Documentation',
+  },
 ];

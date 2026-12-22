@@ -1085,4 +1085,38 @@ export const buses: BusLink[] = [
     sourceCitation:
       'pcie-base-6.0 Sec. 10.1-10.2 & 10.3.7-10.3.8 (pp. 1469-1488, 1504-1505)',
   },
+  {
+    id: 'bus-kvm-to-vgpu-timeslice',
+    fromEntityId: 'virt-kvm-hypervisor',
+    toEntityId: 'virt-gpu-nvidia-vgpu-timeslice',
+    plane: 'control-admin',
+    label: 'KVM Hypervisor VFIO-mdev -> NVIDIA vGPU Time-Slice Manager',
+    protocolLayers: ['Linux VFIO / mdev Control', 'NVIDIA vGPU Manager Host Module', 'Time-Slice Scheduler Quantum'],
+    interconnectType: 'Hypervisor vGPU Control IPC',
+    bandwidth: 'Control-Plane Scheduling',
+    lanesOrWidth: 'Host Kernel Module / mdev',
+    medium: 'software-ipc',
+    summary:
+      'KVM hypervisor coordinates vGPU mediated/VF device lifecycle and scheduling quanta with the host NVIDIA Virtual GPU Manager across co-resident guest VMs.',
+    specOverlays: [
+      {
+        specName: 'NVIDIA Virtual GPU (vGPU) Software User Guide',
+        sectionRef: 'Time-Sliced vGPU Scheduling Policies & Linux KVM Host Integration',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'vGPU Manager Host Scheduler (Best-Effort / Equal / Fixed)',
+            description:
+              'Dispatches guest VM GPU contexts onto shared physical SMs while enforcing per-VM framebuffer isolation.',
+          },
+        ],
+        notes:
+          'Operates in the host hypervisor kernel space alongside KVM and VFIO.',
+        sourceCitation:
+          'NVIDIA Virtual GPU Software User Guide, "Time-Sliced Scheduling"; Linux Kernel Documentation, "VFIO Mediated devices"',
+      },
+    ],
+    sourceCitation:
+      'NVIDIA Virtual GPU Software User Guide, "Time-Sliced Scheduling"; Linux Kernel Documentation, "VFIO Mediated devices"',
+  },
 ];

@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
   BookOpen,
   Boxes,
@@ -7,13 +8,16 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  Compass,
   CornerDownRight,
   Cpu,
+  ExternalLink,
   Eye,
   GitBranch,
   Layers,
   LayoutGrid,
   Link2,
+  MapPin,
   Play,
   Sparkles,
   Table2,
@@ -24,6 +28,13 @@ import {
   resolveEffectiveLayoutMode,
   type IsoLayoutMode,
 } from '../../layout/elkIsoLayout';
+import {
+  buildAtlasGraphIndex,
+  getEntityConnections,
+  getEntityLocation,
+  type EntityLocationInfo,
+  type EntityPlaneBadge,
+} from '../../lib/flowPath';
 import {
   buildSpecCatalog,
   computeDirectionalPorts,
@@ -46,6 +57,7 @@ import {
   useAtlasStore,
   type InspectorTab,
 } from '../../store/atlasStore';
+import { resolveWireStyleFamily } from '../iso/isoMath';
 import { resolveEntityStateVisual, StateVisualRenderer } from '../micro';
 import { OverviewPanel } from '../overview';
 import { CopyButton } from './CopyButton';
@@ -114,10 +126,15 @@ const REQ_BADGE_STYLE: Record<RequirementLevel, string> = {
     'border-red-600/40 bg-red-600/15 text-red-700 dark:text-red-300',
 };
 
-const PORT_DIR_LABEL: Record<PortDirection, string> = {
-  in: '← IN',
-  out: '→ OUT',
-  bi: '⇄ I/O',
+const PLANE_KIND_BADGE_STYLE: Record<EntityPlaneBadge, string> = {
+  HW: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/35 dark:bg-emerald-500/15 dark:text-emerald-300',
+  MEM: 'border-cyan-500/35 bg-cyan-500/10 text-cyan-700 dark:border-cyan-400/35 dark:bg-cyan-500/15 dark:text-cyan-300',
+  FABRIC: 'border-blue-500/35 bg-blue-500/10 text-blue-700 dark:border-blue-400/35 dark:bg-blue-500/15 dark:text-blue-300',
+  SW: 'border-sky-500/35 bg-sky-500/10 text-sky-700 dark:border-sky-400/35 dark:bg-sky-500/15 dark:text-sky-300',
+  VIRT: 'border-indigo-500/35 bg-indigo-500/10 text-indigo-700 dark:border-indigo-400/35 dark:bg-indigo-500/15 dark:text-indigo-300',
+  PROTO: 'border-blue-500/35 bg-blue-500/10 text-blue-700 dark:border-blue-400/35 dark:bg-blue-500/15 dark:text-blue-300',
+  LOGICAL: 'border-violet-500/35 bg-violet-500/10 text-violet-700 dark:border-violet-400/35 dark:bg-violet-500/15 dark:text-violet-300',
+  SPEC: 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:bg-amber-500/15 dark:text-amber-300',
 };
 
 function hexToRgba(hex: string, alpha: number): string {
@@ -249,9 +266,14 @@ export function InspectorDrawer({
   const [localSpecLensId, setLocalSpecLensId] = useState<string | null>(null);
   const [deepSubBlocksOpen, setDeepSubBlocksOpen] = useState(false);
   const [internalLinksOpen, setInternalLinksOpen] = useState(false);
+  const [miniTreeOpen, setMiniTreeOpen] = useState(true);
+  const [showAllSiblings, setShowAllSiblings] = useState(false);
+  const [connDirFilter, setConnDirFilter] = useState<'all' | 'outbound' | 'inbound'>('all');
+  const [collapsedConnDomains, setCollapsedConnDomains] = useState<Record<string, boolean>>({});
   // Bottom-sheet expansion (only affects < lg screens).
   const [sheetExpanded, setSheetExpanded] = useState(true);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const theme = useAtlasStore((s) => s.theme);
 
   const effectiveTab: InspectorTab = inspectorTabProp ?? localTab;
   const effectiveSpecLensId: string | null =
@@ -272,6 +294,9 @@ export function InspectorDrawer({
   // Reset collapsible disclosures when target changes.
   useEffect(() => {
     setInternalLinksOpen(false);
+    setShowAllSiblings(false);
+    setConnDirFilter('all');
+    setCollapsedConnDomains({});
   }, [selectedEntityId]);
 
   useEffect(() => {
@@ -315,6 +340,10 @@ export function InspectorDrawer({
   );
 
   const hierarchy = useMemo(() => buildEntityHierarchy(entities), [entities]);
+  const graphIndex = useMemo(
+    () => buildAtlasGraphIndex({ entities, buses }),
+    [entities, buses],
+  );
   const entityById = hierarchy.entityById;
 
   const entityIndexById = useMemo(() => {
@@ -377,6 +406,11 @@ export function InspectorDrawer({
   const handleFollowPeer = useCallback(
     (entityId: string) => {
       setContextMode('entity');
+      const store = useAtlasStore.getState();
+      if (store.entities.some((e) => e.id === entityId)) {
+        store.locateEntityOnCanvas(entityId);
+        return;
+      }
       if (onFollowPeerEntity) {
         onFollowPeerEntity(entityId);
       } else {
@@ -437,6 +471,58 @@ export function InspectorDrawer({
       specCatalog,
     );
   }, [selectedEntity, entities, buses, visibleEntityIds, specCatalog]);
+
+  const tracePortNumberByBusId = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const p of directionalPorts) {
+      for (const b of p.buses) {
+        if (!map.has(b.id)) map.set(b.id, p.portNumber);
+      }
+    }
+    return map;
+  }, [directionalPorts]);
+
+  // Full domain-agnostic location info (ancestor chain, level, plane kind, physical anchors)
+  const selectedEntityLocation = useMemo<EntityLocationInfo | null>(
+    () => (selectedEntity ? getEntityLocation(graphIndex, selectedEntity.id) : null),
+    [selectedEntity, graphIndex],
+  );
+
+  // Reverse physical anchor lookup: logical/protocol blocks realized by selectedEntity
+  const realizedByThisBlock = useMemo(() => {
+    if (!selectedEntity) return [] as Entity[];
+    return entities.filter(
+      (ent) =>
+        ent.id !== selectedEntity.id &&
+        Boolean(ent.physicalAnchorIds?.includes(selectedEntity.id)),
+    );
+  }, [selectedEntity, entities]);
+
+  // All external connections in/out of selectedEntity (including descendants'), grouped by destination domain
+  const entityConnections = useMemo(() => {
+    if (!selectedEntity) return null;
+    return getEntityConnections(graphIndex, selectedEntity.id, {
+      includeDescendants: true,
+    });
+  }, [selectedEntity, graphIndex]);
+
+  const filteredConnectionGroups = useMemo(() => {
+    if (!entityConnections) return [];
+    return entityConnections.byRemoteRootDomain
+      .map((group) => {
+        const items =
+          connDirFilter === 'all'
+            ? group.items
+            : group.items.filter((it) => it.direction === connDirFilter);
+        return { ...group, items };
+      })
+      .filter((group) => group.items.length > 0);
+  }, [entityConnections, connDirFilter]);
+
+  const stepFocusLocation = useMemo<EntityLocationInfo | null>(
+    () => (currentStep ? getEntityLocation(graphIndex, currentStep.focusEntityId) : null),
+    [currentStep, graphIndex],
+  );
 
   // Internal interconnects strictly inside selectedEntity's subtree (for containers)
   const internalInterconnects = useMemo(() => {
@@ -671,11 +757,6 @@ export function InspectorDrawer({
     if (!selectedEntity) return 0;
     return hierarchy.descendantCountById.get(selectedEntity.id) ?? 0;
   }, [hierarchy, selectedEntity]);
-
-  const parentEntity = useMemo(() => {
-    if (!selectedEntity?.parentId) return null;
-    return entityById.get(selectedEntity.parentId) ?? null;
-  }, [selectedEntity, entityById]);
 
   // Flows traversing selectedBus.
   const busTraversingFlows = useMemo(() => {
@@ -948,6 +1029,28 @@ export function InspectorDrawer({
                     <h2 className="font-display text-sm font-semibold leading-snug text-slate-900 dark:text-slate-100">
                       {currentStep.title}
                     </h2>
+                    {stepFocusLocation && (
+                      <div
+                        data-inspector-step-location="true"
+                        className="mt-1 flex flex-wrap items-center gap-1 font-mono text-[10px] text-slate-500 dark:text-slate-400"
+                      >
+                        <MapPin className="h-3 w-3 shrink-0 text-blue-600 dark:text-blue-400" />
+                        {stepFocusLocation.locationPath.map((seg, idx) => (
+                          <Fragment key={seg.id}>
+                            {idx > 0 && <span className="opacity-55">›</span>}
+                            <button
+                              type="button"
+                              onClick={() => handleFollowPeer(seg.id)}
+                              title={`Jump to L${seg.level} ${seg.name}`}
+                              className="cursor-pointer rounded px-1 py-0.2 transition hover:bg-blue-500/10 hover:text-blue-700 dark:hover:text-blue-300"
+                            >
+                              <span className="mr-0.5 font-bold opacity-75">L{seg.level}</span>
+                              <span>{seg.shortLabel}</span>
+                            </button>
+                          </Fragment>
+                        ))}
+                      </div>
+                    )}
                     <p className="mt-1 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
                       {currentStep.explanation}
                     </p>
@@ -1045,42 +1148,360 @@ export function InspectorDrawer({
             {/* Entity Detail Mode */}
             {effectiveMode === 'entity' && selectedEntity && (
               <>
-                <section className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-900/70">
+                {/* 1. "WHERE IT LIVES" CARD — Ancestor Chain + Level Badges + Plane/Kind + Physical Anchors + Mini-Tree */}
+                {selectedEntityLocation && (
+                  <section
+                    data-inspector-card="where-it-lives"
+                    className="space-y-2 rounded-xl border border-blue-500/25 bg-gradient-to-b from-blue-50/70 to-slate-50/80 p-2.5 dark:border-blue-400/25 dark:from-blue-950/35 dark:to-slate-900/80"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                        <Compass className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                        <span>Where It Lives</span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <span className="rounded bg-slate-900/10 px-1.5 py-0.5 font-mono text-[9.5px] font-bold tabular-nums text-slate-700 dark:bg-white/10 dark:text-sky-300">
+                          L{selectedEntityLocation.level}
+                        </span>
+                        <span
+                          data-inspector-plane-kind={selectedEntityLocation.planeBadge}
+                          className={`rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-semibold ${PLANE_KIND_BADGE_STYLE[selectedEntityLocation.planeBadge]}`}
+                        >
+                          {selectedEntityLocation.planeLabel}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Clickable Ancestor Chain with L1..Ln Badges */}
+                    <nav
+                      aria-label="Entity location ancestor chain"
+                      data-inspector-ui="location-breadcrumbs"
+                      className="flex flex-wrap items-center gap-1"
+                    >
+                      {selectedEntityLocation.locationPath.map((seg, idx) => {
+                        const isSelf = seg.id === selectedEntity.id;
+                        return (
+                          <Fragment key={seg.id}>
+                            {idx > 0 && (
+                              <ChevronRight
+                                aria-hidden="true"
+                                className="h-3 w-3 shrink-0 text-slate-400 dark:text-slate-500"
+                              />
+                            )}
+                            <button
+                              type="button"
+                              data-location-chip={seg.id}
+                              onClick={() => handleFollowPeer(seg.id)}
+                              title={`Navigate to L${seg.level} ${seg.name}`}
+                              className={`inline-flex max-w-full cursor-pointer items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                                isSelf
+                                  ? 'border-blue-500/60 bg-blue-600 text-white shadow-xs hover:bg-blue-700'
+                                  : 'border-slate-200/90 bg-white text-slate-700 hover:border-blue-400 hover:bg-blue-50/70 hover:text-blue-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-blue-500 dark:hover:text-blue-300'
+                              }`}
+                            >
+                              <span
+                                className={`shrink-0 rounded px-1 py-0.2 font-mono text-[8.5px] font-bold ${
+                                  isSelf
+                                    ? 'bg-white/20 text-white'
+                                    : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-sky-300'
+                                }`}
+                              >
+                                L{seg.level}
+                              </span>
+                              <span
+                                aria-hidden="true"
+                                className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                style={{
+                                  backgroundColor: isSelf ? '#FFFFFF' : seg.zoneColor,
+                                }}
+                              />
+                              <span className="truncate">{seg.shortLabel || seg.name}</span>
+                            </button>
+                          </Fragment>
+                        );
+                      })}
+                    </nav>
+
+                    {/* "Realized by" Physical Anchors */}
+                    {selectedEntityLocation.effectivePhysicalAnchors.length > 0 && (
+                      <div
+                        data-inspector-ui="physical-anchors"
+                        className="space-y-1 border-t border-slate-200/75 pt-1.5 dark:border-slate-800/80"
+                      >
+                        <div className="flex items-center justify-between gap-1 text-[9.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          <span className="inline-flex items-center gap-1">
+                            <Cpu className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                            <span>Realized by</span>
+                          </span>
+                          {selectedEntityLocation.effectivePhysicalAnchors[0]
+                            ?.inheritedFromEntityId && (
+                            <span className="font-mono text-[9px] font-normal normal-case opacity-80">
+                              via{' '}
+                              {entityById.get(
+                                selectedEntityLocation.effectivePhysicalAnchors[0]
+                                  .inheritedFromEntityId!,
+                              )?.shortLabel ?? 'parent'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {selectedEntityLocation.effectivePhysicalAnchors.map((anchor) => {
+                            return (
+                              <button
+                                key={anchor.id}
+                                type="button"
+                                data-physical-anchor-chip={anchor.id}
+                                onClick={() => handleFollowPeer(anchor.id)}
+                                title={`Jump to physical anchor: ${anchor.breadcrumb}`}
+                                className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-md border border-emerald-500/35 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 shadow-2xs transition hover:border-emerald-500 hover:bg-emerald-50 dark:border-emerald-400/35 dark:bg-slate-900 dark:text-emerald-300 dark:hover:bg-emerald-950/40"
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className="h-1.5 w-1.5 shrink-0 rounded-sm"
+                                  style={{ backgroundColor: anchor.entity.zoneColor }}
+                                />
+                                <span className="truncate">
+                                  {anchor.entity.shortLabel || anchor.entity.name}
+                                </span>
+                                <ExternalLink className="h-2.5 w-2.5 shrink-0 opacity-65" />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Reverse Realization: logical/SW blocks anchored on this physical hardware */}
+                    {realizedByThisBlock.length > 0 && (
+                      <div className="space-y-1 border-t border-slate-200/75 pt-2 dark:border-slate-800/80">
+                        <div className="flex items-center gap-1 text-[9.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          <Layers className="h-3 w-3 text-violet-600 dark:text-violet-400" />
+                          <span>Realizes ({realizedByThisBlock.length})</span>
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {realizedByThisBlock.slice(0, 4).map((hosted) => (
+                            <button
+                              key={hosted.id}
+                              type="button"
+                              onClick={() => handleFollowPeer(hosted.id)}
+                              title={`Navigate to ${hosted.name}`}
+                              className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-md border border-violet-500/30 bg-white px-1.5 py-0.5 text-[10px] font-medium text-violet-800 transition hover:border-violet-500 hover:bg-violet-50 dark:border-violet-400/30 dark:bg-slate-900 dark:text-violet-300 dark:hover:bg-violet-950/40"
+                            >
+                              <span
+                                aria-hidden="true"
+                                className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: hosted.zoneColor }}
+                              />
+                              <span className="truncate">
+                                {hosted.shortLabel || hosted.name}
+                              </span>
+                            </button>
+                          ))}
+                          {realizedByThisBlock.length > 4 && (
+                            <span className="self-center font-mono text-[9.5px] text-slate-500 dark:text-slate-400">
+                              +{realizedByThisBlock.length - 4} more
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Tiny Interactive Position Mini-Tree */}
+                    <div
+                      data-inspector-ui="location-minitree"
+                      className="border-t border-slate-200/75 pt-1.5 dark:border-slate-800/80"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setMiniTreeOpen((v) => !v)}
+                        className="flex w-full cursor-pointer items-center justify-between text-[9.5px] font-semibold uppercase tracking-wider text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                      >
+                        <span className="inline-flex items-center gap-1">
+                          {miniTreeOpen ? (
+                            <ChevronDown className="h-3 w-3" />
+                          ) : (
+                            <ChevronRight className="h-3 w-3" />
+                          )}
+                          <span>Hierarchy Map</span>
+                        </span>
+                        <span className="font-mono text-[9px] font-normal normal-case">
+                          {selectedEntityLocation.siblingIds.length} peer
+                          {selectedEntityLocation.siblingIds.length === 1 ? '' : 's'} ·{' '}
+                          {selectedEntityLocation.directChildIds.length} child
+                          {selectedEntityLocation.directChildIds.length === 1 ? '' : 'ren'}
+                        </span>
+                      </button>
+
+                      {miniTreeOpen && (
+                        <div className="mt-1 space-y-0 rounded-lg border border-slate-200/80 bg-white/85 px-2 py-1.5 font-mono text-[9.5px] leading-tight dark:border-slate-800 dark:bg-slate-950/65">
+                          {/* Ancestor rows above self */}
+                          {selectedEntityLocation.parentPath.map((seg, idx) => (
+                            <button
+                              key={`tree-anc-${seg.id}`}
+                              type="button"
+                              onClick={() => handleFollowPeer(seg.id)}
+                              style={{ paddingLeft: `${Math.min(idx, 4) * 10}px` }}
+                              className="flex w-full cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 text-left text-slate-600 transition hover:bg-blue-50/70 hover:text-blue-700 dark:text-slate-300 dark:hover:bg-slate-800/80 dark:hover:text-blue-300"
+                            >
+                              {idx > 0 && (
+                                <span className="shrink-0 text-slate-400 dark:text-slate-600">
+                                  └
+                                </span>
+                              )}
+                              <span
+                                aria-hidden="true"
+                                className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: seg.zoneColor }}
+                              />
+                              <span className="shrink-0 text-[9px] font-bold opacity-65">
+                                L{seg.level}
+                              </span>
+                              <span className="truncate">{seg.shortLabel || seg.name}</span>
+                            </button>
+                          ))}
+
+                          {/* Selected Entity Row ("Here") */}
+                          <div
+                            style={{
+                              paddingLeft: `${Math.min(selectedEntityLocation.parentPath.length, 4) * 10}px`,
+                            }}
+                            className="flex items-center gap-1.5 rounded-md bg-blue-600/12 px-1.5 py-1 font-semibold text-blue-800 ring-1 ring-inset ring-blue-500/35 dark:bg-blue-500/20 dark:text-blue-200"
+                          >
+                            {selectedEntityLocation.parentPath.length > 0 && (
+                              <span className="shrink-0 text-blue-500">├</span>
+                            )}
+                            <span
+                              aria-hidden="true"
+                              className="h-2 w-2 shrink-0 rounded-full ring-2 ring-blue-500/35"
+                              style={{ backgroundColor: selectedEntity.zoneColor }}
+                            />
+                            <span className="shrink-0 text-[9px] font-bold">
+                              L{selectedEntityLocation.level}
+                            </span>
+                            <span className="min-w-0 flex-1 truncate">
+                              {selectedEntity.shortLabel || selectedEntity.name}
+                            </span>
+                            <span className="shrink-0 rounded bg-blue-600 px-1 py-0.2 text-[8.5px] font-bold uppercase text-white">
+                              Here
+                            </span>
+                          </div>
+
+                          {/* Direct children preview beneath self */}
+                          {childEntities.slice(0, 3).map((kid, kIdx) => (
+                            <button
+                              key={`tree-kid-${kid.id}`}
+                              type="button"
+                              onClick={() => handleFollowPeer(kid.id)}
+                              style={{
+                                paddingLeft: `${Math.min(selectedEntityLocation.parentPath.length + 1, 5) * 10}px`,
+                              }}
+                              className="flex w-full cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 text-left text-slate-600 transition hover:bg-blue-50/70 hover:text-blue-700 dark:text-slate-300 dark:hover:bg-slate-800/80 dark:hover:text-blue-300"
+                            >
+                              <span className="shrink-0 text-slate-400 dark:text-slate-600">
+                                {kIdx === Math.min(childEntities.length, 3) - 1 &&
+                                childEntities.length <= 3
+                                  ? '└'
+                                  : '├'}
+                              </span>
+                              <span
+                                aria-hidden="true"
+                                className="h-1.5 w-1.5 shrink-0 rounded-sm"
+                                style={{ backgroundColor: kid.zoneColor }}
+                              />
+                              <span className="truncate">{kid.shortLabel || kid.name}</span>
+                            </button>
+                          ))}
+                          {childEntities.length > 3 && (
+                            <div
+                              style={{
+                                paddingLeft: `${Math.min(selectedEntityLocation.parentPath.length + 1, 5) * 10 + 14}px`,
+                              }}
+                              className="text-[9px] text-slate-400 dark:text-slate-500"
+                            >
+                              +{childEntities.length - 3} more inside
+                            </div>
+                          )}
+
+                          {/* Direct siblings beside self */}
+                          {selectedEntityLocation.siblingIds.length > 0 && (() => {
+                            const shownSibs = showAllSiblings
+                              ? selectedEntityLocation.siblingIds
+                              : selectedEntityLocation.siblingIds.slice(0, 2);
+                            const remainingSibs =
+                              selectedEntityLocation.siblingIds.length - shownSibs.length;
+                            return (
+                              <>
+                                {shownSibs.map((sibId) => {
+                                  const sib = entityById.get(sibId);
+                                  if (!sib) return null;
+                                  return (
+                                    <button
+                                      key={`tree-sib-${sib.id}`}
+                                      type="button"
+                                      onClick={() => handleFollowPeer(sib.id)}
+                                      style={{
+                                        paddingLeft: `${Math.min(selectedEntityLocation.parentPath.length, 4) * 10}px`,
+                                      }}
+                                      className="flex w-full cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 text-left text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800/80 dark:hover:text-slate-200"
+                                    >
+                                      <span className="shrink-0 text-slate-300 dark:text-slate-600">
+                                        ·
+                                      </span>
+                                      <span
+                                        aria-hidden="true"
+                                        className="h-1.5 w-1.5 shrink-0 rounded-full opacity-75"
+                                        style={{ backgroundColor: sib.zoneColor }}
+                                      />
+                                      <span className="truncate">
+                                        {sib.shortLabel || sib.name}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                                {remainingSibs > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowAllSiblings(true)}
+                                    style={{
+                                      paddingLeft: `${Math.min(selectedEntityLocation.parentPath.length, 4) * 10 + 14}px`,
+                                    }}
+                                    className="cursor-pointer text-[9px] font-medium text-blue-600 hover:underline dark:text-blue-400"
+                                  >
+                                    +{remainingSibs} more sibling
+                                    {remainingSibs === 1 ? '' : 's'}
+                                  </button>
+                                )}
+                              </>
+                            );
+                          })()}
+                        </div>
+                      )}
+                    </div>
+                  </section>
+                )}
+
+                {/* Entity Header + Summary */}
+                <section className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-900/70">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
-                      {parentEntity && (
-                        <button
-                          type="button"
-                          onClick={() => handleInspectEntity(parentEntity.id)}
-                          className="mb-1 inline-flex items-center gap-1 rounded-md border border-slate-200/90 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 transition-colors hover:border-blue-400 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-blue-500 dark:hover:text-blue-300"
-                        >
-                          <span
-                            className="h-2 w-2 shrink-0 rounded-sm"
-                            style={{ backgroundColor: parentEntity.zoneColor }}
-                          />
-                          <span className="truncate">{parentEntity.shortLabel || parentEntity.name}</span>
-                          <span>/</span>
-                        </button>
-                      )}
-
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span
-                          className="h-3 w-3 shrink-0 rounded-sm"
+                          className="h-2.5 w-2.5 shrink-0 rounded-sm"
                           style={{ backgroundColor: selectedEntity.zoneColor }}
                         />
-                        <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                        <h2 className="font-display text-[13px] font-semibold leading-snug text-slate-900 dark:text-slate-100">
                           {selectedEntity.name}
                         </h2>
                       </div>
 
-                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                        <span className="rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                      <div className="mt-1 flex flex-wrap items-center gap-1">
+                        <span className="rounded bg-slate-200/80 px-1.5 py-0.2 font-mono text-[9.5px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                           {selectedEntity.category}
                         </span>
                         {selectedEntity.planeTags.map((plane) => (
                           <span
                             key={plane}
-                            className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium"
+                            className="inline-flex items-center gap-1 rounded-full border px-1.5 py-0.2 text-[9.5px] font-medium"
                             title={PLANE_META[plane].description}
                             style={{
                               borderColor: planeTint(plane, 45),
@@ -1098,43 +1519,321 @@ export function InspectorDrawer({
                       <button
                         type="button"
                         onClick={() => onDrillDown(selectedEntity.id)}
-                        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-blue-600 px-2.5 py-1.5 text-xs font-medium text-white shadow-sm transition-colors hover:bg-blue-700"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-blue-600 px-2 py-1 text-[11px] font-medium text-white shadow-sm transition-colors hover:bg-blue-700"
                       >
-                        <ZoomIn className="h-3.5 w-3.5" />
+                        <ZoomIn className="h-3 w-3" />
                         <span>Drill In ({selectedEntityDescendantCount})</span>
                       </button>
                     )}
                   </div>
 
-                  <p className="text-xs font-medium leading-relaxed text-slate-800 dark:text-slate-200">
+                  <p className="line-clamp-2 text-[11.5px] leading-snug text-slate-700 dark:text-slate-300">
                     {selectedEntity.summary}
                   </p>
+                </section>
 
-                  {/* Hardware & Protocol Spec Sheet Grid */}
-                  {selectedEntity.specs && selectedEntity.specs.length > 0 && (
-                    <div className="space-y-1.5 rounded-xl border border-slate-200/90 bg-white/90 p-2.5 dark:border-slate-700/80 dark:bg-slate-950/55">
-                      <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                        <Cpu className="h-3 w-3 text-blue-600 dark:text-blue-400" />
-                        <span>Hardware &amp; Protocol Specs</span>
-                      </div>
-                      <dl className="grid grid-cols-2 gap-1.5">
-                        {selectedEntity.specs.map((spec, idx) => (
+                {/* 2. CONNECTIONS PANEL — All Buses In/Out (incl. Descendants'), Grouped by Destination Domain */}
+                <section
+                  data-inspector-card="connections-panel"
+                  className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/70"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                      <Cable className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                      <span>
+                        Connections ({entityConnections?.all.length ?? 0})
+                      </span>
+                    </div>
+
+                    {entityConnections &&
+                      entityConnections.outgoing.length > 0 &&
+                      entityConnections.incoming.length > 0 && (
+                        <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5 font-mono text-[9.5px] dark:border-slate-700 dark:bg-slate-950">
+                          {(
+                            [
+                              { id: 'all', label: `All ${entityConnections.all.length}` },
+                              { id: 'outbound', label: `Out ${entityConnections.outgoing.length}` },
+                              { id: 'inbound', label: `In ${entityConnections.incoming.length}` },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setConnDirFilter(opt.id)}
+                              className={`cursor-pointer rounded px-1.5 py-0.5 font-semibold transition ${
+                                connDirFilter === opt.id
+                                  ? 'bg-slate-900 text-white dark:bg-blue-600'
+                                  : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                  </div>
+
+                  {!entityConnections || filteredConnectionGroups.length === 0 ? (
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      No external buses cross this block&apos;s boundary.
+                    </p>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {filteredConnectionGroups.map((group) => {
+                        const isCollapsed = Boolean(
+                          collapsedConnDomains[group.remoteRootEntityId],
+                        );
+                        const domainColor = group.remoteRootEntity.zoneColor || '#0284C7';
+                        return (
                           <div
-                            key={`${spec.label}-${idx}`}
-                            className="rounded-lg border border-slate-200/80 bg-slate-50/80 px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-900/80"
+                            key={group.remoteRootEntityId}
+                            data-connection-domain={group.remoteRootEntityId}
+                            className="overflow-hidden rounded-xl border border-slate-200/90 bg-white/95 dark:border-slate-800 dark:bg-slate-950/55"
                           >
-                            <dt className="truncate font-mono text-[9px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                              {spec.label}
-                            </dt>
-                            <dd className="mt-0.5 break-words font-mono text-[11px] font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                              {spec.value}
-                            </dd>
+                            {/* Destination Domain Header */}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCollapsedConnDomains((prev) => ({
+                                  ...prev,
+                                  [group.remoteRootEntityId]: !prev[group.remoteRootEntityId],
+                                }))
+                              }
+                              className="flex w-full cursor-pointer items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/90 px-2.5 py-1.5 text-left transition hover:bg-slate-100/80 dark:border-slate-800/80 dark:bg-slate-900/90 dark:hover:bg-slate-800/80"
+                            >
+                              <div className="flex min-w-0 items-center gap-1.5">
+                                {isCollapsed ? (
+                                  <ChevronRight className="h-3 w-3 shrink-0 text-slate-400" />
+                                ) : (
+                                  <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
+                                )}
+                                <span
+                                  aria-hidden="true"
+                                  className="h-2 w-2 shrink-0 rounded-full"
+                                  style={{ backgroundColor: domainColor }}
+                                />
+                                <span className="truncate font-display text-[11px] font-semibold text-slate-800 dark:text-slate-100">
+                                  {group.remoteRootEntity.shortLabel ||
+                                    group.remoteRootEntity.name}
+                                </span>
+                              </div>
+                              <span className="shrink-0 rounded-full bg-slate-200/80 px-1.5 py-0.2 font-mono text-[9.5px] font-bold tabular-nums text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                {group.items.length}
+                              </span>
+                            </button>
+
+                            {!isCollapsed && (
+                              <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                                {group.items.map((item) => {
+                                  const wireFam = resolveWireStyleFamily(item.bus, theme);
+                                  const dirKey: PortDirection =
+                                    item.direction === 'outbound' ? 'out' : 'in';
+                                  const dirColor = DIRECTION_COLORS[dirKey];
+                                  const tracePortNum = tracePortNumberByBusId.get(item.bus.id);
+                                  const busTitle =
+                                    item.bus.interconnectType ?? item.bus.label;
+                                  const protoTag = item.bus.protocolLayers[0];
+                                  const isFromDescendant =
+                                    item.localEntityId !== selectedEntity.id;
+
+                                  return (
+                                    <div
+                                      key={`${item.direction}:${item.bus.id}`}
+                                      data-connection-bus-id={item.bus.id}
+                                      className="space-y-1.5 px-2.5 py-2 transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-900/60"
+                                      style={{
+                                        borderLeftWidth: '3px',
+                                        borderLeftColor: wireFam.color,
+                                      }}
+                                    >
+                                      {/* Top line: Port # + Direction + Clickable Bus Protocol + Wire Family */}
+                                      <div className="flex items-start justify-between gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleInspectBus(item.bus.id)}
+                                          title={`Select bus: ${item.bus.label}`}
+                                          className="group flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
+                                        >
+                                          {tracePortNum !== undefined && (
+                                            <span
+                                              className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full font-mono text-[9.5px] font-bold tabular-nums text-white"
+                                              style={{ backgroundColor: dirColor }}
+                                              title={`Canvas Trace Port ${tracePortNum}`}
+                                            >
+                                              {tracePortNum}
+                                            </span>
+                                          )}
+                                          <span
+                                            className="inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.2 font-mono text-[9px] font-bold"
+                                            style={{
+                                              backgroundColor: hexToRgba(dirColor, 0.14),
+                                              color: dirColor,
+                                            }}
+                                          >
+                                            {item.direction === 'outbound' ? (
+                                              <ArrowRight className="h-2.5 w-2.5" />
+                                            ) : (
+                                              <ArrowLeft className="h-2.5 w-2.5" />
+                                            )}
+                                            <span>
+                                              {item.direction === 'outbound' ? 'OUT' : 'IN'}
+                                            </span>
+                                          </span>
+                                          <span className="truncate font-mono text-[11px] font-semibold text-slate-900 group-hover:text-blue-700 group-hover:underline dark:text-slate-100 dark:group-hover:text-blue-300">
+                                            {busTitle}
+                                          </span>
+                                        </button>
+
+                                        <span
+                                          className="shrink-0 rounded border px-1.5 py-0.2 font-mono text-[8.5px] font-semibold"
+                                          style={{
+                                            borderColor: hexToRgba(wireFam.color, 0.4),
+                                            backgroundColor: hexToRgba(
+                                              wireFam.color,
+                                              theme === 'dark' ? 0.18 : 0.08,
+                                            ),
+                                            color:
+                                              theme === 'dark' ? '#E2E8F0' : wireFam.color,
+                                          }}
+                                        >
+                                          {wireFam.shortLabel}
+                                        </span>
+                                      </div>
+
+                                      {/* Far Entity + Protocol/Rate + "Go to other end" Action */}
+                                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                        <div className="min-w-0 flex-1 space-y-0.5">
+                                          <div className="flex items-center gap-1 text-[11px]">
+                                            <span
+                                              aria-hidden="true"
+                                              className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                              style={{
+                                                backgroundColor: item.remoteEntity.zoneColor,
+                                              }}
+                                            />
+                                            <span className="truncate font-semibold text-slate-800 dark:text-slate-200">
+                                              {item.remoteEntity.shortLabel ||
+                                                item.remoteEntity.name}
+                                            </span>
+                                            <span className="shrink-0 rounded bg-slate-100 px-1 py-0.2 font-mono text-[8.5px] font-bold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                                              L{item.remoteLocation.level}
+                                            </span>
+                                          </div>
+                                          <div className="flex flex-wrap items-center gap-1 font-mono text-[9.5px] text-slate-500 dark:text-slate-400">
+                                            {protoTag && (
+                                              <span className="truncate max-w-[140px]">
+                                                {protoTag}
+                                              </span>
+                                            )}
+                                            {item.bus.bandwidth && (
+                                              <span className="tabular-nums text-blue-700 dark:text-blue-300">
+                                                · {item.bus.bandwidth}
+                                              </span>
+                                            )}
+                                            {isFromDescendant && (
+                                              <span className="rounded bg-slate-100 px-1 py-0.2 text-[9px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                                via{' '}
+                                                {item.localEntity.shortLabel ||
+                                                  item.localEntity.name}
+                                              </span>
+                                            )}
+                                          </div>
+                                        </div>
+
+                                        <button
+                                          type="button"
+                                          data-connection-goto={item.remoteEntityId}
+                                          onClick={() => handleFollowPeer(item.remoteEntityId)}
+                                          title={`Go to other end: ${item.remoteLocation.fullBreadcrumb}`}
+                                          className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-blue-500/35 bg-blue-50/90 px-2 py-1 font-mono text-[9.5px] font-semibold text-blue-700 transition hover:border-blue-500 hover:bg-blue-600 hover:text-white dark:border-blue-400/35 dark:bg-blue-950/50 dark:text-blue-300 dark:hover:bg-blue-600 dark:hover:text-white"
+                                        >
+                                          <span>Go to other end</span>
+                                          <ArrowRight className="h-2.5 w-2.5" />
+                                        </button>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
                           </div>
-                        ))}
-                      </dl>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Collapsible Internal Interconnects when inspecting a container block */}
+                  {internalInterconnects.length > 0 && (
+                    <div className="border-t border-slate-200/80 pt-2 dark:border-slate-800">
+                      <button
+                        type="button"
+                        onClick={() => setInternalLinksOpen((v) => !v)}
+                        className="flex w-full cursor-pointer items-center justify-between text-[11px] font-semibold text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
+                      >
+                        <span className="inline-flex items-center gap-1">
+                          {internalLinksOpen ? (
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          ) : (
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          )}
+                          <span>Internal Interconnects ({internalInterconnects.length})</span>
+                        </span>
+                      </button>
+
+                      {internalLinksOpen && (
+                        <div className="mt-2 space-y-1.5">
+                          {internalInterconnects.map((bus) => {
+                            const fromEnt = entityById.get(bus.fromEntityId);
+                            const toEnt = entityById.get(bus.toEntityId);
+                            return (
+                              <div
+                                key={bus.id}
+                                className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] dark:border-slate-800 dark:bg-slate-900"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => handleInspectBus(bus.id)}
+                                  className="cursor-pointer font-mono font-semibold text-blue-700 hover:underline dark:text-blue-400"
+                                >
+                                  {bus.interconnectType ?? bus.label}
+                                </button>
+                                <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                                  {fromEnt?.shortLabel ?? bus.fromEntityId} ↔{' '}
+                                  {toEnt?.shortLabel ?? bus.toEntityId}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   )}
                 </section>
+
+                {/* Hardware & Protocol Spec Sheet Grid */}
+                {selectedEntity.specs && selectedEntity.specs.length > 0 && (
+                  <section className="space-y-1.5 rounded-xl border border-slate-200/90 bg-white/90 p-3 dark:border-slate-700/80 dark:bg-slate-950/55">
+                    <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      <Cpu className="h-3 w-3 text-blue-600 dark:text-blue-400" />
+                      <span>Hardware &amp; Protocol Specs</span>
+                    </div>
+                    <dl className="grid grid-cols-2 gap-1.5">
+                      {selectedEntity.specs.map((spec, idx) => (
+                        <div
+                          key={`${spec.label}-${idx}`}
+                          className="rounded-lg border border-slate-200/80 bg-slate-50/80 px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-900/80"
+                        >
+                          <dt className="truncate font-mono text-[9px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            {spec.label}
+                          </dt>
+                          <dd className="mt-0.5 break-words font-mono text-[11px] font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                            {spec.value}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </section>
+                )}
 
                 {/* GOVERNED BY — Clickable Spec Lens Pills */}
                 <section className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/70">
@@ -1188,154 +1887,6 @@ export function InspectorDrawer({
                           </div>
                         );
                       })}
-                    </div>
-                  )}
-                </section>
-
-                {/* PORTS & I/O TRACE (N) — Numbered 1-to-1 with 3D Canvas Badges */}
-                <section className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-900/70">
-                  <div className="flex flex-wrap items-center justify-between gap-1.5">
-                    <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                      <Cable className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-                      <span>Ports &amp; I/O Trace ({directionalPorts.length})</span>
-                    </div>
-                    <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
-                      Click a chip to follow the data
-                    </span>
-                  </div>
-
-                  {directionalPorts.length === 0 ? (
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      No external I/O ports cross this block&apos;s boundary.
-                    </p>
-                  ) : (
-                    <div className="space-y-2">
-                      {directionalPorts.map((port) => {
-                        const dirColor = DIRECTION_COLORS[port.direction];
-                        const dirLabel = PORT_DIR_LABEL[port.direction];
-                        const peerVisibleEnt = entityById.get(port.peerVisibleEntityId) ?? null;
-                        const peerLeafEnt = entityById.get(port.peerEntityId) ?? null;
-                        const peerDisplayName =
-                          peerVisibleEnt?.name ??
-                          peerLeafEnt?.name ??
-                          port.peerVisibleEntityId;
-                        const busTitle = port.bus.interconnectType ?? port.bus.label;
-                        const portSpecs = port.specIds
-                          .map((sid) => specCatalog.byId.get(sid))
-                          .filter((s): s is SpecCatalogEntry => Boolean(s));
-
-                        return (
-                          <div
-                            key={`${port.portNumber}:${port.peerVisibleEntityId}:${port.bus.id}`}
-                            className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-2.5 shadow-xs transition-colors hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900/90 dark:hover:border-slate-700"
-                          >
-                            {/* Top Row: Circular Number Badge + Direction Tag + Clickable Peer Block */}
-                            <div className="flex items-center gap-2">
-                              <span
-                                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-bold tabular-nums text-white shadow-xs"
-                                style={{ backgroundColor: dirColor }}
-                                title={`Port ${port.portNumber} (${dirLabel})`}
-                              >
-                                {port.portNumber}
-                              </span>
-                              <span
-                                className="shrink-0 font-mono text-[11px] font-bold tracking-tight"
-                                style={{ color: dirColor }}
-                              >
-                                {dirLabel}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => handleFollowPeer(port.peerVisibleEntityId)}
-                                title={`Follow data path to ${peerDisplayName}`}
-                                className="min-w-0 flex-1 cursor-pointer truncate text-left text-xs font-semibold text-blue-700 hover:underline dark:text-blue-400"
-                              >
-                                {peerDisplayName}
-                              </button>
-                            </div>
-
-                            {/* Bottom Row: Bus Label + Rate + Governing Spec Chips */}
-                            <div className="flex flex-wrap items-center gap-1.5 pl-7 text-[11px]">
-                              <button
-                                type="button"
-                                onClick={() => handleInspectBus(port.bus.id)}
-                                title={port.bus.label}
-                                className="cursor-pointer font-mono font-medium text-slate-700 hover:text-blue-700 hover:underline dark:text-slate-200 dark:hover:text-blue-300"
-                              >
-                                {busTitle}
-                              </button>
-                              {port.bus.bandwidth && (
-                                <span className="font-mono text-[10.5px] tabular-nums text-slate-500 dark:text-slate-400">
-                                  · {port.bus.bandwidth}
-                                </span>
-                              )}
-                              {port.buses.length > 1 && (
-                                <span
-                                  className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-                                  title={`${port.buses.length} interconnects share this port`}
-                                >
-                                  +{port.buses.length - 1} more
-                                </span>
-                              )}
-                              {portSpecs.map((sp) => (
-                                <SpecChipButton
-                                  key={sp.id}
-                                  spec={sp}
-                                  active={effectiveSpecLensId === sp.id}
-                                  onClick={() => handleSelectSpecLens(sp.id, true)}
-                                />
-                              ))}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {/* Collapsible Internal Interconnects when inspecting a container block */}
-                  {internalInterconnects.length > 0 && (
-                    <div className="border-t border-slate-200/80 pt-2 dark:border-slate-800">
-                      <button
-                        type="button"
-                        onClick={() => setInternalLinksOpen((v) => !v)}
-                        className="flex w-full cursor-pointer items-center justify-between text-[11px] font-semibold text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
-                      >
-                        <span className="inline-flex items-center gap-1">
-                          {internalLinksOpen ? (
-                            <ChevronDown className="h-3.5 w-3.5" />
-                          ) : (
-                            <ChevronRight className="h-3.5 w-3.5" />
-                          )}
-                          <span>Internal Interconnects ({internalInterconnects.length})</span>
-                        </span>
-                      </button>
-
-                      {internalLinksOpen && (
-                        <div className="mt-2 space-y-1.5">
-                          {internalInterconnects.map((bus) => {
-                            const fromEnt = entityById.get(bus.fromEntityId);
-                            const toEnt = entityById.get(bus.toEntityId);
-                            return (
-                              <div
-                                key={bus.id}
-                                className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] dark:border-slate-800 dark:bg-slate-900"
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => handleInspectBus(bus.id)}
-                                  className="cursor-pointer font-mono font-semibold text-blue-700 hover:underline dark:text-blue-400"
-                                >
-                                  {bus.interconnectType ?? bus.label}
-                                </button>
-                                <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
-                                  {fromEnt?.shortLabel ?? bus.fromEntityId} ↔{' '}
-                                  {toEnt?.shortLabel ?? bus.toEntityId}
-                                </span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
                     </div>
                   )}
                 </section>
@@ -1591,16 +2142,24 @@ export function InspectorDrawer({
                         { role: 'To', id: selectedBus.toEntityId },
                       ].map((ep, idx) => {
                         const ent = entityById.get(ep.id);
-                        const parent = ent?.parentId ? entityById.get(ent.parentId) : null;
+                        const epLoc = getEntityLocation(graphIndex, ep.id);
                         const card = (
                           <button
                             type="button"
                             onClick={() => handleFollowPeer(ep.id)}
+                            title={epLoc ? `Jump to ${epLoc.fullBreadcrumb}` : undefined}
                             className="flex min-w-0 cursor-pointer flex-col gap-0.5 rounded-xl border border-slate-200 bg-white p-2.5 text-left transition-colors hover:border-blue-400 hover:bg-blue-50/40 dark:border-slate-700 dark:bg-slate-900 dark:hover:border-blue-500"
                           >
-                            <span className="font-mono text-[9.5px] font-semibold uppercase tracking-wider text-slate-400">
-                              {ep.role}
-                            </span>
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="font-mono text-[9.5px] font-semibold uppercase tracking-wider text-slate-400">
+                                {ep.role}
+                              </span>
+                              {epLoc && (
+                                <span className="rounded bg-slate-100 px-1 py-0.2 font-mono text-[8.5px] font-bold text-slate-500 dark:bg-slate-800 dark:text-sky-300">
+                                  L{epLoc.level}
+                                </span>
+                              )}
+                            </div>
                             <span className="flex min-w-0 items-center gap-1.5">
                               {ent && (
                                 <span
@@ -1612,9 +2171,8 @@ export function InspectorDrawer({
                                 {ent?.shortLabel ?? ent?.name ?? ep.id}
                               </span>
                             </span>
-                            <span className="truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
-                              {parent ? `${parent.shortLabel} · ` : ''}
-                              {ent?.category ?? 'Block'}
+                            <span className="truncate font-mono text-[9.5px] text-slate-500 dark:text-slate-400">
+                              {epLoc?.parentBreadcrumb || ent?.category || 'Block'}
                             </span>
                           </button>
                         );

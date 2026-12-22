@@ -82,6 +82,7 @@ export const entities: Entity[] = [
     category: 'storage-domain',
     planeTags: ['control-admin', 'mutation-fault'],
     parentId: 'nvme-storage-hierarchy',
+    physicalAnchorIds: ['ssd-soc-platform', 'nand-package'],
     zoneColor: '#0891B2',
     iconType: 'FolderTree',
     summary:
@@ -180,6 +181,7 @@ export const entities: Entity[] = [
     category: 'storage-group',
     planeTags: ['control-admin', 'mutation-fault'],
     parentId: 'nvme-domain',
+    physicalAnchorIds: ['ssd-ftl-engine', 'ssd-gc-wear-leveling', 'nand-package'],
     zoneColor: '#0284C7',
     iconType: 'HardDrive',
     summary:
@@ -305,6 +307,7 @@ export const entities: Entity[] = [
     category: 'storage-group',
     planeTags: ['control-admin', 'in-band-data'],
     parentId: 'nvme-endurance-group',
+    physicalAnchorIds: ['ssd-ftl-engine', 'nand-die'],
     zoneColor: '#0D9488',
     iconType: 'Sliders',
     summary:
@@ -456,6 +459,7 @@ export const entities: Entity[] = [
     category: 'namespace-unit',
     planeTags: ['in-band-data', 'control-admin', 'mutation-fault'],
     parentId: 'nvme-nvm-set',
+    physicalAnchorIds: ['ssd-ftl-engine', 'ssd-l2p-mapping-table', 'ssd-dram-write-buffer'],
     zoneColor: '#2563EB',
     iconType: 'Database',
     summary:
@@ -638,6 +642,7 @@ export const entities: Entity[] = [
     category: 'integrity-engine',
     planeTags: ['in-band-data', 'mutation-fault'],
     parentId: 'nvme-namespace',
+    physicalAnchorIds: ['ssd-host-frontend', 'ssd-dram-write-buffer'],
     zoneColor: '#4F46E5',
     iconType: 'ShieldCheck',
     summary:
@@ -752,10 +757,11 @@ export const entities: Entity[] = [
     category: 'placement-subsystem',
     planeTags: ['in-band-data', 'control-admin'],
     parentId: 'nvme-endurance-group',
+    physicalAnchorIds: ['ssd-ftl-engine', 'ssd-embedded-cores', 'ssd-dram-write-buffer'],
     zoneColor: '#059669',
     iconType: 'Workflow',
     summary:
-      'Host-directed data placement framework isolating streams into Reclaim Groups and Reclaim Units',
+      'Host-directed data placement framework (realized by SSD SoC FTL firmware and DRAM state tables) isolating streams into Reclaim Groups and Reclaim Units',
     deepDetails:
       'Endurance-Group-scoped placement architecture eliminating mixed-lifetime write amplification. Enabled via Set Features 1Dh (FDPE=1, FDPCIDX=config index) with no namespaces present, followed by Namespace Management Create supplying a Placement Handle List and Directive Send (DTYPE=00h/02h, ENDIR=1) to enable Data Placement Directive on Write/Copy commands (DTYPE=02h, CDW13.DSPEC=PID). Exposes Logs 20h (Configs), 21h (RUH Usage), 22h (Stats: HBMW/MBMW/MBE), and 23h (Events).',
     visualArchetype: 'controller-asic',
@@ -903,6 +909,7 @@ export const entities: Entity[] = [
     category: 'placement-group',
     planeTags: ['in-band-data', 'control-admin'],
     parentId: 'nvme-fdp-subsystem',
+    physicalAnchorIds: ['nand-die', 'ssd-ftl-engine'],
     zoneColor: '#10B981',
     iconType: 'Grid',
     summary:
@@ -1021,6 +1028,7 @@ export const entities: Entity[] = [
     category: 'placement-handle',
     planeTags: ['in-band-data', 'control-admin', 'mutation-fault'],
     parentId: 'nvme-fdp-reclaim-group',
+    physicalAnchorIds: ['ssd-ftl-engine', 'ssd-dram-write-buffer'],
     zoneColor: '#059669',
     iconType: 'Map',
     summary:
@@ -1156,6 +1164,7 @@ export const entities: Entity[] = [
     category: 'placement-unit',
     planeTags: ['in-band-data', 'mutation-fault'],
     parentId: 'nvme-fdp-ruh',
+    physicalAnchorIds: ['nand-block', 'ssd-ftl-engine'],
     zoneColor: '#10B981',
     iconType: 'Box',
     summary:
@@ -1371,6 +1380,7 @@ export const entities: Entity[] = [
     category: 'command-extension',
     planeTags: ['in-band-data', 'control-admin', 'mutation-fault'],
     parentId: 'nvme-namespace',
+    physicalAnchorIds: ['ssd-ftl-engine', 'ssd-l2p-mapping-table', 'nand-block'],
     zoneColor: '#7C3AED',
     iconType: 'Cpu',
     summary:
@@ -1615,6 +1625,7 @@ export const entities: Entity[] = [
     category: 'coordination-engine',
     planeTags: ['control-admin', 'mutation-fault'],
     parentId: 'nvme-namespace',
+    physicalAnchorIds: ['ssd-embedded-cores', 'ssd-dram-write-buffer'],
     zoneColor: '#D97706',
     iconType: 'Lock',
     summary:

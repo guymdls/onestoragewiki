@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "validate:registry": "vitest run tests/validate-registry.test.ts"
+    "validate:registry": "vitest run tests/validate-registry.test.ts tests/validate-flow-paths.test.ts"
   },
   "dependencies": {
     "elkjs": "^0.9.3",

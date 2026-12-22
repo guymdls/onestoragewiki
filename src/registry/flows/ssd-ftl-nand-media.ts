@@ -53,6 +53,7 @@ export const flows: Flow[] = [
           'nvme-prp-sgl-dma',
           'nvme-namespace',
           'nvme-pi-engine',
+          'ssd-ftl-engine',
         ],
         activeLinkIds: ['bus-ctrl-to-iosq', 'bus-ctrl-to-prp-dma', 'bus-ctrl-to-ns', 'bus-ns-to-pi', 'bus-pi-to-ftl'],
         stateVisualPatches: [
@@ -116,8 +117,8 @@ export const flows: Flow[] = [
         explanation:
           'Host write data passes through on-die SRAM Host FIFO (protected by HFIFO parity) into PLP-backed controller DRAM (protected by Memory Protection ECC, MPECC). Because the starting LBA is aligned to the 4 KiB FTL Indirection Unit (IU), the FTL coalesces full 4 KiB pages into a superpage stripe without read-modify-write penalty.',
         focusEntityId: 'ssd-dram-write-buffer',
-        activeEntityIds: ['ssd-embedded-cores', 'ssd-ftl-engine', 'ssd-dram-write-buffer'],
-        activeLinkIds: ['bus-pi-to-ftl', 'bus-ftl-to-dram'],
+        activeEntityIds: ['nvme-pi-engine', 'ssd-embedded-cores', 'ssd-ftl-engine', 'ssd-dram-write-buffer'],
+        activeLinkIds: ['bus-pi-to-ftl', 'bus-cores-to-ftl', 'bus-ftl-to-dram'],
         stateVisualPatches: [
           {
             targetEntityId: 'ssd-dram-write-buffer',
@@ -196,8 +197,8 @@ export const flows: Flow[] = [
         explanation:
           'When a write I/O starting LBA is unaligned to the FTL Indirection Unit (IU) size, the FTL must stage a read-modify-write merge in MPECC-protected DRAM and increment OCP DSSD SMART-21 (Unaligned I/O, Log C0h Bytes 143:136), increasing internal media bytes written.',
         focusEntityId: 'ssd-ftl-engine',
-        activeEntityIds: ['ssd-ftl-engine', 'ssd-dram-write-buffer', 'ocp-smart-extended-c0'],
-        activeLinkIds: ['bus-ftl-to-dram', 'bus-ctrl-to-smart-c0'],
+        activeEntityIds: ['ssd-dram-write-buffer', 'ssd-ftl-engine', 'nvme-controller', 'ocp-smart-extended-c0'],
+        activeLinkIds: ['bus-ftl-to-dram', 'bus-ctrl-to-ftl', 'bus-ctrl-to-smart-c0'],
         stateVisualPatches: [
           {
             targetEntityId: 'ssd-ftl-engine',
@@ -340,8 +341,8 @@ export const flows: Flow[] = [
         explanation:
           'Because NAND flash cells cannot be overwritten in place without erasing an entire block, the FTL allocates the next sequential superpage inside open Superblock 0x04A, marks the previous physical page invalid in the block metadata bitmap, updates the L2P indirection table (NS1:LBA 0x0002 -> Ch2/Die0/Pln0/Blk4/Pg7), and advances the crash-recovery journal epoch.',
         focusEntityId: 'ssd-l2p-mapping-table',
-        activeEntityIds: ['ssd-ftl-engine', 'ssd-l2p-mapping-table', 'ssd-dram-write-buffer', 'nvme-io-cq'],
-        activeLinkIds: ['bus-ftl-to-l2p', 'bus-ftl-to-dram', 'bus-ctrl-to-iocq'],
+        activeEntityIds: ['ssd-ftl-engine', 'ssd-l2p-mapping-table', 'ssd-dram-write-buffer', 'nvme-controller', 'nvme-io-cq'],
+        activeLinkIds: ['bus-ftl-to-l2p', 'bus-ftl-to-dram', 'bus-ctrl-to-ftl', 'bus-ctrl-to-iocq'],
         stateVisualPatches: [
           {
             targetEntityId: 'ssd-l2p-mapping-table',
@@ -497,8 +498,8 @@ export const flows: Flow[] = [
         explanation:
           'The NAND Channel Controller asserts CE# and streams CLE/ALE/DQ[7:0] + bidirectional DQS transfers across parallel channels, pipelining codewords into per-plane Page Buffers and Cache Registers so multiple planes and interleaved dies overlap ~200 us tPROG array busy intervals.',
         focusEntityId: 'nand-plane',
-        activeEntityIds: ['ssd-nand-channel-ctrl', 'nand-package', 'nand-die', 'nand-plane'],
-        activeLinkIds: ['bus-ldpc-to-nandctrl', 'bus-nandctrl-to-die', 'bus-die-to-plane'],
+        activeEntityIds: ['ssd-ecc-ldpc-engine', 'ssd-nand-channel-ctrl', 'nand-package', 'nand-die', 'nand-plane'],
+        activeLinkIds: ['bus-ldpc-to-nandctrl', 'bus-nandctrl-to-pkg', 'bus-pkg-to-die', 'bus-die-to-plane'],
         stateVisualPatches: [
           {
             targetEntityId: 'nand-package',
@@ -588,8 +589,25 @@ export const flows: Flow[] = [
         explanation:
           'In SLC Cache mode, the controller applies one-shot binary ISPP pulses to program 1 bit per cell into plane-local SLC buffer blocks (Blk 06), achieving low program latency before asynchronously folding closed SLC blocks into dense 3-bit/cell TLC blocks during idle windows (which adds internal folding writes to WAF).',
         focusEntityId: 'nand-plane',
-        activeEntityIds: ['nand-plane', 'nand-block', 'ocp-smart-extended-c0'],
-        activeLinkIds: ['bus-plane-to-block', 'bus-block-to-page', 'bus-ctrl-to-smart-c0'],
+        activeEntityIds: [
+          'ocp-smart-extended-c0',
+          'nvme-controller',
+          'ssd-ftl-engine',
+          'ssd-nand-channel-ctrl',
+          'nand-die',
+          'nand-plane',
+          'nand-block',
+          'nand-page',
+        ],
+        activeLinkIds: [
+          'bus-ctrl-to-smart-c0',
+          'bus-ctrl-to-ftl',
+          'bus-ftl-to-nandctrl',
+          'bus-nandctrl-to-die',
+          'bus-die-to-plane',
+          'bus-plane-to-block',
+          'bus-block-to-page',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'nand-plane',
@@ -661,8 +679,25 @@ export const flows: Flow[] = [
         explanation:
           'To suppress cell-to-cell program interference across tight 8-state TLC Vth windows (ER, P1..P7), the NAND die executes 3-stage Foggy-Fine Incremental Step-Pulse Programming (Binary -> Foggy -> Fine, Vprogram ~16-19 V, dV ~250 mV + Vverify), buffering intermediate bits in plane-local SLC buffers and inhibiting bitlines via SSL once cells pass Vverify.',
         focusEntityId: 'nand-page',
-        activeEntityIds: ['nand-plane', 'nand-block', 'nand-page', 'ocp-smart-extended-c0'],
-        activeLinkIds: ['bus-plane-to-block', 'bus-block-to-page', 'bus-ctrl-to-smart-c0'],
+        activeEntityIds: [
+          'ocp-smart-extended-c0',
+          'nvme-controller',
+          'ssd-ftl-engine',
+          'ssd-nand-channel-ctrl',
+          'nand-die',
+          'nand-plane',
+          'nand-block',
+          'nand-page',
+        ],
+        activeLinkIds: [
+          'bus-ctrl-to-smart-c0',
+          'bus-ctrl-to-ftl',
+          'bus-ftl-to-nandctrl',
+          'bus-nandctrl-to-die',
+          'bus-die-to-plane',
+          'bus-plane-to-block',
+          'bus-block-to-page',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'nand-block',
@@ -806,8 +841,25 @@ export const flows: Flow[] = [
         explanation:
           'As out-of-place writes fragment NAND blocks, erased spare capacity drops relative to overprovisioning OP = (PBA - LBA) / LBA. The GC engine checks SMART-17 % Free Blocks (erased / (erased + waiting-to-erase)) and selects the fragmented victim block with the highest invalid page count to minimize valid-page copy amplification.',
         focusEntityId: 'ssd-gc-wear-leveling',
-        activeEntityIds: ['ssd-gc-wear-leveling', 'ssd-ftl-engine', 'nand-block', 'ocp-smart-extended-c0'],
-        activeLinkIds: ['bus-gc-to-ftl', 'bus-plane-to-block', 'bus-ctrl-to-smart-c0'],
+        activeEntityIds: [
+          'ocp-smart-extended-c0',
+          'nvme-controller',
+          'ssd-ftl-engine',
+          'ssd-gc-wear-leveling',
+          'ssd-nand-channel-ctrl',
+          'nand-die',
+          'nand-plane',
+          'nand-block',
+        ],
+        activeLinkIds: [
+          'bus-ctrl-to-smart-c0',
+          'bus-ctrl-to-ftl',
+          'bus-gc-to-ftl',
+          'bus-ftl-to-nandctrl',
+          'bus-nandctrl-to-die',
+          'bus-die-to-plane',
+          'bus-plane-to-block',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'ssd-gc-wear-leveling',
@@ -880,8 +932,8 @@ export const flows: Flow[] = [
         explanation:
           'When erased usable NAND drops below the critical free-block threshold (or OCP Feature C0h EVTDEF-14 000Dh is injected), SMART-17 falls sharply and the controller preempts background pacing to prioritize foreground GC compaction and block erasure so host writes do not stall.',
         focusEntityId: 'ssd-gc-wear-leveling',
-        activeEntityIds: ['ssd-gc-wear-leveling', 'ssd-ftl-engine', 'ocp-smart-extended-c0'],
-        activeLinkIds: ['bus-gc-to-ftl', 'bus-ctrl-to-smart-c0'],
+        activeEntityIds: ['ssd-gc-wear-leveling', 'ssd-ftl-engine', 'nvme-controller', 'ocp-smart-extended-c0'],
+        activeLinkIds: ['bus-gc-to-ftl', 'bus-ctrl-to-ftl', 'bus-ctrl-to-smart-c0'],
         stateVisualPatches: [
           {
             targetEntityId: 'ssd-gc-wear-leveling',
@@ -928,14 +980,30 @@ export const flows: Flow[] = [
           'Remaining valid pages in the victim block (WL0.C, WL0.M, WL1.M, WL2.L) are read through the LDPC decoder into DRAM to scrub accumulated bit errors. Because the LFSR scrambler is seeded by logical address (LBA), migrated pages skip descramble/rescramble, write to a fresh destination block, atomically update L2P entries, and increment Write Amplification (WAF).',
         focusEntityId: 'ssd-l2p-mapping-table',
         activeEntityIds: [
+          'nand-page',
           'nand-block',
+          'nand-plane',
+          'nand-die',
+          'ssd-nand-channel-ctrl',
           'ssd-ecc-ldpc-engine',
+          'crypto-xts-aes-engine',
           'ssd-dram-write-buffer',
           'ssd-ftl-engine',
           'ssd-l2p-mapping-table',
           'ssd-gc-wear-leveling',
         ],
-        activeLinkIds: ['bus-block-to-page', 'bus-ldpc-to-nandctrl', 'bus-crypto-to-ldpc', 'bus-ftl-to-dram', 'bus-ftl-to-l2p', 'bus-gc-to-ftl'],
+        activeLinkIds: [
+          'bus-block-to-page',
+          'bus-plane-to-block',
+          'bus-die-to-plane',
+          'bus-nandctrl-to-die',
+          'bus-ldpc-to-nandctrl',
+          'bus-crypto-to-ldpc',
+          'bus-dram-to-crypto',
+          'bus-ftl-to-dram',
+          'bus-ftl-to-l2p',
+          'bus-gc-to-ftl',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'ssd-l2p-mapping-table',
@@ -995,8 +1063,25 @@ export const flows: Flow[] = [
         explanation:
           'Once all valid pages are evacuated, the plane row/well controller biases the shared p-well up to Verase (~23 V staircase, max 4 pulses, ~1 ms) with wordlines at 0 V to eject charge via Fowler-Nordheim tunneling, verifies Vth <= 0 V across all columns (0xFF), increments the block P/E counter, and returns the block to the erased spare pool (raising SMART-17).',
         focusEntityId: 'nand-block',
-        activeEntityIds: ['nand-plane', 'nand-block', 'ssd-gc-wear-leveling', 'ocp-smart-extended-c0'],
-        activeLinkIds: ['bus-plane-to-block', 'bus-gc-to-ftl', 'bus-ctrl-to-smart-c0'],
+        activeEntityIds: [
+          'ocp-smart-extended-c0',
+          'nvme-controller',
+          'ssd-ftl-engine',
+          'ssd-gc-wear-leveling',
+          'ssd-nand-channel-ctrl',
+          'nand-die',
+          'nand-plane',
+          'nand-block',
+        ],
+        activeLinkIds: [
+          'bus-ctrl-to-smart-c0',
+          'bus-ctrl-to-ftl',
+          'bus-gc-to-ftl',
+          'bus-ftl-to-nandctrl',
+          'bus-nandctrl-to-die',
+          'bus-die-to-plane',
+          'bus-plane-to-block',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'nand-block',
@@ -1052,8 +1137,23 @@ export const flows: Flow[] = [
         explanation:
           'When erase-cycle gap (max_hot ec - min_cold ec) exceeds Dual-Pool threshold TH=16, the wear-leveling engine migrates static cold data onto the heavily worn hot-pool block and swaps pool memberships (protecting it until hot-pool adjustment at 2*TH=32). Per OCP WRL-1, wear leveling spans the full Endurance Group capacity and updates SMART-11 Min/Max Erase Counts.',
         focusEntityId: 'ssd-gc-wear-leveling',
-        activeEntityIds: ['ssd-gc-wear-leveling', 'ssd-ftl-engine', 'nand-plane', 'ocp-smart-extended-c0'],
-        activeLinkIds: ['bus-gc-to-ftl', 'bus-die-to-plane', 'bus-ctrl-to-smart-c0'],
+        activeEntityIds: [
+          'ocp-smart-extended-c0',
+          'nvme-controller',
+          'ssd-ftl-engine',
+          'ssd-gc-wear-leveling',
+          'ssd-nand-channel-ctrl',
+          'nand-die',
+          'nand-plane',
+        ],
+        activeLinkIds: [
+          'bus-ctrl-to-smart-c0',
+          'bus-ctrl-to-ftl',
+          'bus-gc-to-ftl',
+          'bus-ftl-to-nandctrl',
+          'bus-nandctrl-to-die',
+          'bus-die-to-plane',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'ssd-gc-wear-leveling',
@@ -1127,8 +1227,25 @@ export const flows: Flow[] = [
         explanation:
           'Under OCP DSSD BKGND-1..3, the controller continuously refreshes valid blocks while powered on (not only at idle) and tracks read-disturb counters. Temperature sensors sampled every few milliseconds drive an Arrhenius acceleration model alongside block P/E age to shorten refresh deadlines when operating hot, logging non-GC/non-WL reallocations in SMART-10.',
         focusEntityId: 'ssd-gc-wear-leveling',
-        activeEntityIds: ['ssd-gc-wear-leveling', 'nand-block', 'ocp-smart-extended-c0'],
-        activeLinkIds: ['bus-gc-to-ftl', 'bus-plane-to-block', 'bus-ctrl-to-smart-c0'],
+        activeEntityIds: [
+          'ocp-smart-extended-c0',
+          'nvme-controller',
+          'ssd-ftl-engine',
+          'ssd-gc-wear-leveling',
+          'ssd-nand-channel-ctrl',
+          'nand-die',
+          'nand-plane',
+          'nand-block',
+        ],
+        activeLinkIds: [
+          'bus-ctrl-to-smart-c0',
+          'bus-ctrl-to-ftl',
+          'bus-gc-to-ftl',
+          'bus-ftl-to-nandctrl',
+          'bus-nandctrl-to-die',
+          'bus-die-to-plane',
+          'bus-plane-to-block',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'ssd-gc-wear-leveling',
@@ -1200,8 +1317,8 @@ export const flows: Flow[] = [
         explanation:
           'To avoid remapping write amplification when retention SILC shifts cells left, the controller reads the wordline, ECC-corrects bit errors, checks that right-shift error count is below threshold, and applies Verify-ISPP (V-ISPP) pulses only to the <1% of cells whose Vth fell below target—restoring charge in place without erasing the block.',
         focusEntityId: 'nand-page',
-        activeEntityIds: ['ssd-ecc-ldpc-engine', 'nand-block', 'nand-page'],
-        activeLinkIds: ['bus-ldpc-to-nandctrl', 'bus-block-to-page'],
+        activeEntityIds: ['ssd-ecc-ldpc-engine', 'ssd-nand-channel-ctrl', 'nand-die', 'nand-plane', 'nand-block', 'nand-page'],
+        activeLinkIds: ['bus-ldpc-to-nandctrl', 'bus-nandctrl-to-die', 'bus-die-to-plane', 'bus-plane-to-block', 'bus-block-to-page'],
         stateVisualPatches: [
           {
             targetEntityId: 'nand-page',
@@ -1244,8 +1361,25 @@ export const flows: Flow[] = [
         explanation:
           'When right-shift/read-disturb errors exceed in-place tolerance (or in remapping-refresh mode), the controller reads and ECC-corrects the block, writes clean pages to a fresh block (incrementing SMART-10), retires any erase/program-failed Growth Bad Block (GBB) to a same-plane reserved block (updating SMART-3/4/52), and yields immediately to incoming host I/O.',
         focusEntityId: 'nand-plane',
-        activeEntityIds: ['ssd-embedded-cores', 'ssd-l2p-mapping-table', 'nand-plane', 'ocp-smart-extended-c0'],
-        activeLinkIds: ['bus-ftl-to-l2p', 'bus-die-to-plane', 'bus-ctrl-to-smart-c0'],
+        activeEntityIds: [
+          'ocp-smart-extended-c0',
+          'nvme-controller',
+          'ssd-embedded-cores',
+          'ssd-ftl-engine',
+          'ssd-l2p-mapping-table',
+          'ssd-nand-channel-ctrl',
+          'nand-die',
+          'nand-plane',
+        ],
+        activeLinkIds: [
+          'bus-ctrl-to-smart-c0',
+          'bus-ctrl-to-ftl',
+          'bus-cores-to-ftl',
+          'bus-ftl-to-l2p',
+          'bus-ftl-to-nandctrl',
+          'bus-nandctrl-to-die',
+          'bus-die-to-plane',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'nand-plane',
@@ -1369,12 +1503,22 @@ export const flows: Flow[] = [
         activeEntityIds: [
           'nvme-io-sq',
           'nvme-controller',
+          'nvme-namespace',
+          'nvme-pi-engine',
           'ssd-embedded-cores',
           'ssd-ftl-engine',
           'ssd-l2p-mapping-table',
           'ssd-dram-write-buffer',
         ],
-        activeLinkIds: ['bus-ctrl-to-iosq', 'bus-ctrl-to-ns', 'bus-ns-to-pi', 'bus-pi-to-ftl', 'bus-ftl-to-l2p', 'bus-ftl-to-dram'],
+        activeLinkIds: [
+          'bus-ctrl-to-iosq',
+          'bus-ctrl-to-ns',
+          'bus-ns-to-pi',
+          'bus-pi-to-ftl',
+          'bus-cores-to-ftl',
+          'bus-ftl-to-l2p',
+          'bus-ftl-to-dram',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'ssd-l2p-mapping-table',
@@ -1581,8 +1725,27 @@ export const flows: Flow[] = [
         explanation:
           'When hard decoding fails due to retention SILC charge loss, Vth distributions have shifted left to lower voltages. The channel controller steps Vref downward (-1*dV, -2*dV) from the block Vinitial upper bound—or invokes Disparity-Based Binary Search (locating 50% LSB=0 at Vb then 25% ER/P3 at Va/Vc) to bring raw BER back inside ECC range—and updates the block Vopt cache.',
         focusEntityId: 'ssd-nand-channel-ctrl',
-        activeEntityIds: ['ssd-ecc-ldpc-engine', 'ssd-nand-channel-ctrl', 'nand-page', 'ocp-smart-extended-c0'],
-        activeLinkIds: ['bus-ldpc-to-nandctrl', 'bus-nandctrl-to-die', 'bus-block-to-page', 'bus-ctrl-to-smart-c0'],
+        activeEntityIds: [
+          'nand-page',
+          'nand-block',
+          'nand-plane',
+          'nand-die',
+          'ssd-nand-channel-ctrl',
+          'ssd-ecc-ldpc-engine',
+          'ssd-ftl-engine',
+          'nvme-controller',
+          'ocp-smart-extended-c0',
+        ],
+        activeLinkIds: [
+          'bus-block-to-page',
+          'bus-plane-to-block',
+          'bus-die-to-plane',
+          'bus-nandctrl-to-die',
+          'bus-ldpc-to-nandctrl',
+          'bus-ftl-to-nandctrl',
+          'bus-ctrl-to-ftl',
+          'bus-ctrl-to-smart-c0',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'ssd-nand-channel-ctrl',
@@ -1658,8 +1821,21 @@ export const flows: Flow[] = [
         explanation:
           'When intense read traffic causes Vpass read-disturb errors (shifting low-voltage ER and P1 cells upward to higher Vth), the channel controller applies a positive Read-Retry offset (+1*dV) to re-center the lower state intersection and flags the block for read-reclaim mitigation.',
         focusEntityId: 'ssd-nand-channel-ctrl',
-        activeEntityIds: ['ssd-ecc-ldpc-engine', 'ssd-nand-channel-ctrl', 'ssd-gc-wear-leveling', 'ocp-smart-extended-c0'],
-        activeLinkIds: ['bus-ldpc-to-nandctrl', 'bus-gc-to-ftl', 'bus-ctrl-to-smart-c0'],
+        activeEntityIds: [
+          'ssd-ecc-ldpc-engine',
+          'ssd-nand-channel-ctrl',
+          'ssd-ftl-engine',
+          'ssd-gc-wear-leveling',
+          'nvme-controller',
+          'ocp-smart-extended-c0',
+        ],
+        activeLinkIds: [
+          'bus-ldpc-to-nandctrl',
+          'bus-ftl-to-nandctrl',
+          'bus-gc-to-ftl',
+          'bus-ctrl-to-ftl',
+          'bus-ctrl-to-smart-c0',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'ssd-nand-channel-ctrl',
@@ -1724,8 +1900,8 @@ export const flows: Flow[] = [
         explanation:
           'Unlike BCH (which jumps to NAC or XOR after hard retries), LDPC degrades gracefully via Soft-Decision Levels 1..N (~80 us/level). Reading the page at mutual-information-optimized Vref offsets divides the Vth region into finer bins (R0..R2 at Level 1, R0..R3 at Level 2), assigning manufacturer-calibrated Log-Likelihood Ratios (LLR) so Belief Propagation converges below 10^-9 CWER.',
         focusEntityId: 'ssd-ecc-ldpc-engine',
-        activeEntityIds: ['ssd-nand-channel-ctrl', 'ssd-ecc-ldpc-engine', 'nand-page'],
-        activeLinkIds: ['bus-ldpc-to-nandctrl', 'bus-block-to-page'],
+        activeEntityIds: ['nand-page', 'nand-block', 'nand-plane', 'nand-die', 'ssd-nand-channel-ctrl', 'ssd-ecc-ldpc-engine'],
+        activeLinkIds: ['bus-block-to-page', 'bus-plane-to-block', 'bus-die-to-plane', 'bus-nandctrl-to-die', 'bus-ldpc-to-nandctrl'],
         stateVisualPatches: [
           {
             targetEntityId: 'ssd-nand-channel-ctrl',
@@ -1809,8 +1985,23 @@ export const flows: Flow[] = [
         explanation:
           'When all soft LDPC levels fail (CWER trapping-set or severe GBB failure), Stage 3 invokes Superpage-Level Parity Recovery (~10 ms): the controller reads the sibling pages in plane p across all (c * d) - 1 dies of the superpage including the parity die (LUN7), XOR-reconstructs the failed codeword, increments OCP SMART-5 (XOR Recovery Count), and schedules block relocation.',
         focusEntityId: 'nand-package',
-        activeEntityIds: ['ssd-ecc-ldpc-engine', 'ssd-nand-channel-ctrl', 'nand-package', 'ocp-smart-extended-c0'],
-        activeLinkIds: ['bus-ldpc-to-nandctrl', 'bus-nandctrl-to-die', 'bus-ctrl-to-smart-c0'],
+        activeEntityIds: [
+          'nand-die',
+          'nand-package',
+          'ssd-nand-channel-ctrl',
+          'ssd-ecc-ldpc-engine',
+          'ssd-ftl-engine',
+          'nvme-controller',
+          'ocp-smart-extended-c0',
+        ],
+        activeLinkIds: [
+          'bus-pkg-to-die',
+          'bus-nandctrl-to-pkg',
+          'bus-ldpc-to-nandctrl',
+          'bus-ftl-to-nandctrl',
+          'bus-ctrl-to-ftl',
+          'bus-ctrl-to-smart-c0',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'nand-package',
@@ -1884,8 +2075,21 @@ export const flows: Flow[] = [
         explanation:
           'If RRL=15 Fast Fail aborts retries early, or if XOR parity is disabled / multiple dies in the same superpage fail simultaneously, the controller increments OCP SMART-6 (Uncorrectable Read Error Count, Log C0h Bytes 63:56), logs Error Information (Log 01h), and completes the NVMe Read CQE with Media Error: Unrecovered Read Error (SCT=02h, SC=81h).',
         focusEntityId: 'ssd-ecc-ldpc-engine',
-        activeEntityIds: ['ssd-ecc-ldpc-engine', 'ocp-smart-extended-c0', 'nvme-controller', 'nvme-io-cq'],
-        activeLinkIds: ['bus-ctrl-to-smart-c0', 'bus-ctrl-to-iocq'],
+        activeEntityIds: [
+          'ssd-ecc-ldpc-engine',
+          'ssd-nand-channel-ctrl',
+          'ssd-ftl-engine',
+          'nvme-controller',
+          'ocp-smart-extended-c0',
+          'nvme-io-cq',
+        ],
+        activeLinkIds: [
+          'bus-ldpc-to-nandctrl',
+          'bus-ftl-to-nandctrl',
+          'bus-ctrl-to-ftl',
+          'bus-ctrl-to-smart-c0',
+          'bus-ctrl-to-iocq',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'ssd-ecc-ldpc-engine',
@@ -1963,12 +2167,23 @@ export const flows: Flow[] = [
           'ssd-ecc-ldpc-engine',
           'crypto-xts-aes-engine',
           'ssd-dram-write-buffer',
+          'ssd-ftl-engine',
           'nvme-pi-engine',
-          'nvme-prp-sgl-dma',
+          'nvme-namespace',
           'nvme-controller',
+          'nvme-prp-sgl-dma',
           'nvme-io-cq',
         ],
-        activeLinkIds: ['bus-crypto-to-ldpc', 'bus-dram-to-crypto', 'bus-ftl-to-dram', 'bus-ctrl-to-prp-dma', 'bus-ctrl-to-iocq'],
+        activeLinkIds: [
+          'bus-crypto-to-ldpc',
+          'bus-dram-to-crypto',
+          'bus-ftl-to-dram',
+          'bus-pi-to-ftl',
+          'bus-ns-to-pi',
+          'bus-ctrl-to-ns',
+          'bus-ctrl-to-prp-dma',
+          'bus-ctrl-to-iocq',
+        ],
         stateVisualPatches: [
           {
             targetEntityId: 'crypto-xts-aes-engine',

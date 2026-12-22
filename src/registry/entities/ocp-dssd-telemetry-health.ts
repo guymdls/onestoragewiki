@@ -108,6 +108,7 @@ export const entities: Entity[] = [
     iconType: 'activity',
     summary:
       'Structures host/controller-initiated telemetry into Data Areas 1–4 (including OCP 2.8 human-readable Areas 3–4) with Profiles & Reason ID.',
+    physicalAnchorIds: ['ssd-embedded-cores', 'ssd-dram-write-buffer'],
     visualArchetype: 'controller-asic',
     specs: [
       { label: 'Logs & Control', value: 'Log 07h / 08h · FID C8h' },
@@ -234,6 +235,7 @@ export const entities: Entity[] = [
     iconType: 'table',
     summary:
       'Standardized Statistic Descriptors (STATI), Context Descriptors (FDP, Queue, Namespace, Controller), and Log C9h string decode mappings.',
+    physicalAnchorIds: ['ssd-dram-write-buffer', 'ssd-embedded-cores'],
     visualArchetype: 'register-bank',
     specs: [
       { label: 'Descriptor Hdr', value: '8B STATF (ID + Info + NSID)' },
@@ -332,6 +334,7 @@ export const entities: Entity[] = [
     iconType: 'list-ordered',
     summary:
       'Ordered FIFO event rings across Event Classes paired with ASCII decode tables in Log Page C9h.',
+    physicalAnchorIds: ['ssd-dram-write-buffer', 'nand-package'],
     visualArchetype: 'queue-ring',
     specs: [
       { label: 'Event Rings', value: 'Up to 16 Independent FIFOs' },
@@ -438,6 +441,7 @@ export const entities: Entity[] = [
     iconType: 'gauge',
     summary:
       'Measures SQ-fetch-to-CQ-post command latency outliers across 4 programmable threshold buckets.',
+    physicalAnchorIds: ['ssd-host-frontend', 'ssd-embedded-cores'],
     visualArchetype: 'controller-asic',
     specs: [
       { label: 'Control & Logs', value: 'FID C5h · Log C3h / CAh' },
@@ -569,6 +573,7 @@ export const entities: Entity[] = [
     iconType: 'grid',
     summary:
       'Real-time saturating Read/Write/Deallocate counters with Measured Latency & Timestamp per bucket.',
+    physicalAnchorIds: ['ssd-dram-write-buffer', 'ssd-host-frontend'],
     visualArchetype: 'register-bank',
     specs: [
       { label: 'Counter Matrix', value: '4 Buckets × 3 Ops (32b Sat)' },
@@ -642,6 +647,7 @@ export const entities: Entity[] = [
     iconType: 'database',
     summary:
       'Timer-latched snapshot buckets read via Log C3h alongside human-readable Latency Monitor Debug Telemetry Log CAh.',
+    physicalAnchorIds: ['ssd-dram-write-buffer', 'nand-package'],
     visualArchetype: 'register-bank',
     specs: [
       { label: 'Static Region', value: 'Log C3h Bytes 425:240' },
@@ -721,6 +727,7 @@ export const entities: Entity[] = [
     iconType: 'layers',
     summary:
       'Collection of mandatory OCP DSSD diagnostic, capability, component, and audit log pages.',
+    physicalAnchorIds: ['ssd-embedded-cores', 'nand-package'],
     visualArchetype: 'register-bank',
     specs: [
       { label: 'Vendor Log IDs', value: 'C0h–CBh (C2h Obsolete)' },
@@ -825,6 +832,7 @@ export const entities: Entity[] = [
     iconType: 'hard-drive',
     summary:
       '512B OCP health log: Media Units, Bad NAND Blocks, PCIe Corr/Uncorr errors, PLP Capacitor Health, Thermal Throttling.',
+    physicalAnchorIds: ['ssd-embedded-cores', 'nand-package'],
     visualArchetype: 'register-bank',
     specs: [
       { label: 'Size & Version', value: '512 Bytes · Version 0007h' },
@@ -927,6 +935,7 @@ export const entities: Entity[] = [
     iconType: 'alert-triangle',
     summary:
       'Drives host-initiated Admin/I/O Error Recovery Tests and reports Panic/Assert Reset Actions & Core Dump status.',
+    physicalAnchorIds: ['ssd-embedded-cores', 'ssd-nor-spi-boot'],
     visualArchetype: 'register-bank',
     specs: [
       { label: 'Size & Version', value: '512 Bytes · Version 0004h' },
@@ -1061,6 +1070,7 @@ export const entities: Entity[] = [
     iconType: 'chip',
     summary:
       'Reports DSSD capabilities (C4h), Unsupported Reqs (C5h), ASIC/PMIC/DRAM/NAND lot IDs (C6h), TCG Config (C7h), Admin Cmd History (CBh).',
+    physicalAnchorIds: ['ssd-embedded-cores', 'ssd-nor-spi-boot'],
     visualArchetype: 'register-bank',
     specs: [
       { label: 'Capability Logs', value: 'C4h Caps (4K) · C5h Unsupp' },
@@ -1172,6 +1182,7 @@ export const entities: Entity[] = [
     iconType: 'shield-check',
     summary:
       'Enforces UBER/AFR, holdup energy, thermal limits, and form-factor power envelopes (M.2, E1.S, E1.L, E3, U.2/U.3, E2).',
+    physicalAnchorIds: ['ssd-pmic-plp-hw', 'ssd-soc-platform'],
     visualArchetype: 'capacitor-pmic',
     specs: [
       { label: 'UBER & AFR', value: '< 1e-18 · <= 0.35% AFR (50°C)' },
@@ -1258,6 +1269,7 @@ export const entities: Entity[] = [
     iconType: 'battery-charging',
     summary:
       'Monitors capacitor margin energy every 15 min; transitions to Write-Through or Read-Only mode on failure.',
+    physicalAnchorIds: ['ssd-pmic-plp-hw'],
     visualArchetype: 'capacitor-pmic',
     specs: [
       { label: 'Check Cadence', value: '15 min Default (FID C6h 000Fh)' },
@@ -1345,6 +1357,7 @@ export const entities: Entity[] = [
     iconType: 'thermometer',
     summary:
       'Tracks composite/ASIC/NAND temperatures against TMT1/TMT2 thresholds and triggers graceful throttling or thermal shutdown.',
+    physicalAnchorIds: ['ssd-pmic-plp-hw', 'ssd-embedded-cores'],
     visualArchetype: 'controller-asic',
     specs: [
       { label: 'Throttle Entry', value: 'WCTEMP 77°C (015Eh)' },
@@ -1446,6 +1459,7 @@ export const entities: Entity[] = [
     iconType: 'zap',
     summary:
       'Injects deterministic media, PCIe, panic, PLP, and thermal faults with recovery/notification types for validation.',
+    physicalAnchorIds: ['ssd-embedded-cores'],
     visualArchetype: 'controller-asic',
     specs: [
       { label: 'Control FID', value: 'Set/Get Features C0h (4 KiB)' },
@@ -1555,6 +1569,7 @@ export const entities: Entity[] = [
     iconType: 'disc',
     summary:
       'Manages hitless Firmware Image Download/Commit (CA=0..3), Persistent Event Log FW history, and Factory Default restore.',
+    physicalAnchorIds: ['ssd-nor-spi-boot', 'nand-package'],
     visualArchetype: 'register-bank',
     specs: [
       { label: 'Slot Capacity', value: '2–7 R/W Redundant Slots' },

@@ -88,6 +88,7 @@ export const entities: Entity[] = [
     iconType: 'server',
     summary:
       'Executes NVMe-MI Control Primitives, MI Command Set, Tunneled NVMe Admin Commands, and PCIe Config Read',
+    physicalAnchorIds: ['ssd-embedded-cores', 'ssd-soc-platform'],
     visualArchetype: 'bmc-module',
     specs: [
       { label: 'MCTP Msg Type', value: 'MT = 4h (NVMe-MI Rev 2.2)' },
@@ -275,6 +276,7 @@ export const entities: Entity[] = [
     iconType: 'network',
     summary:
       'Packetizes NVMe-MI/SPDM messages over MCTP (100/400kHz SMBus 250B MTU or PCIe VDM MPS) with CRC-32C MIC',
+    physicalAnchorIds: ['ssd-host-frontend', 'pcie-edsff-connector'],
     visualArchetype: 'connector-phy',
     specs: [
       { label: '2-Wire Binding', value: 'SMBus 400 kHz / 1 MHz @ 3Ah' },
@@ -435,6 +437,7 @@ export const entities: Entity[] = [
     iconType: 'database',
     summary:
       'Exposes Vital Product Data (VPD) and 32B SMBus Appendix A status even when main PCIe link is down',
+    physicalAnchorIds: ['ssd-nor-spi-boot', 'pcie-edsff-connector'],
     visualArchetype: 'register-bank',
     specs: [
       { label: 'FRU I2C Addr', value: 'A6h (SSD) / A4h (Carrier)' },
@@ -554,6 +557,7 @@ export const entities: Entity[] = [
     iconType: 'activity',
     summary:
       'Manages ME Buffer Read/Write, Persistent Data Area (PDA), and Asynchronous Event Messages (AEM) to BMC',
+    physicalAnchorIds: ['ssd-dram-write-buffer', 'nand-package'],
     visualArchetype: 'queue-ring',
     specs: [
       { label: 'ME Buffer Ops', value: 'Opcodes 0Ah Read / 0Bh Write' },
@@ -687,6 +691,7 @@ export const entities: Entity[] = [
     iconType: 'shield',
     summary:
       'Implements TCG Core 2.01 / Opal 2.30 over NVMe Security Send/Receive (Protocols 01h/02h)',
+    physicalAnchorIds: ['ssd-embedded-cores', 'crypto-xts-aes-engine'],
     visualArchetype: 'security-hsm',
     specs: [
       { label: 'NVMe Opcodes', value: '81h Sec Send / 82h Sec Recv' },
@@ -752,6 +757,7 @@ export const entities: Entity[] = [
     iconType: 'workflow',
     summary:
       'Handles Level 0 Discovery, ComID allocation, Sync/Async packet framing, and SP session state machines',
+    physicalAnchorIds: ['ssd-embedded-cores', 'ssd-dram-write-buffer'],
     visualArchetype: 'controller-asic',
     specs: [
       { label: 'Static ComIDs', value: '0001h L0 Disc · 0004h TPER_RESET' },
@@ -864,6 +870,7 @@ export const entities: Entity[] = [
     iconType: 'key',
     summary:
       'Owns SP lifecycle (Issued/Manufactured), SID/PSID authorities, Activate(LockingSP), and Revert/RevertSP',
+    physicalAnchorIds: ['ssd-embedded-cores', 'ssd-nor-spi-boot'],
     visualArchetype: 'security-hsm',
     specs: [
       { label: 'Admin SP UID', value: '00 00 02 05 00 00 00 01' },
@@ -995,6 +1002,7 @@ export const entities: Entity[] = [
     iconType: 'lock',
     summary:
       'Enforces per-namespace Locking Ranges (16+ per NS), Read/WriteLockEnabled, MBR Shadow, and Cryptographic Erase',
+    physicalAnchorIds: ['crypto-xts-aes-engine', 'ssd-embedded-cores'],
     visualArchetype: 'security-hsm',
     specs: [
       { label: 'Locking SP UID', value: '00 00 02 05 00 00 00 02' },
@@ -1112,6 +1120,7 @@ export const entities: Entity[] = [
     iconType: 'key-round',
     summary:
       'Encrypts/decrypts user data inline at wire speed using per-band MEK or NVMe Key-Per-I/O keys (FIPS 140)',
+    physicalAnchorIds: ['ssd-axi-noc-crossbar', 'ssd-nand-channel-ctrl'],
     visualArchetype: 'security-hsm',
     specs: [
       { label: 'Cipher Engine', value: 'XTS-AES-256/512 · AES-GCM-256' },
@@ -1353,6 +1362,7 @@ export const entities: Entity[] = [
     iconType: 'cpu',
     summary:
       'CNSA 2.0 immutable ROM RoT, DICE measurement chain, and dual-bank SPDM 1.4 device/FW attestation over DOE/MCTP',
+    physicalAnchorIds: ['ssd-nor-spi-boot', 'ssd-embedded-cores'],
     visualArchetype: 'security-hsm',
     specs: [
       { label: 'Hardware RoT', value: 'Immutable ROM CRTM + TCG DICE' },
@@ -1494,6 +1504,7 @@ export const entities: Entity[] = [
     iconType: 'alert-triangle',
     summary:
       'Enforces OOB/In-band Command & Feature Lockdown and multi-phase Sanitize (Block/Crypto/Overwrite + Log 81h)',
+    physicalAnchorIds: ['ssd-host-frontend', 'ssd-embedded-cores'],
     visualArchetype: 'security-hsm',
     specs: [
       { label: 'Lockdown Cmd', value: 'Opcode 24h · Log Page 14h' },

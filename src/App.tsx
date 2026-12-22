@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo } from 'react';
 import { AlertTriangle, PanelRightOpen } from 'lucide-react';
+import { FlowPathCanvas } from './components/flow';
 import { IsoCanvas } from './components/iso';
 import {
   FlowPickerModal,
@@ -68,6 +69,7 @@ export function App() {
   const stepIndex = useAtlasStore((s) => s.stepIndex);
   const isPlaying = useAtlasStore((s) => s.isPlaying);
   const playbackSpeed = useAtlasStore((s) => s.playbackSpeed);
+  const flowViewMode = useAtlasStore((s) => s.flowViewMode);
   const flowContextMode = useAtlasStore((s) => s.flowContextMode);
   const hideInactiveFlowWires = useAtlasStore((s) => s.hideInactiveFlowWires);
   const flowAutoFramePaused = useAtlasStore((s) => s.flowAutoFramePaused);
@@ -101,6 +103,7 @@ export function App() {
   const setLayoutMode = useAtlasStore((s) => s.setLayoutMode);
   const setLayoutLevel = useAtlasStore((s) => s.setLayoutLevel);
   const locateEntityOnCanvas = useAtlasStore((s) => s.locateEntityOnCanvas);
+  const showEntityInMap = useAtlasStore((s) => s.showEntityInMap);
   const zoomOut = useAtlasStore((s) => s.zoomOut);
   const selectEntity = useAtlasStore((s) => s.selectEntity);
   const selectBus = useAtlasStore((s) => s.selectBus);
@@ -122,6 +125,7 @@ export function App() {
   const prevStep = useAtlasStore((s) => s.prevStep);
   const togglePlay = useAtlasStore((s) => s.togglePlay);
   const setPlaybackSpeed = useAtlasStore((s) => s.setPlaybackSpeed);
+  const setFlowViewMode = useAtlasStore((s) => s.setFlowViewMode);
   const setFlowContextMode = useAtlasStore((s) => s.setFlowContextMode);
   const setHideInactiveFlowWires = useAtlasStore((s) => s.setHideInactiveFlowWires);
   const setFlowAutoFramePaused = useAtlasStore((s) => s.setFlowAutoFramePaused);
@@ -197,6 +201,10 @@ export function App() {
 
   const handleFollowPeerEntity = useCallback((entityId: string) => {
     const state = useAtlasStore.getState();
+    if (state.activeFlowId && state.flowViewMode === 'path') {
+      state.locateEntityOnCanvas(entityId);
+      return;
+    }
     const visibleIds = getVisibleEntityIdsForView(
       state.entities,
       state.zoomEntityId,
@@ -377,8 +385,8 @@ export function App() {
         onGoForward={goForward}
       />
 
-      {/* Spec Lens Bar & I/O Trace Legend (below TopBar in 3D Iso view) */}
-      {viewMode === 'iso' && (
+      {/* Spec Lens Bar & I/O Trace Legend (below TopBar in 3D Map view; hidden in Flow Path View for clean swimlane canvas) */}
+      {viewMode === 'iso' && !(activeFlow && flowViewMode === 'path') && (
         <SpecLensBar
           specCatalog={specCatalog}
           activeSpecLensId={activeSpecLensId}
@@ -409,7 +417,33 @@ export function App() {
       {/* Middle Workspace Split: Left 65% Canvas/Micro, Right 35% Inspector */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
         <main className="relative min-h-0 flex-1 overflow-hidden">
-          {viewMode === 'iso' ? (
+          {viewMode === 'iso' && activeFlow && flowViewMode === 'path' ? (
+            <FlowPathCanvas
+              entities={entities}
+              buses={buses}
+              flow={activeFlow}
+              activeStep={currentStep}
+              stepIndex={stepIndex}
+              triggerPath={triggerPath}
+              paramValues={paramValues}
+              selectedEntityId={selectedEntityId}
+              selectedLinkId={selectedBusId}
+              mutatedEntityIds={mutatedEntityIds}
+              theme={theme}
+              livePacketsActive={livePacketsActive}
+              showLegend={showLegend}
+              flowAutoFramePaused={flowAutoFramePaused}
+              recenterFlowNonce={recenterFlowNonce}
+              fitAllNonce={fitAllNonce}
+              zoomToFocusNonce={zoomToFocusNonce}
+              onSetShowLegend={setShowLegend}
+              onSelectEntity={selectEntity}
+              onSelectLink={selectBus}
+              onShowInMap={showEntityInMap}
+              onManualPanPause={handleManualPanPause}
+              onResetCadView={resetCadView}
+            />
+          ) : viewMode === 'iso' ? (
             <IsoCanvas
               entities={entities}
               buses={buses}
@@ -467,6 +501,7 @@ export function App() {
               flowAutoFramePaused={flowAutoFramePaused}
               recenterFlowNonce={recenterFlowNonce}
               onManualPanPause={handleManualPanPause}
+              onRecenterFlow={triggerRecenterFlow}
               showLegend={showLegend}
               onSetShowLegend={setShowLegend}
               canGoBack={canGoBack}
@@ -498,7 +533,11 @@ export function App() {
             <button
               type="button"
               onClick={() => setInspectorOpen(true)}
-              className="absolute right-3 top-3 z-20 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white/95 px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-md backdrop-blur-md hover:bg-slate-50 dark:border-slate-700 dark:bg-[#0F172A]/95 dark:text-slate-200 dark:hover:bg-slate-800"
+              className={`absolute right-3 z-20 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white/95 px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-md backdrop-blur-md hover:bg-slate-50 dark:border-slate-700 dark:bg-[#0F172A]/95 dark:text-slate-200 dark:hover:bg-slate-800 ${
+                viewMode === 'iso' && activeFlow && flowViewMode === 'path'
+                  ? 'bottom-2 sm:bottom-auto sm:top-[82px]'
+                  : 'top-3'
+              }`}
             >
               <PanelRightOpen className="h-3.5 w-3.5" />
               <span>Inspector</span>
@@ -542,7 +581,7 @@ export function App() {
 
       {/* Bottom Dock: StepScrubber when a flow is active */}
       {activeFlow && (
-        <div className="shrink-0 border-t border-slate-200/80 bg-canvas/90 pt-2 backdrop-blur-sm dark:border-slate-800/80">
+        <div className="shrink-0 border-t border-slate-200/80 bg-canvas/90 pt-1 backdrop-blur-sm dark:border-slate-800/80">
           <StepScrubber
             flow={activeFlow}
             stepIndex={stepIndex}
@@ -553,6 +592,7 @@ export function App() {
             entities={entities}
             buses={buses}
             selectedEntityId={selectedEntityId}
+            flowViewMode={flowViewMode}
             flowContextMode={flowContextMode}
             hideInactiveFlowWires={hideInactiveFlowWires}
             flowAutoFramePaused={flowAutoFramePaused}
@@ -564,6 +604,7 @@ export function App() {
             onTriggerPathChange={setTriggerPath}
             onParamChange={setParamValue}
             onSelectEntity={selectEntity}
+            onFlowViewModeChange={setFlowViewMode}
             onFlowContextModeChange={setFlowContextMode}
             onHideInactiveFlowWiresChange={setHideInactiveFlowWires}
             onRecenter={triggerRecenterFlow}

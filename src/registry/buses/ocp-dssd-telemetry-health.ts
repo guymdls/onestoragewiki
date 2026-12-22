@@ -470,4 +470,119 @@ export const buses: BusLink[] = [
     sourceCitation:
       'OCP DSSD v2.8 FINAL, Sections 4.11, 4.15.3.4 & 12.2–12.3 (pp. 159, 162, 182–183, 254–260)',
   },
+
+  {
+    id: 'bus-telemetry-to-string-log-c9',
+    fromEntityId: 'ocp-telemetry-engine',
+    toEntityId: 'ocp-log-pages-suite',
+    plane: 'oob-management',
+    label: 'Telemetry String Log C9h & OCP Log Page Correlation',
+    protocolLayers: ['OCP Telemetry Data Area 1 (SLPS)', 'Telemetry String Log Page C9h', 'nvme-cli OCP Plugin'],
+    interconnectType: 'Telemetry String & Log Lookup Bus',
+    bandwidth: '4 GB/s',
+    lanesOrWidth: 'SITS / ESTS / VUETS / ASCTS',
+    medium: 'on-die-crossbar',
+    summary:
+      'Links Telemetry Data Areas 1–4 (String Log Size SLPS, VU STATI IDs 8000h–FFFFh, Event FIFO 1–16 names, and Debug Event Classes) to Telemetry String Log Page C9h inside the OCP Log Pages Suite for human-readable ASCII decoding.',
+    specOverlays: [
+      {
+        specName: 'OCP Datacenter NVMe SSD Specification v2.8',
+        sectionRef: '4.8.15 Telemetry String Log Page (C9h) & 4.9.15–4.9.17 Telemetry Data Format',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'Telemetry String Log Page C9h (TELSTR-LOG-1..34)',
+            offset: 'SITS=6Ch, ESTS, VUETS, ASCTS',
+            value: 'Version 01h, GUID B13A83691A8F408B9EA495940057AA44h',
+            description:
+              'Resolves Event FIFO 1–16 names (bytes 383:128), vendor-unique Statistic IDs, and Debug Event IDs into ASCII strings; sized by DA1 SLPS.',
+          },
+        ],
+        notes: 'TEL-20 prohibits repurposing or removing VU STATI or Event ID string mappings across firmware updates.',
+        sourceCitation:
+          'OCP DSSD v2.8 FINAL, Sections 4.8.15 (pp. 85–92), 4.9.7 TEL-20 (p. 101) & 4.9.15–4.9.17 (pp. 124–156)',
+      },
+    ],
+    sourceCitation:
+      'OCP DSSD v2.8 FINAL, Sections 4.8.15 & 4.9.15–4.9.17 (pp. 85–92, 124–156)',
+  },
+
+  {
+    id: 'bus-latmon-static-to-logs',
+    fromEntityId: 'ocp-latency-static-buckets',
+    toEntityId: 'ocp-log-pages-suite',
+    plane: 'oob-management',
+    label: 'Latency Monitor Log C3h & Debug Telemetry Log CAh Export',
+    protocolLayers: ['NVMe Admin Get Log Page (C3h / CAh)', 'OCP Log C3h v0006h', 'Log CAh v2.8 TELDF'],
+    interconnectType: 'Latency Log Page Export Bus',
+    bandwidth: '4 GB/s',
+    lanesOrWidth: '4 KiB C3h / Var CAh',
+    medium: 'on-die-crossbar',
+    summary:
+      'Publishes timer-latched Active/Static latency buckets, timestamps, and Debug Log Pointer into Latency Monitor Log Page C3h (4096B, v0006h) and Telemetry-structured Debug Log Page CAh within the OCP Log Pages Suite.',
+    specOverlays: [
+      {
+        specName: 'OCP Datacenter NVMe SSD Specification v2.8',
+        sectionRef: '4.8.8–4.8.9 Latency Monitor Log (C3h) & 4.8.16 Debug Telemetry Log (CAh)',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'Log Page C3h & Log Page CAh (LMDATA-20..36, LMDLOG-1..10)',
+            offset: 'C3h Bytes 511:0 (4096B) / CAh TELDF DA1–4',
+            value: 'C3h v0006h GUID 85D45E58D4E643709C6C84D08CC07A92h | Debug Pointer=CAh',
+            description:
+              'Non-blocking read (LMLOG-4) refreshed <=10 min (LMLOG-5); in v2.8 Log CAh uses Telemetry Data Areas 1–4 when LMDFHRE or LMDPHRE is enabled.',
+          },
+        ],
+        notes: 'Cleared via Set Features C5h Discard Debug Log = 02h (preserving Active/Static buckets) or 01h.',
+        sourceCitation:
+          'OCP DSSD v2.8 FINAL, Sections 4.8.8–4.8.9 (pp. 54–69), 4.8.16 (pp. 92–94) & 4.15.11.1 (pp. 191–192)',
+      },
+    ],
+    sourceCitation:
+      'OCP DSSD v2.8 FINAL, Sections 4.8.8–4.8.9 & 4.8.16 (pp. 54–69, 92–94)',
+  },
+
+  {
+    id: 'bus-plp-to-ctrl',
+    fromEntityId: 'ocp-plp-capacitor-ctrl',
+    toEntityId: 'nvme-controller',
+    plane: 'mutation-fault',
+    label: 'PLP Margin Health Status (C6h), SMART AEN & Mode C2h Signal',
+    protocolLayers: ['Feature C6h 15-Min Health Check', 'SMART-19 / SMART-24', 'Feature C2h ROM/WTM Policy'],
+    interconnectType: 'PMIC / PLP Telemetry & Fault Bus',
+    bandwidth: '15-Min Margin Poll + Async PFAIL',
+    lanesOrWidth: 'I2C / ADC Margin + Fault IRQ',
+    medium: 'sideband-oob',
+    summary:
+      'Reports periodic Feature C6h true capacitor holdup energy margin (SMART-19) and supply-drop PLP Start Count (SMART-24) to the NVMe controller, triggering SMART/Health Status AEN and Feature C2h (ROM/WTM/Normal) transitions on confirmed PLP degradation.',
+    specOverlays: [
+      {
+        specName: 'OCP Datacenter NVMe SSD Specification v2.8',
+        sectionRef: '7.8 Power Loss Protection (PLP-1..9), 4.15.5 Feature C2h & 4.15.13 Feature C6h',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'SMART-19 Capacitor Health & Feature C6h (SPLPI-13)',
+            offset: 'Log C0h Bytes 129:128 / C6h CDW11[31:16]',
+            value: 'Default 000Fh (15 min), >=100% factory, 1% min reliable',
+            description:
+              'Runs true holdup margin test at power-on and every 15 min without I/O latency impact (PLP-2/6/7).',
+          },
+          {
+            name: 'PLP-9 & Feature C2h (SROWTM-13)',
+            offset: 'C2h CDW11[31:30]',
+            value: '01b ROM (default), 10b WTM, 11b Normal',
+            description:
+              'On confirmed PLP failure, flushes volatile cache, issues SMART AEN, and transitions controller to configured Feature C2h mode.',
+          },
+        ],
+        notes: 'Volatile Write Cache Disable (Feature 06h) is rejected because PLP makes write caching non-volatile (NVMe-IO-3).',
+        sourceCitation:
+          'OCP DSSD v2.8 FINAL, Sections 4.8.6 (pp. 34–36), 4.15.5–4.15.6 (pp. 184–186), 4.15.13–4.15.14 (pp. 193–195) & 7.8 (pp. 225–226)',
+      },
+    ],
+    sourceCitation:
+      'OCP DSSD v2.8 FINAL, Sections 4.8.6, 4.15.5–4.15.6, 4.15.13–4.15.14 & 7.8 (pp. 34–36, 184–186, 193–195, 225–226)',
+  },
 ];
