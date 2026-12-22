@@ -1,4 +1,5 @@
 import React from 'react';
+import type { StackBandKind } from '../../layout/elkIsoLayout';
 import type {
   ArchitecturalLayerKind,
   Entity,
@@ -63,6 +64,20 @@ export const ISO_SHADER_IDS = {
   // Floating Holographic Glass Specular Diagonal Sheen
   glassSpecularSheen: 'iso-shader-glass-specular-sheen',
 
+  // Virtualization, Container, Application & Kernel Sculptures
+  virtGlassTop: 'iso-shader-virt-glass-top',
+  virtGlassLeft: 'iso-shader-virt-glass-left',
+  virtGlassRight: 'iso-shader-virt-glass-right',
+  containerTealTop: 'iso-shader-container-teal-top',
+  containerTealLeft: 'iso-shader-container-teal-left',
+  containerTealRight: 'iso-shader-container-teal-right',
+  appGlassTop: 'iso-shader-app-glass-top',
+  appGlassLeft: 'iso-shader-app-glass-left',
+  appGlassRight: 'iso-shader-app-glass-right',
+  kernelTealTop: 'iso-shader-kernel-teal-top',
+  kernelTealLeft: 'iso-shader-kernel-teal-left',
+  kernelTealRight: 'iso-shader-kernel-teal-right',
+
   // Light-Theme Satin Emerald Chip Interposer
   interposerLightGreenTop: 'iso-shader-interposer-light-green-top',
 
@@ -100,7 +115,333 @@ export type PcbBoardThemeKind =
   | 'navy-motherboard'
   | 'emerald-storage'
   | 'teal-stacked'
-  | 'slate-mezzanine';
+  | 'slate-mezzanine'
+  | 'virtual-glass'
+  | 'software-glass';
+
+export interface StackBandMaterial {
+  kind: StackBandKind;
+  badge: string;
+  subBadge: string;
+  accent: string;
+  badgeBg: string;
+  badgeText: string;
+  topFill: string;
+  leftWallFill: string;
+  rightWallFill: string;
+  borderStroke: string;
+  borderDashArray?: string;
+  innerFloorFill: string;
+  silkscreenStroke: string;
+  rimHighlight: string;
+  railStripeFill: string;
+  isSolidPcb: boolean;
+  slabDepth: number;
+}
+
+/**
+ * Domain-agnostic theme-aware palette for stacked horizontal architectural tier bands
+ * (Application -> Virtualization/Tenancy -> Kernel -> Physical Silicon).
+ */
+export function resolveStackBandMaterial(
+  bandKind: StackBandKind,
+  theme: 'light' | 'dark' = 'light',
+): StackBandMaterial {
+  const isDark = theme === 'dark';
+
+  if (bandKind === 'application') {
+    return isDark
+      ? {
+          kind: 'application',
+          badge: 'APP',
+          subBadge: 'USER SPACE',
+          accent: '#38BDF8',
+          badgeBg: 'rgba(56, 189, 248, 0.24)',
+          badgeText: '#BAE6FD',
+          topFill: 'rgba(14, 165, 233, 0.14)',
+          leftWallFill: 'rgba(2, 132, 199, 0.34)',
+          rightWallFill: 'rgba(7, 89, 133, 0.42)',
+          borderStroke: '#38BDF8',
+          borderDashArray: '6 3.5',
+          innerFloorFill: 'rgba(14, 165, 233, 0.06)',
+          silkscreenStroke: 'rgba(125, 211, 252, 0.28)',
+          rimHighlight: 'rgba(186, 230, 253, 0.55)',
+          railStripeFill: '#38BDF8',
+          isSolidPcb: false,
+          slabDepth: 6,
+        }
+      : {
+          kind: 'application',
+          badge: 'APP',
+          subBadge: 'USER SPACE',
+          accent: '#0284C7',
+          badgeBg: '#E0F2FE',
+          badgeText: '#0369A1',
+          topFill: 'rgba(224, 242, 254, 0.78)',
+          leftWallFill: '#7DD3FC',
+          rightWallFill: '#38BDF8',
+          borderStroke: '#0284C7',
+          borderDashArray: '6 3.5',
+          innerFloorFill: 'rgba(14, 165, 233, 0.05)',
+          silkscreenStroke: 'rgba(2, 132, 199, 0.26)',
+          rimHighlight: 'rgba(255, 255, 255, 0.92)',
+          railStripeFill: '#0284C7',
+          isSolidPcb: false,
+          slabDepth: 6,
+        };
+  }
+
+  if (bandKind === 'virtualization') {
+    return isDark
+      ? {
+          kind: 'virtualization',
+          badge: 'VIRT',
+          subBadge: 'TENANCY',
+          accent: '#A78BFA',
+          badgeBg: 'rgba(167, 139, 250, 0.24)',
+          badgeText: '#DDD6FE',
+          topFill: 'rgba(139, 92, 246, 0.16)',
+          leftWallFill: 'rgba(109, 40, 217, 0.36)',
+          rightWallFill: 'rgba(76, 29, 149, 0.44)',
+          borderStroke: '#A78BFA',
+          borderDashArray: '8 3 2 3',
+          innerFloorFill: 'rgba(139, 92, 246, 0.07)',
+          silkscreenStroke: 'rgba(196, 181, 253, 0.3)',
+          rimHighlight: 'rgba(221, 214, 254, 0.52)',
+          railStripeFill: '#A78BFA',
+          isSolidPcb: false,
+          slabDepth: 7,
+        }
+      : {
+          kind: 'virtualization',
+          badge: 'VIRT',
+          subBadge: 'TENANCY',
+          accent: '#7C3AED',
+          badgeBg: '#EDE9FE',
+          badgeText: '#5B21B6',
+          topFill: 'rgba(237, 233, 254, 0.84)',
+          leftWallFill: '#C4B5FD',
+          rightWallFill: '#A78BFA',
+          borderStroke: '#7C3AED',
+          borderDashArray: '8 3 2 3',
+          innerFloorFill: 'rgba(124, 58, 237, 0.06)',
+          silkscreenStroke: 'rgba(124, 58, 237, 0.28)',
+          rimHighlight: 'rgba(255, 255, 255, 0.92)',
+          railStripeFill: '#7C3AED',
+          isSolidPcb: false,
+          slabDepth: 7,
+        };
+  }
+
+  if (bandKind === 'kernel') {
+    return isDark
+      ? {
+          kind: 'kernel',
+          badge: 'KERNEL',
+          subBadge: 'RING 0',
+          accent: '#22D3EE',
+          badgeBg: 'rgba(34, 211, 238, 0.22)',
+          badgeText: '#A5F3FC',
+          topFill: 'rgba(8, 145, 178, 0.18)',
+          leftWallFill: 'rgba(14, 116, 144, 0.42)',
+          rightWallFill: 'rgba(21, 94, 117, 0.48)',
+          borderStroke: '#22D3EE',
+          borderDashArray: undefined,
+          innerFloorFill: 'rgba(6, 182, 212, 0.08)',
+          silkscreenStroke: 'rgba(103, 232, 249, 0.28)',
+          rimHighlight: 'rgba(165, 243, 252, 0.5)',
+          railStripeFill: '#22D3EE',
+          isSolidPcb: false,
+          slabDepth: 8,
+        }
+      : {
+          kind: 'kernel',
+          badge: 'KERNEL',
+          subBadge: 'RING 0',
+          accent: '#0891B2',
+          badgeBg: '#CFFAFE',
+          badgeText: '#155E75',
+          topFill: 'rgba(207, 250, 254, 0.82)',
+          leftWallFill: '#67E8F9',
+          rightWallFill: '#22D3EE',
+          borderStroke: '#0891B2',
+          borderDashArray: undefined,
+          innerFloorFill: 'rgba(8, 145, 178, 0.06)',
+          silkscreenStroke: 'rgba(8, 145, 178, 0.26)',
+          rimHighlight: 'rgba(255, 255, 255, 0.9)',
+          railStripeFill: '#0891B2',
+          isSolidPcb: false,
+          slabDepth: 8,
+        };
+  }
+
+  if (bandKind === 'protocol') {
+    return isDark
+      ? {
+          kind: 'protocol',
+          badge: 'PROTO',
+          subBadge: 'PROTOCOL',
+          accent: '#60A5FA',
+          badgeBg: 'rgba(59, 130, 246, 0.22)',
+          badgeText: '#BFDBFE',
+          topFill: 'rgba(37, 99, 235, 0.16)',
+          leftWallFill: 'rgba(29, 78, 216, 0.36)',
+          rightWallFill: 'rgba(30, 64, 175, 0.44)',
+          borderStroke: '#60A5FA',
+          borderDashArray: '5 3',
+          innerFloorFill: 'rgba(37, 99, 235, 0.06)',
+          silkscreenStroke: 'rgba(147, 197, 253, 0.26)',
+          rimHighlight: 'rgba(191, 219, 254, 0.48)',
+          railStripeFill: '#60A5FA',
+          isSolidPcb: false,
+          slabDepth: 7,
+        }
+      : {
+          kind: 'protocol',
+          badge: 'PROTO',
+          subBadge: 'PROTOCOL',
+          accent: '#2563EB',
+          badgeBg: '#DBEAFE',
+          badgeText: '#1D4ED8',
+          topFill: 'rgba(219, 234, 254, 0.82)',
+          leftWallFill: '#93C5FD',
+          rightWallFill: '#60A5FA',
+          borderStroke: '#2563EB',
+          borderDashArray: '5 3',
+          innerFloorFill: 'rgba(37, 99, 235, 0.05)',
+          silkscreenStroke: 'rgba(37, 99, 235, 0.24)',
+          rimHighlight: 'rgba(255, 255, 255, 0.9)',
+          railStripeFill: '#2563EB',
+          isSolidPcb: false,
+          slabDepth: 7,
+        };
+  }
+
+  if (bandKind === 'logical') {
+    return isDark
+      ? {
+          kind: 'logical',
+          badge: 'LOGICAL',
+          subBadge: 'STORAGE',
+          accent: '#34D399',
+          badgeBg: 'rgba(16, 185, 129, 0.22)',
+          badgeText: '#A7F3D0',
+          topFill: 'rgba(16, 185, 129, 0.15)',
+          leftWallFill: 'rgba(5, 150, 105, 0.36)',
+          rightWallFill: 'rgba(4, 120, 87, 0.44)',
+          borderStroke: '#34D399',
+          borderDashArray: '5 3',
+          innerFloorFill: 'rgba(16, 185, 129, 0.06)',
+          silkscreenStroke: 'rgba(110, 231, 183, 0.26)',
+          rimHighlight: 'rgba(167, 243, 208, 0.48)',
+          railStripeFill: '#34D399',
+          isSolidPcb: false,
+          slabDepth: 7,
+        }
+      : {
+          kind: 'logical',
+          badge: 'LOGICAL',
+          subBadge: 'STORAGE',
+          accent: '#059669',
+          badgeBg: '#D1FAE5',
+          badgeText: '#065F46',
+          topFill: 'rgba(209, 250, 229, 0.82)',
+          leftWallFill: '#6EE7B7',
+          rightWallFill: '#34D399',
+          borderStroke: '#059669',
+          borderDashArray: '5 3',
+          innerFloorFill: 'rgba(5, 150, 105, 0.05)',
+          silkscreenStroke: 'rgba(5, 150, 105, 0.24)',
+          rimHighlight: 'rgba(255, 255, 255, 0.9)',
+          railStripeFill: '#059669',
+          isSolidPcb: false,
+          slabDepth: 7,
+        };
+  }
+
+  if (bandKind === 'compliance') {
+    return isDark
+      ? {
+          kind: 'compliance',
+          badge: 'SPEC',
+          subBadge: 'COMPLIANCE',
+          accent: '#FBBF24',
+          badgeBg: 'rgba(245, 158, 11, 0.22)',
+          badgeText: '#FDE68A',
+          topFill: 'rgba(245, 158, 11, 0.15)',
+          leftWallFill: 'rgba(217, 119, 6, 0.36)',
+          rightWallFill: 'rgba(180, 83, 9, 0.44)',
+          borderStroke: '#FBBF24',
+          borderDashArray: '5 3',
+          innerFloorFill: 'rgba(245, 158, 11, 0.06)',
+          silkscreenStroke: 'rgba(252, 211, 77, 0.26)',
+          rimHighlight: 'rgba(253, 230, 138, 0.48)',
+          railStripeFill: '#FBBF24',
+          isSolidPcb: false,
+          slabDepth: 7,
+        }
+      : {
+          kind: 'compliance',
+          badge: 'SPEC',
+          subBadge: 'COMPLIANCE',
+          accent: '#D97706',
+          badgeBg: '#FEF3C7',
+          badgeText: '#92400E',
+          topFill: 'rgba(254, 243, 199, 0.82)',
+          leftWallFill: '#FCD34D',
+          rightWallFill: '#F59E0B',
+          borderStroke: '#D97706',
+          borderDashArray: '5 3',
+          innerFloorFill: 'rgba(217, 119, 6, 0.05)',
+          silkscreenStroke: 'rgba(217, 119, 6, 0.24)',
+          rimHighlight: 'rgba(255, 255, 255, 0.9)',
+          railStripeFill: '#D97706',
+          isSolidPcb: false,
+          slabDepth: 7,
+        };
+  }
+
+  // 'hardware' — Solid thick multi-layer PCB silicon deck
+  return isDark
+    ? {
+        kind: 'hardware',
+        badge: 'SILICON',
+        subBadge: 'PHYSICAL HW',
+        accent: '#34D399',
+        badgeBg: 'rgba(16, 185, 129, 0.22)',
+        badgeText: '#6EE7B7',
+        topFill: `url(#${ISO_SHADER_IDS.pcbNavyTop}) #1E2533`,
+        leftWallFill: `url(#${ISO_SHADER_IDS.pcbNavyLeft}) #131823`,
+        rightWallFill: `url(#${ISO_SHADER_IDS.pcbNavyRight}) #0C1018`,
+        borderStroke: '#34D399',
+        borderDashArray: undefined,
+        innerFloorFill: 'rgba(15, 23, 42, 0.34)',
+        silkscreenStroke: 'rgba(52, 211, 153, 0.26)',
+        rimHighlight: 'rgba(148, 163, 184, 0.48)',
+        railStripeFill: '#10B981',
+        isSolidPcb: true,
+        slabDepth: 12,
+      }
+    : {
+        kind: 'hardware',
+        badge: 'SILICON',
+        subBadge: 'PHYSICAL HW',
+        accent: '#059669',
+        badgeBg: '#D1FAE5',
+        badgeText: '#065F46',
+        topFill: `url(#${ISO_SHADER_IDS.pcbLightTitaniumTop}) #E4ECF5`,
+        leftWallFill: `url(#${ISO_SHADER_IDS.pcbLightTitaniumLeft}) #B2C3D8`,
+        rightWallFill: `url(#${ISO_SHADER_IDS.pcbLightTitaniumRight}) #8CA2BD`,
+        borderStroke: '#059669',
+        borderDashArray: undefined,
+        innerFloorFill: 'rgba(5, 150, 105, 0.06)',
+        silkscreenStroke: 'rgba(5, 150, 105, 0.26)',
+        rimHighlight: 'rgba(255, 255, 255, 0.92)',
+        railStripeFill: '#059669',
+        isSolidPcb: true,
+        slabDepth: 12,
+      };
+}
 
 export interface FloatingGlassMaterial {
   tag: string;
@@ -330,7 +671,9 @@ export interface PcbBoardMaterial {
  *    Dark Slate `#202634`).
  */
 export function resolvePcbSubstrateMaterial(
-  entity: Pick<Entity, 'visualArchetype' | 'iconType' | 'category' | 'planeTags'>,
+  entity: Pick<Entity, 'visualArchetype' | 'iconType' | 'category' | 'planeTags'> & {
+    layerKind?: ArchitecturalLayerKind;
+  },
   theme: 'light' | 'dark' = 'light',
 ): PcbBoardMaterial {
   const isDark = theme === 'dark';
@@ -338,6 +681,82 @@ export function resolvePcbSubstrateMaterial(
     .filter(Boolean)
     .map((s) => s!.trim().toLowerCase().replace(/[\s_]+/g, '-'))
     .join(' ');
+
+  const isVirtualPlaneBoard =
+    /\b(virtualization|virtualization-tier|hypervisor|guest-vm|virtual-machine|container-runtime|container|gpu-slice|gpu-tenancy|vgpu|mxgpu)\b/.test(
+      tokens,
+    ) ||
+    (entity.layerKind === 'software-plane' && /\b(vm|virt|tenant)\b/.test(tokens));
+
+  if (isVirtualPlaneBoard) {
+    if (!isDark) {
+      return {
+        kind: 'virtual-glass',
+        topFill: '#F3F0FF',
+        subZoneTopFill: '#EDE9FE',
+        leftWallFill: '#C4B5FD',
+        rightWallFill: '#A78BFA',
+        wallStroke: '#7C3AED',
+        rimHighlight: 'rgba(255, 255, 255, 0.92)',
+        silkscreenStroke: 'rgba(124, 58, 237, 0.28)',
+        innerFloorFill: 'rgba(124, 58, 237, 0.06)',
+        screwCollarFill: '#7C3AED',
+        copperPlaneColor: '#A78BFA',
+        hasEdgeGoldFingers: false,
+      };
+    }
+    return {
+      kind: 'virtual-glass',
+      topFill: '#1B1633',
+      subZoneTopFill: '#241C47',
+      leftWallFill: '#151029',
+      rightWallFill: '#0E0A1D',
+      wallStroke: 'rgba(167, 139, 250, 0.55)',
+      rimHighlight: 'rgba(221, 214, 254, 0.4)',
+      silkscreenStroke: 'rgba(167, 139, 250, 0.25)',
+      innerFloorFill: 'rgba(139, 92, 246, 0.1)',
+      screwCollarFill: '#4C1D95',
+      copperPlaneColor: '#A78BFA',
+      hasEdgeGoldFingers: false,
+    };
+  }
+
+  const isSoftwarePlaneBoard =
+    entity.layerKind === 'software-plane' ||
+    /\b(software-tier|kernel-tier|kernel-subsystem|software-layer|app)\b/.test(tokens);
+
+  if (isSoftwarePlaneBoard) {
+    if (!isDark) {
+      return {
+        kind: 'software-glass',
+        topFill: '#EDF8FF',
+        subZoneTopFill: '#E0F2FE',
+        leftWallFill: '#7DD3FC',
+        rightWallFill: '#38BDF8',
+        wallStroke: '#0284C7',
+        rimHighlight: 'rgba(255, 255, 255, 0.92)',
+        silkscreenStroke: 'rgba(2, 132, 199, 0.26)',
+        innerFloorFill: 'rgba(14, 165, 233, 0.06)',
+        screwCollarFill: '#0284C7',
+        copperPlaneColor: '#38BDF8',
+        hasEdgeGoldFingers: false,
+      };
+    }
+    return {
+      kind: 'software-glass',
+      topFill: '#0E2238',
+      subZoneTopFill: '#132D47',
+      leftWallFill: '#0A1A2B',
+      rightWallFill: '#07121F',
+      wallStroke: 'rgba(56, 189, 248, 0.5)',
+      rimHighlight: 'rgba(186, 230, 253, 0.38)',
+      silkscreenStroke: 'rgba(56, 189, 248, 0.24)',
+      innerFloorFill: 'rgba(14, 165, 233, 0.09)',
+      screwCollarFill: '#0369A1',
+      copperPlaneColor: '#38BDF8',
+      hasEdgeGoldFingers: false,
+    };
+  }
 
   const isStackedCubePcb = entity.visualArchetype === 'hbf-cube';
 
@@ -690,6 +1109,66 @@ export const IsoSvgDefs: React.FC<IsoSvgDefsProps> = React.memo(({ theme }) => {
         <stop offset="52%" stopColor="#FFFFFF" stopOpacity={isDark ? 0.16 : 0.30} />
         <stop offset="72%" stopColor="#FFFFFF" stopOpacity={0} />
         <stop offset="100%" stopColor="#FFFFFF" stopOpacity={isDark ? 0.08 : 0.16} />
+      </linearGradient>
+
+      {/* Virtualization Frosted Violet Glass (VMs / Hypervisors / VF Slices) */}
+      <linearGradient id={ISO_SHADER_IDS.virtGlassTop} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor={isDark ? '#7C3AED' : '#DDD6FE'} stopOpacity={isDark ? 0.42 : 0.88} />
+        <stop offset="55%" stopColor={isDark ? '#6D28D9' : '#C4B5FD'} stopOpacity={isDark ? 0.34 : 0.78} />
+        <stop offset="100%" stopColor={isDark ? '#4C1D95' : '#A78BFA'} stopOpacity={isDark ? 0.46 : 0.82} />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.virtGlassLeft} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor={isDark ? '#6D28D9' : '#A78BFA'} stopOpacity={isDark ? 0.52 : 0.84} />
+        <stop offset="100%" stopColor={isDark ? '#3B0764' : '#7C3AED'} stopOpacity={isDark ? 0.62 : 0.88} />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.virtGlassRight} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor={isDark ? '#4C1D95' : '#8B5CF6'} stopOpacity={isDark ? 0.58 : 0.86} />
+        <stop offset="100%" stopColor={isDark ? '#2E1065' : '#6D28D9'} stopOpacity={isDark ? 0.68 : 0.9} />
+      </linearGradient>
+
+      {/* Container Corrugated Teal-Indigo Cargo Finish */}
+      <linearGradient id={ISO_SHADER_IDS.containerTealTop} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor={isDark ? '#2DD4BF' : '#5EEAD4'} />
+        <stop offset="52%" stopColor={isDark ? '#0D9488' : '#14B8A6'} />
+        <stop offset="100%" stopColor={isDark ? '#0F766E' : '#0D9488'} />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.containerTealLeft} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor={isDark ? '#0F766E' : '#0D9488'} />
+        <stop offset="100%" stopColor={isDark ? '#115E59' : '#0F766E'} />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.containerTealRight} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor={isDark ? '#115E59' : '#0F766E'} />
+        <stop offset="100%" stopColor={isDark ? '#042F2E' : '#115E59'} />
+      </linearGradient>
+
+      {/* Application Process Frosted Sky Glass */}
+      <linearGradient id={ISO_SHADER_IDS.appGlassTop} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor={isDark ? '#38BDF8' : '#E0F2FE'} stopOpacity={isDark ? 0.36 : 0.94} />
+        <stop offset="55%" stopColor={isDark ? '#0284C7' : '#BAE6FD'} stopOpacity={isDark ? 0.28 : 0.86} />
+        <stop offset="100%" stopColor={isDark ? '#0369A1' : '#7DD3FC'} stopOpacity={isDark ? 0.38 : 0.88} />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.appGlassLeft} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor={isDark ? '#0284C7' : '#7DD3FC'} stopOpacity={isDark ? 0.46 : 0.86} />
+        <stop offset="100%" stopColor={isDark ? '#0C4A6E' : '#38BDF8'} stopOpacity={isDark ? 0.56 : 0.9} />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.appGlassRight} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor={isDark ? '#0369A1' : '#38BDF8'} stopOpacity={isDark ? 0.52 : 0.88} />
+        <stop offset="100%" stopColor={isDark ? '#082F49' : '#0284C7'} stopOpacity={isDark ? 0.62 : 0.92} />
+      </linearGradient>
+
+      {/* OS Kernel Ring-0 Cyan-Teal Glass Slab */}
+      <linearGradient id={ISO_SHADER_IDS.kernelTealTop} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor={isDark ? '#22D3EE' : '#CFFAFE'} stopOpacity={isDark ? 0.36 : 0.94} />
+        <stop offset="55%" stopColor={isDark ? '#0891B2' : '#A5F3FC'} stopOpacity={isDark ? 0.3 : 0.86} />
+        <stop offset="100%" stopColor={isDark ? '#0E7490' : '#67E8F9'} stopOpacity={isDark ? 0.4 : 0.88} />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.kernelTealLeft} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor={isDark ? '#0891B2' : '#67E8F9'} stopOpacity={isDark ? 0.48 : 0.88} />
+        <stop offset="100%" stopColor={isDark ? '#164E63' : '#22D3EE'} stopOpacity={isDark ? 0.58 : 0.9} />
+      </linearGradient>
+      <linearGradient id={ISO_SHADER_IDS.kernelTealRight} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor={isDark ? '#0E7490' : '#22D3EE'} stopOpacity={isDark ? 0.54 : 0.88} />
+        <stop offset="100%" stopColor={isDark ? '#083344' : '#0891B2'} stopOpacity={isDark ? 0.64 : 0.92} />
       </linearGradient>
 
       {/* Light-Theme Satin Emerald Chip Package Interposer */}

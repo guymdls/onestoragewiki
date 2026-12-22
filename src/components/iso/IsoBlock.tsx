@@ -50,7 +50,11 @@ import {
   ZoomIn,
   type LucideIcon,
 } from 'lucide-react';
-import type { IsoLayoutNode, IsoPreviewChild } from '../../layout/elkIsoLayout';
+import {
+  computeStackFloorLiftY,
+  type IsoLayoutNode,
+  type IsoPreviewChild,
+} from '../../layout/elkIsoLayout';
 import type { ArchitecturalLayerKind, Entity } from '../../schema/atlas';
 import {
   resolveSculptureArchetype,
@@ -68,6 +72,7 @@ import {
   hexToRgba,
   lodLabelFactor,
   pointsToSvgPath,
+  shadeHexColor,
   toIso,
   truncateText,
   type CadViewPresetKind,
@@ -84,6 +89,7 @@ import {
 const ICON_REGISTRY: Record<string, LucideIcon> = {
   activity: Activity,
   'alert-triangle': AlertTriangle,
+  app: Terminal,
   'arrow-left-right': ArrowLeftRight,
   battery: BatteryCharging,
   'battery-charging': BatteryCharging,
@@ -105,10 +111,13 @@ const ICON_REGISTRY: Record<string, LucideIcon> = {
   gauge: Gauge,
   'git-branch': GitBranch,
   globe: Globe,
+  'gpu-slice': LayoutGrid,
   grid: Grid3x3,
   'grid-3x3': Grid3x3,
   'hard-disk': HardDrive,
   'hard-drive': HardDrive,
+  hypervisor: Boxes,
+  kernel: Layers,
   key: Key,
   'key-round': KeyRound,
   layers: Layers,
@@ -120,8 +129,10 @@ const ICON_REGISTRY: Record<string, LucideIcon> = {
   microchip: Microchip,
   network: Network,
   package: Package,
+  'primary-controller': Microchip,
   radio: Radio,
   router: Router,
+  'secondary-controller': Blocks,
   server: Server,
   settings: Settings,
   'share-2': Share2,
@@ -129,9 +140,11 @@ const ICON_REGISTRY: Record<string, LucideIcon> = {
   'shield-check': ShieldCheck,
   sliders: Sliders,
   'square-stack': SquareStack,
+  'sriov-vf-array': GitBranch,
   table: Table,
   terminal: Terminal,
   thermometer: Thermometer,
+  vm: Box,
   workflow: Workflow,
   zap: Zap,
 };
@@ -155,10 +168,73 @@ export type EntityVisualKind =
   | 'register-table'
   | 'phy-connector'
   | 'power-plp'
-  | 'software-fw';
+  | 'software-fw'
+  | 'virtual-instance';
+
+export type EntityTypeBadgeCode = 'HW' | 'MEM' | 'SW' | 'VIRT';
+
+export interface EntityTypeBadgeStyle {
+  code: EntityTypeBadgeCode;
+  label: string;
+  dot: string;
+  lightBg: string;
+  lightText: string;
+  lightBorder: string;
+  darkBg: string;
+  darkText: string;
+  darkBorder: string;
+}
+
+export const ENTITY_TYPE_BADGE_STYLES: Record<EntityTypeBadgeCode, EntityTypeBadgeStyle> = {
+  HW: {
+    code: 'HW',
+    label: 'Hardware Chip',
+    dot: '#059669',
+    lightBg: '#D1FAE5',
+    lightText: '#065F46',
+    lightBorder: '#6EE7B7',
+    darkBg: 'rgba(16, 185, 129, 0.22)',
+    darkText: '#6EE7B7',
+    darkBorder: 'rgba(52, 211, 153, 0.45)',
+  },
+  MEM: {
+    code: 'MEM',
+    label: 'Memory / Media',
+    dot: '#D97706',
+    lightBg: '#FEF3C7',
+    lightText: '#92400E',
+    lightBorder: '#FCD34D',
+    darkBg: 'rgba(245, 158, 11, 0.22)',
+    darkText: '#FDE68A',
+    darkBorder: 'rgba(251, 191, 36, 0.45)',
+  },
+  SW: {
+    code: 'SW',
+    label: 'Software / Kernel',
+    dot: '#0284C7',
+    lightBg: '#E0F2FE',
+    lightText: '#0369A1',
+    lightBorder: '#7DD3FC',
+    darkBg: 'rgba(56, 189, 248, 0.22)',
+    darkText: '#BAE6FD',
+    darkBorder: 'rgba(56, 189, 248, 0.48)',
+  },
+  VIRT: {
+    code: 'VIRT',
+    label: 'Virtual Instance',
+    dot: '#7C3AED',
+    lightBg: '#EDE9FE',
+    lightText: '#5B21B6',
+    lightBorder: '#C4B5FD',
+    darkBg: 'rgba(167, 139, 250, 0.24)',
+    darkText: '#DDD6FE',
+    darkBorder: 'rgba(167, 139, 250, 0.48)',
+  },
+};
 
 export interface EntityVisualKindMeta {
   kind: EntityVisualKind;
+  typeBadge: EntityTypeBadgeCode;
   badgeLabel: string;
   compactBadge: string;
   mutatedBadge: string;
@@ -168,115 +244,172 @@ export interface EntityVisualKindMeta {
 const VISUAL_KIND_META: Record<EntityVisualKind, EntityVisualKindMeta> = {
   'silicon-hw': {
     kind: 'silicon-hw',
+    typeBadge: 'HW',
     badgeLabel: 'SILICON HW',
-    compactBadge: 'SILICON',
+    compactBadge: 'HW · SILICON',
     mutatedBadge: '✏️ HW UPDATED',
-    calloutDotColor: '#0EA5E9',
+    calloutDotColor: '#059669',
   },
   'memory-buffer': {
     kind: 'memory-buffer',
+    typeBadge: 'MEM',
     badgeLabel: 'MEMORY / BUFFER',
-    compactBadge: 'MEMORY',
+    compactBadge: 'MEM · RAM',
     mutatedBadge: '✏️ MEM UPDATED',
-    calloutDotColor: '#EC4899',
+    calloutDotColor: '#D97706',
   },
   'flash-media': {
     kind: 'flash-media',
+    typeBadge: 'MEM',
     badgeLabel: '3D FLASH MEDIA',
-    compactBadge: '3D FLASH',
+    compactBadge: 'MEM · FLASH',
     mutatedBadge: '✏️ MEDIA UPDATED',
-    calloutDotColor: '#6366F1',
+    calloutDotColor: '#D97706',
   },
   'queue-ring': {
     kind: 'queue-ring',
+    typeBadge: 'MEM',
     badgeLabel: 'QUEUE / RING',
-    compactBadge: 'QUEUE',
+    compactBadge: 'MEM · QUEUE',
     mutatedBadge: '✏️ QUEUE UPDATED',
-    calloutDotColor: '#EC4899',
+    calloutDotColor: '#D97706',
   },
   'register-table': {
     kind: 'register-table',
+    typeBadge: 'HW',
     badgeLabel: 'REGISTER / TABLE',
-    compactBadge: 'REGISTER',
+    compactBadge: 'HW · REG',
     mutatedBadge: '✏️ REG UPDATED',
-    calloutDotColor: '#0EA5E9',
+    calloutDotColor: '#059669',
   },
   'phy-connector': {
     kind: 'phy-connector',
+    typeBadge: 'HW',
     badgeLabel: 'PHY / CONNECTOR',
-    compactBadge: 'PHY SLOT',
+    compactBadge: 'HW · PHY',
     mutatedBadge: '✏️ LINK UPDATED',
-    calloutDotColor: '#0EA5E9',
+    calloutDotColor: '#059669',
   },
   'power-plp': {
     kind: 'power-plp',
+    typeBadge: 'HW',
     badgeLabel: 'POWER / PLP',
-    compactBadge: 'POWER',
+    compactBadge: 'HW · POWER',
     mutatedBadge: '✏️ PLP UPDATED',
-    calloutDotColor: '#F59E0B',
+    calloutDotColor: '#EA580C',
   },
   'software-fw': {
     kind: 'software-fw',
-    badgeLabel: 'SOFTWARE / FW',
-    compactBadge: 'SOFTWARE',
+    typeBadge: 'SW',
+    badgeLabel: 'SOFTWARE / KERNEL',
+    compactBadge: 'SW · PROCESS',
     mutatedBadge: '✏️ SW UPDATED',
-    calloutDotColor: '#06B6D4',
+    calloutDotColor: '#0284C7',
+  },
+  'virtual-instance': {
+    kind: 'virtual-instance',
+    typeBadge: 'VIRT',
+    badgeLabel: 'VIRTUAL INSTANCE',
+    compactBadge: 'VIRT · TENANT',
+    mutatedBadge: '✏️ VIRT UPDATED',
+    calloutDotColor: '#7C3AED',
   },
 };
 
 export function resolveEntityVisualKind(
-  entity: Pick<Entity, 'visualArchetype' | 'iconType' | 'category' | 'defaultStateVisual'>,
+  entity: Pick<Entity, 'visualArchetype' | 'iconType' | 'category' | 'defaultStateVisual'> & {
+    layerKind?: ArchitecturalLayerKind;
+  },
 ): EntityVisualKindMeta {
   const tokens = [entity.visualArchetype, entity.category, entity.iconType]
     .filter(Boolean)
     .map((s) => s!.trim().toLowerCase().replace(/[\s_]+/g, '-'))
     .join(' ');
   const stateKind = entity.defaultStateVisual?.kind;
+  const archetype = resolveSculptureArchetype(entity);
 
-  if (/\b(software|kernel|firmware|driver|terminal|file-code)\b/.test(tokens)) {
+  // 1. Virtual instances, VMs, containers, hypervisors, SR-IOV VF arrays & secondary controllers
+  if (
+    archetype === 'vm-instance' ||
+    archetype === 'container-pod' ||
+    archetype === 'hypervisor-slab' ||
+    archetype === 'sriov-vf-array' ||
+    archetype === 'secondary-controller'
+  ) {
+    return VISUAL_KIND_META['virtual-instance'];
+  }
+  if (archetype === 'gpu-partition') {
+    const isPhysicalPartitionHw =
+      entity.layerKind === 'physical-chassis' ||
+      (/\b(hardware|silicon|physical|accelerator-core|accelerator-partition)\b/.test(tokens) &&
+        !/\b(virt|virtual|tenant|tenancy|vgpu|mxgpu)\b/.test(tokens));
+    return isPhysicalPartitionHw
+      ? VISUAL_KIND_META['silicon-hw']
+      : VISUAL_KIND_META['virtual-instance'];
+  }
+  if (
+    entity.layerKind !== 'physical-chassis' &&
+    entity.layerKind !== 'physical-interconnect' &&
+    !/\b(virtualization-hardware)\b/.test(tokens) &&
+    /\b(virtualization|virtualization-tier|virtual-machine|guest-vm|hypervisor|vmm|vhost|container|namespace|cgroup|tenancy|tenant|virtual-function)\b/.test(
+      tokens,
+    )
+  ) {
+    return VISUAL_KIND_META['virtual-instance'];
+  }
+
+  // 2. Software processes, applications, OS kernel subsystems & firmware
+  if (
+    archetype === 'app-process' ||
+    archetype === 'kernel-subsystem' ||
+    archetype === 'software-stack' ||
+    entity.layerKind === 'software-plane' ||
+    /\b(software|software-tier|kernel|kernel-tier|firmware|driver|terminal|file-code|userspace|application)\b/.test(
+      tokens,
+    )
+  ) {
     return VISUAL_KIND_META['software-fw'];
   }
-  if (
-    stateKind === 'RingBuffer' ||
-    /\b(queue|ring|telemetry-buffer|event-mechanism|workflow|list-ordered)\b/.test(tokens)
-  ) {
-    return VISUAL_KIND_META['queue-ring'];
-  }
+
+  // 3. Memory, DRAM/HBM/SRAM caches, 3D Flash media & memory-resident ring queues
   if (
     !/\bmemory-controller\b/.test(tokens) &&
-    /\b(dram|dimm|sram|memory|management-store|management-buffer|buffer|cache)\b/.test(tokens)
+    /\b(dram|dimm|sram|hbm|memory|management-store|management-buffer|buffer|cache)\b/.test(tokens)
   ) {
     return VISUAL_KIND_META['memory-buffer'];
   }
   if (
+    stateKind === 'RingBuffer' ||
+    archetype === 'queue-ring' ||
+    /\b(queue|ring|telemetry-buffer|event-mechanism|workflow|list-ordered)\b/.test(tokens)
+  ) {
+    return VISUAL_KIND_META['queue-ring'];
+  }
+  if (archetype === 'dram-dimm') {
+    return VISUAL_KIND_META['memory-buffer'];
+  }
+  if (archetype === 'nand-3d-stack') {
+    return VISUAL_KIND_META['flash-media'];
+  }
+
+  // 4. Hardware registers/tables, PHYs, power & silicon engines
+  if (
     stateKind === 'BitfieldStrip' ||
     stateKind === 'MappingTable' ||
+    archetype === 'register-bank' ||
     /\b(register|mapping-table|counter-bank|interrupt-table|log-page|log-subsystem|telemetry-table|telemetry-subsystem|binary|table)\b/.test(
       tokens,
     )
   ) {
     return VISUAL_KIND_META['register-table'];
   }
-
-  const archetype = resolveSculptureArchetype(entity);
-  switch (archetype) {
-    case 'software-stack':
-      return VISUAL_KIND_META['software-fw'];
-    case 'dram-dimm':
-      return VISUAL_KIND_META['memory-buffer'];
-    case 'nand-3d-stack':
-      return VISUAL_KIND_META['flash-media'];
-    case 'queue-ring':
-      return VISUAL_KIND_META['queue-ring'];
-    case 'register-bank':
-      return VISUAL_KIND_META['register-table'];
-    case 'connector-phy':
-      return VISUAL_KIND_META['phy-connector'];
-    case 'capacitor-pmic':
-      return VISUAL_KIND_META['power-plp'];
-    default:
-      return VISUAL_KIND_META['silicon-hw'];
+  if (archetype === 'connector-phy') {
+    return VISUAL_KIND_META['phy-connector'];
   }
+  if (archetype === 'capacitor-pmic') {
+    return VISUAL_KIND_META['power-plp'];
+  }
+  return VISUAL_KIND_META['silicon-hw'];
 }
 
 /* ------------------------------------------------------------------------- */
@@ -797,6 +930,19 @@ const FullFootprintCadPackage: React.FC<FullFootprintCadPackageProps> = ({
   const tantalumTop = `url(#${ISO_SHADER_IDS.tantalumTop}) #F59E0B`;
   const silverCap = `url(#${ISO_SHADER_IDS.capSilverTop}) #E2E8F0`;
 
+  const virtGlassTop = `url(#${ISO_SHADER_IDS.virtGlassTop}) ${isDark ? 'rgba(139, 92, 246, 0.38)' : 'rgba(221, 214, 254, 0.85)'}`;
+  const virtGlassLeft = `url(#${ISO_SHADER_IDS.virtGlassLeft}) ${isDark ? 'rgba(109, 40, 217, 0.54)' : '#A78BFA'}`;
+  const virtGlassRight = `url(#${ISO_SHADER_IDS.virtGlassRight}) ${isDark ? 'rgba(76, 29, 149, 0.62)' : '#7C3AED'}`;
+  const containerTealTop = `url(#${ISO_SHADER_IDS.containerTealTop}) #14B8A6`;
+  const containerTealLeft = `url(#${ISO_SHADER_IDS.containerTealLeft}) #0D9488`;
+  const containerTealRight = `url(#${ISO_SHADER_IDS.containerTealRight}) #0F766E`;
+  const appGlassTop = `url(#${ISO_SHADER_IDS.appGlassTop}) ${isDark ? 'rgba(56, 189, 248, 0.34)' : 'rgba(224, 242, 254, 0.94)'}`;
+  const appGlassLeft = `url(#${ISO_SHADER_IDS.appGlassLeft}) ${isDark ? 'rgba(2, 132, 199, 0.48)' : '#7DD3FC'}`;
+  const appGlassRight = `url(#${ISO_SHADER_IDS.appGlassRight}) ${isDark ? 'rgba(3, 105, 161, 0.56)' : '#38BDF8'}`;
+  const kernelTealTop = `url(#${ISO_SHADER_IDS.kernelTealTop}) ${isDark ? 'rgba(34, 211, 238, 0.34)' : 'rgba(207, 250, 254, 0.94)'}`;
+  const kernelTealLeft = `url(#${ISO_SHADER_IDS.kernelTealLeft}) ${isDark ? 'rgba(8, 145, 178, 0.48)' : '#67E8F9'}`;
+  const kernelTealRight = `url(#${ISO_SHADER_IDS.kernelTealRight}) ${isDark ? 'rgba(14, 116, 144, 0.56)' : '#22D3EE'}`;
+
   const lidLift = explodeFactor * 32;
   const showInternalDie = xrayMode || explodeFactor > 0.04;
 
@@ -806,6 +952,700 @@ const FullFootprintCadPackage: React.FC<FullFootprintCadPackageProps> = ({
     true,
   );
   const aoShadowFill = isDark ? 'rgba(2, 6, 23, 0.42)' : 'rgba(15, 23, 42, 0.11)';
+
+  /* 0A. VM INSTANCE: Frosted Violet Glass Chassis + Mini Guest-OS Stack + vCPU Chiplets */
+  if (archetype === 'vm-instance') {
+    const outerR = insetRect(rect, rect.width * 0.05, rect.height * 0.06);
+    const guestOsR = subRectFrac(outerR, 0.08, 0.12, 0.46, 0.48);
+    const vmemR = subRectFrac(outerR, 0.08, 0.67, 0.44, 0.22);
+    const vcpu1R = subRectFrac(outerR, 0.6, 0.14, 0.31, 0.32);
+    const vcpu2R = subRectFrac(outerR, 0.6, 0.54, 0.31, 0.32);
+    const canopyLift = explodeFactor * 22;
+
+    return (
+      <g>
+        <path d={aoShadowPath} fill={aoShadowFill} />
+        {/* Virtual hardware baseboard */}
+        <CadBox
+          rect={outerR}
+          z0={zBase}
+          z1={zBase + 2.8}
+          topFill={isDark ? '#2E1065' : '#EDE9FE'}
+          leftFill={virtGlassLeft}
+          rightFill={virtGlassRight}
+          stroke={isHighlighted ? '#A78BFA' : '#7C3AED'}
+          strokeWidth={1.0}
+          dashed={true}
+        />
+        {/* Mini Guest-OS 2-layer floating stack inside VM */}
+        {[0, 1].map((t) => (
+          <CadBox
+            key={t}
+            rect={insetRect(guestOsR, t * 2)}
+            z0={zBase + 3.4 + t * 4.4}
+            z1={zBase + 5.6 + t * 4.4}
+            topFill={t === 1 ? appGlassTop : kernelTealTop}
+            leftFill={appGlassLeft}
+            rightFill={appGlassRight}
+            stroke="#38BDF8"
+            strokeWidth={0.75}
+            dashed={true}
+          />
+        ))}
+        {/* Virtual guest memory strip */}
+        <CadBox
+          rect={vmemR}
+          z0={zBase + 2.8}
+          z1={zBase + 6.4}
+          topFill={tantalumTop}
+          leftFill="#D97706"
+          rightFill="#B45309"
+          stroke="#FDE68A"
+          strokeWidth={0.55}
+        />
+        {/* Dual Brushed-Nickel vCPU Chiplets */}
+        {[vcpu1R, vcpu2R].map((vr, vIdx) => (
+          <React.Fragment key={vIdx}>
+            <CadBox
+              rect={vr}
+              z0={zBase + 2.8}
+              z1={zBase + 8.6}
+              topFill={nickelTop}
+              leftFill={nickelLeft}
+              rightFill={nickelRight}
+              stroke="#7C3AED"
+              strokeWidth={0.75}
+              specularColor="#FFFFFF"
+            />
+            {!xrayMode && (
+              <IsoLidSilkscreen
+                lidRect={vr}
+                z={zBase + 8.6}
+                primary={`vCPU${vIdx}`}
+                textColor="#3B0764"
+              />
+            )}
+          </React.Fragment>
+        ))}
+        {canopyLift > 2 && (
+          <ExplodeGuideLines rect={outerR} zFrom={zBase + 2.8} zTo={zBase + 13.5 + canopyLift} />
+        )}
+        {/* Frosted Translucent Glass VM Canopy Box */}
+        <CadBox
+          rect={outerR}
+          z0={zBase + 2.8 + canopyLift}
+          z1={zBase + 14.5 + canopyLift}
+          topFill={virtGlassTop}
+          leftFill={virtGlassLeft}
+          rightFill={virtGlassRight}
+          stroke={isHighlighted ? '#DDD6FE' : '#8B5CF6'}
+          strokeWidth={1.15}
+          opacity={xrayMode ? 0.24 : 0.42}
+          specularColor="#FFFFFF"
+          dashed={true}
+        />
+        <path
+          d={pointsToSvgPath(extrudeTopFace(outerR, zBase + 14.6 + canopyLift), true)}
+          fill={`url(#${ISO_SHADER_IDS.glassSpecularSheen})`}
+          pointerEvents="none"
+        />
+        {!xrayMode && (
+          <IsoLidSilkscreen
+            lidRect={insetRect(outerR, 4)}
+            z={zBase + 14.8 + canopyLift}
+            primary={label}
+            secondary={specText}
+            textColor={isDark ? '#F5F3FF' : '#3B0764'}
+            subColor={isDark ? '#DDD6FE' : '#5B21B6'}
+          />
+        )}
+      </g>
+    );
+  }
+
+  /* 0B. CONTAINER POD: Stacked Corrugated Shipping-Container Boxes + Namespace Isolation Ring */
+  if (archetype === 'container-pod') {
+    const padR = insetRect(rect, rect.width * 0.06, rect.height * 0.08);
+    const ringCenter = toIso(padR.x + padR.width * 0.5, padR.y + padR.height * 0.5, zBase + 1.0);
+    const ringRx = (padR.width + padR.height) * 0.38;
+    const ringRy = ringRx * 0.57;
+    const boxLeftR = subRectFrac(padR, 0.1, 0.14, 0.37, 0.72);
+    const boxRightR = subRectFrac(padR, 0.53, 0.14, 0.37, 0.72);
+    const boxTopR = subRectFrac(padR, 0.2, 0.22, 0.6, 0.54);
+    const topLift = explodeFactor * 18;
+
+    return (
+      <g>
+        {/* Linux Namespace / cgroup v2 Dashed Isolation Ring */}
+        <ellipse
+          cx={ringCenter.x}
+          cy={ringCenter.y}
+          rx={ringRx}
+          ry={ringRy}
+          fill={isDark ? 'rgba(139, 92, 246, 0.12)' : 'rgba(139, 92, 246, 0.08)'}
+          stroke={isHighlighted ? '#A78BFA' : '#7C3AED'}
+          strokeWidth={1.65}
+          strokeDasharray="5 3.5"
+        />
+        {[0, 90, 180, 270].map((deg) => {
+          const rad = (deg * Math.PI) / 180;
+          return (
+            <circle
+              key={deg}
+              cx={ringCenter.x + Math.cos(rad) * ringRx}
+              cy={ringCenter.y + Math.sin(rad) * ringRy}
+              r={2.5}
+              fill="#8B5CF6"
+              stroke="#FFFFFF"
+              strokeWidth={0.85}
+            />
+          );
+        })}
+
+        {/* Lower Left Corrugated Shipping Container (Teal) */}
+        <CadBox
+          rect={boxLeftR}
+          z0={zBase + 1.4}
+          z1={zBase + 10.6}
+          topFill={containerTealTop}
+          leftFill={containerTealLeft}
+          rightFill={containerTealRight}
+          stroke="#134E4A"
+          strokeWidth={0.8}
+          xray={xrayMode}
+        />
+        {/* Lower Right Corrugated Shipping Container (Sky) */}
+        <CadBox
+          rect={boxRightR}
+          z0={zBase + 1.4}
+          z1={zBase + 10.6}
+          topFill={isDark ? '#38BDF8' : '#0EA5E9'}
+          leftFill="#0284C7"
+          rightFill="#0369A1"
+          stroke="#0C4A6E"
+          strokeWidth={0.8}
+          xray={xrayMode}
+        />
+        {topLift > 2 && (
+          <ExplodeGuideLines rect={boxTopR} zFrom={zBase + 10.6} zTo={zBase + 10.6 + topLift} />
+        )}
+        {/* Top Stacked Offset Container Box (Violet) */}
+        <CadBox
+          rect={boxTopR}
+          z0={zBase + 10.6 + topLift}
+          z1={zBase + 18.8 + topLift}
+          topFill={isDark ? '#8B5CF6' : '#A78BFA'}
+          leftFill="#7C3AED"
+          rightFill="#5B21B6"
+          stroke={isHighlighted ? '#FFFFFF' : '#DDD6FE'}
+          strokeWidth={0.95}
+          specularColor="#FFFFFF"
+          xray={xrayMode}
+        />
+        {/* Shipping-container corrugation ribs on top face */}
+        {!xrayMode &&
+          [0.18, 0.34, 0.5, 0.66, 0.82].map((uf, idx) => {
+            const p0 = toIso(
+              boxTopR.x + boxTopR.width * uf,
+              boxTopR.y + 2,
+              zBase + 18.95 + topLift,
+            );
+            const p1 = toIso(
+              boxTopR.x + boxTopR.width * uf,
+              boxTopR.y + boxTopR.height - 2,
+              zBase + 18.95 + topLift,
+            );
+            return (
+              <line
+                key={idx}
+                x1={p0.x}
+                y1={p0.y}
+                x2={p1.x}
+                y2={p1.y}
+                stroke="rgba(255, 255, 255, 0.38)"
+                strokeWidth={0.85}
+              />
+            );
+          })}
+        {!xrayMode && (
+          <IsoLidSilkscreen
+            lidRect={boxTopR}
+            z={zBase + 19.0 + topLift}
+            primary={label}
+            textColor="#FFFFFF"
+          />
+        )}
+      </g>
+    );
+  }
+
+  /* 0C. HYPERVISOR SLAB: Ring-(-1) Arbiter Slab + Parallel VM-Exit Rails + EPT Bridge */
+  if (archetype === 'hypervisor-slab') {
+    const slabR = insetRect(rect, rect.width * 0.05, rect.height * 0.07);
+    const railBackR = subRectFrac(slabR, 0.06, 0.14, 0.88, 0.15);
+    const railFrontR = subRectFrac(slabR, 0.06, 0.71, 0.88, 0.15);
+    const bridgeR = subRectFrac(slabR, 0.3, 0.08, 0.4, 0.84);
+    const bridgeLift = explodeFactor * 16;
+
+    return (
+      <g>
+        <path d={aoShadowPath} fill={aoShadowFill} />
+        {/* Base Hypervisor / VMM Slab */}
+        <CadBox
+          rect={slabR}
+          z0={zBase}
+          z1={zBase + 5.8}
+          topFill={isDark ? '#2E1065' : '#EDE9FE'}
+          leftFill={isDark ? '#3B0764' : '#C4B5FD'}
+          rightFill={isDark ? '#1E1B4B' : '#A78BFA'}
+          stroke={isHighlighted ? '#A78BFA' : '#7C3AED'}
+          strokeWidth={1.1}
+          xray={xrayMode}
+        />
+        {/* Parallel Metallic VM-Exit Guide Rails */}
+        {[railBackR, railFrontR].map((railR, rIdx) => (
+          <React.Fragment key={rIdx}>
+            <CadBox
+              rect={railR}
+              z0={zBase + 5.8}
+              z1={zBase + 10.4}
+              topFill={nickelTop}
+              leftFill={nickelLeft}
+              rightFill={nickelRight}
+              stroke="#6D28D9"
+              strokeWidth={0.75}
+              specularColor="#FFFFFF"
+              xray={xrayMode}
+            />
+            {/* Amber VM-Exit / VM-Entry Trap Gates */}
+            {[0.12, 0.8].map((uf, gIdx) => (
+              <CadBox
+                key={gIdx}
+                rect={subRectFrac(railR, uf, 0.12, 0.09, 0.76)}
+                z0={zBase + 10.4}
+                z1={zBase + 13.0}
+                topFill={goldTop}
+                leftFill={goldLeft}
+                rightFill={goldRight}
+                stroke="#B45309"
+                strokeWidth={0.5}
+              />
+            ))}
+          </React.Fragment>
+        ))}
+        {/* Elevated Central EPT / VMCS Arbiter Bridge */}
+        <CadBox
+          rect={bridgeR}
+          z0={zBase + 8.6 + bridgeLift}
+          z1={zBase + 14.4 + bridgeLift}
+          topFill={virtGlassTop}
+          leftFill="#7C3AED"
+          rightFill="#4C1D95"
+          stroke={isHighlighted ? '#FFFFFF' : '#DDD6FE'}
+          strokeWidth={1.0}
+          specularColor="#FFFFFF"
+          xray={xrayMode}
+        />
+        {!xrayMode && (
+          <IsoLidSilkscreen
+            lidRect={bridgeR}
+            z={zBase + 14.5 + bridgeLift}
+            primary={label}
+            secondary={specText}
+            textColor={isDark ? '#F5F3FF' : '#2E1065'}
+            subColor={isDark ? '#DDD6FE' : '#5B21B6'}
+          />
+        )}
+      </g>
+    );
+  }
+
+  /* 0D. GPU PARTITION: CoWoS Interposer + HBM + Visible MIG / VF Grid of Slice Tiles */
+  if (archetype === 'gpu-partition') {
+    const subR = insetRect(rect, rect.width * 0.04, rect.height * 0.05);
+    const slicePalette = [
+      { top: '#38BDF8', left: '#0284C7', right: '#0369A1' },
+      { top: '#A78BFA', left: '#7C3AED', right: '#5B21B6' },
+      { top: '#34D399', left: '#059669', right: '#047857' },
+      { top: '#60A5FA', left: '#2563EB', right: '#1D4ED8' },
+      { top: '#C084FC', left: '#9333EA', right: '#6B21A8' },
+      { top: '#2DD4BF', left: '#0D9488', right: '#0F766E' },
+    ];
+    const sliceLift = explodeFactor * 16;
+
+    return (
+      <g>
+        <path d={aoShadowPath} fill={aoShadowFill} />
+        {/* CoWoS Substrate */}
+        <CadBox
+          rect={subR}
+          z0={zBase}
+          z1={zBase + 4.4}
+          topFill={pcbGreenTop}
+          leftFill={pcbGreenLeft}
+          rightFill={pcbGreenRight}
+          stroke={isHighlighted ? accentColor : '#1E6B4B'}
+          xray={xrayMode}
+        />
+        {/* Flanking Partitioned HBM Stacks */}
+        {[0.14, 0.56].map((vf, idx) => (
+          <React.Fragment key={idx}>
+            <CadBox
+              rect={subRectFrac(subR, 0.06, vf, 0.13, 0.3)}
+              z0={zBase + 4.4}
+              z1={zBase + 11.4}
+              topFill={icTop}
+              leftFill={icLeft}
+              rightFill={icRight}
+              stroke="#38BDF8"
+              strokeWidth={0.65}
+            />
+            <CadBox
+              rect={subRectFrac(subR, 0.81, vf, 0.13, 0.3)}
+              z0={zBase + 4.4}
+              z1={zBase + 11.4}
+              topFill={icTop}
+              leftFill={icLeft}
+              rightFill={icRight}
+              stroke="#A78BFA"
+              strokeWidth={0.65}
+            />
+          </React.Fragment>
+        ))}
+        {/* Dark silicon interposer bed beneath GPU slices */}
+        <CadBox
+          rect={subRectFrac(subR, 0.22, 0.09, 0.56, 0.82)}
+          z0={zBase + 4.4}
+          z1={zBase + 6.4}
+          topFill={isDark ? '#0F172A' : '#334155'}
+          leftFill="#1E293B"
+          rightFill="#0F172A"
+          stroke="#475569"
+          strokeWidth={0.6}
+        />
+        {/* 2x3 Visible Grid of Isolated MIG / VF GPU Partition Slice Tiles */}
+        {[0, 1, 2].map((rIdx) =>
+          [0, 1].map((cIdx) => {
+            const sIdx = rIdx * 2 + cIdx;
+            const col = slicePalette[sIdx % slicePalette.length];
+            const tileR = subRectFrac(
+              subR,
+              0.24 + cIdx * 0.27,
+              0.12 + rIdx * 0.26,
+              0.24,
+              0.22,
+            );
+            return (
+              <CadBox
+                key={`gpu-slice-${sIdx}`}
+                rect={tileR}
+                z0={zBase + 6.6 + sliceLift}
+                z1={zBase + 13.8 + sliceLift}
+                topFill={col.top}
+                leftFill={col.left}
+                rightFill={col.right}
+                stroke="#FFFFFF"
+                strokeWidth={0.75}
+                specularColor="#FFFFFF"
+                xray={xrayMode}
+              />
+            );
+          }),
+        )}
+      </g>
+    );
+  }
+
+  /* 0E. SR-IOV VF ARRAY: Physical Function (PF0) Main Block + Row of Protruding VF Tabs */
+  if (archetype === 'sriov-vf-array') {
+    const subR = insetRect(rect, rect.width * 0.05, rect.height * 0.06);
+    const pfR = subRectFrac(subR, 0.06, 0.1, 0.44, 0.8);
+    const vfRows = [0.08, 0.3, 0.52, 0.74];
+
+    return (
+      <g>
+        <path d={aoShadowPath} fill={aoShadowFill} />
+        <CadBox
+          rect={subR}
+          z0={zBase}
+          z1={zBase + 3.8}
+          topFill={pcbGreenTop}
+          leftFill={pcbGreenLeft}
+          rightFill={pcbGreenRight}
+          stroke={isHighlighted ? '#8B5CF6' : '#1E6B4B'}
+          xray={xrayMode}
+        />
+        {/* Physical Function (PF0) Main Silicon Block */}
+        <CadBox
+          rect={pfR}
+          z0={zBase + 3.8}
+          z1={zBase + 13.8}
+          topFill={nickelTop}
+          leftFill={nickelLeft}
+          rightFill={nickelRight}
+          stroke="#0284C7"
+          strokeWidth={1.0}
+          specularColor="#FFFFFF"
+          xray={xrayMode}
+        />
+        {!xrayMode && (
+          <IsoLidSilkscreen
+            lidRect={pfR}
+            z={zBase + 13.9}
+            primary="PF0"
+            secondary={label}
+            textColor="#0F172A"
+            pin1Triangle={true}
+          />
+        )}
+        {/* Copper Bridge Traces + Row of 4 Virtual Function (VF) Tabs */}
+        {vfRows.map((vf, idx) => {
+          const tabR = subRectFrac(subR, 0.6, vf, 0.35, 0.17);
+          const p0 = toIso(
+            pfR.x + pfR.width,
+            tabR.y + tabR.height * 0.5,
+            zBase + 4.1,
+          );
+          const p1 = toIso(tabR.x, tabR.y + tabR.height * 0.5, zBase + 4.1);
+          return (
+            <React.Fragment key={idx}>
+              <line x1={p0.x} y1={p0.y} x2={p1.x} y2={p1.y} stroke="#F59E0B" strokeWidth={1.5} />
+              <CadBox
+                rect={tabR}
+                z0={zBase + 3.8}
+                z1={zBase + 10.6}
+                topFill={idx % 2 === 0 ? '#A78BFA' : '#8B5CF6'}
+                leftFill="#6D28D9"
+                rightFill="#4C1D95"
+                stroke="#EDE9FE"
+                strokeWidth={0.7}
+                xray={xrayMode}
+              />
+              {!xrayMode && (
+                <IsoLidSilkscreen
+                  lidRect={tabR}
+                  z={zBase + 10.7}
+                  primary={`VF${idx + 1}`}
+                  textColor="#FFFFFF"
+                />
+              )}
+            </React.Fragment>
+          );
+        })}
+      </g>
+    );
+  }
+
+  /* 0F. SECONDARY CONTROLLER: Primary NVMe Ctrl Anchor + Hanging Secondary Controller Tiles */
+  if (archetype === 'secondary-controller') {
+    const subR = insetRect(rect, rect.width * 0.05, rect.height * 0.06);
+    const primR = subRectFrac(subR, 0.06, 0.09, 0.44, 0.52);
+    const secCols = [0.08, 0.39, 0.7];
+
+    return (
+      <g>
+        <path d={aoShadowPath} fill={aoShadowFill} />
+        <CadBox
+          rect={subR}
+          z0={zBase}
+          z1={zBase + 3.4}
+          topFill={isDark ? '#1E2533' : '#DCE6F2'}
+          leftFill={isDark ? '#131823' : '#B2C3D8'}
+          rightFill={isDark ? '#0C1018' : '#8CA2BD'}
+          stroke={isHighlighted ? '#8B5CF6' : '#64748B'}
+          xray={xrayMode}
+        />
+        {/* Primary Controller Anchor ASIC */}
+        <CadBox
+          rect={primR}
+          z0={zBase + 3.4}
+          z1={zBase + 12.6}
+          topFill={nickelTop}
+          leftFill={nickelLeft}
+          rightFill={nickelRight}
+          stroke="#F59E0B"
+          strokeWidth={0.95}
+          specularColor="#FFFFFF"
+          xray={xrayMode}
+        />
+        {!xrayMode && (
+          <IsoLidSilkscreen
+            lidRect={primR}
+            z={zBase + 12.7}
+            primary="PRIMARY"
+            textColor="#0F172A"
+            pin1Dot={true}
+          />
+        )}
+        {/* 3 Hanging Secondary Controller Tiles linked via VQ/VI Resource Traces */}
+        {secCols.map((uf, idx) => {
+          const tileR = subRectFrac(subR, uf, 0.66, 0.24, 0.26);
+          const p0 = toIso(
+            primR.x + primR.width * (0.25 + idx * 0.25),
+            primR.y + primR.height,
+            zBase + 3.7,
+          );
+          const p1 = toIso(tileR.x + tileR.width * 0.5, tileR.y, zBase + 3.7);
+          const ledPt = toIso(
+            tileR.x + tileR.width * 0.78,
+            tileR.y + tileR.height * 0.24,
+            zBase + 10.1,
+          );
+          return (
+            <React.Fragment key={idx}>
+              <line
+                x1={p0.x}
+                y1={p0.y}
+                x2={p1.x}
+                y2={p1.y}
+                stroke={idx < 2 ? '#38BDF8' : '#F59E0B'}
+                strokeWidth={1.45}
+              />
+              <CadBox
+                rect={tileR}
+                z0={zBase + 3.4}
+                z1={zBase + 9.8}
+                topFill={idx < 2 ? '#A78BFA' : isDark ? '#475569' : '#CBD5E1'}
+                leftFill={idx < 2 ? '#6D28D9' : '#334155'}
+                rightFill={idx < 2 ? '#4C1D95' : '#1E293B'}
+                stroke="#FFFFFF"
+                strokeWidth={0.7}
+                xray={xrayMode}
+              />
+              <circle cx={ledPt.x} cy={ledPt.y} r={1.8} fill={idx < 2 ? '#34D399' : '#FBBF24'} />
+              {!xrayMode && (
+                <IsoLidSilkscreen
+                  lidRect={tileR}
+                  z={zBase + 9.9}
+                  primary={`SC${idx + 1}`}
+                  textColor={idx < 2 ? '#FFFFFF' : '#0F172A'}
+                />
+              )}
+            </React.Fragment>
+          );
+        })}
+      </g>
+    );
+  }
+
+  /* 0G. APP PROCESS: Floating Frosted-Sky Software Process Card + Execution Lanes */
+  if (archetype === 'app-process') {
+    const glassR = insetRect(rect, rect.width * 0.06, rect.height * 0.08);
+    const floatZ = zBase + 6.5 + explodeFactor * 20;
+    const titleBarR = subRectFrac(glassR, 0.05, 0.08, 0.9, 0.2);
+
+    return (
+      <g>
+        {/* Dashed floor syscall footprint + 4 vertical stems */}
+        <path
+          d={pointsToSvgPath(extrudeTopFace(glassR, zBase + 0.4), true)}
+          fill={isDark ? 'rgba(56, 189, 248, 0.1)' : 'rgba(14, 165, 233, 0.09)'}
+          stroke={isDark ? 'rgba(56, 189, 248, 0.4)' : 'rgba(2, 132, 199, 0.4)'}
+          strokeWidth={0.85}
+          strokeDasharray="4 3"
+        />
+        <ExplodeGuideLines rect={insetRect(glassR, 6)} zFrom={zBase + 0.5} zTo={floatZ} />
+
+        {/* Floating Frosted-Sky Application Card */}
+        <CadBox
+          rect={glassR}
+          z0={floatZ}
+          z1={floatZ + 4.4}
+          topFill={appGlassTop}
+          leftFill={appGlassLeft}
+          rightFill={appGlassRight}
+          stroke={isHighlighted ? '#38BDF8' : '#0284C7'}
+          strokeWidth={1.2}
+          specularColor="#FFFFFF"
+          dashed={true}
+          xray={xrayMode}
+        />
+        {/* Process Window Header Bar */}
+        <CadBox
+          rect={titleBarR}
+          z0={floatZ + 4.4}
+          z1={floatZ + 5.8}
+          topFill="#0284C7"
+          leftFill="#0369A1"
+          rightFill="#0C4A6E"
+          stroke="#7DD3FC"
+          strokeWidth={0.45}
+        />
+        {!xrayMode && (
+          <IsoLidSilkscreen
+            lidRect={subRectFrac(glassR, 0.06, 0.34, 0.88, 0.58)}
+            z={floatZ + 4.6}
+            primary={label}
+            secondary={specText}
+            textColor={isDark ? '#E0F2FE' : '#0C4A6E'}
+            subColor={isDark ? '#7DD3FC' : '#0369A1'}
+          />
+        )}
+      </g>
+    );
+  }
+
+  /* 0H. KERNEL SUBSYSTEM: Privileged Ring-0 Teal-Cyan Dual Glass Slab + Driver Rails */
+  if (archetype === 'kernel-subsystem') {
+    const slabR = insetRect(rect, rect.width * 0.06, rect.height * 0.08);
+    const upperR = insetRect(slabR, 4, 4);
+    const ringLift = 4.5 + explodeFactor * 16;
+    const ringPt = toIso(
+      upperR.x + upperR.width * 0.24,
+      upperR.y + upperR.height * 0.5,
+      zBase + ringLift + 5.4,
+    );
+
+    return (
+      <g>
+        <CadBox
+          rect={slabR}
+          z0={zBase + 1.0}
+          z1={zBase + 4.2}
+          topFill={kernelTealTop}
+          leftFill={kernelTealLeft}
+          rightFill={kernelTealRight}
+          stroke="#0891B2"
+          strokeWidth={1.0}
+          xray={xrayMode}
+        />
+        <CadBox
+          rect={upperR}
+          z0={zBase + ringLift + 2.2}
+          z1={zBase + ringLift + 5.2}
+          topFill={kernelTealTop}
+          leftFill={kernelTealLeft}
+          rightFill={kernelTealRight}
+          stroke={isHighlighted ? '#67E8F9' : '#0891B2'}
+          strokeWidth={1.15}
+          specularColor="#FFFFFF"
+          xray={xrayMode}
+        />
+        {/* Ring-0 Privileged Concentric Emblem */}
+        <ellipse
+          cx={ringPt.x}
+          cy={ringPt.y}
+          rx={Math.min(11, upperR.width * 0.11)}
+          ry={Math.min(6.4, upperR.height * 0.11)}
+          fill="none"
+          stroke={isDark ? '#67E8F9' : '#0E7490'}
+          strokeWidth={1.2}
+          pointerEvents="none"
+        />
+        <circle cx={ringPt.x} cy={ringPt.y} r={2.0} fill="#F59E0B" pointerEvents="none" />
+        {!xrayMode && (
+          <IsoLidSilkscreen
+            lidRect={subRectFrac(upperR, 0.34, 0.12, 0.62, 0.76)}
+            z={zBase + ringLift + 5.3}
+            primary={label}
+            secondary={specText}
+            textColor={isDark ? '#ECFEFF' : '#164E63'}
+            subColor={isDark ? '#67E8F9' : '#0E7490'}
+          />
+        )}
+      </g>
+    );
+  }
 
   /* 1. HOST CPU SOCKET: Organic Substrate + Stepped Brushed-Silver Aluminum IHS Lid */
   if (archetype === 'cpu-socket') {
@@ -1876,13 +2716,24 @@ const GlassBlueprintTile: React.FC<{
   label: string;
   visualArchetype?: string;
   glass: FloatingGlassMaterial;
+  accentColor?: string;
+  isDark?: boolean;
   onClick?: (e: React.MouseEvent) => void;
   title?: string;
-}> = ({ rect, z, label, visualArchetype, glass, onClick, title }) => {
+}> = ({ rect, z, label, visualArchetype, glass, accentColor, isDark = false, onClick, title }) => {
   const tileFace = pointsToSvgPath(extrudeTopFace(rect, z), true);
   const cx = rect.x + rect.width * 0.5;
   const cy = rect.y + rect.height * 0.5;
   const centerIso = toIso(cx, cy, z + 0.2);
+  const resolvedFill = accentColor
+    ? hexToRgba(accentColor, isDark ? 0.22 : 0.13)
+    : glass.wireTileFill;
+  const resolvedStroke = accentColor
+    ? hexToRgba(accentColor, isDark ? 0.85 : 0.72)
+    : glass.wireTileStroke;
+  const resolvedLabelColor = accentColor
+    ? shadeHexColor(accentColor, isDark ? 0.45 : -0.25)
+    : glass.labelColor;
 
   return (
     <g
@@ -1892,8 +2743,8 @@ const GlassBlueprintTile: React.FC<{
       {title && <title>{title}</title>}
       <path
         d={tileFace}
-        fill={glass.wireTileFill}
-        stroke={glass.wireTileStroke}
+        fill={resolvedFill}
+        stroke={resolvedStroke}
         strokeWidth={0.95}
         strokeDasharray="3.5 2.5"
         strokeLinejoin="round"
@@ -1906,7 +2757,7 @@ const GlassBlueprintTile: React.FC<{
           rx={Math.min(18, rect.width * 0.24)}
           ry={Math.min(10, rect.height * 0.2)}
           fill="none"
-          stroke={glass.stroke}
+          stroke={resolvedStroke}
           strokeWidth={0.85}
           strokeDasharray="2.5 2"
           opacity={0.6}
@@ -1924,7 +2775,7 @@ const GlassBlueprintTile: React.FC<{
               y1={a.y}
               x2={b.x}
               y2={b.y}
-              stroke={glass.stroke}
+              stroke={resolvedStroke}
               strokeWidth={0.7}
               opacity={0.45}
               pointerEvents="none"
@@ -1935,7 +2786,7 @@ const GlassBlueprintTile: React.FC<{
         lidRect={rect}
         z={z + 0.25}
         primary={label}
-        textColor={glass.labelColor}
+        textColor={resolvedLabelColor}
       />
     </g>
   );
@@ -2807,45 +3658,85 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
   /* ----------------------------------------------------------------------- */
   /* Sleek Floating White `• LABEL` 3D Callout Pill Positioning              */
   /* ----------------------------------------------------------------------- */
+  const isFloorBlock = Boolean(node.isStackedFloor);
+  const floorLiftY = isFloorBlock
+    ? computeStackFloorLiftY(node.stackFloorLevel, node.stackFloorHeight, explodeFactor, cadViewPreset)
+    : 0;
+  const localExplode = isFloorBlock ? 0 : explodeFactor;
+
+  const isTopDownBlock = !isMacroAssembly && cadViewPreset === 'top-down';
   const showFloatingCallout =
     (showCalloutLabels && zoomScale >= LOD_SUBTITLE_MIN_SCALE) || isElevated;
 
-  const calloutText = truncateText(rawShortLabel.toUpperCase(), isMacroAssembly ? 20 : 18);
+  const calloutText = truncateText(
+    rawShortLabel.toUpperCase(),
+    isMacroAssembly
+      ? 20
+      : isFloorBlock
+        ? 15
+        : isTopDownBlock
+          ? canDrill
+            ? 14
+            : 16
+          : 18,
+  );
   const countText = canDrill ? `+${totalDescendantCount}` : '';
-  const calloutFontPx = isMacroAssembly ? 10.2 : 9.3;
-  const calloutFactor = lodLabelFactor(
+  const calloutFontPx = isMacroAssembly ? 10.2 : isFloorBlock ? 9.8 : 9.3;
+  const rawCalloutFactor = lodLabelFactor(
     zoomScale,
     calloutFontPx,
-    isMacroAssembly ? 1.48 : 1.38,
-    isMacroAssembly ? 10.4 : 9.4,
+    isMacroAssembly ? 1.48 : isFloorBlock ? 1.88 : 1.38,
+    isMacroAssembly ? 10.4 : isFloorBlock ? 10.6 : 9.4,
   );
 
-  const labelTextW = Math.ceil(calloutText.length * (isMacroAssembly ? 6.25 : 5.75)) + 6;
+  const labelTextW = Math.ceil(calloutText.length * (isMacroAssembly ? 6.25 : isFloorBlock ? 5.95 : 5.75)) + 6;
+  const showTypeBadge = !isMacroAssembly;
+  const typeBadgeStyle = ENTITY_TYPE_BADGE_STYLES[kindMeta.typeBadge];
+  const typeBadgeW = showTypeBadge ? (kindMeta.typeBadge.length >= 4 ? 25 : kindMeta.typeBadge.length === 3 ? 22 : 18) : 0;
+  const leadingContentX = showTypeBadge ? 5.5 + typeBadgeW + 4.5 : 15.5;
   const countPillW = countText ? Math.max(22, countText.length * 5.6 + 8) : 0;
   const zoomIconW = canDrill ? 15 : 0;
+  const effectiveSpecDotsW = (isFloorBlock || isTopDownBlock) && !isElevated ? 0 : specDotsSectionW;
   const calloutW =
-    15 + labelTextW + (countPillW > 0 ? countPillW + 4 : 0) + zoomIconW + specDotsSectionW + 6;
-  const calloutH = isMacroAssembly ? 21 : 19;
+    leadingContentX +
+    labelTextW +
+    (countPillW > 0 ? countPillW + 4 : 0) +
+    zoomIconW +
+    effectiveSpecDotsW +
+    6;
+  const calloutH = isMacroAssembly ? 21 : isFloorBlock ? 18.5 : 19.5;
+  // In Top-Down PCB mode, strictly clamp pill width to column footprint + safe gutter so adjacent pills NEVER touch!
+  const maxTopDownPillW = rect.width + 40;
+  const calloutFactor =
+    isTopDownBlock && !isElevated
+      ? Math.min(rawCalloutFactor, maxTopDownPillW / Math.max(1, calloutW))
+      : rawCalloutFactor;
 
   const componentTopZ = isMacroAssembly
     ? isPhysicalInterconnect
       ? macroPcbThickness + 22
-      : macroPcbThickness + (isStackedCube ? 30 : 20) + explodeFactor * 26
+      : macroPcbThickness + (isStackedCube ? 30 : 20) + localExplode * 26
     : archetype === 'dram-dimm'
-      ? 42 + explodeFactor * 20
-      : visualKind === 'software-fw'
-        ? 22 + explodeFactor * 30
-        : 17 + explodeFactor * 32;
+      ? 42 + localExplode * 20
+      : archetype === 'container-pod'
+        ? 23 + localExplode * 22
+        : archetype === 'vm-instance' || archetype === 'hypervisor-slab'
+          ? 20 + localExplode * 24
+          : visualKind === 'software-fw'
+            ? 22 + localExplode * 30
+            : 17 + localExplode * 32;
 
   // All Z=0 L1 macro assemblies anchor their callout pill cleanly on the unobstructed front-south
-  // rim apron (below chips, clear of incoming north/west copper wires and overhead glass sheets!).
+  // rim apron; Top-Down PCB blocks center dead-on over their column to guarantee symmetrical gutter clearance.
   const calloutAnchor = isMacroAssembly
     ? getMacroNodeCalloutAnchorIso(rect, { isFloatingGlassPlane: false, layerKind })
-    : toIso(
-        rect.x + rect.width * 0.42,
-        rect.y + rect.height * 0.38,
-        componentTopZ + 8,
-      );
+    : isTopDownBlock
+      ? toIso(rect.x + rect.width * 0.5, rect.y + rect.height * 0.36, componentTopZ + 8)
+      : toIso(
+          rect.x + rect.width * 0.42,
+          rect.y + rect.height * 0.38,
+          componentTopZ + 8,
+        );
 
   const deckZ = isMacroAssembly ? macroPcbThickness : 0.6;
   const footprintOutlinePath = pointsToSvgPath(extrudeTopFace(insetRect(rect, 1), deckZ), true);
@@ -2866,6 +3757,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
       data-entity-id={showBody ? entity.id : undefined}
       data-block-pill-id={showPill ? entity.id : undefined}
       data-entity-kind={showBody ? visualKind : undefined}
+      data-entity-type-badge={showBody ? kindMeta.typeBadge : undefined}
       data-macro-assembly={showBody && isMacroAssembly ? 'true' : undefined}
       data-elevation-tier={elevationTier}
       data-layer-kind={layerKind}
@@ -2876,6 +3768,12 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
       data-collapsed={showBody && canDrill ? 'true' : undefined}
       data-preview-count={
         showBody && previewChildren.length > 0 ? previewChildren.length : undefined
+      }
+      data-stack-floor-level={
+        isFloorBlock && typeof node.stackFloorLevel === 'number' ? node.stackFloorLevel : undefined
+      }
+      transform={
+        Math.abs(floorLiftY) > 0.05 ? `translate(0, ${floorLiftY.toFixed(1)})` : undefined
       }
       style={{
         cursor: 'pointer',
@@ -3512,14 +4410,16 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
                     pointerEvents="none"
                   />
 
-                  {/* Etched Wireframe Software Layer Tiles inside Mini-SW Glass Plate */}
-                  {floatingSwChildren.slice(0, 2).map((swChild, swIdx) => {
+                  {/* Etched Wireframe Software / Virtual Tier Tiles inside Mini-SW Glass Plate */}
+                  {floatingSwChildren.slice(0, 3).map((swChild, swIdx, arr) => {
                     const swTileRect =
-                      floatingSwChildren.length === 1
+                      arr.length === 1
                         ? subRectFrac(miniSwPlateRect, 0.1, 0.24, 0.8, 0.56)
-                        : swIdx === 0
-                          ? subRectFrac(miniSwPlateRect, 0.06, 0.22, 0.42, 0.62)
-                          : subRectFrac(miniSwPlateRect, 0.52, 0.22, 0.42, 0.62);
+                        : arr.length === 2
+                          ? swIdx === 0
+                            ? subRectFrac(miniSwPlateRect, 0.06, 0.22, 0.42, 0.62)
+                            : subRectFrac(miniSwPlateRect, 0.52, 0.22, 0.42, 0.62)
+                          : subRectFrac(miniSwPlateRect, 0.05 + swIdx * 0.31, 0.22, 0.28, 0.62);
                     return (
                       <GlassBlueprintTile
                         key={swChild.id}
@@ -3528,7 +4428,9 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
                         label={swChild.label}
                         visualArchetype={swChild.visualArchetype}
                         glass={miniSwGlass}
-                        title={`${swChild.label} (Software Layer) — click to inspect`}
+                        accentColor={swChild.color}
+                        isDark={isDark}
+                        title={`${swChild.label} (Software / Virtual Layer) — click to inspect`}
                         onClick={(e) => {
                           e.stopPropagation();
                           onSelect(swChild.id);
@@ -3543,7 +4445,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
           </>
         ) : isL2McmModule ? (
           /* ================================================================= */
-          /* L2 COMPOUND SUBSYSTEM: Light Ceramic / Dark Slate MCM Interposer  */
+          /* L2 COMPOUND SUBSYSTEM: Light Ceramic / Violet Virt / SW Interposer */
           /* ================================================================= */
           <>
             <CadBox
@@ -3551,44 +4453,58 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
               z0={0}
               z1={4.2}
               topFill={
-                visualKind === 'software-fw'
+                visualKind === 'virtual-instance'
                   ? isDark
-                    ? 'rgba(14, 116, 144, 0.18)'
-                    : 'rgba(224, 242, 254, 0.85)'
-                  : isDark
-                    ? '#1A2332'
-                    : '#F1F5F9'
+                    ? 'rgba(124, 58, 237, 0.22)'
+                    : 'rgba(237, 233, 254, 0.9)'
+                  : visualKind === 'software-fw'
+                    ? isDark
+                      ? 'rgba(14, 116, 144, 0.18)'
+                      : 'rgba(224, 242, 254, 0.85)'
+                    : isDark
+                      ? '#1A2332'
+                      : '#F1F5F9'
               }
               leftFill={
-                visualKind === 'software-fw'
+                visualKind === 'virtual-instance'
                   ? isDark
-                    ? 'rgba(8, 145, 178, 0.2)'
-                    : '#BAE6FD'
-                  : isDark
-                    ? '#111722'
-                    : '#CBD5E1'
+                    ? 'rgba(109, 40, 217, 0.26)'
+                    : '#C4B5FD'
+                  : visualKind === 'software-fw'
+                    ? isDark
+                      ? 'rgba(8, 145, 178, 0.2)'
+                      : '#BAE6FD'
+                    : isDark
+                      ? '#111722'
+                      : '#CBD5E1'
               }
               rightFill={
-                visualKind === 'software-fw'
+                visualKind === 'virtual-instance'
                   ? isDark
-                    ? 'rgba(14, 116, 144, 0.15)'
-                    : '#7DD3FC'
-                  : isDark
-                    ? '#0A0E16'
-                    : '#94A3B8'
+                    ? 'rgba(76, 29, 149, 0.28)'
+                    : '#A78BFA'
+                  : visualKind === 'software-fw'
+                    ? isDark
+                      ? 'rgba(14, 116, 144, 0.15)'
+                      : '#7DD3FC'
+                    : isDark
+                      ? '#0A0E16'
+                      : '#94A3B8'
               }
               stroke={
                 isFocused
                   ? '#FBBF24'
                   : isSelected
                     ? baseColor
-                    : isDark
-                      ? '#334155'
-                      : '#94A8BF'
+                    : visualKind === 'virtual-instance'
+                      ? '#7C3AED'
+                      : isDark
+                        ? '#334155'
+                        : '#94A8BF'
               }
               strokeWidth={1.1}
               specularColor="#FFFFFF"
-              dashed={visualKind === 'software-fw'}
+              dashed={visualKind === 'software-fw' || visualKind === 'virtual-instance'}
               xray={xrayMode}
             />
             <FullFootprintCadPackage
@@ -3630,28 +4546,46 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
                     z0={4.2}
                     z1={11.8}
                     topFill={
-                      visualKind === 'software-fw'
+                      visualKind === 'virtual-instance'
                         ? isDark
-                          ? 'rgba(6, 182, 212, 0.24)'
-                          : 'rgba(186, 230, 253, 0.88)'
-                        : subIcTopFill
+                          ? 'rgba(139, 92, 246, 0.28)'
+                          : 'rgba(221, 214, 254, 0.92)'
+                        : visualKind === 'software-fw'
+                          ? isDark
+                            ? 'rgba(6, 182, 212, 0.24)'
+                            : 'rgba(186, 230, 253, 0.88)'
+                          : subIcTopFill
                     }
                     leftFill={
-                      visualKind === 'software-fw'
+                      visualKind === 'virtual-instance'
                         ? isDark
-                          ? 'rgba(8, 145, 178, 0.18)'
-                          : '#7DD3FC'
-                        : subIcLeftFill
+                          ? 'rgba(109, 40, 217, 0.34)'
+                          : '#A78BFA'
+                        : visualKind === 'software-fw'
+                          ? isDark
+                            ? 'rgba(8, 145, 178, 0.18)'
+                            : '#7DD3FC'
+                          : subIcLeftFill
                     }
                     rightFill={
-                      visualKind === 'software-fw'
+                      visualKind === 'virtual-instance'
                         ? isDark
-                          ? '#083344'
-                          : '#38BDF8'
-                        : subIcRightFill
+                          ? '#2E1065'
+                          : '#7C3AED'
+                        : visualKind === 'software-fw'
+                          ? isDark
+                            ? '#083344'
+                            : '#38BDF8'
+                          : subIcRightFill
                     }
-                    stroke={visualKind === 'software-fw' ? '#0284C7' : subIcStroke}
-                    dashed={visualKind === 'software-fw'}
+                    stroke={
+                      visualKind === 'virtual-instance'
+                        ? '#7C3AED'
+                        : visualKind === 'software-fw'
+                          ? '#0284C7'
+                          : subIcStroke
+                    }
+                    dashed={visualKind === 'software-fw' || visualKind === 'virtual-instance'}
                     xray={xrayMode}
                   />
                   {!xrayMode && (
@@ -3660,9 +4594,13 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
                       z={11.8}
                       primary={chip.label}
                       textColor={
-                        visualKind === 'software-fw' && !isDark ? '#0C4A6E' : '#F8FAFC'
+                        visualKind === 'virtual-instance' && !isDark
+                          ? '#3B0764'
+                          : visualKind === 'software-fw' && !isDark
+                            ? '#0C4A6E'
+                            : '#F8FAFC'
                       }
-                      pin1Dot={visualKind !== 'software-fw'}
+                      pin1Dot={visualKind !== 'software-fw' && visualKind !== 'virtual-instance'}
                     />
                   )}
                 </g>
@@ -3917,7 +4855,50 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
               }}
             />
 
-            {isFocused ? (
+            {showTypeBadge ? (
+              <g transform={`translate(4.5, ${(calloutH * 0.5 - 6.3).toFixed(1)})`}>
+                <rect
+                  x={0}
+                  y={0}
+                  width={typeBadgeW}
+                  height={12.6}
+                  rx={6.3}
+                  fill={
+                    isFocused
+                      ? 'rgba(251, 191, 36, 0.25)'
+                      : isDark
+                        ? typeBadgeStyle.darkBg
+                        : typeBadgeStyle.lightBg
+                  }
+                  stroke={
+                    isFocused
+                      ? '#FBBF24'
+                      : isDark
+                        ? typeBadgeStyle.darkBorder
+                        : typeBadgeStyle.lightBorder
+                  }
+                  strokeWidth={0.65}
+                />
+                <text
+                  x={typeBadgeW * 0.5}
+                  y={8.9}
+                  textAnchor="middle"
+                  fill={
+                    isFocused
+                      ? '#FEF08A'
+                      : isDark
+                        ? typeBadgeStyle.darkText
+                        : typeBadgeStyle.lightText
+                  }
+                  fontSize={7.0}
+                  fontWeight={800}
+                  letterSpacing="0.03em"
+                  fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                >
+                  {kindMeta.typeBadge}
+                </text>
+              </g>
+            ) : isFocused ? (
               <text
                 x={8.5}
                 y={calloutH * 0.5 + 3.4}
@@ -3941,7 +4922,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
             )}
 
             <text
-              x={15.5}
+              x={leadingContentX}
               y={calloutH * 0.5 + 3.3}
               fill={
                 isFocused
@@ -3964,7 +4945,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
 
             {canDrill && (
               <g
-                transform={`translate(${15.5 + labelTextW + 2}, ${(calloutH * 0.5 - 6.8).toFixed(1)})`}
+                transform={`translate(${leadingContentX + labelTextW + 2}, ${(calloutH * 0.5 - 6.8).toFixed(1)})`}
                 onClick={(e) => {
                   e.stopPropagation();
                   if (onDrillDown) {
@@ -4012,10 +4993,10 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
             )}
 
             {/* Governing Spec Color Dots (up to 4) cleanly aligned at right end of callout pill */}
-            {visibleSpecDots.length > 0 && (
+            {effectiveSpecDotsW > 0 && visibleSpecDots.length > 0 && (
               <g
                 data-iso-ui="spec-dots"
-                transform={`translate(${15.5 + labelTextW + (countPillW > 0 ? countPillW + 4 : 0) + zoomIconW + 3}, ${(calloutH * 0.5).toFixed(1)})`}
+                transform={`translate(${leadingContentX + labelTextW + (countPillW > 0 ? countPillW + 4 : 0) + zoomIconW + 3}, ${(calloutH * 0.5).toFixed(1)})`}
                 pointerEvents="none"
               >
                 {visibleSpecDots.map((dotColor, dIdx) => (

@@ -15,15 +15,15 @@ export const entities: Entity[] = [
     elevationTier: 0,
     visualArchetype: 'cpu-socket',
     specs: [
-      { label: 'Compute Complex', value: 'Multi-Core xPU + AI GPU' },
+      { label: 'Tiered Stack', value: 'App -> Virt/Tenancy -> Kernel -> Silicon' },
+      { label: 'Compute Complex', value: 'Multi-Core xPU (VMX/EPT) + AI GPU (MIG/VF)' },
       { label: 'Memory Subsystem', value: '8-Ch DDR5-6400 + 8-Hi HBM3e' },
-      { label: 'I/O Root Fabric', value: 'PCIe 6.0 x16 Flit (64.0 GT/s)' },
-      { label: 'OOB Management', value: 'BMC MCTP (SMBus / VDM / eSPI)' },
+      { label: 'I/O Root Fabric', value: 'PCIe 6.0 x16 Flit · IOMMU Stage-2 · BMC' },
     ],
     summary:
-      'Top-level datacenter server platform hosting user-space applications, OS storage stack, xPU/CPU cores, DDR5 IMC/DIMMs, AI GPU + HBM3e + GPUDirect Storage, multi-engine PCIe 6.0 Root Complex, and BMC.',
+      'Top-level datacenter server platform structured into four architectural tiers: Application & Runtime, Virtualization & Tenancy (bare metal, KVM/QEMU VMs, OCI containers, GPU partitioning), OS Kernel, and Physical Silicon (CPU/VMX, GPU/MIG, PCIe 6.0 Root Complex/IOMMU, BMC).',
     deepDetails:
-      'Hierarchical compute-and-I/O datacenter server architecture integrating directory-coherent multi-core processors and 8-channel DDR5-6400 memory with an AI GPU / HBM3e accelerator complex, a 6-engine PCIe 6.0 Root Complex (Host Bridge, IOMMU, Root Ports with ACS P2P, DMA Engine, RCEC/MSI-X Interrupt Remapping, and PCH Southbridge), and an out-of-band Baseboard Management Controller (BMC).',
+      'Hierarchical compute-and-I/O datacenter server architecture spanning four distinct architectural tiers: (1) Application & Runtime workloads (POSIX/io_uring, PyTorch DataLoader/DCP/cuFile, SPDK polled user-space NVMe, O_DIRECT+fsync databases), (2) Virtualization & Tenancy isolation (bare-metal single-tenant, KVM/QEMU hardware VMs with virtio-blk/vhost or SR-IOV VF passthrough, OS containers with namespaces/cgroup v2, and 1:1/MIG/vGPU/AMD SR-IOV GPU tenancy), (3) Linux OS Kernel storage, VFIO, DMA-API/IOMMU, and IRQ/MSI-X subsystems, and (4) Physical Silicon integrating directory-coherent xPU cores with VMX/EPT, DDR5-6400 memory, AI GPU + HBM3e + MIG slice array, 6-engine PCIe 6.0 Root Complex with Stage-2 IOMMU tables, and out-of-band BMC.',
     specOverlays: [
       {
         specName: 'Operating Systems: Three Easy Pieces (OSTEP)',
@@ -64,17 +64,62 @@ export const entities: Entity[] = [
     sourceCitation: 'book-ostep Ch. 36 Sec. 36.1 (pp. 410-411); book-pcie-tech Ch. 2 (pp. 106-111)',
   },
   {
+    id: 'host-tier-application',
+    name: 'Application & Runtime Tier',
+    shortLabel: 'Application Tier',
+    category: 'software-tier',
+    planeTags: ['in-band-data', 'control-admin'],
+    parentId: 'host-system',
+    zoneColor: '#38BDF8',
+    iconType: 'app',
+    layoutTier: 0,
+    layerKind: 'software-plane',
+    elevationTier: 2,
+    physicalAnchorIds: ['host-tier-hardware'],
+    visualArchetype: 'software-stack',
+    specs: [
+      { label: 'Execution Ring', value: 'User Space (Ring 3 / Unprivileged)' },
+      { label: 'I/O Interfaces', value: 'POSIX · io_uring · O_DIRECT · cuFile' },
+      { label: 'Kernel Bypass', value: 'SPDK Polled NVMe over VFIO/UIO' },
+      { label: 'Workloads', value: 'AI Training · Databases · Cloud Services' },
+    ],
+    summary:
+      'Top user-space execution tier containing general POSIX/io_uring applications, AI training/checkpointing frameworks (PyTorch DataLoader/DCP/cuFile), SPDK user-space polled NVMe drivers, and O_DIRECT + fsync database engines.',
+    deepDetails:
+      'Executes unprivileged user-space runtimes above the virtualization and OS kernel tiers. Workloads select between buffered VFS/Page Cache I/O, asynchronous lockless io_uring rings, O_DIRECT + fsync(2) crash-consistent database engines that bypass OS double-caching, GPUDirect Storage cuFile zero-copy P2P tensor transfers, or complete kernel-bypass user-space polled-mode NVMe drivers (SPDK over VFIO).',
+    specOverlays: [
+      {
+        specName: 'Systems Performance, Second Edition',
+        sectionRef: 'Chapter 3 Sec. 3.2.1, Chapter 5 Sec. 5.2.4-5.2.6 & Chapter 8 Sec. 8.3.7-8.3.9',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'User-Mode I/O Paradigms',
+            description:
+              'Spans buffered syscalls, io_uring shared rings, O_DIRECT + fsync(2) database writes, and VFIO/UIO kernel-bypass drivers.',
+          },
+        ],
+        notes:
+          'Separating user-mode privilege from kernel mode enforces memory protection via CPU mode bits while allowing opt-in zero-copy fast paths.',
+        sourceCitation:
+          'book-systems-perf-2e Ch. 3 Sec. 3.2.1 (p. 94), Ch. 5 Sec. 5.2.6 (p. 181), Ch. 8 Sec. 8.3.7-8.3.9 (pp. 365-367); book-csapp-3e Ch. 8 Sec. 8.2.4 (pp. 770-772)',
+      },
+    ],
+    sourceCitation:
+      'book-systems-perf-2e Ch. 3 Sec. 3.2.1 (p. 94), Ch. 8 Sec. 8.3.7-8.3.9 (pp. 365-367); book-csapp-3e Ch. 8 Sec. 8.2.4 (pp. 770-772)',
+  },
+  {
     id: 'host-user-app',
     name: 'User-Space Application & io_uring / cuFile Engine',
     shortLabel: 'User App / io_uring',
     category: 'software-layer',
     planeTags: ['in-band-data', 'control-admin'],
-    parentId: 'host-system',
+    parentId: 'host-tier-application',
     zoneColor: '#38BDF8',
     iconType: 'terminal',
     layerKind: 'software-plane',
-    elevationTier: 1,
-    physicalAnchorIds: ['host-system'],
+    elevationTier: 2,
+    physicalAnchorIds: ['host-tier-hardware'],
     visualArchetype: 'software-stack',
     specs: [
       { label: 'Async Ring IPC', value: 'Linux io_uring SQ/CQ mmap' },
@@ -207,28 +252,273 @@ export const entities: Entity[] = [
       'book-systems-perf-2e Ch. 3 Sec. 3.3 (p. 158), Ch. 5 Sec. 5.2.6 (p. 220), Ch. 8 Sec. 8.3.9 (p. 406)',
   },
   {
-    id: 'host-os-kernel',
-    name: 'OS Kernel Storage & VM Subsystem',
-    shortLabel: 'OS Kernel Stack',
+    id: 'host-app-ai-framework',
+    name: 'AI Training & Checkpoint Runtime (PyTorch DataLoader / DCP / cuFile)',
+    shortLabel: 'AI Runtime / DCP',
     category: 'software-layer',
     planeTags: ['in-band-data', 'control-admin'],
+    parentId: 'host-tier-application',
+    zoneColor: '#0EA5E9',
+    iconType: 'app',
+    layerKind: 'software-plane',
+    elevationTier: 2,
+    physicalAnchorIds: ['host-gpu-complex'],
+    visualArchetype: 'software-stack',
+    specs: [
+      { label: 'Dataset Ingest', value: 'PyTorch Multi-Worker DataLoader' },
+      { label: 'Async Checkpoints', value: 'DCP dcp.async_save (2-Phase Future)' },
+      { label: 'Zero-Copy GDS', value: 'torch.cuda.gds GdsFile / cuFile' },
+      { label: 'Alignment Rule', value: '4 KiB O_DIRECT & BAR1 P2P Chunking' },
+    ],
+    summary:
+      'AI/ML user-space runtime running PyTorch DataLoader workers, Distributed Checkpoint (DCP) async_save staging, and GPUDirect Storage cuFile zero-copy tensor reads/writes directly to GPU HBM.',
+    deepDetails:
+      'Coordinates high-throughput training data pipelines and multi-gigabyte LLM/FSDP model checkpointing. PyTorch Distributed Checkpoint (DCP) exposes dcp.async_save() returning staging_completion (GPU-to-pinned-host copy complete so training resumes) and upload_completion (background storage persistence complete) futures. When backed by NVIDIA GPUDirect Storage via torch.cuda.gds.GdsFile and cuFileBufRegister(), aligned 4 KiB O_DIRECT checkpoint tensors stream directly between NVMe SSDs and GPU HBM3e through the PCIe BAR1 aperture, avoiding CPU bounce-buffer bandwidth bottlenecks.',
+    defaultStateVisual: {
+      kind: 'RingBuffer',
+      title: 'AI Runtime DataLoader & DCP Async Checkpoint Queue',
+      subtitle: 'Concurrent training batch prefetch, DCP staging/upload futures & cuFile GDS ops',
+      capacity: 8,
+      circular: true,
+      pointers: [
+        { id: 'ai-q-head', label: 'Consume / Complete', index: 1, color: '#10B981' },
+        { id: 'ai-q-tail', label: 'Enqueue Tail', index: 5, color: '#0EA5E9' },
+      ],
+      slots: [
+        { index: 0, id: 'ai-slot-0', label: 'Batch #401', hex: 'GDS', state: 'completed', meta: 'cuFileRead 64 MiB -> HBM3e BAR1' },
+        { index: 1, id: 'ai-slot-1', label: 'DCP Stage', hex: 'ASYNC', state: 'active', meta: 'dcp.async_save staging_completion' },
+        { index: 2, id: 'ai-slot-2', label: 'DCP Flush', hex: 'O_DIR', state: 'active', meta: 'GdsFile save_storage 4K-aligned' },
+        { index: 3, id: 'ai-slot-3', label: 'Batch #402', hex: 'PREF', state: 'queued', meta: 'DataLoader worker prefetch shard' },
+        { index: 4, id: 'ai-slot-4', label: 'Batch #403', hex: 'PREF', state: 'queued', meta: 'DataLoader worker prefetch shard' },
+        { index: 5, id: 'ai-slot-5', label: 'Free Slot', hex: '0x05', state: 'free', meta: 'Available async pipeline slot' },
+        { index: 6, id: 'ai-slot-6', label: 'Free Slot', hex: '0x06', state: 'free', meta: 'Available async pipeline slot' },
+        { index: 7, id: 'ai-slot-7', label: 'Free Slot', hex: '0x07', state: 'free', meta: 'Available async pipeline slot' },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'NVIDIA MIG / vGPU User Guides',
+        sectionRef: 'GPUDirect Storage (cuFile) Design Guide & PyTorch torch.cuda.gds / DCP',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'cuFileBufRegister / torch.cuda.gds.GdsFile',
+            description:
+              'Registers GPU HBM buffers into PCIe BAR1 for direct NVMe P2P DMA with 4 KiB O_DIRECT alignment and automatic BAR1 chunking.',
+          },
+          {
+            name: 'dcp.async_save (staging_completion / upload_completion)',
+            description:
+              'Overlaps distributed checkpoint staging and background storage upload with GPU forward/backward training passes.',
+          },
+        ],
+        notes:
+          'Gracefully falls back to compatibility mode via host DDR5 bounce buffers if topology or alignment prevents direct BAR1 P2P.',
+        sourceCitation:
+          'NVIDIA Magnum IO GPUDirect Storage Documentation, "cuFile API & BAR1 P2P Design Guide"; PyTorch Distributed Checkpoint (DCP) & torch.cuda.gds Documentation',
+      },
+    ],
+    sourceCitation:
+      'NVIDIA Magnum IO GPUDirect Storage Documentation, "cuFile API & BAR1 P2P Design Guide"; PyTorch Distributed Checkpoint (DCP) Documentation; book-systems-perf-2e Ch. 8 Sec. 8.3.8 (p. 366)',
+  },
+  {
+    id: 'host-app-spdk-userspace',
+    name: 'SPDK Polled-Mode User-Space NVMe Driver',
+    shortLabel: 'SPDK User NVMe',
+    category: 'software-layer',
+    planeTags: ['in-band-data', 'control-admin'],
+    parentId: 'host-tier-application',
+    zoneColor: '#0284C7',
+    iconType: 'app',
+    layerKind: 'software-plane',
+    elevationTier: 2,
+    physicalAnchorIds: ['host-iommu'],
+    visualArchetype: 'queue-ring',
+    specs: [
+      { label: 'Driver Model', value: 'Ring-3 C Library · Lockless Reactor' },
+      { label: 'Kernel Bypass', value: 'Unbind nvme.ko -> vfio-pci / UIO' },
+      { label: 'Completion Mode', value: 'Continuous CQ Phase-Tag Polling' },
+      { label: 'DMA Buffers', value: 'Pinned Hugepages (spdk_dma_malloc)' },
+    ],
+    summary:
+      'Storage Performance Development Kit (SPDK) user-space polled-mode NVMe driver bypassing the OS kernel via VFIO/UIO to mmap BAR0 doorbells and poll CQs directly with zero syscalls or interrupts.',
+    deepDetails:
+      'Eliminates kernel context switches, syscall transitions, and interrupt latency by unbinding the NVMe PCIe function from nvme.ko and binding it to vfio-pci (IOMMU-protected) or UIO. SPDK allocates physically contiguous pinned hugepage buffers via spdk_dma_malloc(), programs IOMMU IOVA mappings through VFIO, mmaps PCIe BAR0 directly into user virtual memory to write SQyTDBL doorbells with standard pointer stores, and runs lockless per-core reactor polling loops that watch DDIO-warmed CQ Phase Tags.',
+    defaultStateVisual: {
+      kind: 'RingBuffer',
+      title: 'SPDK Reactor Lockless User-Space NVMe Queue Pair (qpair)',
+      subtitle: 'Pinned Hugepage SQ/CQ + Direct VFIO-mmapped BAR0 Doorbell (Zero Syscall / Zero IRQ)',
+      capacity: 8,
+      circular: true,
+      pointers: [
+        { id: 'spdk-poll-head', label: 'Reactor Poll Head', index: 2, color: '#10B981' },
+        { id: 'spdk-submit-tail', label: 'Batch Submit Tail', index: 5, color: '#0284C7' },
+      ],
+      slots: [
+        { index: 0, id: 'spdk-slot-0', label: 'Polled OK', hex: 'P=1', state: 'completed', meta: 'Reactor0 reaped CQE (0 IRQs)' },
+        { index: 1, id: 'spdk-slot-1', label: 'Polled OK', hex: 'P=1', state: 'completed', meta: 'Reactor0 zero-copy hugepage hit' },
+        { index: 2, id: 'spdk-slot-2', label: 'In-Flight', hex: 'RD4K', state: 'active', meta: 'SQE submitted -> BAR0 SQ1TDBL' },
+        { index: 3, id: 'spdk-slot-3', label: 'In-Flight', hex: 'WR4K', state: 'active', meta: 'Hugepage IOVA pinned via VFIO' },
+        { index: 4, id: 'spdk-slot-4', label: 'Batched', hex: 'RD8K', state: 'queued', meta: 'Coalesced before next doorbell write' },
+        { index: 5, id: 'spdk-slot-5', label: 'Free Slot', hex: '0x05', state: 'free', meta: 'Lockless per-core qpair slot' },
+        { index: 6, id: 'spdk-slot-6', label: 'Free Slot', hex: '0x06', state: 'free', meta: 'Lockless per-core qpair slot' },
+        { index: 7, id: 'spdk-slot-7', label: 'Free Slot', hex: '0x07', state: 'free', meta: 'Lockless per-core qpair slot' },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'Systems Performance, Second Edition',
+        sectionRef: 'Chapter 3 Sec. 3.2.1 (Kernel Bypass), Ch. 5 Sec. 5.2.4 (Polling) & Ch. 10 Sec. 10.4.3',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'User-Mode Kernel Bypass (VFIO / UIO)',
+            description:
+              'Allows user-mode programs to access device BAR memory and DMA rings directly via VFIO/UIO, skipping syscalls and kernel I/O stack copies.',
+          },
+          {
+            name: 'Polled-Mode Event Loop',
+            description:
+              'Trades dedicated CPU core polling cycles for deterministic microsecond tail latency without hardware interrupt overhead.',
+          },
+        ],
+        notes:
+          'VFIO is preferred over UIO because it enforces hardware IOMMU isolation for user-space DMA.',
+        sourceCitation:
+          'book-systems-perf-2e Ch. 3 Sec. 3.2.1 (p. 94), Ch. 5 Sec. 5.2.4 (p. 177), Ch. 10 Sec. 10.4.3 (p. 523)',
+      },
+      {
+        specName: 'Linux Kernel Virtualization Documentation',
+        sectionRef: 'SPDK NVMe User-Space Driver & Linux VFIO Driver API',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'vfio-pci BAR0 mmap & Hugepage DMA',
+            description:
+              'Maps NVMe BAR0 doorbell aperture into Ring-3 VA and pins hugepage DMA regions through VFIO_IOMMU_MAP_DMA.',
+          },
+        ],
+        notes:
+          'Unbinding nvme.ko hands exclusive queue ownership to SPDK lockless reactor threads.',
+        sourceCitation:
+          'SPDK NVMe Driver Documentation (spdk.io/doc/nvme.html); Linux Kernel Documentation, "VFIO - Virtual Function I/O" (docs.kernel.org/driver-api/vfio.html)',
+      },
+    ],
+    sourceCitation:
+      'book-systems-perf-2e Ch. 3 Sec. 3.2.1 (p. 94), Ch. 5 Sec. 5.2.4 (p. 177), Ch. 10 Sec. 10.4.3 (p. 523); SPDK NVMe Driver Documentation',
+  },
+  {
+    id: 'host-app-database-engine',
+    name: 'Database / KV Storage Engine (O_DIRECT + fsync / WAL)',
+    shortLabel: 'DB / KV Engine',
+    category: 'software-layer',
+    planeTags: ['in-band-data', 'control-admin'],
+    parentId: 'host-tier-application',
+    zoneColor: '#0369A1',
+    iconType: 'database',
+    layerKind: 'software-plane',
+    elevationTier: 2,
+    physicalAnchorIds: ['host-tier-hardware'],
+    visualArchetype: 'software-stack',
+    specs: [
+      { label: 'Cache Control', value: 'Private Buffer Pool + O_DIRECT' },
+      { label: 'Durability', value: 'Write-Ahead Log (WAL) + fsync(2)' },
+      { label: 'Alignment', value: 'Block-Aligned Buffers (No Double Cache)' },
+      { label: 'Crash Recovery', value: 'Atomic TxE Commit & Redo Replay' },
+    ],
+    summary:
+      'Transactional DBMS / LSM-tree KV engine managing its own user-space buffer pool with O_DIRECT to prevent double caching and fsync(2) / FUA barriers for Write-Ahead Log crash consistency.',
+    deepDetails:
+      'Databases manage tailored page replacement and transaction ordering inside their own user-space buffer cache. Opening data and WAL files with O_DIRECT bypasses the Linux unified Page Cache (preventing double caching and write-back memory bloat while retaining file-system extent mapping), and issuing grouped writes followed by fsync(2) forces dirty WAL records and metadata durably onto non-volatile storage before acknowledging transaction commits.',
+    defaultStateVisual: {
+      kind: 'CellMatrix',
+      title: 'Database Engine User-Space Buffer Pool & WAL Commit Grid',
+      subtitle: 'Private 4 KiB/16 KiB DB pages bypassing OS Page Cache via O_DIRECT + fsync(2)',
+      columns: 4,
+      rows: 2,
+      legend: [
+        { state: 'wal-committed', label: 'WAL fsync Committed', color: '#10B981' },
+        { state: 'wal-inflight', label: 'WAL O_DIRECT Flush', color: '#F59E0B' },
+        { state: 'buf-clean', label: 'Buffer Pool Clean', color: '#3B82F6' },
+        { state: 'buf-dirty', label: 'Buffer Pool Dirty', color: '#8B5CF6' },
+      ],
+      cells: [
+        { id: 'db-cell-0-0', row: 0, col: 0, label: 'WAL#90', hex: 'TxE', state: 'wal-committed', tooltip: 'WAL segment 90 durable via fsync(2) + NVMe Flush' },
+        { id: 'db-cell-0-1', row: 0, col: 1, label: 'WAL#91', hex: 'SYNC', state: 'wal-inflight', tooltip: 'WAL segment 91 flushing via O_DIRECT + fsync(2)' },
+        { id: 'db-cell-0-2', row: 0, col: 2, label: 'BTree0', hex: '0x10', state: 'buf-clean', tooltip: 'User-space B-Tree leaf page (cached in DB pool only)' },
+        { id: 'db-cell-0-3', row: 0, col: 3, label: 'BTree1', hex: '0x11', state: 'buf-dirty', tooltip: 'Dirty DB page awaiting background checkpoint flush' },
+        { id: 'db-cell-1-0', row: 1, col: 0, label: 'SST_L0', hex: 'LSM', state: 'buf-dirty', tooltip: 'LSM MemTable flushing sorted SSTable via O_DIRECT' },
+        { id: 'db-cell-1-1', row: 1, col: 1, label: 'SST_L1', hex: 'LSM', state: 'buf-clean', tooltip: 'Compacted SSTable block cached in user pool' },
+        { id: 'db-cell-1-2', row: 1, col: 2, label: 'CHKPT', hex: 'META', state: 'wal-committed', tooltip: 'Last crash-consistent checkpoint marker on disk' },
+        { id: 'db-cell-1-3', row: 1, col: 3, label: 'DIR_FS', hex: 'SYNC', state: 'wal-committed', tooltip: 'Parent directory fsync(2) after atomic rename()' },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'Systems Performance, Second Edition',
+        sectionRef: 'Chapter 8 Sec. 8.3.7 (Synchronous Writes), Sec. 8.3.8 (Direct I/O) & Sec. 8.5.6 (Cache Tuning)',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'O_DIRECT (open(2))',
+            description:
+              'Bypasses file system Page Cache read caching and write buffering to avoid double caching against the DBMS buffer pool; requires block-aligned I/O.',
+          },
+          {
+            name: 'fsync(2)',
+            description:
+              'Groups asynchronous writes and synchronously commits dirty file data and metadata at transaction checkpoints.',
+          },
+        ],
+        notes:
+          'O_DIRECT alone does not guarantee on-media persistence until paired with fsync(2) or O_SYNC/FUA.',
+        sourceCitation:
+          'book-systems-perf-2e Ch. 3 Table 3.2 (p. 108), Ch. 8 Sec. 8.3.7-8.3.8 (pp. 365-366), Sec. 8.5.6 (p. 389)',
+      },
+      {
+        specName: 'Operating Systems: Three Easy Pieces (OSTEP)',
+        sectionRef: 'Chapter 39 Sec. 39.6-39.7, Chapter 40 Sec. 40.7 & Chapter 42 Sec. 42.3 (WAL / Journaling)',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'Write-Ahead Logging (TxB / Data / TxE) & fsync()',
+            description:
+              'Forces dirty WAL records and parent directory metadata durably to disk before checkpointing to enable crash-consistent redo recovery.',
+          },
+        ],
+        notes:
+          'Databases combine O_DIRECT with fsync(2) to achieve deterministic durability without Page Cache write-back lag (typically 5-30s).',
+        sourceCitation:
+          'book-ostep Ch. 39 Sec. 39.6-39.7 (pp. 463-464), Ch. 40 Sec. 40.7 (p. 490), Ch. 42 Sec. 42.3 (pp. 513-522)',
+      },
+    ],
+    sourceCitation:
+      'book-systems-perf-2e Ch. 8 Sec. 8.3.7-8.3.8 & 8.5.6 (pp. 365-366, 389); book-ostep Ch. 39 Sec. 39.6 (pp. 463-464), Ch. 42 Sec. 42.3 (pp. 513-522)',
+  },
+  {
+    id: 'host-os-kernel',
+    name: 'OS Kernel Storage, VFIO, DMA & IRQ Tier',
+    shortLabel: 'OS Kernel Tier',
+    category: 'kernel-tier',
+    planeTags: ['in-band-data', 'control-admin', 'security-crypto'],
     parentId: 'host-system',
     zoneColor: '#0284C7',
-    iconType: 'layers',
+    iconType: 'kernel',
+    layoutTier: 2,
     layerKind: 'software-plane',
     elevationTier: 1,
-    physicalAnchorIds: ['host-system'],
+    physicalAnchorIds: ['host-tier-hardware'],
     visualArchetype: 'software-stack',
     specs: [
       { label: 'Storage Stack', value: 'VFS -> blk-mq -> nvme.ko' },
-      { label: 'Page Granularity', value: '4 KiB / 2 MiB HugePages' },
-      { label: 'DMA Subsystem', value: 'IOMMU IOVA & PCI P2PDMA' },
-      { label: 'Completion Model', value: 'Per-Core MSI-X & IOPOLL' },
+      { label: 'Device Isolation', value: 'VFIO / iommufd IOMMU Groups' },
+      { label: 'DMA Subsystem', value: 'DMA-API (dma_map_sg) & P2PDMA' },
+      { label: 'Interrupt Model', value: 'SMP IRQ Affinity & Posted IRQs' },
     ],
     summary:
-      'Linux kernel virtual memory, VFS/file system, blk-mq multi-queue block layer, PCI P2PDMA, and NVMe PCIe host driver stack.',
+      'Linux kernel tier integrating VFS/Page Cache, blk-mq multi-queue block layer, NVMe PCIe driver, VFIO passthrough framework, DMA mapping / IOMMU domains, and IRQ/MSI-X affinity + posted interrupts.',
     deepDetails:
-      'Encapsulates privileged device control, filesystem-to-block abstraction, virtual memory page management, PCI peer-to-peer DMA (pci_p2pdma / nvidia-fs), and protocol-specific NVMe submission/completion handling. Keeps higher OS layers device-neutral above the generic block layer while exposing O_DIRECT, io_uring, and GPUDirect Storage fast paths.',
+      'Encapsulates privileged Ring-0 kernel device control, virtual memory and filesystem-to-block abstraction, VFIO/iommufd secure device passthrough to VMs and SPDK user-space drivers, bus-agnostic DMA-API scatterlist IOVA programming into hardware IOMMU domains, and per-core MSI-X IRQ affinity plus KVM APICv/AVIC posted-interrupt coordination.',
     specOverlays: [
       {
         specName: 'Operating Systems: Three Easy Pieces (OSTEP)',
@@ -519,14 +809,351 @@ export const entities: Entity[] = [
       'nvme-base-2.4 Sec. 4.1.1 (pp. 165-167), Sec. 4.3 (pp. 184-189); nvme-pcie-transport Annex A (pp. 47-48)',
   },
   {
+    id: 'host-kernel-vfio',
+    name: 'Linux VFIO / iommufd Device Passthrough Framework',
+    shortLabel: 'Kernel VFIO',
+    category: 'kernel-subsystem',
+    planeTags: ['in-band-data', 'control-admin', 'security-crypto'],
+    parentId: 'host-os-kernel',
+    zoneColor: '#0369A1',
+    iconType: 'kernel',
+    layerKind: 'software-plane',
+    elevationTier: 1,
+    physicalAnchorIds: ['host-iommu'],
+    visualArchetype: 'software-stack',
+    specs: [
+      { label: 'Isolation Unit', value: 'IOMMU Group (/dev/vfio/<grp>)' },
+      { label: 'Address Space', value: 'VFIO Container / iommufd (/dev/iommu)' },
+      { label: 'DMA Pinning', value: 'VFIO_IOMMU_MAP_DMA -> Stage-2 PTE' },
+      { label: 'Direct Exposure', value: 'BAR0/BAR1 mmap + IRQ eventfd/irqfd' },
+    ],
+    summary:
+      'IOMMU-enforced Linux kernel driver framework (vfio-pci / iommufd) exposing direct PCIe BAR MMIO, interrupts, and safe DMA remapping to unprivileged user-space drivers (SPDK) and VMMs (QEMU/KVM).',
+    deepDetails:
+      'Groups physical and SR-IOV Virtual Function PCIe devices into minimal hardware-isolatable IOMMU groups (/dev/vfio/$GROUP_ID) bound to a VFIO container (/dev/vfio/vfio) or modern unified iommufd (/dev/iommu). When QEMU or SPDK invokes VFIO_IOMMU_MAP_DMA, VFIO pins the target host physical pages and programs hardware IOMMU translation tables so directly assigned NVMe VFs, GPUs, or user-space polled devices can DMA safely into guest GPA or hugepage IOVA regions while exposing direct BAR mmap apertures and eventfd/irqfd MSI-X routing.',
+    defaultStateVisual: {
+      kind: 'MappingTable',
+      title: 'VFIO IOMMU Groups, Containers & DMA Map Bindings',
+      subtitle: 'vfio-pci / iommufd secure device assignment to VMs and SPDK user space',
+      sourceColumnLabel: 'IOMMU Group / Device BDF',
+      targetColumnLabel: 'VFIO Container / Tenant',
+      metaColumnLabel: 'DMA Map & BAR Exposure',
+      entries: [
+        {
+          id: 'vfio-bind-nvme-vf1',
+          sourceKey: 'Group 14 · NVMe VF1 (03:00.1)',
+          sourceHex: 'vfio-pci',
+          targetValue: 'VM-A Container (iommufd #1)',
+          targetHex: 'GPA->HPA',
+          meta: 'VFIO_IOMMU_MAP_DMA pinned; VF BAR0 mmap',
+          status: 'valid',
+        },
+        {
+          id: 'vfio-bind-gpu-pf',
+          sourceKey: 'Group 21 · GPU PF0 (05:00.0)',
+          sourceHex: 'vfio-pci',
+          targetValue: 'VM-B 1:1 GPU Container',
+          targetHex: 'BAR1 256G',
+          meta: 'Full PF0 passthrough + GDS P2P enabled',
+          status: 'valid',
+        },
+        {
+          id: 'vfio-bind-amd-vf',
+          sourceKey: 'Group 24 · AMD GPU VF0 (06:02.0)',
+          sourceHex: 'vfio-pci',
+          targetValue: 'VM-C Container (iommufd #3)',
+          targetHex: 'SR-IOV VF',
+          meta: 'MxGPU VF isolated domain + VF FLR ready',
+          status: 'valid',
+        },
+        {
+          id: 'vfio-bind-spdk-pf',
+          sourceKey: 'Group 18 · NVMe PF1 (04:00.0)',
+          sourceHex: 'vfio-pci',
+          targetValue: 'SPDK Reactor Process (Ring 3)',
+          targetHex: 'Hugepage',
+          meta: 'User-space BAR0 mmap; zero kernel I/O path',
+          status: 'hit',
+        },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'Linux Kernel Virtualization Documentation',
+        sectionRef: 'VFIO - Virtual Function I/O (Documentation/driver-api/vfio.rst) & iommufd',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'IOMMU Group & Container (/dev/vfio/vfio, /dev/iommu)',
+            description:
+              'All devices in an IOMMU group bind together to VFIO; VFIO_GROUP_SET_CONTAINER attaches groups to a shared IOMMU address space.',
+          },
+          {
+            name: 'VFIO_IOMMU_MAP_DMA / VFIO_IOMMU_UNMAP_DMA',
+            description:
+              'Pins user/guest RAM pages and programs hardware IOMMU tables to constrain device DMA strictly to authorized GPA/IOVA windows.',
+          },
+        ],
+        notes:
+          'Modern Linux kernels consolidate nested translation and PASID management into /dev/iommu (iommufd) while retaining VFIO Type1 compatibility.',
+        sourceCitation:
+          'Linux Kernel Documentation, "VFIO - Virtual Function I/O" (docs.kernel.org/driver-api/vfio.html); book-systems-perf-2e Ch. 10 Sec. 10.4.3 (p. 523), Ch. 11 Sec. 11.2.2 (p. 594)',
+      },
+    ],
+    sourceCitation:
+      'Linux Kernel Documentation, "VFIO - Virtual Function I/O" (docs.kernel.org/driver-api/vfio.html); book-systems-perf-2e Ch. 10 Sec. 10.4.3 (p. 523), Ch. 11 Sec. 11.2.2 (p. 594)',
+  },
+  {
+    id: 'host-kernel-dma-api-iommu',
+    name: 'Kernel DMA Mapping API & IOMMU Domain Driver',
+    shortLabel: 'DMA-API & IOMMU Drv',
+    category: 'kernel-subsystem',
+    planeTags: ['in-band-data', 'control-admin', 'security-crypto'],
+    parentId: 'host-os-kernel',
+    zoneColor: '#0D9488',
+    iconType: 'kernel',
+    layerKind: 'software-plane',
+    elevationTier: 1,
+    physicalAnchorIds: ['host-iommu'],
+    visualArchetype: 'software-stack',
+    specs: [
+      { label: 'Core Interface', value: 'dma_map_sg() / dma_alloc_coherent()' },
+      { label: 'Domain Types', value: 'IOMMU_DOMAIN_DMA / IDENTITY / UNMANAGED' },
+      { label: 'Coherency', value: 'Hardware-Coherent PCIe + IOTLB Sync' },
+      { label: 'P2P Support', value: 'pci_p2pdma_map_sg() BAR1 Mapping' },
+    ],
+    summary:
+      'Linux kernel DMA mapping subsystem (<linux/dma-mapping.h>) and IOMMU driver core managing per-device iommu_domain isolation, scatter-gather IOVA allocation, and IOTLB invalidation.',
+    deepDetails:
+      'Provides a bus-agnostic DMA mapping layer between kernel drivers (nvme.ko, nvidia-fs) and hardware IOMMUs (Intel VT-d / AMD-Vi). Calling dma_map_sg() maps discontiguous physical bio scatterlists into contiguous I/O Virtual Address (IOVA) ranges inside the device struct iommu_domain, updates hardware I/O page tables, and flushes IOTLB/ATS caches on dma_unmap_sg(). Supports DMA domains for host drivers, UNMANAGED domains for VFIO/VM Stage-2 GPA mappings, and pci_p2pdma mappings for NVMe-to-GPU BAR1 transfers.',
+    defaultStateVisual: {
+      kind: 'MappingTable',
+      title: 'Kernel struct iommu_domain & dma_map_sg() Allocation Table',
+      subtitle: 'Per-BDF IOMMU driver domains coordinating IOVA ranges and IOTLB invalidations',
+      sourceColumnLabel: 'Domain / Kernel Caller',
+      targetColumnLabel: 'Allocated IOVA Range',
+      metaColumnLabel: 'Domain Type & Sync State',
+      entries: [
+        {
+          id: 'dma-dom-nvme-pf0',
+          sourceKey: 'IOMMU_DOMAIN_DMA · nvme.ko (03:00.0)',
+          sourceHex: 'dma_map_sg',
+          targetValue: 'IOVA 0xFFFF_0000..0xFFFF_FFFF',
+          targetHex: '4K/2M',
+          meta: 'Host kernel SQ/CQ & scatterlist bio mapped',
+          status: 'valid',
+        },
+        {
+          id: 'dma-dom-vfio-vm',
+          sourceKey: 'IOMMU_DOMAIN_UNMANAGED · vfio (03:00.1)',
+          sourceHex: 'Stage-2',
+          targetValue: 'GPA 0x0000_0000..0x3_FFFF_FFFF',
+          targetHex: 'Guest RAM',
+          meta: 'Delegated to VFIO/iommufd for VM-A NVMe VF',
+          status: 'valid',
+        },
+        {
+          id: 'dma-dom-p2pdma',
+          sourceKey: 'pci_p2pdma · nvidia-fs (05:00.0)',
+          sourceHex: 'BAR1 P2P',
+          targetValue: 'BusAddr 0x200_4000_0000',
+          targetHex: 'GDS SGL',
+          meta: 'Direct NVMe->GPU BAR1 P2P mapping',
+          status: 'hit',
+        },
+        {
+          id: 'dma-dom-unmap',
+          sourceKey: 'dma_unmap_sg() · IOTLB Flush',
+          sourceHex: 'INV_IOTLB',
+          targetValue: 'IOVA 0xFFFE_8000 (Released)',
+          targetHex: 'ATS Inval',
+          meta: 'Strict IOTLB + ATS ATC invalidation sync',
+          status: 'invalidated',
+        },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'Linux Kernel Virtualization Documentation',
+        sectionRef: 'Dynamic DMA Mapping Guide (Documentation/core-api/dma-api.html) & IOMMU Core',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'dma_map_sg() & struct iommu_domain',
+            description:
+              'Maps discontiguous scatterlist buffers into contiguous per-device IOVA space backed by hardware IOMMU page tables for DMA isolation.',
+          },
+        ],
+        notes:
+          'Separates DMA address programming from device drivers and enforces strict per-BDF isolation on unmap.',
+        sourceCitation:
+          'Linux Kernel Documentation, "Dynamic DMA Mapping Guide" (docs.kernel.org/core-api/dma-api.html); pcie-base-6.0 Sec. 10.1 (p. 1469)',
+      },
+    ],
+    sourceCitation:
+      'Linux Kernel Documentation, "Dynamic DMA Mapping Guide" (docs.kernel.org/core-api/dma-api.html); pcie-base-6.0 Sec. 10.1 (p. 1469)',
+  },
+  {
+    id: 'host-kernel-irq-msix',
+    name: 'Kernel IRQ Subsystem, SMP Affinity & Posted Interrupts',
+    shortLabel: 'IRQ & Posted MSI-X',
+    category: 'kernel-subsystem',
+    planeTags: ['control-admin'],
+    parentId: 'host-os-kernel',
+    zoneColor: '#0891B2',
+    iconType: 'radio',
+    layerKind: 'software-plane',
+    elevationTier: 1,
+    physicalAnchorIds: ['rc-msix-router'],
+    visualArchetype: 'software-stack',
+    specs: [
+      { label: 'SMP Binding', value: '/proc/irq/<N>/smp_affinity (1:1 CQ)' },
+      { label: 'VM Direct IRQ', value: 'irq_set_vcpu_affinity() -> APICv/AVIC' },
+      { label: 'Bypass Mode', value: 'Posted Interrupt Descriptor (No Exit)' },
+      { label: 'Coalescing', value: 'NVMe Feature 09h + NAPI / iopoll' },
+    ],
+    summary:
+      'Linux generic IRQ layer managing per-CQ MSI-X vector allocation, SMP core affinity, irqbalance coordination, and KVM APICv/AVIC Posted Interrupts delivering VF completions straight to running vCPUs.',
+    deepDetails:
+      'Allocates per-queue MSI-X interrupt vectors via pci_alloc_irq_vectors() and aligns each NVMe Completion Queue interrupt with the submitting CPU core (/proc/irq/<N>/smp_affinity) to avoid cross-core cache bouncing and application affinity conflicts. For VFIO-assigned NVMe/GPU Virtual Functions, invokes irq_set_vcpu_affinity() to update the hardware IOMMU Interrupt Remapping Table Entry (IRTE) with a Posted Interrupt Descriptor (PID), allowing Intel APICv / AMD AVIC hardware to inject MSI-X notifications directly into a running guest vCPU without triggering a host VM-exit.',
+    defaultStateVisual: {
+      kind: 'MappingTable',
+      title: 'Kernel MSI-X Vector Affinity & KVM Posted Interrupt Table',
+      subtitle: 'Host SMP IRQ affinity + VFIO/KVM APICv/AVIC direct vCPU posted-interrupt routing',
+      sourceColumnLabel: 'IRQ Vector / Source Device',
+      targetColumnLabel: 'Target CPU / vCPU (PID)',
+      metaColumnLabel: 'Delivery Mode & Status',
+      entries: [
+        {
+          id: 'irq-vec-host-cq1',
+          sourceKey: 'IRQ 128 · NVMe PF0 CQ1',
+          sourceHex: 'Vec 0x32',
+          targetValue: 'Host Core 1 (smp_affinity=0x2)',
+          targetHex: 'LAPIC 0x01',
+          meta: 'Host nvme_irq() — 1:1 core-affine CQE reap',
+          status: 'hit',
+        },
+        {
+          id: 'irq-vec-vm-vf1',
+          sourceKey: 'IRQ 142 · NVMe VF1 CQ1',
+          sourceHex: 'Posted IRQ',
+          targetValue: 'VM-A vCPU 2 (PID 0x8F4000)',
+          targetHex: 'APICv/AVIC',
+          meta: 'irq_set_vcpu_affinity() — zero VM-exit delivery',
+          status: 'valid',
+        },
+        {
+          id: 'irq-vec-virtio-irqfd',
+          sourceKey: 'KVM irqfd · vhost-blk',
+          sourceHex: 'eventfd',
+          targetValue: 'VM-A vCPU 0 (vAPIC Vec 0x44)',
+          targetHex: 'Virtual IRQ',
+          meta: 'Synthetic guest MSI-X injected via KVM irqfd',
+          status: 'valid',
+        },
+        {
+          id: 'irq-vec-gpu-vf',
+          sourceKey: 'IRQ 156 · GPU VF0 Copy Done',
+          sourceHex: 'Posted IRQ',
+          targetValue: 'VM-C vCPU 4 (PID 0x912000)',
+          targetHex: 'APICv/AVIC',
+          meta: 'Direct posted completion to running GPU tenant',
+          status: 'valid',
+        },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'Systems Performance, Second Edition',
+        sectionRef: 'Chapter 5 Sec. 5.2.7 (Processor Binding), Ch. 10 Sec. 10.4.3 & Ch. 11 Sec. 11.2.2',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'IRQ CPU Affinity & Coalescing',
+            description:
+              'Binds hardware interrupt lines to specific CPUs (via irqbalance or explicit affinity) aligned with worker threads to preserve cache locality.',
+          },
+        ],
+        notes:
+          'Misaligned application CPU binding vs device IRQ affinity increases cross-core cache invalidations and tail latency.',
+        sourceCitation:
+          'book-systems-perf-2e Ch. 5 Sec. 5.2.7 (pp. 181-182), Ch. 10 Sec. 10.4.3 (pp. 522-524), Ch. 11 Sec. 11.2.2 (pp. 592-594)',
+      },
+      {
+        specName: 'Linux Kernel Virtualization Documentation',
+        sectionRef: 'SMP IRQ Affinity & KVM APICv / AVIC Posted Interrupts',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'irq_set_vcpu_affinity() & Posted Interrupt Descriptor',
+            description:
+              'Updates IOMMU Interrupt Remapping to write directly to a vCPU Posted Interrupt Descriptor and ring a notification vector without VM-exit.',
+          },
+        ],
+        notes:
+          'Essential for achieving bare-metal interrupt latency on SR-IOV NVMe and GPU Virtual Functions.',
+        sourceCitation:
+          'Linux Kernel Documentation, "SMP IRQ Affinity & KVM APICv/AVIC Posted Interrupts" (docs.kernel.org); nvme-pcie-transport Sec. 3.5.1.1 (p. 15)',
+      },
+    ],
+    sourceCitation:
+      'book-systems-perf-2e Ch. 5 Sec. 5.2.7 (pp. 181-182), Ch. 10 Sec. 10.4.3 (pp. 522-524); Linux Kernel Documentation, "SMP IRQ Affinity & KVM APICv"',
+  },
+  {
+    id: 'host-tier-hardware',
+    name: 'Physical Silicon & Platform Hardware Tier',
+    shortLabel: 'Physical Silicon',
+    category: 'hardware-tier',
+    planeTags: ['in-band-data', 'control-admin', 'oob-management', 'security-crypto'],
+    parentId: 'host-system',
+    zoneColor: '#4F46E5',
+    iconType: 'circuit-board',
+    layoutTier: 3,
+    layerKind: 'physical-chassis',
+    elevationTier: 0,
+    visualArchetype: 'cpu-socket',
+    specs: [
+      { label: 'CPU Silicon', value: 'xPU Cores · LLC/DDIO · VMX/EPT · DDR5' },
+      { label: 'GPU Silicon', value: 'SMs · MIG Slice Array · HBM3e · GDS BAR1' },
+      { label: 'I/O Silicon', value: 'PCIe 6.0 RC · Stage-2 IOMMU · IRTE' },
+      { label: 'Management', value: 'Autonomous BMC (eSPI / SMBus / VDM)' },
+    ],
+    summary:
+      'Ground-floor physical silicon chassis integrating the Host CPU/xPU Socket Complex (with VMX/EPT hardware virtualization), AI GPU & HBM3e Complex (with MIG hardware slice array), PCIe 6.0 Root Complex (with IOMMU Stage-2 tables), and out-of-band BMC.',
+    deepDetails:
+      'Physical board and silicon substrate beneath the OS Kernel, Virtualization, and Application tiers. Houses hardware acceleration for multi-tenant execution: CPU VMX root/non-root modes and EPT/NPT two-dimensional paging, GPU GPC/L2/HBM3e hardware partitioning slices, PCIe 6.0 Root Ports with ACS P2P control, IOMMU Stage-2 GPA/IOVA translation tables, IRTE posted-interrupt remapping, and an autonomous Baseboard Management Controller on standby power.',
+    specOverlays: [
+      {
+        specName: 'Operating Systems: Three Easy Pieces (OSTEP)',
+        sectionRef: 'Chapter 36, Section 36.1 (System Architecture)',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'Coherent Memory Fabric & PCIe I/O Hierarchy',
+            description:
+              'Physical separation between short, coherent CPU-DDR5 interconnects and split-transaction PCIe 6.0 storage/GPU links.',
+          },
+        ],
+        notes:
+          'Hardware virtualization extensions (VMX/EPT, IOMMU Stage-2, SR-IOV, GPU MIG) allow virtual tenants to execute directly on this silicon.',
+        sourceCitation:
+          'book-ostep Ch. 36 Sec. 36.1 (pp. 410-411); book-pcie-tech Ch. 2 (pp. 106-111); book-systems-perf-2e Ch. 11 Sec. 11.2.2 (pp. 592-594)',
+      },
+    ],
+    sourceCitation:
+      'book-ostep Ch. 36 Sec. 36.1 (pp. 410-411); book-pcie-tech Ch. 2 (pp. 106-111); book-systems-perf-2e Ch. 11 Sec. 11.2.2 (pp. 592-594)',
+  },
+  {
     id: 'host-cpu-complex',
     name: 'Host CPU / xPU Socket Complex',
     shortLabel: 'CPU Complex',
     category: 'compute-hardware',
     planeTags: ['in-band-data', 'control-admin'],
-    parentId: 'host-system',
+    parentId: 'host-tier-hardware',
     zoneColor: '#6366F1',
     iconType: 'cpu',
+    layerKind: 'physical-chassis',
+    elevationTier: 0,
     visualArchetype: 'cpu-socket',
     specs: [
       { label: 'On-Die Mesh / UPI', value: '2D Coherent Mesh · 512 GB/s' },
@@ -820,6 +1447,116 @@ export const entities: Entity[] = [
       'book-csapp-3e Ch. 9 Sec. 9.7.1 Fig. 9.22 (pp. 862-863); book-ostep Ch. 19-20 (pp. 209-226)',
   },
   {
+    id: 'host-cpu-vmx-ept',
+    name: 'CPU Hardware Virtualization (VMX / AMD-V & EPT / NPT)',
+    shortLabel: 'VMX / EPT Engine',
+    category: 'virtualization-hardware',
+    planeTags: ['in-band-data', 'control-admin', 'security-crypto'],
+    parentId: 'host-cpu-complex',
+    zoneColor: '#7C3AED',
+    iconType: 'cpu',
+    layerKind: 'physical-chassis',
+    elevationTier: 0,
+    visualArchetype: 'cpu-socket',
+    specs: [
+      { label: 'Execution Modes', value: 'VMX Root (VMM) / Non-Root (Guest)' },
+      { label: '2D Page Walk', value: 'GVA -> GPA (gCR3) -> HPA (EPT/NPT)' },
+      { label: 'TLB Tagging', value: 'VPID / ASID (Avoid Flush on Exit)' },
+      { label: 'Exit Hardware', value: 'VMCS / VMCB + APICv / AVIC' },
+    ],
+    summary:
+      'Hardware-assisted CPU and memory virtualization silicon providing VMX root/non-root privilege separation, VMCS/VMCB VM-exit controls, and EPT/NPT two-dimensional GVA->GPA->HPA address translation.',
+    deepDetails:
+      'Replaces costly software trap-and-emulate and shadow page table synchronization with native silicon virtualization. Guest kernels run directly at Ring 0 inside VMX Non-Root mode (or AMD SVM guest mode) while sensitive operations trap via hardware VM-exits into VMX Root mode (KVM). On a guest TLB miss, the hardware page-table walker traverses two-dimensional Extended Page Tables (Intel EPT) or Nested Page Tables (AMD NPT) to resolve Guest Virtual Address (GVA) -> Guest Physical Address (GPA) -> Host Physical Address (HPA), tagging TLB entries with VPID/ASID to avoid full TLB flushes across VM transitions.',
+    defaultStateVisual: {
+      kind: 'MappingTable',
+      title: 'Hardware Two-Dimensional Paging (Guest CR3 + EPT / NPT)',
+      subtitle: 'GVA -> GPA -> HPA translation in VMX Non-Root mode with VPID/ASID tagging',
+      sourceColumnLabel: 'Guest VA -> Guest PA (gCR3)',
+      targetColumnLabel: 'Host PA (EPTP / nCR3)',
+      metaColumnLabel: 'VMX / VPID / Permissions',
+      entries: [
+        {
+          id: 'vmx-ept-entry-0',
+          sourceKey: 'GVA 0xFFFF_8800_1000 -> GPA 0x1000_0000',
+          sourceHex: 'VPID 0x01',
+          targetValue: 'HPA 0x2_4000_0000',
+          targetHex: 'EPT 2M',
+          meta: 'Guest Kernel Virtio Ring (RWX, Non-Root)',
+          status: 'hit',
+        },
+        {
+          id: 'vmx-ept-entry-1',
+          sourceKey: 'GVA 0xFFFF_C900_2000 -> GPA 0xFE00_1000',
+          sourceHex: 'VPID 0x01',
+          targetValue: 'HPA VF0 BAR0 0xFA00_1000',
+          targetHex: 'UC MMIO',
+          meta: 'Direct NVMe VF Doorbell (Zero VM-Exit)',
+          status: 'valid',
+        },
+        {
+          id: 'vmx-ept-entry-2',
+          sourceKey: 'GVA 0xFFFF_C900_0000 -> GPA 0xFE00_0000',
+          sourceHex: 'VPID 0x01',
+          targetValue: 'EPT Misconfig -> VM-Exit',
+          targetHex: 'ioeventfd',
+          meta: 'Virtio-blk Notify MMIO -> KVM Kick',
+          status: 'pending',
+        },
+        {
+          id: 'vmx-ept-entry-3',
+          sourceKey: 'GVA 0x7F10_4000 -> GPA 0x2004_0000',
+          sourceHex: 'VPID 0x01',
+          targetValue: 'HPA 0x2_5004_0000',
+          targetHex: 'EPT 4K',
+          meta: 'Guest User DMA Buffer (RW, Pinned)',
+          status: 'valid',
+        },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'Systems Performance, Second Edition',
+        sectionRef: 'Chapter 11 Sec. 11.2.2 (CPU Guest Exits & EPT/NPT Memory Mapping) & Sec. 11.6 Table 11.7',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'Hardware VM-Exits & VMCS Handling',
+            description:
+              'Privileged guest instructions and unmapped MMIO regions trigger guest exits to the host kernel hypervisor (KVM) or user-space VMM (QEMU).',
+          },
+          {
+            name: 'EPT (Extended Page Tables) / NPT (Nested Page Tables)',
+            description:
+              'Hardware-assisted two-level address translation from guest-virtual to guest-physical to host-physical memory, replacing shadow page tables.',
+          },
+        ],
+        notes:
+          'Guest exits handled inside the host kernel incur significantly lower latency than exits returning to a user-space VMM process (Figure 11.6).',
+        sourceCitation:
+          'book-systems-perf-2e Ch. 11 Sec. 11.2.2 Fig. 11.6 (pp. 589-593), Sec. 11.6 Table 11.7 (p. 635)',
+      },
+      {
+        specName: 'Operating Systems: Three Easy Pieces (OSTEP)',
+        sectionRef: 'Appendix B Sec. B.3 (Virtualizing CPU) & Sec. B.4 (Virtualizing Memory, Fig. B.1)',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'Three-Level Indirection (VPN -> PFN -> MFN)',
+            description:
+              'Guest OS maps VPN->PFN (GVA->GPA) while VMM controls PFN->MFN (GPA->HPA) to preserve strict cross-VM memory isolation.',
+          },
+        ],
+        notes:
+          'Hardware EPT/NPT eliminates the trap overhead of legacy software-managed shadow page tables.',
+        sourceCitation:
+          'book-ostep Appendix B Sec. B.3-B.4 Fig. B.1 (pp. 3-9), Sec. B.6 (pp. 10-11)',
+      },
+    ],
+    sourceCitation:
+      'book-systems-perf-2e Ch. 11 Sec. 11.2.2 (pp. 589-593), Sec. 11.6 (p. 635); book-ostep Appendix B Sec. B.3-B.4 (pp. 3-9)',
+  },
+  {
     id: 'host-imc-ddr5',
     name: 'Integrated DDR5-6400 Memory Controller (IMC)',
     shortLabel: 'DDR5-6400 IMC',
@@ -1025,9 +1762,11 @@ export const entities: Entity[] = [
     shortLabel: 'AI GPU Complex',
     category: 'accelerator-complex',
     planeTags: ['in-band-data', 'control-admin'],
-    parentId: 'host-system',
+    parentId: 'host-tier-hardware',
     zoneColor: '#10B981',
     iconType: 'cpu',
+    layerKind: 'physical-chassis',
+    elevationTier: 0,
     visualArchetype: 'gpu-accelerator',
     specs: [
       { label: 'Compute Engine', value: '132 SMs · FP8/BF16 Tensor Cores' },
@@ -1206,6 +1945,89 @@ export const entities: Entity[] = [
       'book-hennessy-patterson-5e Ch. 4 Sec. 4.4 (pp. 289-304)',
   },
   {
+    id: 'gpu-mig-slice-array',
+    name: 'GPU Hardware Partitioning Array (GPCs, L2 & HBM Memory Slices)',
+    shortLabel: 'GPU Slice Array',
+    category: 'accelerator-partition-hw',
+    planeTags: ['in-band-data', 'control-admin', 'security-crypto'],
+    parentId: 'host-gpu-complex',
+    zoneColor: '#059669',
+    iconType: 'gpu-slice',
+    layerKind: 'physical-chassis',
+    elevationTier: 0,
+    visualArchetype: 'gpu-accelerator',
+    specs: [
+      { label: 'Compute Units', value: 'Isolated GPC / XCD Compute Slices' },
+      { label: 'Memory Isolation', value: 'Dedicated HBM Controllers & L2 Banks' },
+      { label: 'NVIDIA MIG', value: 'Up to 7 Hardware GPU Instances (GI/CI)' },
+      { label: 'AMD Instinct', value: 'SPX / DPX / CPX Compute & NPS Memory' },
+    ],
+    summary:
+      'Physical silicon partitioning fabric inside datacenter GPUs carving GPCs/SMs, L2 cache banks, memory controllers, and crossbar paths into hardware-isolated tenant slices (NVIDIA MIG & AMD Instinct partitions).',
+    deepDetails:
+      'Provides true hardware spatial partitioning across GPU compute and memory subsystems. On NVIDIA MIG-capable datacenter GPUs (Ampere/Hopper/Blackwell), the silicon divides into isolated Graphics Processing Clusters (GPCs), dedicated L2 cache slices, memory controllers, and copy engines bundled into GPU Instances (GIs) and Compute Instances (CIs) with strict fault and QoS isolation. On AMD Instinct accelerators (e.g., MI300X series), spatial compute/memory modes (SPX, DPX, CPX paired with NPS1/NPS2/NPS4) partition XCDs and HBM stacks across SR-IOV Virtual Functions.',
+    defaultStateVisual: {
+      kind: 'CellMatrix',
+      title: 'GPU Silicon Hardware Slice Matrix (GPCs + L2 Cache + HBM Slices)',
+      subtitle: 'Spatial hardware partitioning across multi-tenant GPU Instances (zero L2/HBM thrashing)',
+      columns: 4,
+      rows: 2,
+      legend: [
+        { state: 'gi0-3g', label: 'GI0 (3g · Tenant A)', color: '#10B981' },
+        { state: 'gi1-2g', label: 'GI1 (2g · Tenant B)', color: '#0EA5E9' },
+        { state: 'gi2-1g', label: 'GI2 (1g · Tenant C)', color: '#8B5CF6' },
+        { state: 'gi3-1g', label: 'GI3 (1g · Tenant D)', color: '#F59E0B' },
+        { state: 'reserved', label: 'Mgmt / Shared Crossbar', color: '#64748B' },
+      ],
+      cells: [
+        { id: 'mig-hw-slice-0', row: 0, col: 0, label: 'GPC0+L2', hex: 'GI0', state: 'gi0-3g', tooltip: 'Slice 0: GPC0 + L2 Bank 0 + HBM Ctrl 0 -> Tenant A (3g)' },
+        { id: 'mig-hw-slice-1', row: 0, col: 1, label: 'GPC1+L2', hex: 'GI0', state: 'gi0-3g', tooltip: 'Slice 1: GPC1 + L2 Bank 1 + HBM Ctrl 1 -> Tenant A (3g)' },
+        { id: 'mig-hw-slice-2', row: 0, col: 2, label: 'GPC2+L2', hex: 'GI0', state: 'gi0-3g', tooltip: 'Slice 2: GPC2 + L2 Bank 2 + HBM Ctrl 2 -> Tenant A (3g)' },
+        { id: 'mig-hw-slice-3', row: 0, col: 3, label: 'GPC3+L2', hex: 'GI1', state: 'gi1-2g', tooltip: 'Slice 3: GPC3 + L2 Bank 3 + HBM Ctrl 3 -> Tenant B (2g)' },
+        { id: 'mig-hw-slice-4', row: 1, col: 0, label: 'GPC4+L2', hex: 'GI1', state: 'gi1-2g', tooltip: 'Slice 4: GPC4 + L2 Bank 4 + HBM Ctrl 4 -> Tenant B (2g)' },
+        { id: 'mig-hw-slice-5', row: 1, col: 1, label: 'GPC5+L2', hex: 'GI2', state: 'gi2-1g', tooltip: 'Slice 5: GPC5 + L2 Bank 5 + HBM Ctrl 5 -> Tenant C (1g)' },
+        { id: 'mig-hw-slice-6', row: 1, col: 2, label: 'GPC6+L2', hex: 'GI3', state: 'gi3-1g', tooltip: 'Slice 6: GPC6 + L2 Bank 6 + HBM Ctrl 6 -> Tenant D (1g)' },
+        { id: 'mig-hw-slice-7', row: 1, col: 3, label: 'MEM7/CE', hex: 'CTRL', state: 'reserved', tooltip: 'Slice 7: Memory controller parity / MIG management & Copy Engine partition' },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'NVIDIA MIG / vGPU User Guides',
+        sectionRef: 'MIG User Guide — Architectural Building Blocks (GPCs, Memory & L2 Slices)',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'GPC + L2 Cache Slice + Memory Controller Partition',
+            description:
+              'Assigns distinct GPCs, L2 cache banks, and HBM memory slices uniquely to each GPU Instance (GI) so workloads run in parallel with strict QoS isolation.',
+          },
+        ],
+        notes:
+          'Hardware faults and memory bandwidth spikes inside one MIG instance are isolated from sibling instances.',
+        sourceCitation:
+          'NVIDIA MIG User Guide, "MIG Architecture" & "Supported MIG Profiles" (docs.nvidia.com/datacenter/tesla/mig-user-guide/index.html)',
+      },
+      {
+        specName: 'AMD Instinct MxGPU Virtualization Guide',
+        sectionRef: 'GPU Compute (SPX/DPX/CPX) & Memory (NPS) Partitioning for SR-IOV VFs',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'Compute & Memory Partition Modes',
+            description:
+              'Partitions accelerator compute dies and HBM NUMA domains into isolated slices bound to SR-IOV Virtual Functions.',
+          },
+        ],
+        notes:
+          'Allows multi-tenant VMs to bind isolated compute and HBM slices over PCIe SR-IOV VFs.',
+        sourceCitation:
+          'AMD Instinct Virtualization & MxGPU SR-IOV Documentation (instinct.docs.amd.com)',
+      },
+    ],
+    sourceCitation:
+      'NVIDIA MIG User Guide, "MIG Architecture" & "Supported MIG Profiles"; AMD Instinct Virtualization & MxGPU SR-IOV Documentation',
+  },
+  {
     id: 'gpu-hbm3e-stacks',
     name: '8-Hi HBM3e 3D Memory Stacks & CoWoS Interposer',
     shortLabel: 'HBM3e 3D Stacks',
@@ -1381,9 +2203,11 @@ export const entities: Entity[] = [
     shortLabel: 'Root Complex',
     category: 'interconnect-root',
     planeTags: ['in-band-data', 'control-admin', 'oob-management', 'security-crypto'],
-    parentId: 'host-system',
+    parentId: 'host-tier-hardware',
     zoneColor: '#14B8A6',
     iconType: 'router',
+    layerKind: 'physical-chassis',
+    elevationTier: 0,
     visualArchetype: 'root-complex',
     specs: [
       { label: 'Silicon Engines', value: 'Host Bridge · IOMMU · 4× RPs' },
@@ -1612,6 +2436,125 @@ export const entities: Entity[] = [
       },
     ],
     sourceCitation: 'pcie-base-6.0 Sec. 10.1 (p. 1469), Sec. 6.20 (pp. 791-793)',
+  },
+  {
+    id: 'iommu-second-stage-tables',
+    name: 'IOMMU Second-Stage Translation Tables (GPA->HPA / IOVA->HPA)',
+    shortLabel: 'IOMMU Stage-2 Tables',
+    category: 'translation-table',
+    planeTags: ['in-band-data', 'security-crypto'],
+    parentId: 'host-iommu',
+    zoneColor: '#0F766E',
+    iconType: 'table',
+    layerKind: 'physical-chassis',
+    elevationTier: 0,
+    visualArchetype: 'register-bank',
+    specs: [
+      { label: 'Lookup Key', value: 'PCIe Requester BDF (PF/VF) + PASID' },
+      { label: 'Stage-2 Map', value: 'Guest PA (GPA) / IOVA -> Host PA (HPA)' },
+      { label: 'ATS Support', value: 'Translation Agent (TA) -> Endpoint ATC' },
+      { label: 'ACS Enforced', value: 'Blocks Rogue GPA->HPA Peer MMIO' },
+    ],
+    summary:
+      'Hardware IOMMU Translation Agent (TA) multi-level radix tables translating SR-IOV VF / passthrough Guest Physical Addresses (GPAs) and host IOVAs into validated Host Physical Addresses (HPAs).',
+    deepDetails:
+      'Indexed by PCIe Requester ID (Bus/Device/Function or ARI Function Number) and optional 20-bit PASID, Second-Stage (nested/S2) I/O page tables reside in host DDR5 and are programmed by Linux VFIO/iommufd or the DMA-API driver. When a directly assigned NVMe VF or GPU VF issues a DMA Memory Read/Write using a Guest Physical Address (GPA), ACS redirects untranslated upstream TLPs to the IOMMU Translation Agent, which walks these tables (or hits IOTLB / services ATS Translation Requests with AT=01b) to translate GPA->HPA and prevent any guest GPA from aliasing onto another tenant memory or peer HPA MMIO aperture.',
+    defaultStateVisual: {
+      kind: 'MappingTable',
+      title: 'IOMMU Second-Stage DMA Remapping Tables (BDF + GPA/IOVA -> HPA)',
+      subtitle: 'Hardware VT-d / AMD-Vi Stage-2 Context & Radix Translation Entries per PF/VF',
+      sourceColumnLabel: 'BDF / Domain / GPA or IOVA',
+      targetColumnLabel: 'Validated Host PA (HPA)',
+      metaColumnLabel: 'Perms / ATS / Isolation',
+      entries: [
+        {
+          id: 's2-iommu-vf1-sq',
+          sourceKey: 'VF1 (03:00.1) GPA 0x1000_0000',
+          sourceHex: 'VM-A S2',
+          targetValue: 'HPA 0x2_4000_0000',
+          targetHex: 'RW 4K',
+          meta: 'Guest NVMe VF IOSQ/IOCQ (IOTLB Hit)',
+          status: 'hit',
+        },
+        {
+          id: 's2-iommu-vf1-dma',
+          sourceKey: 'VF1 (03:00.1) GPA 0x2004_0000',
+          sourceHex: 'ATS AT=10b',
+          targetValue: 'HPA 0x2_5004_0000',
+          targetHex: 'RW 2M',
+          meta: 'Guest DMA payload (ATS Translated in ATC)',
+          status: 'valid',
+        },
+        {
+          id: 's2-iommu-gpu-p2p',
+          sourceKey: 'VF1 (03:00.1) GPA 0x3800_0000',
+          sourceHex: 'VM-B S2',
+          targetValue: 'HPA GPU BAR1 0x200_4000_0000',
+          targetHex: 'P2P RW',
+          meta: 'VM-B NVMe VF -> 1:1 GPU BAR1 GDS P2P',
+          status: 'valid',
+        },
+        {
+          id: 's2-iommu-spdk',
+          sourceKey: 'PF1 (04:00.0) IOVA 0x0_4000_0000',
+          sourceHex: 'SPDK VFIO',
+          targetValue: 'HPA 0x3_0000_0000',
+          targetHex: 'RW 2M',
+          meta: 'SPDK Ring-3 pinned hugepage DMA buffer',
+          status: 'valid',
+        },
+        {
+          id: 's2-iommu-fault',
+          sourceKey: 'VF1 (03:00.1) GPA 0xFE00_9000',
+          sourceHex: 'ACS REDIR',
+          targetValue: 'BLOCKED (No Stage-2 PTE)',
+          targetHex: 'FAULT',
+          meta: 'Cross-tenant peer HPA MMIO access blocked',
+          status: 'invalidated',
+        },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: 'Section 6.12.4 (ACS Redirect & GPAs), Section 6.20 (PASID) & Chapter 10 Sec. 10.1-10.2 (ATS)',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'Translation Agent (TA) GPA -> HPA Translation',
+            description:
+              'Translates untranslated GPA/IOVA DMA requests from VM-assigned Functions into validated HPAs and services ATS Translation Requests (AT=01b).',
+          },
+          {
+            name: 'ACS Redirect Isolation Boundary',
+            description:
+              'Forces untranslated upstream requests from assigned Functions through the TA so GPAs cannot inadvertently match peer HPA MMIO ranges.',
+          },
+        ],
+        notes:
+          'Combined with PCIe ACS, guarantees strict multi-tenant DMA memory isolation for SR-IOV NVMe and GPU Virtual Functions.',
+        sourceCitation:
+          'pcie-base-6.0 Sec. 6.12.3-6.12.4 (pp. 751-754), Sec. 6.20 (pp. 791-793), Sec. 10.1-10.2 (pp. 1469-1488)',
+      },
+      {
+        specName: 'Systems Performance, Second Edition',
+        sectionRef: 'Chapter 11, Section 11.2.2 (I/O — SR-IOV & Intel VT-d / AMD-Vi IOMMU)',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'Intel VT-d / AMD-Vi I/O MMU Virtualization',
+            description:
+              'Enables guest VMs to access SR-IOV and pass-through devices directly without a host software I/O proxy.',
+          },
+        ],
+        notes:
+          'Removes QEMU/hypervisor from the storage and GPU DMA data path.',
+        sourceCitation:
+          'book-systems-perf-2e Ch. 11 Sec. 11.2.2 (p. 594)',
+      },
+    ],
+    sourceCitation:
+      'pcie-base-6.0 Sec. 6.12.4 (pp. 753-754), Sec. 10.1-10.2 (pp. 1469-1488); book-systems-perf-2e Ch. 11 Sec. 11.2.2 (p. 594)',
   },
   {
     id: 'host-dma-engine',
@@ -2091,9 +3034,11 @@ export const entities: Entity[] = [
     shortLabel: 'Host BMC',
     category: 'management-controller',
     planeTags: ['oob-management', 'security-crypto'],
-    parentId: 'host-system',
+    parentId: 'host-tier-hardware',
     zoneColor: '#F59E0B',
     iconType: 'activity',
+    layerKind: 'physical-chassis',
+    elevationTier: 0,
     visualArchetype: 'bmc-module',
     specs: [
       { label: 'Service SoC', value: 'Autonomous ARM RoT + Dedicated NIC' },

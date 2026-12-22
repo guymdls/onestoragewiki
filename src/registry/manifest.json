@@ -164,6 +164,15 @@
       "pageCount": 1,
       "scope": "Canonical external URLs for NVMe Base, NVM Command Set, PCIe Transport, TCG Core 2.01, Opal 2.30, and OCP DSSD",
       "driveId": "private-source"
+    },
+    {
+      "id": "links-gpu-virtualization",
+      "title": "GPU & Linux Host Virtualization Official Reference Links",
+      "category": "links",
+      "version": "2025-2026 Public Vendor & Kernel Docs",
+      "pageCount": 1,
+      "scope": "Official public documentation URLs: NVIDIA MIG User Guide (https://docs.nvidia.com/datacenter/tesla/mig-user-guide/index.html), NVIDIA Virtual GPU Software User Guide (https://docs.nvidia.com/vgpu/), NVIDIA Magnum IO GPUDirect Storage cuFile Guide (https://docs.nvidia.com/gpudirect-storage/), AMD Instinct Virtualization & MxGPU SR-IOV Docs (https://instinct.docs.amd.com/ & https://github.com/amd/MxGPU-Virtualization), Linux Kernel VFIO Driver API (https://docs.kernel.org/driver-api/vfio.html), Linux Dynamic DMA Mapping Guide (https://docs.kernel.org/core-api/dma-api.html), Linux cgroup v2 IO Controller (https://docs.kernel.org/admin-guide/cgroup-v2.html), OASIS VIRTIO 1.2 (https://docs.oasis-open.org/virtio/virtio/v1.2/cs01/virtio-v1.2-cs01.html), SPDK NVMe Driver (https://spdk.io/doc/nvme.html), and PyTorch Distributed Checkpoint DCP (https://pytorch.org/docs/stable/distributed.checkpoint.html)",
+      "driveId": "private-source"
     }
   ],
   "entityDomains": [
@@ -178,7 +187,8 @@
         "book-csapp-3e",
         "book-hennessy-patterson-5e",
         "pcie-base-6.0",
-        "nvme-base-2.4"
+        "nvme-base-2.4",
+        "links-gpu-virtualization"
       ],
       "entities": [
         {
@@ -186,21 +196,49 @@
           "name": "Host Server Compute Platform",
           "category": "system-root",
           "parentId": null,
-          "summary": "Top-level datacenter server platform hosting user-space applications, OS storage stack, xPU/CPU cores, DDR5 IMC/DIMMs, AI GPU + HBM3e + GPUDirect Storage, multi-engine PCIe 6.0 Root Complex, and BMC."
+          "summary": "Top-level datacenter server platform structured into four architectural tiers: Application & Runtime, Virtualization & Tenancy (bare metal, KVM/QEMU VMs, OCI containers, GPU partitioning), OS Kernel, and Physical Silicon (CPU/VMX, GPU/MIG, PCIe 6.0 Root Complex/IOMMU, BMC)."
+        },
+        {
+          "id": "host-tier-application",
+          "name": "Application & Runtime Tier",
+          "category": "software-tier",
+          "parentId": "host-system",
+          "summary": "Top user-space execution tier containing general POSIX/io_uring applications, AI training/checkpointing frameworks (PyTorch DataLoader/DCP/cuFile), SPDK user-space polled NVMe drivers, and O_DIRECT + fsync database engines."
         },
         {
           "id": "host-user-app",
           "name": "User-Space Application & io_uring / cuFile Engine",
           "category": "software-layer",
-          "parentId": "host-system",
+          "parentId": "host-tier-application",
           "summary": "User-space workload submitting buffered POSIX I/O, lockless async I/O via shared io_uring rings, or GPUDirect Storage cuFile P2P reads."
         },
         {
-          "id": "host-os-kernel",
-          "name": "OS Kernel Storage & VM Subsystem",
+          "id": "host-app-ai-framework",
+          "name": "AI Training & Checkpoint Runtime (PyTorch DataLoader / DCP / cuFile)",
           "category": "software-layer",
+          "parentId": "host-tier-application",
+          "summary": "AI/ML user-space runtime running PyTorch DataLoader workers, Distributed Checkpoint (DCP) async_save staging, and GPUDirect Storage cuFile zero-copy tensor reads/writes directly to GPU HBM."
+        },
+        {
+          "id": "host-app-spdk-userspace",
+          "name": "SPDK Polled-Mode User-Space NVMe Driver",
+          "category": "software-layer",
+          "parentId": "host-tier-application",
+          "summary": "Storage Performance Development Kit (SPDK) user-space polled-mode NVMe driver bypassing the OS kernel via VFIO/UIO to mmap BAR0 doorbells and poll CQs directly with zero syscalls or interrupts."
+        },
+        {
+          "id": "host-app-database-engine",
+          "name": "Database / KV Storage Engine (O_DIRECT + fsync / WAL)",
+          "category": "software-layer",
+          "parentId": "host-tier-application",
+          "summary": "Transactional DBMS / LSM-tree KV engine managing its own user-space buffer pool with O_DIRECT to prevent double caching and fsync(2) / FUA barriers for Write-Ahead Log crash consistency."
+        },
+        {
+          "id": "host-os-kernel",
+          "name": "OS Kernel Storage, VFIO, DMA & IRQ Tier",
+          "category": "kernel-tier",
           "parentId": "host-system",
-          "summary": "Linux kernel virtual memory, VFS/file system, blk-mq multi-queue block layer, PCI P2PDMA, and NVMe PCIe host driver stack."
+          "summary": "Linux kernel tier integrating VFS/Page Cache, blk-mq multi-queue block layer, NVMe PCIe driver, VFIO passthrough framework, DMA mapping / IOMMU domains, and IRQ/MSI-X affinity + posted interrupts."
         },
         {
           "id": "host-vfs-page-cache",
@@ -224,10 +262,38 @@
           "summary": "Builds 64B SQEs, PRP/SGL descriptor chains (Host DRAM or GPU BAR1 P2P), writes SQ tail / Shadow Doorbells, and handles MSI-X IRQs or iopoll."
         },
         {
+          "id": "host-kernel-vfio",
+          "name": "Linux VFIO / iommufd Device Passthrough Framework",
+          "category": "kernel-subsystem",
+          "parentId": "host-os-kernel",
+          "summary": "IOMMU-enforced Linux kernel driver framework (vfio-pci / iommufd) exposing direct PCIe BAR MMIO, interrupts, and safe DMA remapping to unprivileged user-space drivers (SPDK) and VMMs (QEMU/KVM)."
+        },
+        {
+          "id": "host-kernel-dma-api-iommu",
+          "name": "Kernel DMA Mapping API & IOMMU Domain Driver",
+          "category": "kernel-subsystem",
+          "parentId": "host-os-kernel",
+          "summary": "Linux kernel DMA mapping subsystem (<linux/dma-mapping.h>) and IOMMU driver core managing per-device iommu_domain isolation, scatter-gather IOVA allocation, and IOTLB invalidation."
+        },
+        {
+          "id": "host-kernel-irq-msix",
+          "name": "Kernel IRQ Subsystem, SMP Affinity & Posted Interrupts",
+          "category": "kernel-subsystem",
+          "parentId": "host-os-kernel",
+          "summary": "Linux generic IRQ layer managing per-CQ MSI-X vector allocation, SMP core affinity, irqbalance coordination, and KVM APICv/AVIC Posted Interrupts delivering VF completions straight to running vCPUs."
+        },
+        {
+          "id": "host-tier-hardware",
+          "name": "Physical Silicon & Platform Hardware Tier",
+          "category": "hardware-tier",
+          "parentId": "host-system",
+          "summary": "Ground-floor physical silicon chassis integrating the Host CPU/xPU Socket Complex (with VMX/EPT hardware virtualization), AI GPU & HBM3e Complex (with MIG hardware slice array), PCIe 6.0 Root Complex (with IOMMU Stage-2 tables), and out-of-band BMC."
+        },
+        {
           "id": "host-cpu-complex",
           "name": "Host CPU / xPU Socket Complex",
           "category": "compute-hardware",
-          "parentId": "host-system",
+          "parentId": "host-tier-hardware",
           "summary": "Server CPU socket complex integrating out-of-order cores, MMU/TLBs, MESIF/MOESI shared LLC coherency directory with DDIO, and 8-channel DDR5-6400 IMC."
         },
         {
@@ -252,6 +318,13 @@
           "summary": "Translates user/kernel virtual addresses (VA) to host physical addresses (HPA) via TLB lookups and multi-level page table walks."
         },
         {
+          "id": "host-cpu-vmx-ept",
+          "name": "CPU Hardware Virtualization (VMX / AMD-V & EPT / NPT)",
+          "category": "virtualization-hardware",
+          "parentId": "host-cpu-complex",
+          "summary": "Hardware-assisted CPU and memory virtualization silicon providing VMX root/non-root privilege separation, VMCS/VMCB VM-exit controls, and EPT/NPT two-dimensional GVA->GPA->HPA address translation."
+        },
+        {
           "id": "host-imc-ddr5",
           "name": "Integrated DDR5-6400 Memory Controller (IMC)",
           "category": "memory-controller",
@@ -269,7 +342,7 @@
           "id": "host-gpu-complex",
           "name": "AI GPU & HBM3e Accelerator Complex",
           "category": "accelerator-complex",
-          "parentId": "host-system",
+          "parentId": "host-tier-hardware",
           "summary": "PCIe 6.0 x16 AI GPU package integrating Streaming Multiprocessors (SMs), 6× 8-Hi HBM3e stacks on a 2.5D CoWoS interposer, and a GPUDirect Storage BAR1 P2P DMA aperture."
         },
         {
@@ -278,6 +351,13 @@
           "category": "accelerator-core",
           "parentId": "host-gpu-complex",
           "summary": "SIMT Streaming Multiprocessors executing 32-thread warps, 48-warp hardware scoreboards, Tensor Memory Accelerator (TMA) loads, and FP8/BF16 matrix multiply-accumulate."
+        },
+        {
+          "id": "gpu-mig-slice-array",
+          "name": "GPU Hardware Partitioning Array (GPCs, L2 & HBM Memory Slices)",
+          "category": "accelerator-partition-hw",
+          "parentId": "host-gpu-complex",
+          "summary": "Physical silicon partitioning fabric inside datacenter GPUs carving GPCs/SMs, L2 cache banks, memory controllers, and crossbar paths into hardware-isolated tenant slices (NVIDIA MIG & AMD Instinct partitions)."
         },
         {
           "id": "gpu-hbm3e-stacks",
@@ -297,7 +377,7 @@
           "id": "host-root-complex",
           "name": "PCIe 6.0 Multi-Engine Root Complex",
           "category": "interconnect-root",
-          "parentId": "host-system",
+          "parentId": "host-tier-hardware",
           "summary": "6-engine silicon I/O hub integrating Host Bridge, IOMMU/IOTLB, Root Port DMA Engine, PCIe 6.0 Root Ports with ACS P2P, RCEC/MSI-X Interrupt Remapping, and PCH Southbridge."
         },
         {
@@ -313,6 +393,13 @@
           "category": "translation-hardware",
           "parentId": "host-root-complex",
           "summary": "Translates device IOVA/PASID DMA requests to HPA, services ATS Translation Requests, caches mappings in IOTLB, and blocks rogue DMA."
+        },
+        {
+          "id": "iommu-second-stage-tables",
+          "name": "IOMMU Second-Stage Translation Tables (GPA->HPA / IOVA->HPA)",
+          "category": "translation-table",
+          "parentId": "host-iommu",
+          "summary": "Hardware IOMMU Translation Agent (TA) multi-level radix tables translating SR-IOV VF / passthrough Guest Physical Addresses (GPAs) and host IOVAs into validated Host Physical Addresses (HPAs)."
         },
         {
           "id": "host-dma-engine",
@@ -346,8 +433,142 @@
           "id": "host-bmc",
           "name": "Baseboard Management Controller (BMC)",
           "category": "management-controller",
-          "parentId": "host-system",
+          "parentId": "host-tier-hardware",
           "summary": "Out-of-band server management controller connected to PCH via eSPI and to NVMe bays via SMBus/I2C & PCIe VDM for NVMe-MI telemetry, VPD, and SPDM."
+        }
+      ]
+    },
+    {
+      "domain": "host-virtualization",
+      "title": "Host Virtualization, Tenancy Models, Containers & GPU Partitioning",
+      "targetEntityFile": "src/registry/entities/host-virtualization.ts",
+      "targetBusFile": "src/registry/buses/host-virtualization.ts",
+      "governingSpecs": [
+        "book-systems-perf-2e",
+        "book-ostep",
+        "pcie-base-6.0",
+        "nvme-base-2.4",
+        "links-gpu-virtualization"
+      ],
+      "entities": [
+        {
+          "id": "host-tier-virtualization",
+          "name": "Virtualization & Tenancy Isolation Tier",
+          "category": "virtualization-tier",
+          "parentId": "host-system",
+          "summary": "Multi-tenant isolation tier spanning bare-metal single-tenancy, KVM/QEMU hardware-virtualized VMs (virtio-blk/vhost & NVMe SR-IOV VF), Linux OS containers (namespaces & cgroup v2), and multi-tenant GPU partitioning."
+        },
+        {
+          "id": "virt-bare-metal-tenant",
+          "name": "Bare-Metal Single-Tenant Profile",
+          "category": "bare-metal-tenant",
+          "parentId": "host-tier-virtualization",
+          "summary": "Single-tenant bare-metal deployment granting host applications and OS kernel direct unvirtualized ownership of physical CPUs, DDR5 NUMA, NVMe PF0 controllers, and AI GPUs."
+        },
+        {
+          "id": "virt-kvm-hypervisor",
+          "name": "Linux KVM Hypervisor Module (kvm.ko)",
+          "category": "hypervisor",
+          "parentId": "host-tier-virtualization",
+          "summary": "Linux Kernel-based Virtual Machine (kvm.ko) hypervisor managing VMX/AMD-V transitions, EPT/NPT guest memory slots, fast in-kernel VM-exit handlers (ioeventfd), and virtual/posted interrupt injection (irqfd/APICv)."
+        },
+        {
+          "id": "virt-qemu-vmm",
+          "name": "QEMU User-Space VMM & Device Model (q35)",
+          "category": "vmm-process",
+          "parentId": "host-tier-virtualization",
+          "summary": "User-space Virtual Machine Monitor process paired with KVM that builds the guest PCIe q35 machine topology, binds VFIO passthrough devices, negotiates vhost/vhost-user rings, and handles fallback device emulation."
+        },
+        {
+          "id": "virt-guest-vm",
+          "name": "Hardware-Virtualized Guest VM Instance",
+          "category": "virtual-machine",
+          "parentId": "host-tier-virtualization",
+          "summary": "Isolated virtual machine running its own complete guest operating system kernel, page tables, and storage/GPU device drivers inside VMX Non-Root mode and dedicated IOMMU domains."
+        },
+        {
+          "id": "virt-guest-kernel",
+          "name": "Guest OS Kernel (VMX Non-Root Ring 0)",
+          "category": "guest-kernel",
+          "parentId": "virt-guest-vm",
+          "summary": "Guest operating system kernel executing inside VMX Non-Root mode with its own VFS, Page Cache, blk-mq queues, and GVA->GPA page tables dispatching to virtio-blk or native NVMe VF drivers."
+        },
+        {
+          "id": "virt-guest-virtio-blk-driver",
+          "name": "Guest virtio-blk Paravirtualized Block Driver",
+          "category": "guest-driver",
+          "parentId": "virt-guest-vm",
+          "summary": "Paravirtualized guest block driver (OASIS VIRTIO 1.2 Device ID 2) queuing scatter-gather read/write descriptor chains into shared-memory Split Virtqueues (Descriptor Table, Available Ring, Used Ring)."
+        },
+        {
+          "id": "virt-guest-nvme-vf-driver",
+          "name": "Guest Native NVMe SR-IOV VF Driver",
+          "category": "guest-driver",
+          "parentId": "virt-guest-vm",
+          "summary": "Unmodified guest NVMe PCIe driver talking directly to an SR-IOV Virtual Function secondary controller: writes 64B SQEs in guest memory and rings VF BAR0 doorbells directly with zero hypervisor data-path involvement."
+        },
+        {
+          "id": "virt-vhost-backend",
+          "name": "vhost / vhost-user Shared-Memory Virtqueue Backend",
+          "category": "virtio-backend",
+          "parentId": "host-tier-virtualization",
+          "summary": "High-speed virtqueue data-plane worker (in-kernel vhost or user-space vhost-user such as SPDK/qemu-storage-daemon) bypassing QEMU to poll guest Available Rings, issue host block I/O, and write Used Rings + irqfd."
+        },
+        {
+          "id": "virt-container-runtime",
+          "name": "OS Container Runtime (OCI / containerd / OverlayFS)",
+          "category": "container-runtime",
+          "parentId": "host-tier-virtualization",
+          "summary": "Lightweight OS-level virtualization runtime launching isolated user-space containers atop the shared host Linux kernel using Namespaces, OverlayFS union mounts, and cgroup v2 resource controls."
+        },
+        {
+          "id": "virt-linux-namespaces",
+          "name": "Linux Kernel Namespaces (pid, mnt, net, ipc, uts, user, cgroup)",
+          "category": "container-isolation",
+          "parentId": "virt-container-runtime",
+          "summary": "Kernel visibility-filtering boundaries (struct nsproxy) isolating what processes, filesystem mounts, network interfaces, IPC channels, UIDs, and cgroup hierarchies each container can see and administer."
+        },
+        {
+          "id": "virt-cgroup-v2-io",
+          "name": "Linux cgroup v2 Unified I/O Controller (io.max / io.weight)",
+          "category": "resource-controller",
+          "parentId": "virt-container-runtime",
+          "summary": "Unified Linux cgroup v2 I/O resource controller enforcing hard per-device throughput/IOPS limits (io.max via blk-throttle) and proportional work-conserving fairness (io.weight via blk-iocost) across containers on host blk-mq."
+        },
+        {
+          "id": "virt-gpu-tenancy",
+          "name": "Multi-Tenant GPU Virtualization & Partitioning Layer",
+          "category": "gpu-tenancy",
+          "parentId": "host-tier-virtualization",
+          "summary": "Accelerator tenancy abstraction covering four datacenter GPU virtualization patterns: 1:1 VFIO passthrough, NVIDIA MIG hardware slices, NVIDIA vGPU time-slicing, and AMD Instinct MxGPU SR-IOV Virtual Functions."
+        },
+        {
+          "id": "virt-gpu-passthrough-1to1",
+          "name": "1:1 Direct GPU Passthrough (VM <-> Physical GPU VFIO)",
+          "category": "gpu-partition",
+          "parentId": "virt-gpu-tenancy",
+          "summary": "Assigns an entire physical GPU PCIe Physical Function directly to one VM via VFIO/IOMMU, bypassing host vGPU managers to deliver bare-metal compute, full HBM3e, and zero-copy GDS P2P."
+        },
+        {
+          "id": "virt-gpu-nvidia-mig",
+          "name": "NVIDIA Multi-Instance GPU (MIG) & MIG-Backed vGPU",
+          "category": "gpu-partition",
+          "parentId": "virt-gpu-tenancy",
+          "summary": "Hardware-isolated NVIDIA GPU partitioning carving one physical GPU into up to 7 parallel GPU Instances (GIs) and Compute Instances (CIs) with dedicated GPCs, L2 cache slices, and HBM memory controllers."
+        },
+        {
+          "id": "virt-gpu-nvidia-vgpu-timeslice",
+          "name": "NVIDIA vGPU Time-Sliced Multi-VM Sharing",
+          "category": "gpu-partition",
+          "parentId": "virt-gpu-tenancy",
+          "summary": "Temporal GPU virtualization sharing all physical SMs across multiple VMs via round-robin time-sliced scheduling (Best Effort, Equal Share, or Fixed Share) with isolated per-vGPU framebuffer allocations."
+        },
+        {
+          "id": "virt-gpu-amd-sriov-vf",
+          "name": "AMD Instinct MxGPU SR-IOV Virtual Function (gim Driver)",
+          "category": "gpu-partition",
+          "parentId": "virt-gpu-tenancy",
+          "summary": "Hardware-based AMD Instinct GPU virtualization using PCIe SR-IOV Virtual Functions orchestrated by the host GIM (GPU-IOV Module) PF driver with compute/memory partitioning, world switching, and isolated VF FLR."
         }
       ]
     },
@@ -459,6 +680,34 @@
           "category": "crypto-engine",
           "parentId": "pcie-endpoint-interface",
           "summary": "AES-GCM link/selective stream encryption and MAC integrity protection on PCIe TLP/Flit traffic"
+        },
+        {
+          "id": "pcie-sriov-capability",
+          "name": "SR-IOV Extended Capability Structure (ExtCap 0010h)",
+          "category": "register-space",
+          "parentId": "pcie-sriov-vf-array",
+          "summary": "PF Type 0 SR-IOV Extended Capability (Section 9.3.3) governing VF Enable, VF MSE, TotalVFs, NumVFs, First VF Offset, VF Stride, Page Sizes, and VF BAR0..5."
+        },
+        {
+          "id": "pcie-ats-pri",
+          "name": "PCIe Address Translation Services (ATS / ATC) & PRI",
+          "category": "translation-cache",
+          "parentId": "pcie-endpoint-interface",
+          "summary": "Endpoint Address Translation Cache (ATC) issuing ATS Translation Requests (AT=01b), Translated DMAs (AT=10b), ATC Invalidations, and PRI Page Requests."
+        },
+        {
+          "id": "pcie-pasid",
+          "name": "PCIe Process Address Space ID (PASID) TLP Tagging",
+          "category": "protocol-extension",
+          "parentId": "pcie-endpoint-interface",
+          "summary": "20-bit Process Address Space ID carried in Flit Mode OHC-A1/A4 or Non-Flit End-End PASID TLP Prefix with PV, PMR, and ER attributes."
+        },
+        {
+          "id": "pcie-acs",
+          "name": "PCIe Access Control Services (ACS) Switch Isolation",
+          "category": "security-policy",
+          "parentId": "pcie-switch-domain",
+          "summary": "Switch Downstream Port & SR-IOV ACS enforcement: Source Validation, Translation Blocking, P2P Request/Completion Redirect, Egress Control, and Direct Translated P2P."
         }
       ]
     },
@@ -577,6 +826,34 @@
           "category": "event-mechanism",
           "parentId": "nvme-controller",
           "summary": "Outstanding Admin AER slot pool signaling SMART/Namespace/FDP/DSSD AENs and host-allocated circular CDQ event buffers."
+        },
+        {
+          "id": "nvme-primary-controller",
+          "name": "NVMe Primary Controller (PF-Hosted · CNS 14h)",
+          "category": "protocol-controller",
+          "parentId": "nvme-subsystem",
+          "summary": "PF-hosted NVMe Primary Controller supporting Virtualization Management (1Ch), privileged actions, and Primary Controller Capabilities (CNS 14h)."
+        },
+        {
+          "id": "nvme-secondary-controller",
+          "name": "NVMe Secondary Controllers (VF-Hosted · CNS 15h)",
+          "category": "protocol-controller",
+          "parentId": "nvme-subsystem",
+          "summary": "SR-IOV VF-hosted NVMe Secondary Controllers enumerated via Secondary Controller List (CNS 15h) with dynamic Online/Offline state and VQ/VI slices."
+        },
+        {
+          "id": "nvme-flex-resources-vqvi",
+          "name": "NVMe Flexible VQ & VI Resource Pools",
+          "category": "resource-pool",
+          "parentId": "nvme-subsystem",
+          "summary": "Primary-owned Flexible & Private Virtual Queue (VQ) and Virtual Interrupt (VI / MSI-X) pools partitioned across primary and secondary controllers."
+        },
+        {
+          "id": "nvme-virt-mgmt-cmd",
+          "name": "Virtualization Management Admin Command (Opcode 1Ch)",
+          "category": "admin-command",
+          "parentId": "nvme-subsystem",
+          "summary": "Privileged Admin command (Opcode 1Ch) executed on a Primary Controller to allocate/assign VQ/VI Flexible Resources and toggle Secondary Controller Online/Offline."
         }
       ]
     },
@@ -1344,6 +1621,405 @@
           "plane": "oob-management",
           "label": "SMBus Appendix A Basic Mgmt & VPD FRU Read",
           "interconnectType": "SMBus / I2C 400 kHz Basic Mgmt"
+        },
+        {
+          "id": "bus-ai-framework-to-vfs",
+          "fromEntityId": "host-app-ai-framework",
+          "toEntityId": "host-vfs-page-cache",
+          "plane": "in-band-data",
+          "label": "PyTorch DataLoader & DCP Async File I/O",
+          "interconnectType": "POSIX / O_DIRECT AI Checkpoint IPC"
+        },
+        {
+          "id": "bus-ai-framework-to-gds",
+          "fromEntityId": "host-app-ai-framework",
+          "toEntityId": "gpu-dma-p2p-gds",
+          "plane": "control-admin",
+          "label": "torch.cuda.gds / cuFile BAR1 Zero-Copy Checkpoint Control",
+          "interconnectType": "CUDA cuFile / nvidia-fs P2P IPC"
+        },
+        {
+          "id": "bus-db-to-vfs-odirect",
+          "fromEntityId": "host-app-database-engine",
+          "toEntityId": "host-vfs-page-cache",
+          "plane": "in-band-data",
+          "label": "Database O_DIRECT Extent Resolve & fsync(2) WAL Commit",
+          "interconnectType": "POSIX O_DIRECT + fsync IPC"
+        },
+        {
+          "id": "bus-db-to-blkmq-odirect",
+          "fromEntityId": "host-app-database-engine",
+          "toEntityId": "host-blk-mq",
+          "plane": "in-band-data",
+          "label": "Database O_DIRECT / Raw Block Bypass to blk-mq",
+          "interconnectType": "Linux Direct Block I/O IPC"
+        },
+        {
+          "id": "bus-spdk-to-vfio",
+          "fromEntityId": "host-app-spdk-userspace",
+          "toEntityId": "host-kernel-vfio",
+          "plane": "control-admin",
+          "label": "SPDK VFIO Device Bind, BAR0 mmap & Hugepage DMA Map",
+          "interconnectType": "Linux VFIO Control ioctl IPC"
+        },
+        {
+          "id": "bus-spdk-to-dram",
+          "fromEntityId": "host-app-spdk-userspace",
+          "toEntityId": "host-dram-memory",
+          "plane": "in-band-data",
+          "label": "SPDK Pinned Hugepage SQ/CQ Rings & Zero-Copy DMA Buffers",
+          "interconnectType": "DDR5-6400 8-Ch Memory Bus"
+        },
+        {
+          "id": "bus-spdk-to-nvme-bar0",
+          "fromEntityId": "host-app-spdk-userspace",
+          "toEntityId": "nvme-bar0-registers",
+          "plane": "control-admin",
+          "label": "Direct User-Space BAR0 Doorbell Write (Zero Kernel Bypass)",
+          "interconnectType": "PCIe 6.0 Posted MMIO Doorbell"
+        },
+        {
+          "id": "bus-nvme-drv-to-dma-api",
+          "fromEntityId": "host-nvme-driver",
+          "toEntityId": "host-kernel-dma-api-iommu",
+          "plane": "control-admin",
+          "label": "nvme.ko dma_map_sg() Scatterlist IOVA Mapping",
+          "interconnectType": "Linux Kernel DMA-API Call"
+        },
+        {
+          "id": "bus-dma-api-to-iommu",
+          "fromEntityId": "host-kernel-dma-api-iommu",
+          "toEntityId": "host-iommu",
+          "plane": "control-admin",
+          "label": "IOMMU Domain Page-Table Update & IOTLB Invalidation",
+          "interconnectType": "IOMMU Control & Invalidation Queue"
+        },
+        {
+          "id": "bus-vfio-to-iommu-stage2",
+          "fromEntityId": "host-kernel-vfio",
+          "toEntityId": "iommu-second-stage-tables",
+          "plane": "control-admin",
+          "label": "VFIO_IOMMU_MAP_DMA -> Stage-2 GPA/IOVA Table Program",
+          "interconnectType": "VFIO / iommufd Stage-2 Control IPC"
+        },
+        {
+          "id": "bus-iommu-to-stage2-tables",
+          "fromEntityId": "host-iommu",
+          "toEntityId": "iommu-second-stage-tables",
+          "plane": "in-band-data",
+          "label": "IOMMU Translation Agent Stage-2 Radix Walk (GPA/IOVA->HPA)",
+          "interconnectType": "IOMMU Hardware Page-Walker Bus"
+        },
+        {
+          "id": "bus-msix-router-to-irq-kernel",
+          "fromEntityId": "rc-msix-router",
+          "toEntityId": "host-kernel-irq-msix",
+          "plane": "control-admin",
+          "label": "IRTE-Validated MSI-X Vector & Posted-Interrupt Dispatch",
+          "interconnectType": "MSI-X Posted Write 0xFEE0_xxxx"
+        },
+        {
+          "id": "bus-irq-kernel-to-nvme-drv",
+          "fromEntityId": "host-kernel-irq-msix",
+          "toEntityId": "host-nvme-driver",
+          "plane": "control-admin",
+          "label": "Core-Affine MSI-X ISR Callback (nvme_irq -> CQE Reap)",
+          "interconnectType": "Linux Kernel IRQ ISR Dispatch"
+        },
+        {
+          "id": "bus-cpu-core-to-vmx-ept",
+          "fromEntityId": "host-cpu-core",
+          "toEntityId": "host-cpu-vmx-ept",
+          "plane": "in-band-data",
+          "label": "vCPU Non-Root Execution, VM-Exit & EPT/NPT Walk",
+          "interconnectType": "On-Core Hardware Virtualization Pipe"
+        },
+        {
+          "id": "bus-mig-slice-to-hbm3e",
+          "fromEntityId": "gpu-mig-slice-array",
+          "toEntityId": "gpu-hbm3e-stacks",
+          "plane": "in-band-data",
+          "label": "Isolated MIG / Partition HBM3e Memory Controller Channels",
+          "interconnectType": "2.5D CoWoS HBM3e Partition Bus"
+        },
+        {
+          "id": "bus-mig-slice-to-sm",
+          "fromEntityId": "gpu-mig-slice-array",
+          "toEntityId": "gpu-sm-tensor-cores",
+          "plane": "in-band-data",
+          "label": "Dedicated GPC / SM Compute Instance Allocation",
+          "interconnectType": "GPU Internal Compute Partition Crossbar"
+        },
+        {
+          "id": "bus-gds-to-mig-slice",
+          "fromEntityId": "gpu-dma-p2p-gds",
+          "toEntityId": "gpu-mig-slice-array",
+          "plane": "in-band-data",
+          "label": "GPU BAR1 P2P DMA -> Isolated Tenant Memory Slice",
+          "interconnectType": "GPU Internal Crossbar (BAR1->Slice)"
+        }
+      ]
+    },
+    {
+      "domain": "host-virtualization",
+      "title": "Host Virtualization, KVM/vhost, Container cgroup v2 & GPU Tenancy Buses",
+      "targetBusFile": "src/registry/buses/host-virtualization.ts",
+      "buses": [
+        {
+          "id": "bus-baremetal-to-user-app",
+          "fromEntityId": "virt-bare-metal-tenant",
+          "toEntityId": "host-user-app",
+          "plane": "control-admin",
+          "label": "Bare-Metal Direct Execution Context (Zero Hypervisor)",
+          "interconnectType": "Bare-Metal Native Execution Context"
+        },
+        {
+          "id": "bus-baremetal-to-spdk",
+          "fromEntityId": "virt-bare-metal-tenant",
+          "toEntityId": "host-app-spdk-userspace",
+          "plane": "control-admin",
+          "label": "Bare-Metal Exclusive Reactor Core Pinning -> SPDK",
+          "interconnectType": "Bare-Metal Dedicated Core Binding"
+        },
+        {
+          "id": "bus-user-app-to-container",
+          "fromEntityId": "host-user-app",
+          "toEntityId": "virt-container-runtime",
+          "plane": "control-admin",
+          "label": "Containerized Application Process Execution (OCI)",
+          "interconnectType": "OCI Container Execution Context"
+        },
+        {
+          "id": "bus-guest-kernel-to-virtio-blk",
+          "fromEntityId": "virt-guest-kernel",
+          "toEntityId": "virt-guest-virtio-blk-driver",
+          "plane": "in-band-data",
+          "label": "Guest blk-mq Request -> virtio-blk Paravirt Driver",
+          "interconnectType": "Guest Kernel blk-mq -> virtio-blk IPC"
+        },
+        {
+          "id": "bus-virtio-blk-to-vhost",
+          "fromEntityId": "virt-guest-virtio-blk-driver",
+          "toEntityId": "virt-vhost-backend",
+          "plane": "in-band-data",
+          "label": "VIRTIO 1.2 Split Virtqueue Shared-Memory Ring (Avail <-> Used)",
+          "interconnectType": "VIRTIO 1.2 Shared-Memory Virtqueue"
+        },
+        {
+          "id": "bus-virtio-blk-to-kvm-exit",
+          "fromEntityId": "virt-guest-virtio-blk-driver",
+          "toEntityId": "virt-kvm-hypervisor",
+          "plane": "control-admin",
+          "label": "Virtqueue Notify Doorbell Kick -> KVM VM-Exit (ioeventfd)",
+          "interconnectType": "KVM VM-Exit ioeventfd Kick"
+        },
+        {
+          "id": "bus-kvm-to-qemu-vmm",
+          "fromEntityId": "virt-kvm-hypervisor",
+          "toEntityId": "virt-qemu-vmm",
+          "plane": "control-admin",
+          "label": "KVM <-> QEMU VMM Control Plane (/dev/kvm ioctl & Fallback Exit)",
+          "interconnectType": "Linux /dev/kvm Control ioctl IPC"
+        },
+        {
+          "id": "bus-qemu-to-vhost",
+          "fromEntityId": "virt-qemu-vmm",
+          "toEntityId": "virt-vhost-backend",
+          "plane": "control-admin",
+          "label": "QEMU vhost / vhost-user Control Socket & Guest RAM mmap",
+          "interconnectType": "vhost / vhost-user Control IPC"
+        },
+        {
+          "id": "bus-qemu-to-vfio",
+          "fromEntityId": "virt-qemu-vmm",
+          "toEntityId": "host-kernel-vfio",
+          "plane": "control-admin",
+          "label": "QEMU VFIO Group Bind, Guest RAM DMA Map & BAR Setup",
+          "interconnectType": "Linux VFIO Passthrough Control IPC"
+        },
+        {
+          "id": "bus-vhost-to-blkmq",
+          "fromEntityId": "virt-vhost-backend",
+          "toEntityId": "host-blk-mq",
+          "plane": "in-band-data",
+          "label": "vhost Backend -> Host blk-mq Block I/O Submission",
+          "interconnectType": "Host Kernel Block Submission IPC"
+        },
+        {
+          "id": "bus-vhost-to-kvm-irqfd",
+          "fromEntityId": "virt-vhost-backend",
+          "toEntityId": "virt-kvm-hypervisor",
+          "plane": "control-admin",
+          "label": "vhost Completion -> KVM irqfd Virtual Interrupt Trigger",
+          "interconnectType": "KVM irqfd Completion Signal"
+        },
+        {
+          "id": "bus-kvm-to-guest-kernel",
+          "fromEntityId": "virt-kvm-hypervisor",
+          "toEntityId": "virt-guest-kernel",
+          "plane": "control-admin",
+          "label": "VM-Entry & Virtual / Posted Interrupt Injection to Guest vCPU",
+          "interconnectType": "KVM vCPU Virtual Interrupt Injection"
+        },
+        {
+          "id": "bus-kvm-to-vmx-ept",
+          "fromEntityId": "virt-kvm-hypervisor",
+          "toEntityId": "host-cpu-vmx-ept",
+          "plane": "control-admin",
+          "label": "KVM <-> CPU VMX/SVM Root Control & EPT/NPT Table Sync",
+          "interconnectType": "Hardware VMX / EPT Control Interface"
+        },
+        {
+          "id": "bus-guest-kernel-to-nvme-vf",
+          "fromEntityId": "virt-guest-kernel",
+          "toEntityId": "virt-guest-nvme-vf-driver",
+          "plane": "in-band-data",
+          "label": "Guest blk-mq Request -> Native Guest NVMe VF Driver",
+          "interconnectType": "Guest Kernel blk-mq -> nvme.ko IPC"
+        },
+        {
+          "id": "bus-guest-nvme-vf-to-vfio",
+          "fromEntityId": "virt-guest-nvme-vf-driver",
+          "toEntityId": "host-kernel-vfio",
+          "plane": "in-band-data",
+          "label": "Direct VF BAR0 MMIO Doorbell & VFIO IOMMU Domain Binding",
+          "interconnectType": "VFIO Direct-Assigned VF Aperture"
+        },
+        {
+          "id": "bus-vfio-to-sriov-vf",
+          "fromEntityId": "host-kernel-vfio",
+          "toEntityId": "pcie-sriov-vf-array",
+          "plane": "control-admin",
+          "label": "VFIO PCIe SR-IOV VF Binding, VF BARs & VF FLR Lifecycle",
+          "interconnectType": "PCIe 6.0 SR-IOV VF Control & FLR"
+        },
+        {
+          "id": "bus-irq-kernel-to-kvm-posted",
+          "fromEntityId": "host-kernel-irq-msix",
+          "toEntityId": "virt-kvm-hypervisor",
+          "plane": "control-admin",
+          "label": "irq_set_vcpu_affinity() -> KVM APICv/AVIC Posted Interrupts",
+          "interconnectType": "KVM APICv / AVIC Posted IRQ Pipe"
+        },
+        {
+          "id": "bus-container-to-namespaces",
+          "fromEntityId": "virt-container-runtime",
+          "toEntityId": "virt-linux-namespaces",
+          "plane": "control-admin",
+          "label": "OCI Runtime clone(2) / unshare(2) Namespace Isolation",
+          "interconnectType": "Linux Namespace Control IPC"
+        },
+        {
+          "id": "bus-namespaces-to-vfs",
+          "fromEntityId": "virt-linux-namespaces",
+          "toEntityId": "host-vfs-page-cache",
+          "plane": "in-band-data",
+          "label": "Container mnt Namespace / OverlayFS -> Shared Host VFS & Page Cache",
+          "interconnectType": "OverlayFS / Shared VFS IPC"
+        },
+        {
+          "id": "bus-vfs-to-cgroup-io",
+          "fromEntityId": "host-vfs-page-cache",
+          "toEntityId": "virt-cgroup-v2-io",
+          "plane": "in-band-data",
+          "label": "Unified cgroup v2 Writeback & Direct-I/O Bio Attribution",
+          "interconnectType": "cgroup v2 Writeback Attribution IPC"
+        },
+        {
+          "id": "bus-container-to-cgroup-io",
+          "fromEntityId": "virt-container-runtime",
+          "toEntityId": "virt-cgroup-v2-io",
+          "plane": "control-admin",
+          "label": "OCI Runtime cgroup v2 Policy Assignment (io.max / io.weight)",
+          "interconnectType": "cgroup v2 Control Hierarchy IPC"
+        },
+        {
+          "id": "bus-cgroup-io-to-blkmq",
+          "fromEntityId": "virt-cgroup-v2-io",
+          "toEntityId": "host-blk-mq",
+          "plane": "in-band-data",
+          "label": "cgroup v2 blk-throttle (io.max) & blk-iocost (io.weight) -> blk-mq",
+          "interconnectType": "Linux blk-mq QoS Throttling Gate"
+        },
+        {
+          "id": "bus-gpu-p1to1-to-vfio",
+          "fromEntityId": "virt-gpu-passthrough-1to1",
+          "toEntityId": "host-kernel-vfio",
+          "plane": "control-admin",
+          "label": "1:1 GPU VFIO Whole-PF Bind & Full BAR1 Stage-2 Map",
+          "interconnectType": "VFIO 1:1 GPU Passthrough Control"
+        },
+        {
+          "id": "bus-gpu-p1to1-to-gpu-complex",
+          "fromEntityId": "virt-gpu-passthrough-1to1",
+          "toEntityId": "host-gpu-complex",
+          "plane": "in-band-data",
+          "label": "Exclusive Single-VM Ownership of All GPU SMs, HBM3e & GDS BAR1",
+          "interconnectType": "PCIe 6.0 x16 Direct GPU PF0"
+        },
+        {
+          "id": "bus-gpu-mig-to-slice-array",
+          "fromEntityId": "virt-gpu-nvidia-mig",
+          "toEntityId": "gpu-mig-slice-array",
+          "plane": "control-admin",
+          "label": "MIG Profile Binding (GI / CI -> Dedicated GPC, L2 & HBM Slices)",
+          "interconnectType": "GPU Hardware MIG Partition Control"
+        },
+        {
+          "id": "bus-gpu-vgpu-to-gpu-complex",
+          "fromEntityId": "virt-gpu-nvidia-vgpu-timeslice",
+          "toEntityId": "host-gpu-complex",
+          "plane": "control-admin",
+          "label": "vGPU Manager Time-Sliced Context Switch & Framebuffer Partition",
+          "interconnectType": "vGPU Time-Sliced Scheduler IPC"
+        },
+        {
+          "id": "bus-gpu-amd-vf-to-vfio",
+          "fromEntityId": "virt-gpu-amd-sriov-vf",
+          "toEntityId": "host-kernel-vfio",
+          "plane": "control-admin",
+          "label": "AMD GIM PF -> VFIO SR-IOV GPU VF Assignment & FLR",
+          "interconnectType": "VFIO AMD MxGPU SR-IOV Control IPC"
+        },
+        {
+          "id": "bus-gpu-amd-vf-to-rc-ports",
+          "fromEntityId": "virt-gpu-amd-sriov-vf",
+          "toEntityId": "rc-root-ports",
+          "plane": "in-band-data",
+          "label": "AMD SR-IOV GPU VF <-> PCIe 6.0 Root Port (ACS Isolated)",
+          "interconnectType": "PCIe 6.0 x16 SR-IOV GPU VF Link"
+        },
+        {
+          "id": "bus-gpu-amd-vf-to-slice-array",
+          "fromEntityId": "virt-gpu-amd-sriov-vf",
+          "toEntityId": "gpu-mig-slice-array",
+          "plane": "control-admin",
+          "label": "AMD MxGPU Compute (SPX/DPX/CPX) & Memory (NPS) Slice Binding",
+          "interconnectType": "GPU Hardware Compute/Memory Partition Bus"
+        },
+        {
+          "id": "bus-host-nvme-to-primary-ctrl",
+          "fromEntityId": "host-nvme-driver",
+          "toEntityId": "nvme-primary-controller",
+          "plane": "control-admin",
+          "label": "Host Admin PF -> NVMe Primary Controller (Virt Mgmt & CNS 14h/15h)",
+          "interconnectType": "PCIe 6.0 PF0 Admin Virtualization Control"
+        },
+        {
+          "id": "bus-guest-nvme-vf-to-secondary-ctrl",
+          "fromEntityId": "virt-guest-nvme-vf-driver",
+          "toEntityId": "nvme-secondary-controller",
+          "plane": "in-band-data",
+          "label": "Guest NVMe VF Driver <-> NVMe Secondary Controller (Direct VF BAR0)",
+          "interconnectType": "PCIe 6.0 SR-IOV VF Direct NVMe Path"
+        },
+        {
+          "id": "bus-iommu-stage2-to-ats",
+          "fromEntityId": "iommu-second-stage-tables",
+          "toEntityId": "pcie-ats-pri",
+          "plane": "control-admin",
+          "label": "IOMMU Stage-2 TA <-> Endpoint ATS ATC Translation & Invalidation",
+          "interconnectType": "PCIe 6.0 ATS / PRI Translation Protocol"
         }
       ]
     },
@@ -1471,6 +2147,70 @@
           "plane": "control-admin",
           "label": "SR-IOV PF0 / VF1..VF64 ARI RID & VFBAR0 Demux",
           "interconnectType": "SR-IOV PF/VF RID & BAR Demux"
+        },
+        {
+          "id": "bus-config-to-sriov-cap",
+          "fromEntityId": "pcie-config-space",
+          "toEntityId": "pcie-sriov-capability",
+          "plane": "control-admin",
+          "label": "PF0 ECAM CfgWr0/CfgRd0 -> SR-IOV ExtCap (0010h)",
+          "interconnectType": "PCIe 6.0 Type 0 Config ECAM (CfgRd0/Wr0)"
+        },
+        {
+          "id": "bus-sriov-cap-to-vf-array",
+          "fromEntityId": "pcie-sriov-capability",
+          "toEntityId": "pcie-sriov-vf-array",
+          "plane": "control-admin",
+          "label": "VF Enable / NumVFs / Stride / VF BAR0 Activation",
+          "interconnectType": "SR-IOV Function Instantiation Control"
+        },
+        {
+          "id": "bus-ats-pri-to-iommu",
+          "fromEntityId": "pcie-ats-pri",
+          "toEntityId": "host-iommu",
+          "plane": "control-admin",
+          "label": "ATS Translation Req/Cpl, ATC Invalidate & PRI Page Req <-> IOMMU",
+          "interconnectType": "PCIe 6.0 ATS & PRI Translation Protocol"
+        },
+        {
+          "id": "bus-ats-pri-to-tl",
+          "fromEntityId": "pcie-ats-pri",
+          "toEntityId": "pcie-transaction-layer",
+          "plane": "in-band-data",
+          "label": "ATC Hit -> Translated Address (AT=10b) DMA TLPs",
+          "interconnectType": "Endpoint ATC-to-TLP Address Injection Pipe"
+        },
+        {
+          "id": "bus-pasid-to-tl",
+          "fromEntityId": "pcie-pasid",
+          "toEntityId": "pcie-transaction-layer",
+          "plane": "control-admin",
+          "label": "PASID 20-Bit Tag -> Flit OHC-A1/A4 or NFM End-End Prefix",
+          "interconnectType": "Endpoint TLP Header Prefix Injector"
+        },
+        {
+          "id": "bus-pasid-to-ats-pri",
+          "fromEntityId": "pcie-pasid",
+          "toEntityId": "pcie-ats-pri",
+          "plane": "control-admin",
+          "label": "PASID Process Context Qualification for ATC & PRI",
+          "interconnectType": "Endpoint PASID-to-ATC Context Bus"
+        },
+        {
+          "id": "bus-switch-to-acs",
+          "fromEntityId": "pcie-switch-domain",
+          "toEntityId": "pcie-acs",
+          "plane": "security-crypto",
+          "label": "Switch DSP Ingress -> ACS Source / AT / P2P Policy Inspection",
+          "interconnectType": "Switch Downstream Port ACS Policy Pipeline"
+        },
+        {
+          "id": "bus-acs-redirect-to-iommu",
+          "fromEntityId": "pcie-acs",
+          "toEntityId": "host-iommu",
+          "plane": "security-crypto",
+          "label": "ACS P2P Request / Completion Redirect Upstream -> RC IOMMU",
+          "interconnectType": "PCIe 6.0 ACS Upstream Redirect Path"
         }
       ]
     },
@@ -1645,6 +2385,70 @@
           "toEntityId": "nvme-prp-sgl-dma",
           "plane": "in-band-data",
           "label": "Winning Arbitrated SQE -> PRP/SGL DMA Descriptor Walker",
+          "interconnectType": "Controller AXI4-Stream Command Pipe"
+        },
+        {
+          "id": "bus-sriov-pf-to-primary-ctrl",
+          "fromEntityId": "pcie-sriov-vf-array",
+          "toEntityId": "nvme-primary-controller",
+          "plane": "control-admin",
+          "label": "SR-IOV PF0 <-> NVMe Primary Controller Binding",
+          "interconnectType": "SR-IOV PF0 Primary Controller Control Fabric"
+        },
+        {
+          "id": "bus-sriov-vf-to-secondary-ctrl",
+          "fromEntityId": "pcie-sriov-vf-array",
+          "toEntityId": "nvme-secondary-controller",
+          "plane": "in-band-data",
+          "label": "SR-IOV VF1..VFn <-> NVMe Secondary Controller Direct I/O",
+          "interconnectType": "SR-IOV VF Secondary Controller Datapath"
+        },
+        {
+          "id": "bus-primary-ctrl-to-virt-mgmt",
+          "fromEntityId": "nvme-primary-controller",
+          "toEntityId": "nvme-virt-mgmt-cmd",
+          "plane": "control-admin",
+          "label": "Primary Admin Queue -> Virtualization Management (1Ch)",
+          "interconnectType": "Primary Controller Admin Command Pipe"
+        },
+        {
+          "id": "bus-virt-mgmt-to-flex-vqvi",
+          "fromEntityId": "nvme-virt-mgmt-cmd",
+          "toEntityId": "nvme-flex-resources-vqvi",
+          "plane": "control-admin",
+          "label": "ACT=1h/7h/8h Flexible VQ/VI Pool Allocation & Reclamation",
+          "interconnectType": "Controller Resource Pool Allocator"
+        },
+        {
+          "id": "bus-virt-mgmt-to-secondary-ctrl",
+          "fromEntityId": "nvme-virt-mgmt-cmd",
+          "toEntityId": "nvme-secondary-controller",
+          "plane": "control-admin",
+          "label": "Secondary Controller Online (9h) / Offline (7h) State Transition",
+          "interconnectType": "Secondary Controller State Machine Control"
+        },
+        {
+          "id": "bus-primary-ctrl-to-flex-vqvi",
+          "fromEntityId": "nvme-primary-controller",
+          "toEntityId": "nvme-flex-resources-vqvi",
+          "plane": "control-admin",
+          "label": "Primary Controller Flexible Pool Ownership & CNS 14h Accounting",
+          "interconnectType": "Controller Resource Pool Ownership Bus"
+        },
+        {
+          "id": "bus-flex-vqvi-to-secondary-ctrl",
+          "fromEntityId": "nvme-flex-resources-vqvi",
+          "toEntityId": "nvme-secondary-controller",
+          "plane": "control-admin",
+          "label": "Assigned Contiguous VQ (SQ/CQ) & VI (MSI-X) Resource Slice",
+          "interconnectType": "Secondary Controller VQ/VI Slice Binding"
+        },
+        {
+          "id": "bus-secondary-ctrl-to-nvme-ctrl",
+          "fromEntityId": "nvme-secondary-controller",
+          "toEntityId": "nvme-controller",
+          "plane": "in-band-data",
+          "label": "Online Secondary Controller Queue & DMA Engine Execution",
           "interconnectType": "Controller AXI4-Stream Command Pipe"
         }
       ]

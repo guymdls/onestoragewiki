@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import { Crosshair, Maximize2, Minus, Plus } from 'lucide-react';
 import {
   computeIsoLayout,
+  computeStackFloorLiftY,
   resolveEffectiveLayoutMode,
   type IsoLayoutEdge,
   type IsoLayoutMode,
@@ -23,9 +24,20 @@ import { IsoDrilledChassis } from './IsoDrilledChassis';
 import { resolveSculptureArchetype } from './IsoHardwareSculpture';
 import { IsoLegend } from './IsoLegend';
 import { IsoLevelBar } from './IsoLevelBar';
-import { IsoLink, elevatePolylineY } from './IsoLink';
+import {
+  IsoLink,
+  resolveEdgeLiftedGeometry,
+  type FlowLinkRole,
+  type FlowSpotlightWireMode,
+} from './IsoLink';
 import { IsoMinimap } from './IsoMinimap';
-import { IsoEdgeBundlePopover, IsoEdgeTooltip, IsoNodeTooltip } from './IsoOverlays';
+import {
+  IsoEdgeBundlePopover,
+  IsoEdgeTooltip,
+  IsoNodeTooltip,
+  IsoStepCaptionCard,
+  type ScreenRect,
+} from './IsoOverlays';
 import { IsoZone } from './IsoZone';
 import {
   CANVAS_PALETTE,
@@ -33,9 +45,12 @@ import {
   ISO_COS,
   ISO_SIN,
   computeFloatingPlaneLiftY,
+  extrudeTopFace,
+  getCadCounterTransform,
   getMacroNodeCalloutAnchorIso,
   hexToRgba,
   lodLabelFactor,
+  pointsToSvgPath,
   quantizeScale,
   resolveWireStyleFamily,
   samplePointAlongPolyline,
@@ -44,7 +59,11 @@ import {
   type IsoPoint,
 } from './isoMath';
 import { IsoSvgDefs, resolveFloatingGlassMaterial } from './isoShaders';
-import type { CadViewPreset } from '../../store/atlasStore';
+import {
+  resolveActiveStepNumbering,
+  type CadViewPreset,
+  type FlowContextMode,
+} from '../../store/atlasStore';
 
 export interface CompareHighlight {
   flowAOnlyIds: string[];
@@ -93,6 +112,12 @@ export interface IsoCanvasProps {
   showSpecDots?: boolean;
   zoomToFocusNonce?: number;
   fitAllNonce?: number;
+  /** Step Focus flow mode controls (Spotlight context, inactive wire mode, auto-frame pause & re-center). */
+  flowContextMode?: FlowContextMode;
+  hideInactiveFlowWires?: boolean;
+  flowAutoFramePaused?: boolean;
+  recenterFlowNonce?: number;
+  onManualPanPause?: () => void;
   showLegend?: boolean;
   onSetShowLegend?: (show: boolean) => void;
   canGoBack?: boolean;
@@ -192,17 +217,35 @@ const EMPTY_TRACE_HIGHLIGHT: TraceHighlightState = {
 };
 
 function getFloatingPlaneLiftY(
-  node: Pick<IsoLayoutNode, 'isFloatingGlassPlane' | 'elevationTier' | 'floatingLiftPx'>,
+  node: Pick<
+    IsoLayoutNode,
+    | 'isFloatingGlassPlane'
+    | 'elevationTier'
+    | 'floatingLiftPx'
+    | 'isStackedFloor'
+    | 'stackFloorLevel'
+    | 'stackFloorHeight'
+  >,
   effectiveExplode: number,
   preset: CadViewPreset = 'isometric',
 ): number {
-  if (!node.isFloatingGlassPlane) return 0;
-  return computeFloatingPlaneLiftY(
-    node.elevationTier,
-    node.floatingLiftPx > 0 ? node.floatingLiftPx : undefined,
-    effectiveExplode,
-    preset,
-  );
+  if (node.isFloatingGlassPlane) {
+    return computeFloatingPlaneLiftY(
+      node.elevationTier,
+      node.floatingLiftPx > 0 ? node.floatingLiftPx : undefined,
+      effectiveExplode,
+      preset,
+    );
+  }
+  if (node.isStackedFloor) {
+    return computeStackFloorLiftY(
+      node.stackFloorLevel,
+      node.stackFloorHeight,
+      effectiveExplode,
+      preset,
+    );
+  }
+  return 0;
 }
 
 function computeProjectedSceneBounds(
@@ -211,7 +254,8 @@ function computeProjectedSceneBounds(
   effectiveExplode: number,
 ): IsoLayoutResult['bounds'] {
   const hasFloatingPlanes = res.blocks.some((b) => b.isFloatingGlassPlane);
-  if (preset === 'isometric' && effectiveExplode <= 0.01 && !hasFloatingPlanes) {
+  const isStackedFloors = Boolean(res.isStackedFloorLayout);
+  if (preset === 'isometric' && effectiveExplode <= 0.01 && !hasFloatingPlanes && !isStackedFloors) {
     return res.bounds;
   }
   const m = VIEW_PRESET_MATRIX[preset];
@@ -256,7 +300,12 @@ function computeProjectedSceneBounds(
     for (const anchor of n.anchorTargets) {
       includeIso(anchor.centerIso.x, anchor.centerIso.y);
     }
-    if (n.isFloatingGlassPlane && n.isoTopFace[0]) {
+    if (n.isStackedFloor && n.kind === 'zone') {
+      const slabD = n.layerKind === 'physical-chassis' ? 14 : 6;
+      const westEdge = toIso(n.rect.x, n.rect.y + n.rect.height, -slabD - 6);
+      // Reserve full left-gutter leader (-62 from West tip, +24 below bevel) + max scaled floor header width (342) so headers NEVER clip on mobile!
+      includeScreenPill(westEdge.x - 62, westEdge.y + liftY + 24, 342, 4, 24, 24);
+    } else if (n.isFloatingGlassPlane && n.isoTopFace[0]) {
       const pillAnchor = getMacroNodeCalloutAnchorIso(n.rect, {
         isFloatingGlassPlane: true,
         layerKind: n.layerKind,
@@ -281,24 +330,52 @@ function computeProjectedSceneBounds(
           -(46 + effectiveExplode * 42) * (preset === 'side-stack' ? 1.55 : 1);
         includeIso(n.centerIso.x, n.isoTopFace[0].y + swLift - 16);
         includeScreenPill(n.centerIso.x, n.isoTopFace[0].y + swLift, 145, 145, 24, 18);
-      } else if (effectiveExplode > 0) {
+      } else if (effectiveExplode > 0 && !n.isStackedFloor) {
         includeIso(n.centerIso.x, n.isoTopFace[0].y - effectiveExplode * 52);
       }
     }
   }
-  for (const e of res.edges) {
+  const edgesForBounds = res.isLayeredTierBoard && res.tierTrunks ? res.tierTrunks : res.edges;
+  for (const e of edgesForBounds) {
     if (e.isCrossPlaneLink) continue;
-    for (const pt of e.pointsIso) includeIso(pt.x, pt.y);
+    const lifted = resolveEdgeLiftedGeometry(e, effectiveExplode, preset);
+    for (const pt of lifted.pointsIso) includeIso(pt.x, pt.y);
   }
   if (res.chassis) {
-    for (const pt of res.chassis.isoTopFace) includeIso(pt.x, pt.y);
-    if (preset !== 'top-down') {
-      for (const pt of res.chassis.isoLeftFace) includeIso(pt.x, pt.y);
-      for (const pt of res.chassis.isoRightFace) includeIso(pt.x, pt.y);
+    const topFloorLift = res.chassis.isStackedFloorChassis
+      ? computeStackFloorLiftY(
+          Math.max(0, (res.chassis.stackFloorCount ?? 1) - 1),
+          res.chassis.stackFloorHeight,
+          effectiveExplode,
+          preset,
+        )
+      : 0;
+    if (!res.chassis.isStackedFloorChassis) {
+      for (const pt of res.chassis.isoTopFace) includeIso(pt.x, pt.y);
+      if (preset !== 'top-down') {
+        for (const pt of res.chassis.isoLeftFace) includeIso(pt.x, pt.y);
+        for (const pt of res.chassis.isoRightFace) includeIso(pt.x, pt.y);
+      }
     }
+    includeScreenPill(
+      res.chassis.nameplateIso.x,
+      res.chassis.nameplateIso.y + topFloorLift - (res.chassis.isStackedFloorChassis ? 68 : 24),
+      165,
+      165,
+      36,
+      20,
+    );
     for (const port of res.chassis.boundaryPorts) {
+      const portLift = res.chassis.isStackedFloorChassis
+        ? computeStackFloorLiftY(
+            port.internalFloorLevel,
+            port.stackFloorHeight,
+            effectiveExplode,
+            preset,
+          )
+        : 0;
       const lateral = port.side === 'left' ? -155 : 155;
-      includeIso(port.portIso.x + lateral, port.portIso.y);
+      includeIso(port.portIso.x + lateral, port.portIso.y + portLift);
     }
   }
 
@@ -306,7 +383,7 @@ function computeProjectedSceneBounds(
     return res.bounds;
   }
 
-  const pad = preset === 'top-down' ? 48 : hasFloatingPlanes ? 24 : 30;
+  const pad = preset === 'top-down' ? 42 : isStackedFloors ? 22 : hasFloatingPlanes ? 24 : 30;
   minX -= pad;
   minY -= pad;
   maxX += pad;
@@ -364,6 +441,11 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   showSpecDots: showSpecDotsProp,
   zoomToFocusNonce,
   fitAllNonce,
+  flowContextMode = 'focus',
+  hideInactiveFlowWires = false,
+  flowAutoFramePaused = false,
+  recenterFlowNonce,
+  onManualPanPause,
   showLegend: showLegendProp,
   onSetShowLegend,
   onSetShowSpecDots,
@@ -522,6 +604,12 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   const animFrameRef = useRef<number | null>(null);
   const lastZoomKeyRef = useRef<string | null>(null);
   const userAdjustedCameraRef = useRef<boolean>(false);
+  const lastFramedStepKeyRef = useRef<string | null>(null);
+  const flowAutoFramePausedRef = useRef<boolean>(flowAutoFramePaused);
+  flowAutoFramePausedRef.current = flowAutoFramePaused;
+  const computeStepFocusCameraRef = useRef<((res: IsoLayoutResult) => CameraState | null) | null>(
+    null,
+  );
   const dragStateRef = useRef<{
     active: boolean;
     startX: number;
@@ -675,14 +763,14 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   const computeFitCameraRef = useRef(computeFitCamera);
   computeFitCameraRef.current = computeFitCamera;
 
-  // Clear ephemeral popovers / hover on zoom level change
+  // Clear ephemeral popovers / hover on zoom level, active flow, or active step change
   useEffect(() => {
     setBundlePopover(null);
     setHoveredEntityId(null);
     setHoveredEdgeId(null);
     setHoveredBusId(null);
     setHoveredPortId(null);
-  }, [zoomEntityId, activeLayoutMode]);
+  }, [zoomEntityId, activeLayoutMode, activeFlow?.id, activeStep?.id]);
 
   // Dismiss bundle popover on Escape, and support Backspace up-leveling when drilled in
   useEffect(() => {
@@ -716,7 +804,8 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [bundlePopover, zoomEntityId, activeLayoutMode, onZoomOut]);
 
-  // Run async ELK isometric layout whenever graph inputs change
+  // Run async ELK isometric layout whenever graph inputs or stacked-floor preset toggle change
+  const wantStackedTierFloors = activeViewPreset !== 'top-down';
   useEffect(() => {
     let cancelled = false;
     setIsLayouting(true);
@@ -727,22 +816,33 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       zoomEntityId,
       activePlanes,
       mode: activeLayoutMode,
+      stackedTierFloors: wantStackedTierFloors,
     })
       .then((res) => {
         if (cancelled) return;
         setLayout(res);
         setIsLayouting(false);
 
-        const zoomKey = `${zoomEntityId ?? '__root__'}::${res.mode}::${entities.length}`;
+        const zoomKey = `${zoomEntityId ?? '__root__'}::${res.mode}::${res.isStackedFloorLayout ? 'stack' : 'flat'}::${entities.length}`;
         if (lastZoomKeyRef.current !== zoomKey) {
           lastZoomKeyRef.current = zoomKey;
-          userAdjustedCameraRef.current = false;
-          const projBounds = computeProjectedSceneBounds(
-            res,
-            activeViewPreset,
-            effectiveExplodeFactor,
-          );
-          setCamera(computeFitCameraRef.current(projBounds));
+          cancelAnimation();
+          const stepCam =
+            hasActiveFlowRef.current && !flowAutoFramePausedRef.current
+              ? computeStepFocusCameraRef.current?.(res) ?? null
+              : null;
+          if (stepCam) {
+            userAdjustedCameraRef.current = true;
+            setCamera(stepCam);
+          } else {
+            userAdjustedCameraRef.current = false;
+            const projBounds = computeProjectedSceneBounds(
+              res,
+              activeViewPreset,
+              effectiveExplodeFactor,
+            );
+            setCamera(computeFitCameraRef.current(projBounds));
+          }
         }
       })
       .catch(() => {
@@ -754,7 +854,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [entities, buses, zoomEntityId, activePlanes, activeLayoutMode]);
+  }, [entities, buses, zoomEntityId, activePlanes, activeLayoutMode, wantStackedTierFloors]);
 
   const projectedBounds = useMemo(
     () =>
@@ -767,18 +867,31 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   // Smoothly re-fit camera when user switches CAD View Preset (Isometric / Top-Down PCB / Side Stack)
   const prevPresetRef = useRef<CadViewPreset>(activeViewPreset);
   useEffect(() => {
-    if (prevPresetRef.current === activeViewPreset) return;
+    const prevPreset = prevPresetRef.current;
+    if (prevPreset === activeViewPreset) return;
     prevPresetRef.current = activeViewPreset;
+    // On layered-tier boards, toggling Isometric <-> Top-Down triggers an async re-layout
+    // (Z-Stacked Floors <-> Flat Horizontal Bands); let the fresh layout fit the camera cleanly!
+    if (
+      layout?.isLayeredTierBoard &&
+      (prevPreset === 'top-down') !== (activeViewPreset === 'top-down')
+    ) {
+      cancelAnimation();
+      userAdjustedCameraRef.current = false;
+      return;
+    }
     if (!projectedBounds) return;
     userAdjustedCameraRef.current = false;
     animateCameraTo(computeFitCamera(projectedBounds), 320);
-  }, [activeViewPreset, projectedBounds, computeFitCamera, animateCameraTo]);
+  }, [activeViewPreset, layout?.isLayeredTierBoard, projectedBounds, computeFitCamera, animateCameraTo, cancelAnimation]);
 
   // Keep initial fit exact if container resizes before the user manually pans/zooms
   useEffect(() => {
     if (!projectedBounds || userAdjustedCameraRef.current) return;
+    if (hasActiveFlowRef.current) return;
+    cancelAnimation();
     setCamera(computeFitCamera(projectedBounds));
-  }, [projectedBounds, computeFitCamera]);
+  }, [projectedBounds, computeFitCamera, cancelAnimation]);
 
   // Smoothly re-frame camera when Inspector drawer or Left Rail (CAD Studio / Legend) toggles width significantly
   const hasLeftRailOpen = cadControlsOpen || activeLegendOpen;
@@ -792,10 +905,20 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     const railToggled = prev.railOpen !== hasLeftRailOpen;
     if (!widthChanged && !railToggled) return;
     prevPanelLayoutRef.current = { width: viewport.width, railOpen: hasLeftRailOpen };
-    if (!projectedBounds || !userAdjustedCameraRef.current) return;
+    if (!projectedBounds) return;
+    if (hasActiveFlowRef.current) {
+      if (!flowAutoFramePausedRef.current && layout) {
+        const stepCam = computeStepFocusCameraRef.current?.(layout) ?? null;
+        if (stepCam) {
+          animateCameraTo(stepCam, 240);
+        }
+      }
+      return;
+    }
+    if (!userAdjustedCameraRef.current) return;
     userAdjustedCameraRef.current = false;
     animateCameraTo(computeFitCamera(projectedBounds), 240);
-  }, [viewport.width, hasLeftRailOpen, projectedBounds, computeFitCamera, animateCameraTo]);
+  }, [viewport.width, hasLeftRailOpen, projectedBounds, layout, computeFitCamera, animateCameraTo]);
 
   // Resolve effective active/focus/mutated state (props override activeStep)
   const resolvedFocusId =
@@ -832,12 +955,15 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     );
   }, [selectedEntityId, layout]);
 
-  // Numbered Step Trail Badges (1..K) mapped through descendantToVisibleMap across L1/L2/L3
+  // Numbered Step Trail Badges (1..K) + Previous/Next Step resolution across L1/L2/L3
   const {
     stepSequenceNumbersByNodeId,
     activeStepDisplayNumber,
     totalVisibleSteps,
     prevStepVisibleFocusId,
+    nextStepVisibleFocusId,
+    prevVisibleStep,
+    nextVisibleStep,
   } = useMemo(() => {
     const byNode = new Map<string, number[]>();
     if (!activeFlow || activeFlow.steps.length === 0) {
@@ -846,23 +972,28 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         activeStepDisplayNumber: 1,
         totalVisibleSteps: 1,
         prevStepVisibleFocusId: null as string | null,
+        nextStepVisibleFocusId: null as string | null,
+        prevVisibleStep: null as FlowStep | null,
+        nextVisibleStep: null as FlowStep | null,
       };
     }
 
-    const ordered =
-      visibleStepIndices && visibleStepIndices.length > 0
-        ? visibleStepIndices
-        : activeFlow.steps.map((_, idx) => idx);
+    const numbering = resolveActiveStepNumbering(
+      activeFlow,
+      activeStepIndex,
+      null,
+      {},
+      visibleStepIndices,
+    );
+    const ordered = numbering.visibleIndices;
+    const pos = numbering.displayNumber - 1;
 
-    let pos = ordered.indexOf(activeStepIndex);
-    if (pos === -1) {
-      pos = Math.max(
-        0,
-        ordered.findIndex((idx) => idx >= activeStepIndex),
-      );
-    }
+    const prevStepObj = pos > 0 ? activeFlow.steps[ordered[pos - 1]] ?? null : null;
+    const nextStepObj =
+      pos >= 0 && pos < ordered.length - 1 ? activeFlow.steps[ordered[pos + 1]] ?? null : null;
 
     let prevVisId: string | null = null;
+    let nextVisId: string | null = null;
     if (layout) {
       for (let k = 0; k <= pos && k < ordered.length; k++) {
         const step = activeFlow.steps[ordered[k]];
@@ -879,6 +1010,11 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
           byNode.set(visId, list);
         }
       }
+      if (nextStepObj) {
+        nextVisId =
+          layout.descendantToVisibleMap[nextStepObj.focusEntityId] ??
+          (layout.nodesById[nextStepObj.focusEntityId] ? nextStepObj.focusEntityId : null);
+      }
     }
 
     return {
@@ -886,6 +1022,9 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       activeStepDisplayNumber: pos + 1,
       totalVisibleSteps: Math.max(1, ordered.length),
       prevStepVisibleFocusId: prevVisId,
+      nextStepVisibleFocusId: nextVisId,
+      prevVisibleStep: prevStepObj,
+      nextVisibleStep: nextStepObj,
     };
   }, [activeFlow, activeStepIndex, visibleStepIndices, layout]);
 
@@ -928,6 +1067,24 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     () => new Set<string>(resolvedActiveLinkIds),
     [resolvedActiveLinkIds],
   );
+
+  const prevStepLinkSet = useMemo(() => {
+    const set = new Set<string>();
+    if (!prevVisibleStep) return set;
+    for (const id of prevVisibleStep.activeLinkIds) {
+      if (!activeLinkSet.has(id)) set.add(id);
+    }
+    return set;
+  }, [prevVisibleStep, activeLinkSet]);
+
+  const nextStepLinkSet = useMemo(() => {
+    const set = new Set<string>();
+    if (!nextVisibleStep) return set;
+    for (const id of nextVisibleStep.activeLinkIds) {
+      if (!activeLinkSet.has(id)) set.add(id);
+    }
+    return set;
+  }, [nextVisibleStep, activeLinkSet]);
 
   // Compare highlight resolution (maps deep children onto visible nodes cleanly)
   const compareNodeRoleMap = useMemo(() => {
@@ -981,6 +1138,17 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       resolvedActiveEntityIds.length > 0 ||
       resolvedActiveLinkIds.length > 0,
   );
+  const isStepFocusActive = Boolean(
+    activeFlow && hasActiveFlowStep && !hasCompareMode && flowContextMode === 'focus',
+  );
+  const flowSpotlightWireMode: FlowSpotlightWireMode =
+    !activeFlow || !hasActiveFlowStep || hasCompareMode
+      ? 'none'
+      : flowContextMode === 'full'
+        ? 'full'
+        : hideInactiveFlowWires
+          ? 'focus-hidden'
+          : 'focus-hairline';
 
   // Dynamically build/consume SpecCatalog and compute TraceHighlight across ALL 3 levels (L1/L2/L3)
   const resolvedSpecCatalog = useMemo(
@@ -1258,28 +1426,11 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
           .find((n): n is number => n !== undefined);
       if (portNum === undefined || edge.pointsIso.length < 2) continue;
 
-      const isCross = Boolean(edge.isCrossPlaneLink);
-      const srcLift =
-        isCross && edge.sourceIsFloating
-          ? computeFloatingPlaneLiftY(
-              edge.sourceElevationTier ?? 1,
-              edge.sourceFloatingLiftPx,
-              effectiveExplodeFactor,
-              activeViewPreset,
-            )
-          : 0;
-      const dstLift =
-        isCross && edge.targetIsFloating
-          ? computeFloatingPlaneLiftY(
-              edge.targetElevationTier ?? 1,
-              edge.targetFloatingLiftPx,
-              effectiveExplodeFactor,
-              activeViewPreset,
-            )
-          : 0;
-      const pts = isCross
-        ? elevatePolylineY(edge.pointsIso, edge.labelAnchorIso, srcLift, dstLift).pointsIso
-        : edge.pointsIso;
+      const pts = resolveEdgeLiftedGeometry(
+        edge,
+        effectiveExplodeFactor,
+        activeViewPreset,
+      ).pointsIso;
 
       const atStart = edge.sourceVisibleId === focusId;
       let totalLen = 0;
@@ -1404,51 +1555,183 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     const map = new Map<string, IsoLayoutEdge>();
     if (!layout) return map;
     for (const e of layout.edges) map.set(e.id, e);
+    for (const t of layout.tierTrunks ?? []) map.set(t.id, t);
     return map;
   }, [layout]);
 
   const busById = useMemo(() => new Map(buses.map((b) => [b.id, b])), [buses]);
 
-  // Auto-pan smoothly toward focused node when stepping through a flow
-  const prevFocusRef = useRef<string | null>(null);
+  // Step Focus Auto-Frame Camera: computes the tightest legible framing around the step's active
+  // visible entities (resolved through layout.descendantToVisibleMap) + active step wires, with
+  // generous breathing padding respecting HUD bars, left rail, and inspector drawer.
+  const computeStepFocusCamera = useCallback(
+    (targetLayout: IsoLayoutResult): CameraState | null => {
+      if (!activeFlow || !hasActiveFlowStep) return null;
+
+      const nodeIds = new Set<string>();
+      const mapAndAdd = (id: string | null | undefined) => {
+        if (!id) return;
+        const vis =
+          targetLayout.descendantToVisibleMap[id] ??
+          (targetLayout.nodesById[id] ? id : null);
+        if (vis && targetLayout.nodesById[vis]) {
+          nodeIds.add(vis);
+        }
+      };
+
+      mapAndAdd(resolvedFocusId);
+      for (const id of resolvedActiveEntityIds) {
+        mapAndAdd(id);
+      }
+
+      const m = presetMatrix;
+      let minX = Number.POSITIVE_INFINITY;
+      let minY = Number.POSITIVE_INFINITY;
+      let maxX = Number.NEGATIVE_INFINITY;
+      let maxY = Number.NEGATIVE_INFINITY;
+
+      const includeIso = (ix: number, iy: number) => {
+        const tx = m.a * ix + m.c * iy;
+        const ty = m.b * ix + m.d * iy;
+        if (tx < minX) minX = tx;
+        if (ty < minY) minY = ty;
+        if (tx > maxX) maxX = tx;
+        if (ty > maxY) maxY = ty;
+      };
+
+      for (const id of nodeIds) {
+        const n = targetLayout.nodesById[id];
+        if (!n) continue;
+        const liftY = getFloatingPlaneLiftY(n, effectiveExplodeFactor, activeViewPreset);
+        for (const pt of n.isoTopFace) includeIso(pt.x, pt.y + liftY);
+        if (activeViewPreset !== 'top-down') {
+          for (const pt of n.isoLeftFace) includeIso(pt.x, pt.y + liftY);
+          for (const pt of n.isoRightFace) includeIso(pt.x, pt.y + liftY);
+        }
+        includeIso(n.centerIso.x, n.centerIso.y + liftY);
+      }
+
+      // Include active step edges (and active boundary ports if drilled) so the whole hop corridor fits
+      for (const edge of targetLayout.edges) {
+        if (!edge.busIds.some((bid) => activeLinkSet.has(bid))) continue;
+        const pts = resolveEdgeLiftedGeometry(
+          edge,
+          effectiveExplodeFactor,
+          activeViewPreset,
+        ).pointsIso;
+        for (const pt of pts) includeIso(pt.x, pt.y);
+      }
+
+      if (targetLayout.chassis) {
+        for (const port of targetLayout.chassis.boundaryPorts) {
+          if (!port.busIds.some((bid) => activeLinkSet.has(bid))) continue;
+          const pLift = targetLayout.chassis.isStackedFloorChassis
+            ? computeStackFloorLiftY(
+                port.internalFloorLevel,
+                port.stackFloorHeight,
+                effectiveExplodeFactor,
+                activeViewPreset,
+              )
+            : 0;
+          for (const pt of port.pointsIso) includeIso(pt.x, pt.y + pLift);
+        }
+      }
+
+      if (!Number.isFinite(minX)) {
+        const fallback = computeProjectedSceneBounds(
+          targetLayout,
+          activeViewPreset,
+          effectiveExplodeFactor,
+        );
+        return computeFitCamera(fallback);
+      }
+
+      // Generous padding so focus ring, hop markers, callout pills, and step caption card have room
+      const padX = nodeIds.size <= 1 ? 155 : 135;
+      const padY = nodeIds.size <= 1 ? 135 : 118;
+      minX -= padX;
+      minY -= padY;
+      maxX += padX;
+      maxY += padY;
+
+      const boxW = Math.max(220, maxX - minX);
+      const boxH = Math.max(180, maxY - minY);
+      const { availW, availH, screenCenterX, screenCenterY } = getSafeViewportCenter();
+      const targetScale = Math.max(
+        0.24,
+        Math.min(1.26, Math.min(availW / boxW, availH / boxH)),
+      );
+      const cx = (minX + maxX) * 0.5;
+      const cy = (minY + maxY) * 0.5;
+
+      return {
+        x: screenCenterX - cx * targetScale,
+        y: screenCenterY - cy * targetScale,
+        scale: targetScale,
+      };
+    },
+    [
+      activeFlow,
+      hasActiveFlowStep,
+      resolvedFocusId,
+      resolvedActiveEntityIds,
+      activeLinkSet,
+      presetMatrix,
+      effectiveExplodeFactor,
+      activeViewPreset,
+      computeFitCamera,
+      getSafeViewportCenter,
+    ],
+  );
+  computeStepFocusCameraRef.current = computeStepFocusCamera;
+
+  const stepFrameKey =
+    activeFlow && hasActiveFlowStep
+      ? `${activeFlow.id}::${activeStep?.id ?? activeStepIndex}::${zoomEntityId ?? '__root__'}::${effectiveMode}`
+      : null;
+
+  // Auto-frame camera smoothly on every step change (paused when user manually pans until next step or Re-center)
   useEffect(() => {
-    if (!layout || !visibleFocusId) {
-      prevFocusRef.current = null;
+    if (!stepFrameKey) {
+      lastFramedStepKeyRef.current = null;
       return;
     }
-    if (prevFocusRef.current === resolvedFocusId) return;
-    prevFocusRef.current = resolvedFocusId;
+    if (isLayouting || !layout) return;
+    // Wait until async layout matches the current zoomEntityId before framing!
+    const layoutZoomId = layout.chassis?.entity.id ?? null;
+    if (layoutZoomId !== zoomEntityId) return;
+    if (flowAutoFramePaused) return;
+    if (lastFramedStepKeyRef.current === stepFrameKey) return;
 
-    const targetNode = layout.nodesById[visibleFocusId];
-    if (!targetNode) return;
-
+    lastFramedStepKeyRef.current = stepFrameKey;
+    const stepCam = computeStepFocusCamera(layout);
+    if (!stepCam) return;
     userAdjustedCameraRef.current = true;
-    const cur = cameraRef.current;
-    const targetScale = Math.max(cur.scale, 0.62);
-    const { screenCenterX, screenCenterY } = getSafeViewportCenter();
-    const liftY = getFloatingPlaneLiftY(targetNode, effectiveExplodeFactor, activeViewPreset);
-    const visualY = targetNode.centerIso.y + liftY;
-    const tx = presetMatrix.a * targetNode.centerIso.x + presetMatrix.c * visualY;
-    const ty = presetMatrix.b * targetNode.centerIso.x + presetMatrix.d * visualY;
-    const targetCam: CameraState = {
-      x: screenCenterX - tx * targetScale,
-      y: screenCenterY - ty * targetScale,
-      scale: targetScale,
-    };
-    animateCameraTo(targetCam, 360);
+    animateCameraTo(stepCam, 380);
   }, [
-    resolvedFocusId,
-    visibleFocusId,
+    stepFrameKey,
+    isLayouting,
     layout,
-    effectiveExplodeFactor,
-    activeViewPreset,
-    getSafeViewportCenter,
-    presetMatrix.a,
-    presetMatrix.b,
-    presetMatrix.c,
-    presetMatrix.d,
+    zoomEntityId,
+    flowAutoFramePaused,
+    computeStepFocusCamera,
     animateCameraTo,
   ]);
+
+  // React to explicit Re-center clicks from StepScrubber
+  const lastHandledRecenterNonceRef = useRef<number>(recenterFlowNonce ?? 0);
+  useEffect(() => {
+    if (recenterFlowNonce === undefined) return;
+    if (recenterFlowNonce === lastHandledRecenterNonceRef.current) return;
+    if (isLayouting || !layout) return;
+    lastHandledRecenterNonceRef.current = recenterFlowNonce;
+    lastFramedStepKeyRef.current = stepFrameKey;
+    const stepCam = computeStepFocusCamera(layout);
+    if (stepCam) {
+      userAdjustedCameraRef.current = true;
+      animateCameraTo(stepCam, 360);
+    }
+  }, [recenterFlowNonce, isLayouting, layout, stepFrameKey, computeStepFocusCamera, animateCameraTo]);
 
   // Smooth wheel zoom centered on pointer
   useEffect(() => {
@@ -1459,7 +1742,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       // Allow scrolling inside interactive popovers & left rail without zooming the canvas
       if (
         (e.target as Element | null)?.closest(
-          '[data-iso-ui="bundle-popover"],[data-iso-ui="left-rail"]',
+          '[data-iso-ui="bundle-popover"],[data-iso-ui="left-rail"],[data-iso-ui="step-caption-card"]',
         )
       ) {
         return;
@@ -1467,6 +1750,9 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       e.preventDefault();
       cancelAnimation();
       userAdjustedCameraRef.current = true;
+      if (hasActiveFlowRef.current) {
+        onManualPanPause?.();
+      }
 
       const rect = el.getBoundingClientRect();
       const pointerX = e.clientX - rect.left;
@@ -1486,7 +1772,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
 
     el.addEventListener('wheel', handleWheel, { passive: false });
     return () => el.removeEventListener('wheel', handleWheel);
-  }, [cancelAnimation]);
+  }, [cancelAnimation, onManualPanPause]);
 
   // Pointer drag pan & tooltip coordinate tracking
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1518,6 +1804,9 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       drag.moved = true;
       userAdjustedCameraRef.current = true;
       setIsDragging(true);
+      if (hasActiveFlowRef.current) {
+        onManualPanPause?.();
+      }
     }
 
     if (drag.moved) {
@@ -1642,28 +1931,11 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
               edge.busIds.some((bid) => traceHighlight.litBusIds.has(bid)))) ||
           (selectedLinkId !== null && edge.busIds.includes(selectedLinkId));
         if (!edgeMatches) continue;
-        const isCross = Boolean(edge.isCrossPlaneLink);
-        const srcLift =
-          isCross && edge.sourceIsFloating
-            ? computeFloatingPlaneLiftY(
-                edge.sourceElevationTier ?? 1,
-                edge.sourceFloatingLiftPx,
-                effectiveExplodeFactor,
-                activeViewPreset,
-              )
-            : 0;
-        const dstLift =
-          isCross && edge.targetIsFloating
-            ? computeFloatingPlaneLiftY(
-                edge.targetElevationTier ?? 1,
-                edge.targetFloatingLiftPx,
-                effectiveExplodeFactor,
-                activeViewPreset,
-              )
-            : 0;
-        const pts = isCross
-          ? elevatePolylineY(edge.pointsIso, edge.labelAnchorIso, srcLift, dstLift).pointsIso
-          : edge.pointsIso;
+        const pts = resolveEdgeLiftedGeometry(
+          edge,
+          effectiveExplodeFactor,
+          activeViewPreset,
+        ).pointsIso;
         for (const pt of pts) includeIso(pt.x, pt.y);
       }
 
@@ -1748,6 +2020,9 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
 
   const handleZoomBy = (factor: number) => {
     userAdjustedCameraRef.current = true;
+    if (hasActiveFlowRef.current) {
+      onManualPanPause?.();
+    }
     const cur = cameraRef.current;
     const nextScale = Math.max(0.18, Math.min(3.2, cur.scale * factor));
     const { screenCenterX, screenCenterY } = getSafeViewportCenter();
@@ -1798,6 +2073,9 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     (worldX: number, worldY: number) => {
       cancelAnimation();
       userAdjustedCameraRef.current = true;
+      if (hasActiveFlowRef.current) {
+        onManualPanPause?.();
+      }
       const { screenCenterX, screenCenterY } = getSafeViewportCenter();
       const tx = presetMatrix.a * worldX + presetMatrix.c * worldY;
       const ty = presetMatrix.b * worldX + presetMatrix.d * worldY;
@@ -1810,6 +2088,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     [
       cancelAnimation,
       getSafeViewportCenter,
+      onManualPanPause,
       presetMatrix.a,
       presetMatrix.b,
       presetMatrix.c,
@@ -2036,6 +2315,23 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     [onDrillDown, onSelectEntity, onSelectLink],
   );
 
+  const resolveBusDirectionOnEdge = useCallback(
+    (edge: IsoLayoutEdge, candidateBusIds: Iterable<string>): boolean | null => {
+      if (!layout) return null;
+      for (const bid of candidateBusIds) {
+        if (!edge.busIds.includes(bid)) continue;
+        const bus = busById.get(bid);
+        if (!bus) continue;
+        const srcVis = layout.descendantToVisibleMap[bus.fromEntityId] ?? bus.fromEntityId;
+        const dstVis = layout.descendantToVisibleMap[bus.toEntityId] ?? bus.toEntityId;
+        if (srcVis === edge.sourceVisibleId && dstVis === edge.targetVisibleId) return true;
+        if (srcVis === edge.targetVisibleId && dstVis === edge.sourceVisibleId) return false;
+      }
+      return null;
+    },
+    [layout, busById],
+  );
+
   const resolveEdgeState = useCallback(
     (edge: IsoLayoutEdge) => {
       let hasA = false;
@@ -2061,6 +2357,75 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
           (edge.sourceVisibleId === visibleFocusId &&
             edge.targetVisibleId === prevStepVisibleFocusId));
       const isActive = isDirectActiveBus || isStepTransitionHighway;
+
+      const isDirectNextPreview = !isActive && edge.busIds.some((id) => nextStepLinkSet.has(id));
+      const isFallbackNextPreview =
+        !isActive &&
+        !isDirectNextPreview &&
+        nextStepLinkSet.size === 0 &&
+        nextStepVisibleFocusId !== null &&
+        visibleFocusId !== null &&
+        nextStepVisibleFocusId !== visibleFocusId &&
+        ((edge.sourceVisibleId === visibleFocusId &&
+          edge.targetVisibleId === nextStepVisibleFocusId) ||
+          (edge.sourceVisibleId === nextStepVisibleFocusId &&
+            edge.targetVisibleId === visibleFocusId));
+      const isNextPreview = isDirectNextPreview || isFallbackNextPreview;
+
+      const isDirectPrevGhost =
+        !isActive && !isNextPreview && edge.busIds.some((id) => prevStepLinkSet.has(id));
+      const isFallbackPrevGhost =
+        !isActive &&
+        !isNextPreview &&
+        !isDirectPrevGhost &&
+        prevStepLinkSet.size === 0 &&
+        prevStepVisibleFocusId !== null &&
+        visibleFocusId !== null &&
+        prevStepVisibleFocusId !== visibleFocusId &&
+        ((edge.sourceVisibleId === prevStepVisibleFocusId &&
+          edge.targetVisibleId === visibleFocusId) ||
+          (edge.sourceVisibleId === visibleFocusId &&
+            edge.targetVisibleId === prevStepVisibleFocusId));
+      const isPrevGhost = isDirectPrevGhost || isFallbackPrevGhost;
+
+      const flowLinkRole: FlowLinkRole =
+        !activeFlow || !hasActiveFlowStep || hasCompareMode
+          ? 'none'
+          : isActive
+            ? 'active'
+            : isNextPreview
+              ? 'next-preview'
+              : isPrevGhost
+                ? 'prev-ghost'
+                : 'inactive';
+
+      let flowDirectionForward: boolean | null = null;
+      if (flowLinkRole === 'active') {
+        flowDirectionForward = isDirectActiveBus
+          ? resolveBusDirectionOnEdge(edge, resolvedActiveLinkIds)
+          : edge.sourceVisibleId === prevStepVisibleFocusId
+            ? true
+            : edge.targetVisibleId === prevStepVisibleFocusId
+              ? false
+              : null;
+      } else if (flowLinkRole === 'next-preview') {
+        flowDirectionForward = isDirectNextPreview
+          ? resolveBusDirectionOnEdge(edge, nextStepLinkSet)
+          : edge.sourceVisibleId === visibleFocusId
+            ? true
+            : edge.targetVisibleId === visibleFocusId
+              ? false
+              : null;
+      } else if (flowLinkRole === 'prev-ghost') {
+        flowDirectionForward = isDirectPrevGhost
+          ? resolveBusDirectionOnEdge(edge, prevStepLinkSet)
+          : edge.sourceVisibleId === prevStepVisibleFocusId
+            ? true
+            : edge.targetVisibleId === prevStepVisibleFocusId
+              ? false
+              : null;
+      }
+
       const isSelected = selectedLinkId !== null && edge.busIds.includes(selectedLinkId);
       const isHovered = hoveredEdgeId === edge.id || bundlePopover?.edgeId === edge.id;
       const isConnectedHover = connectedHoverEdgeIds.has(edge.id);
@@ -2070,9 +2435,19 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
           ? !isActive
           : hoveredEntityId !== null && connectedHoverEdgeIds.size > 0 && !isConnectedHover;
 
-      return { compareRole, isActive, isSelected, isHovered, isConnectedHover, isDimmed };
+      return {
+        compareRole,
+        isActive,
+        isSelected,
+        isHovered,
+        isConnectedHover,
+        isDimmed,
+        flowLinkRole,
+        flowDirectionForward,
+      };
     },
     [
+      activeFlow,
       activeLinkSet,
       bundlePopover?.edgeId,
       compareLinkRoleMap,
@@ -2081,7 +2456,12 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       hasCompareMode,
       hoveredEdgeId,
       hoveredEntityId,
+      nextStepLinkSet,
+      nextStepVisibleFocusId,
+      prevStepLinkSet,
       prevStepVisibleFocusId,
+      resolveBusDirectionOnEdge,
+      resolvedActiveLinkIds,
       selectedLinkId,
       visibleFocusId,
     ],
@@ -2089,6 +2469,446 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
 
   const zoomPercent = Math.round(camera.scale * 100);
   const lodScale = quantizeScale(camera.scale);
+
+  // Build ordered hops (1 -> 2 -> 3...) along activeLinkIds in step order for numbered hop badges,
+  // directional chevrons, and the synchronized hop-by-hop packet pulse.
+  const orderedFlowHops = useMemo(() => {
+    interface FlowHopItem {
+      key: string;
+      hopNumber: number;
+      edgeId: string | null;
+      busId: string;
+      orientedPts: IsoPoint[];
+      orientedPath: string;
+      badgeAnchor: IsoPoint;
+      chevronAnchor: IsoPoint;
+      angleDeg: number;
+      color: string;
+      accentColor: string;
+    }
+
+    if (!activeFlow || !hasActiveFlowStep || hasCompareMode || !layout) {
+      return [] as FlowHopItem[];
+    }
+
+    const sampleAtFraction = (
+      pts: IsoPoint[],
+      frac: number,
+    ): { pt: IsoPoint; angleDeg: number; nx: number; ny: number } => {
+      if (pts.length < 2) {
+        return { pt: pts[0] ?? { x: 0, y: 0 }, angleDeg: 0, nx: 0, ny: -1 };
+      }
+      let total = 0;
+      for (let i = 1; i < pts.length; i++) {
+        total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+      }
+      if (total < 1e-3) {
+        return { pt: pts[0], angleDeg: 0, nx: 0, ny: -1 };
+      }
+      const target = Math.max(0, Math.min(1, frac)) * total;
+      let walked = 0;
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1];
+        const b = pts[i];
+        const seg = Math.hypot(b.x - a.x, b.y - a.y);
+        if (walked + seg >= target && seg > 1e-4) {
+          const t = (target - walked) / seg;
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          return {
+            pt: { x: a.x + dx * t, y: a.y + dy * t },
+            angleDeg: (Math.atan2(dy, dx) * 180) / Math.PI,
+            nx: -dy / seg,
+            ny: dx / seg,
+          };
+        }
+        walked += seg;
+      }
+      const last = pts[pts.length - 1];
+      const prev = pts[pts.length - 2];
+      const dx = last.x - prev.x;
+      const dy = last.y - prev.y;
+      const len = Math.max(1e-3, Math.hypot(dx, dy));
+      return {
+        pt: last,
+        angleDeg: (Math.atan2(dy, dx) * 180) / Math.PI,
+        nx: -dy / len,
+        ny: dx / len,
+      };
+    };
+
+    const rawHops: Array<{
+      key: string;
+      edgeId: string | null;
+      busId: string;
+      orientedPts: IsoPoint[];
+      color: string;
+      accentColor: string;
+    }> = [];
+    const seenEdgeKeys = new Set<string>();
+
+    const pushEdgeHop = (edge: IsoLayoutEdge, busId: string, forward: boolean) => {
+      const dedupeKey = `edge:${edge.id}`;
+      if (seenEdgeKeys.has(dedupeKey)) return;
+      seenEdgeKeys.add(dedupeKey);
+
+      const pts = resolveEdgeLiftedGeometry(
+        edge,
+        effectiveExplodeFactor,
+        activeViewPreset,
+      ).pointsIso;
+      if (pts.length < 2) return;
+
+      const orientedPts = forward ? pts : [...pts].reverse();
+      const bus = busById.get(busId) ?? edge.bus;
+      const fam = resolveWireStyleFamily(bus, theme);
+      rawHops.push({
+        key: `${dedupeKey}:${busId}`,
+        edgeId: edge.id,
+        busId,
+        orientedPts,
+        color: fam.color,
+        accentColor: fam.accentColor,
+      });
+    };
+
+    for (const busId of resolvedActiveLinkIds) {
+      const bus = busById.get(busId);
+      if (!bus) continue;
+      const edgeId = layout.busToEdgeId[busId];
+      if (edgeId) {
+        const edge = edgesById.get(edgeId);
+        if (edge) {
+          const srcVis = layout.descendantToVisibleMap[bus.fromEntityId] ?? bus.fromEntityId;
+          const dstVis = layout.descendantToVisibleMap[bus.toEntityId] ?? bus.toEntityId;
+          const forward = !(srcVis === edge.targetVisibleId && dstVis === edge.sourceVisibleId);
+          pushEdgeHop(edge, busId, forward);
+          continue;
+        }
+      }
+      // Fallback: check drilled chassis boundary ports for cross-boundary active hops
+      if (layout.chassis) {
+        const port = layout.chassis.boundaryPorts.find((p) => p.busIds.includes(busId));
+        if (port && port.pointsIso.length >= 2) {
+          const dedupeKey = `port:${port.id}`;
+          if (!seenEdgeKeys.has(dedupeKey)) {
+            seenEdgeKeys.add(dedupeKey);
+            const fromIsInternal = Boolean(layout.descendantToVisibleMap[bus.fromEntityId]);
+            const pLift = layout.chassis.isStackedFloorChassis
+              ? computeStackFloorLiftY(
+                  port.internalFloorLevel,
+                  port.stackFloorHeight,
+                  effectiveExplodeFactor,
+                  activeViewPreset,
+                )
+              : 0;
+            const liftedPortPts =
+              Math.abs(pLift) > 0.05
+                ? port.pointsIso.map((pt) => ({ x: pt.x, y: pt.y + pLift }))
+                : port.pointsIso;
+            const orientedPts = fromIsInternal ? [...liftedPortPts].reverse() : liftedPortPts;
+            const fam = resolveWireStyleFamily(bus, theme);
+            rawHops.push({
+              key: `${dedupeKey}:${busId}`,
+              edgeId: null,
+              busId,
+              orientedPts,
+              color: fam.color,
+              accentColor: fam.accentColor,
+            });
+          }
+        }
+      }
+    }
+
+    // Fallback when activeLinkIds is empty: highlight transition edge from previous step focus
+    if (
+      rawHops.length === 0 &&
+      resolvedActiveLinkIds.length === 0 &&
+      prevStepVisibleFocusId !== null &&
+      visibleFocusId !== null &&
+      prevStepVisibleFocusId !== visibleFocusId
+    ) {
+      const transEdge = layout.edges.find(
+        (e) =>
+          (e.sourceVisibleId === prevStepVisibleFocusId && e.targetVisibleId === visibleFocusId) ||
+          (e.sourceVisibleId === visibleFocusId && e.targetVisibleId === prevStepVisibleFocusId),
+      );
+      if (transEdge) {
+        pushEdgeHop(
+          transEdge,
+          transEdge.bus.id,
+          transEdge.sourceVisibleId === prevStepVisibleFocusId,
+        );
+      }
+    }
+
+    const placedAnchors: IsoPoint[] = [];
+    const minSep = Math.max(24, 28 / Math.max(lodScale, 0.45));
+    const candidateFracs = [0.48, 0.36, 0.62, 0.28, 0.72, 0.54];
+
+    return rawHops.map((hop, idx) => {
+      let chosen = sampleAtFraction(hop.orientedPts, candidateFracs[0]);
+      let chosenFrac = candidateFracs[0];
+      let bestMinDist = -1;
+
+      for (const frac of candidateFracs) {
+        const s = sampleAtFraction(hop.orientedPts, frac);
+        let nearest = Number.POSITIVE_INFINITY;
+        for (const prev of placedAnchors) {
+          const d = Math.hypot(s.pt.x - prev.x, s.pt.y - prev.y);
+          if (d < nearest) nearest = d;
+        }
+        if (nearest >= minSep) {
+          chosen = s;
+          chosenFrac = frac;
+          break;
+        }
+        if (nearest > bestMinDist) {
+          bestMinDist = nearest;
+          chosen = s;
+          chosenFrac = frac;
+        }
+      }
+
+      placedAnchors.push(chosen.pt);
+      const chevronSample = sampleAtFraction(
+        hop.orientedPts,
+        Math.min(0.86, chosenFrac + 0.14),
+      );
+
+      return {
+        ...hop,
+        hopNumber: idx + 1,
+        orientedPath: pointsToSvgPath(hop.orientedPts, false),
+        badgeAnchor: chosen.pt,
+        chevronAnchor: chevronSample.pt,
+        angleDeg: chevronSample.angleDeg,
+      };
+    });
+  }, [
+    activeFlow,
+    hasActiveFlowStep,
+    hasCompareMode,
+    layout,
+    resolvedActiveLinkIds,
+    busById,
+    edgesById,
+    effectiveExplodeFactor,
+    activeViewPreset,
+    theme,
+    prevStepVisibleFocusId,
+    visibleFocusId,
+    lodScale,
+  ]);
+
+  const orderedHopEdgeIdSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const h of orderedFlowHops) {
+      if (h.edgeId) set.add(h.edgeId);
+    }
+    return set;
+  }, [orderedFlowHops]);
+
+  // Compute screen-space rects for collision-avoiding Step Caption Card anchored next to focus entity
+  const stepCaptionGeometry = useMemo(() => {
+    if (
+      !activeFlow ||
+      !activeStep ||
+      hasCompareMode ||
+      isLayouting ||
+      !layout ||
+      !visibleFocusId
+    ) {
+      return null;
+    }
+    const focusNode = layout.nodesById[visibleFocusId];
+    if (!focusNode) return null;
+
+    const projectNodeRect = (node: IsoLayoutNode, includeCalloutPill = true): ScreenRect => {
+      const liftY = getFloatingPlaneLiftY(node, effectiveExplodeFactor, activeViewPreset);
+      let minX = Number.POSITIVE_INFINITY;
+      let minY = Number.POSITIVE_INFINITY;
+      let maxX = Number.NEGATIVE_INFINITY;
+      let maxY = Number.NEGATIVE_INFINITY;
+      const pts =
+        activeViewPreset === 'top-down'
+          ? node.isoTopFace
+          : [...node.isoTopFace, ...node.isoLeftFace, ...node.isoRightFace];
+      for (const pt of pts) {
+        const iy = pt.y + liftY;
+        const tx = presetMatrix.a * pt.x + presetMatrix.c * iy;
+        const ty = presetMatrix.b * pt.x + presetMatrix.d * iy;
+        const sx = camera.x + tx * camera.scale;
+        const sy = camera.y + ty * camera.scale;
+        if (sx < minX) minX = sx;
+        if (sy < minY) minY = sy;
+        if (sx > maxX) maxX = sx;
+        if (sy > maxY) maxY = sy;
+      }
+
+      // Include floating `cad-callout-pill` screen rect so Step Caption Card NEVER covers an active block's callout pill!
+      if (includeCalloutPill && node.kind === 'block') {
+        const ent = node.entity;
+        const isMacro = Boolean(node.isMacroAssembly);
+        const isGlass = Boolean(node.isFloatingGlassPlane);
+        const isFloor = Boolean(node.isStackedFloor);
+        const localExp = isFloor ? 0 : effectiveExplodeFactor;
+        const canDrill = node.isCollapsed && node.totalDescendantCount > 0;
+        const label = truncateText((ent.shortLabel || ent.name).toUpperCase(), isMacro ? 20 : isFloor ? 15 : 18);
+        const fontPx = isMacro ? 10.2 : isFloor ? 9.8 : 9.3;
+        const factor = lodLabelFactor(
+          lodScale,
+          fontPx,
+          isMacro ? 1.48 : isFloor ? 1.88 : 1.38,
+          isMacro ? 10.4 : isFloor ? 10.6 : 9.4,
+        );
+        const badgeW = isMacro ? 16 : 36;
+        const countW = canDrill ? 44 : 0;
+        const dotCount = activeShowSpecDots
+          ? Math.min(4, specDotColorsByEntityId.get(ent.id)?.length ?? 0)
+          : 0;
+        const dotsW = dotCount > 0 ? dotCount * 8.0 + 4 : 0;
+        const trailCount = Math.min(3, stepSequenceNumbersByNodeId.get(ent.id)?.length ?? 0);
+        const trailExtraW = trailCount > 0 ? trailCount * 16 + 10 : 0;
+        const pillW = badgeW + Math.ceil(label.length * 6.3) + countW + dotsW + 22;
+        const pillH = isMacro ? 24 : 22;
+
+        const anchorIso = isGlass
+          ? getMacroNodeCalloutAnchorIso(node.rect, { isFloatingGlassPlane: true, layerKind: node.layerKind })
+          : isMacro
+            ? getMacroNodeCalloutAnchorIso(node.rect, { isFloatingGlassPlane: false, layerKind: node.layerKind })
+            : toIso(
+                node.rect.x + node.rect.width * (activeViewPreset === 'top-down' ? 0.5 : 0.42),
+                node.rect.y + node.rect.height * 0.38,
+                (resolveSculptureArchetype(ent) === 'dram-dimm' ? 42 : 22) + localExp * 26 + 8,
+              );
+        const tx = presetMatrix.a * anchorIso.x + presetMatrix.c * (anchorIso.y + liftY);
+        const ty = presetMatrix.b * anchorIso.x + presetMatrix.d * (anchorIso.y + liftY);
+        const sx = camera.x + tx * camera.scale;
+        const sy = camera.y + ty * camera.scale - 6; // account for active/focus upward hover lift
+        const halfW = pillW * 0.5 * factor * camera.scale + 10;
+        const halfH = pillH * 0.5 * factor * camera.scale + 8;
+        minX = Math.min(minX, sx - halfW);
+        maxX = Math.max(maxX, sx + halfW + trailExtraW * camera.scale);
+        minY = Math.min(minY, sy - halfH);
+        maxY = Math.max(maxY, sy + halfH);
+      }
+
+      if (!Number.isFinite(minX)) {
+        const tx = presetMatrix.a * node.centerIso.x + presetMatrix.c * (node.centerIso.y + liftY);
+        const ty = presetMatrix.b * node.centerIso.x + presetMatrix.d * (node.centerIso.y + liftY);
+        const sx = camera.x + tx * camera.scale;
+        const sy = camera.y + ty * camera.scale;
+        return { minX: sx - 40, minY: sy - 28, maxX: sx + 40, maxY: sy + 28 };
+      }
+      return { minX, minY, maxX, maxY };
+    };
+
+    const focusScreenRect = projectNodeRect(focusNode);
+    const activeBlockRects: ScreenRect[] = [];
+    const otherBlockRects: ScreenRect[] = [];
+
+    for (const blk of layout.blocks) {
+      if (blk.entity.id === visibleFocusId) continue;
+      const r = projectNodeRect(blk);
+      if (visibleActiveEntitySet.has(blk.entity.id)) {
+        activeBlockRects.push(r);
+      } else {
+        otherBlockRects.push(r);
+      }
+    }
+
+    const hudObstacles: ScreenRect[] = [
+      // Top IsoLevelBar
+      { minX: 0, minY: 0, maxX: viewport.width, maxY: 54 },
+      // Left HUD rail (expanded or collapsed buttons)
+      cadControlsOpen || activeLegendOpen
+        ? { minX: 0, minY: 48, maxX: 238, maxY: viewport.height - 44 }
+        : { minX: 6, minY: 48, maxX: 152, maxY: 128 },
+      // Bottom-center CAD View Preset Bar
+      {
+        minX: Math.max(0, viewport.width * 0.5 - 245),
+        minY: viewport.height - 64,
+        maxX: Math.min(viewport.width, viewport.width * 0.5 + 245),
+        maxY: viewport.height,
+      },
+      // Bottom-right Camera Controls
+      {
+        minX: Math.max(0, viewport.width - 190),
+        minY: viewport.height - 64,
+        maxX: viewport.width,
+        maxY: viewport.height,
+      },
+    ];
+
+    const safeBounds: ScreenRect = {
+      minX: 12,
+      minY: 58,
+      maxX: Math.max(250, viewport.width - 12),
+      maxY: Math.max(200, viewport.height - 68),
+    };
+
+    const projectIsoPt = (pt: IsoPoint) => {
+      const tx = presetMatrix.a * pt.x + presetMatrix.c * pt.y;
+      const ty = presetMatrix.b * pt.x + presetMatrix.d * pt.y;
+      return {
+        x: camera.x + tx * camera.scale,
+        y: camera.y + ty * camera.scale,
+      };
+    };
+
+    // Sample points along active hop paths & hop badges so the caption card avoids covering active wires
+    const activeEdgePoints: Array<{ x: number; y: number }> = [];
+    for (const hop of orderedFlowHops) {
+      activeEdgePoints.push(projectIsoPt(hop.badgeAnchor));
+      activeEdgePoints.push(projectIsoPt(hop.chevronAnchor));
+      const pts = hop.orientedPts;
+      for (let i = 0; i < pts.length; i++) {
+        activeEdgePoints.push(projectIsoPt(pts[i]));
+        if (i + 1 < pts.length) {
+          activeEdgePoints.push(
+            projectIsoPt({
+              x: (pts[i].x + pts[i + 1].x) * 0.5,
+              y: (pts[i].y + pts[i + 1].y) * 0.5,
+            }),
+          );
+        }
+      }
+    }
+
+    return {
+      focusScreenRect,
+      activeBlockRects,
+      otherBlockRects,
+      activeEdgePoints,
+      hudObstacles,
+      safeBounds,
+    };
+  }, [
+    activeFlow,
+    activeStep,
+    hasCompareMode,
+    isLayouting,
+    layout,
+    visibleFocusId,
+    effectiveExplodeFactor,
+    activeViewPreset,
+    presetMatrix,
+    camera.x,
+    camera.y,
+    camera.scale,
+    visibleActiveEntitySet,
+    orderedFlowHops,
+    viewport.width,
+    viewport.height,
+    cadControlsOpen,
+    activeLegendOpen,
+    lodScale,
+    activeShowSpecDots,
+    specDotColorsByEntityId,
+    stepSequenceNumbersByNodeId,
+  ]);
 
   const isMinimapVisible = useMemo(() => {
     if (isLayouting || !layout || (layout.zones.length === 0 && layout.blocks.length === 0)) {
@@ -2110,8 +2930,17 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     return !fullyVisible;
   }, [isLayouting, layout, camera.scale, camera.x, camera.y, viewport.width, viewport.height]);
 
-  const hoveredNode =
+  const rawHoveredNode =
     !isDragging && hoveredEntityId && layout ? layout.nodesById[hoveredEntityId] ?? null : null;
+  // Suppress distracting hover tooltips & readout pills on spotlight-dimmed background blocks during Step Focus
+  const isHoveredDimmedByStepFocus = Boolean(
+    rawHoveredNode &&
+      isStepFocusActive &&
+      !visibleActiveEntitySet.has(rawHoveredNode.entity.id) &&
+      visibleFocusId !== rawHoveredNode.entity.id &&
+      !activeAncestorZoneSet.has(rawHoveredNode.entity.id),
+  );
+  const hoveredNode = isHoveredDimmedByStepFocus ? null : rawHoveredNode;
   const hoveredEdge =
     !isDragging && !hoveredNode && hoveredEdgeId && bundlePopover?.edgeId !== hoveredEdgeId
       ? edgesById.get(hoveredEdgeId) ?? null
@@ -2128,39 +2957,154 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   }, [isDragging, hoveredNode, hoveredEdge, hoveredBusId, busById, hoveredPortId, layout?.chassis]);
   const activeBundleEdge = bundlePopover ? edgesById.get(bundlePopover.edgeId) ?? null : null;
 
-  // Partition blocks & edges into physical ground floor (Z=0) vs floating Z-Stack planes (Z+1 / Z+2)
-  // so Painter's Algorithm always renders physical hardware & copper wires cleanly beneath floating glass!
-  const { groundEdges, crossPlaneEdges, groundBlocks, floatingBlocks, hasFloatingGlassPlanes } =
-    useMemo(() => {
-      if (!layout) {
-        return {
-          groundEdges: [] as IsoLayoutEdge[],
-          crossPlaneEdges: [] as IsoLayoutEdge[],
-          groundBlocks: [] as IsoLayoutNode[],
-          floatingBlocks: [] as IsoLayoutNode[],
-          hasFloatingGlassPlanes: false,
-        };
-      }
-      const gEdges: IsoLayoutEdge[] = [];
-      const xEdges: IsoLayoutEdge[] = [];
-      for (const e of layout.edges) {
-        if (e.isCrossPlaneLink) xEdges.push(e);
-        else gEdges.push(e);
-      }
-      const gBlocks: IsoLayoutNode[] = [];
-      const fBlocks: IsoLayoutNode[] = [];
-      for (const b of layout.blocks) {
-        if (b.isFloatingGlassPlane) fBlocks.push(b);
-        else gBlocks.push(b);
-      }
+  // Partition blocks & edges into ground vs floating planes, and compute layered-tier wire de-clutter sets
+  const {
+    groundEdges,
+    crossPlaneEdges,
+    groundBlocks,
+    floatingBlocks,
+    hasFloatingGlassPlanes,
+    layeredTrunks,
+    layeredIndividualEdges,
+    hasRevealedIndividualEdges,
+    stackedFloorLevels,
+  } = useMemo(() => {
+    if (!layout) {
       return {
-        groundEdges: gEdges,
-        crossPlaneEdges: xEdges,
-        groundBlocks: gBlocks,
-        floatingBlocks: fBlocks,
-        hasFloatingGlassPlanes: fBlocks.length > 0,
+        groundEdges: [] as IsoLayoutEdge[],
+        crossPlaneEdges: [] as IsoLayoutEdge[],
+        groundBlocks: [] as IsoLayoutNode[],
+        floatingBlocks: [] as IsoLayoutNode[],
+        hasFloatingGlassPlanes: false,
+        layeredTrunks: [] as IsoLayoutEdge[],
+        layeredIndividualEdges: [] as IsoLayoutEdge[],
+        hasRevealedIndividualEdges: false,
+        stackedFloorLevels: [] as number[],
       };
-    }, [layout]);
+    }
+
+    const isLayered = Boolean(layout.isLayeredTierBoard);
+    const trunks = isLayered ? (layout.tierTrunks ?? []) : [];
+    const revealedIndividual: IsoLayoutEdge[] = [];
+
+    if (isLayered) {
+      const traceLitActive = traceHighlight.mode !== 'none';
+      const hoveredTrunkId =
+        hoveredEdgeId && trunks.some((t) => t.id === hoveredEdgeId) ? hoveredEdgeId : null;
+      const focusInspectEntity =
+        hoveredEntityId ??
+        (visibleSelectedId && !hoveredTrunkId ? visibleSelectedId : null);
+
+      for (const e of layout.edges) {
+        const isDirectEdgeHoverOrSel =
+          hoveredEdgeId === e.id ||
+          bundlePopover?.edgeId === e.id ||
+          (selectedLinkId !== null && e.busIds.includes(selectedLinkId));
+
+        if (hasCompareMode) {
+          const hasCompareBus = e.busIds.some((bid) => compareLinkRoleMap.has(bid));
+          if (hasCompareBus || isDirectEdgeHoverOrSel) {
+            revealedIndividual.push(e);
+          }
+          continue;
+        }
+
+        if (hasActiveFlowStep) {
+          const isStepWire =
+            e.busIds.some(
+              (bid) =>
+                activeLinkSet.has(bid) ||
+                nextStepLinkSet.has(bid) ||
+                prevStepLinkSet.has(bid),
+            ) ||
+            (activeLinkSet.size === 0 &&
+              prevStepVisibleFocusId !== null &&
+              visibleFocusId !== null &&
+              ((e.sourceVisibleId === prevStepVisibleFocusId && e.targetVisibleId === visibleFocusId) ||
+                (e.sourceVisibleId === visibleFocusId && e.targetVisibleId === prevStepVisibleFocusId)));
+          if (isStepWire || isDirectEdgeHoverOrSel) {
+            revealedIndividual.push(e);
+          }
+          continue;
+        }
+
+        if (traceLitActive) {
+          const isLit =
+            traceHighlight.litBusIds.has(e.id) ||
+            e.busIds.some((bid) => traceHighlight.litBusIds.has(bid));
+          if (isLit || isDirectEdgeHoverOrSel) {
+            revealedIndividual.push(e);
+          }
+          continue;
+        }
+
+        if (focusInspectEntity) {
+          if (e.endpointNodeIds.includes(focusInspectEntity) || isDirectEdgeHoverOrSel) {
+            revealedIndividual.push(e);
+          }
+          continue;
+        }
+
+        if (isDirectEdgeHoverOrSel) {
+          revealedIndividual.push(e);
+        }
+      }
+    }
+
+    const gEdges: IsoLayoutEdge[] = [];
+    const xEdges: IsoLayoutEdge[] = [];
+    const effectiveEdges = isLayered ? [...trunks, ...revealedIndividual] : layout.edges;
+    for (const e of effectiveEdges) {
+      if (e.isCrossPlaneLink) xEdges.push(e);
+      else gEdges.push(e);
+    }
+
+    const gBlocks: IsoLayoutNode[] = [];
+    const fBlocks: IsoLayoutNode[] = [];
+    for (const b of layout.blocks) {
+      if (b.isFloatingGlassPlane) fBlocks.push(b);
+      else gBlocks.push(b);
+    }
+
+    const floorSet = new Set<number>();
+    if (layout.isStackedFloorLayout) {
+      for (const z of layout.zones) {
+        if (typeof z.stackFloorLevel === 'number') floorSet.add(z.stackFloorLevel);
+      }
+      for (const b of layout.blocks) {
+        if (typeof b.stackFloorLevel === 'number') floorSet.add(b.stackFloorLevel);
+      }
+    }
+    const sortedFloors = [...floorSet].sort((a, b) => a - b);
+
+    return {
+      groundEdges: gEdges,
+      crossPlaneEdges: xEdges,
+      groundBlocks: gBlocks,
+      floatingBlocks: fBlocks,
+      hasFloatingGlassPlanes: fBlocks.length > 0,
+      layeredTrunks: trunks,
+      layeredIndividualEdges: revealedIndividual,
+      hasRevealedIndividualEdges: revealedIndividual.length > 0,
+      stackedFloorLevels: sortedFloors,
+    };
+  }, [
+    layout,
+    traceHighlight,
+    hoveredEdgeId,
+    hoveredEntityId,
+    visibleSelectedId,
+    selectedLinkId,
+    bundlePopover?.edgeId,
+    hasCompareMode,
+    compareLinkRoleMap,
+    hasActiveFlowStep,
+    activeLinkSet,
+    nextStepLinkSet,
+    prevStepLinkSet,
+    prevStepVisibleFocusId,
+    visibleFocusId,
+  ]);
 
   const studioBgColor = theme === 'light' ? '#F4F6F9' : palette.background;
   const studioGridStroke = palette.gridLine;
@@ -2193,7 +3137,10 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     const blockShowSpecLayers =
       activeShowSpecLayers || isActive || isFocused || isSelected || isLitByTrace;
 
-    return (
+    const spotlightDimmed = isStepFocusActive && !isActive && !isFocused && !isLitByTrace;
+    const spotlightLit = isStepFocusActive && (isActive || isFocused);
+
+    const blockEl = (
       <IsoBlock
         key={`${renderPart}-${block.entity.id}`}
         node={block}
@@ -2203,7 +3150,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         isSelected={isSelected}
         isHovered={isHovered}
         isMutated={isMutated}
-        isDimmed={isDimmed}
+        isDimmed={spotlightDimmed ? false : isDimmed}
         compareRole={compareRole}
         stepSequenceNumbers={stepNums}
         specDotColors={specDotColorsByEntityId.get(block.entity.id)}
@@ -2225,12 +3172,174 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         onHoverChange={setHoveredEntityId}
       />
     );
+
+    if (spotlightDimmed) {
+      return (
+        <g
+          key={`spot-${renderPart}-${block.entity.id}`}
+          data-spotlight-state="dimmed"
+          style={{
+            opacity: isHovered ? 0.58 : 0.15,
+            filter: isHovered ? 'saturate(0.62)' : 'saturate(0.12)',
+            transition: 'opacity 220ms ease, filter 220ms ease',
+          }}
+        >
+          {blockEl}
+        </g>
+      );
+    }
+
+    if (spotlightLit) {
+      return (
+        <g
+          key={`spot-${renderPart}-${block.entity.id}`}
+          data-spotlight-state={isFocused ? 'focus' : 'active'}
+          style={{
+            transform: isFocused ? 'translateY(-3px)' : 'translateY(-2px)',
+            filter:
+              renderPart === 'pill'
+                ? undefined
+                : isFocused
+                  ? 'drop-shadow(0 8px 18px rgba(245, 158, 11, 0.42))'
+                  : 'drop-shadow(0 5px 12px rgba(2, 132, 199, 0.28))',
+            transition: 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), filter 220ms ease',
+          }}
+        >
+          {blockEl}
+        </g>
+      );
+    }
+
+    return blockEl;
+  };
+
+  const renderZoneNode = (zone: IsoLayoutNode, renderPart: 'mat' | 'pill') => {
+    const compareRole = compareNodeRoleMap.get(zone.entity.id) ?? null;
+    const isActive = visibleActiveEntitySet.has(zone.entity.id);
+    const isFocused = visibleFocusId === zone.entity.id;
+    const isSelected = visibleSelectedId === zone.entity.id;
+    const isHovered = hoveredEntityId === zone.entity.id;
+    const isMutated = visibleMutatedSet.has(zone.entity.id);
+    const stepNums = stepSequenceNumbersByNodeId.get(zone.entity.id);
+    const hasHighlightedChild = hasCompareMode
+      ? compareAncestorZoneSet.has(zone.entity.id)
+      : activeAncestorZoneSet.has(zone.entity.id);
+    const isDimmed = hasCompareMode
+      ? !compareRole && !hasHighlightedChild
+      : hasActiveFlowStep && !isActive && !isFocused && !hasHighlightedChild;
+
+    const isTraceActive = traceHighlight.mode !== 'none';
+    const isLitZone = isTraceActive && traceHighlight.litEntityIds.has(zone.entity.id);
+    const hasTraceLitChild = isTraceActive && traceAncestorZoneSet.has(zone.entity.id);
+    const traceDimmed = isTraceActive && !isLitZone && !hasTraceLitChild;
+    const lensBadgeNumber =
+      traceHighlight.mode === 'lens'
+        ? (traceHighlight.lensEntityNumbers.get(zone.entity.id) ?? null)
+        : null;
+    const lensGlowColor = lensBadgeNumber != null ? traceHighlight.lensColor : null;
+    const isTraceFocus =
+      traceHighlight.mode === 'trace' && traceHighlight.focusEntityId === zone.entity.id;
+
+    const spotlightDimmed =
+      isStepFocusActive && !isActive && !isFocused && !hasHighlightedChild && !isLitZone;
+    const spotlightAncestor =
+      isStepFocusActive && !isActive && !isFocused && hasHighlightedChild;
+
+    const zoneEl = (
+      <IsoZone
+        key={`${renderPart}-${zone.entity.id}`}
+        node={zone}
+        theme={theme}
+        isActive={isActive}
+        isFocused={isFocused}
+        isSelected={isSelected}
+        isHovered={isHovered}
+        isMutated={isMutated}
+        isDimmed={spotlightDimmed || spotlightAncestor ? false : isDimmed}
+        compareRole={compareRole}
+        stepSequenceNumbers={stepNums}
+        specDotColors={specDotColorsByEntityId.get(zone.entity.id)}
+        showSpecDots={activeShowSpecDots}
+        lensBadgeNumber={lensBadgeNumber}
+        lensGlowColor={lensGlowColor}
+        traceDimmed={traceDimmed}
+        isTraceFocus={isTraceFocus}
+        renderPart={renderPart}
+        zoomScale={lodScale}
+        explodeFactor={effectiveExplodeFactor}
+        showSpecLayers={activeShowSpecLayers}
+        showHeatsink={activeShowHeatsink}
+        xrayMode={activeXrayMode}
+        showCalloutLabels={activeShowCalloutLabels}
+        cadViewPreset={activeViewPreset}
+        onSelect={handleSelectEntity}
+        onDrillDown={handleDrillDown}
+        onHoverChange={setHoveredEntityId}
+      />
+    );
+
+    if (spotlightDimmed) {
+      return (
+        <g
+          key={`spot-${renderPart}-${zone.entity.id}`}
+          data-spotlight-state="dimmed"
+          style={{
+            opacity: isHovered ? 0.52 : 0.15,
+            filter: isHovered ? 'saturate(0.58)' : 'saturate(0.12)',
+            transition: 'opacity 220ms ease, filter 220ms ease',
+          }}
+        >
+          {zoneEl}
+        </g>
+      );
+    }
+
+    if (spotlightAncestor) {
+      return (
+        <g
+          key={`spot-${renderPart}-${zone.entity.id}`}
+          data-spotlight-state="ancestor"
+          style={{
+            opacity: isHovered ? 0.88 : 0.64,
+            transition: 'opacity 220ms ease',
+          }}
+        >
+          {zoneEl}
+        </g>
+      );
+    }
+
+    return zoneEl;
   };
 
   const renderEdgePass = (edge: IsoLayoutEdge, renderPart: 'path' | 'label') => {
-    const state = resolveEdgeState(edge);
+    const rawState = resolveEdgeState(edge);
+    // On layered-tier boards, when individual active/inspected wires are revealed, trunks yield
+    // to quiet hairlines/dimmed context so exact individual step/hover wires pop without duplication!
+    const isTrunk = Boolean(edge.isTierTrunk);
+    const trunkYieldsToFlow = isTrunk && hasActiveFlowStep && !hasCompareMode;
+    const trunkYieldsToInspect =
+      isTrunk &&
+      !hasActiveFlowStep &&
+      !hasCompareMode &&
+      hasRevealedIndividualEdges &&
+      !rawState.isHovered &&
+      bundlePopover?.edgeId !== edge.id;
+    const state = trunkYieldsToFlow
+      ? {
+          ...rawState,
+          isActive: false,
+          isDimmed: true,
+          flowLinkRole: 'inactive' as FlowLinkRole,
+          flowDirectionForward: null,
+        }
+      : trunkYieldsToInspect
+        ? { ...rawState, isDimmed: true, isConnectedHover: false }
+        : rawState;
+
     const isTraceActive = traceHighlight.mode !== 'none';
     const isLitEdge =
+      !isTrunk &&
       isTraceActive &&
       (traceHighlight.litBusIds.has(edge.id) ||
         edge.busIds.some((bid) => traceHighlight.litBusIds.has(bid)));
@@ -2263,11 +3372,35 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         : null;
     const portAnchorPoint = portAnchorPointsByEdgeId.get(edge.id) ?? null;
 
+    // On dense non-tier drilled boards (e.g. Virt L3), subtly calm unhovered control-plane dashes at rest
+    const calmRestingOpacity =
+      !layout?.isLayeredTierBoard &&
+      zoomEntityId !== null &&
+      !hasActiveFlowStep &&
+      !hasCompareMode &&
+      !isTraceActive &&
+      (layout?.edges.length ?? 0) >= 8 &&
+      edge.dominantPlane === 'control-admin'
+        ? 0.5
+        : undefined;
+
     const edgeLivePackets = hasActiveFlowStep
       ? activeLivePackets && state.isActive
       : activeLivePackets;
     const edgeShowSpecLayers =
-      activeShowSpecLayers || state.isActive || state.isSelected || isLitEdge;
+      activeShowSpecLayers ||
+      state.isActive ||
+      state.isSelected ||
+      isLitEdge ||
+      state.flowLinkRole === 'prev-ghost' ||
+      state.flowLinkRole === 'next-preview';
+    const suppressDefaultPackets =
+      state.flowLinkRole === 'active' && orderedHopEdgeIdSet.has(edge.id);
+    const activeBusOverride =
+      state.flowLinkRole === 'active'
+        ? (edge.buses.find((b) => activeLinkSet.has(b.id)) ?? null)
+        : null;
+
     return (
       <IsoLink
         key={`${renderPart}-${edge.id}`}
@@ -2279,12 +3412,18 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         isConnectedHover={state.isConnectedHover}
         isDimmed={state.isDimmed}
         compareRole={state.compareRole}
+        flowLinkRole={state.flowLinkRole}
+        flowSpotlightMode={flowSpotlightWireMode}
+        flowDirectionForward={state.flowDirectionForward}
+        activeBusOverride={activeBusOverride}
+        suppressDefaultPackets={suppressDefaultPackets}
         traceDirection={traceDirection}
         tracePortNumber={tracePortNumber}
         lensGlowColor={lensGlowColor}
         traceDimmed={traceDimmed}
         portAnchorPoint={portAnchorPoint}
         traceFocusEnd={traceFocusEnd}
+        calmRestingOpacity={calmRestingOpacity}
         renderPart={renderPart}
         zoomScale={lodScale}
         explodeFactor={effectiveExplodeFactor}
@@ -2336,6 +3475,10 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
             0%, 100% { stroke-opacity: 1; }
             50% { stroke-opacity: 0.32; }
           }
+          @keyframes isoFocusRingPulse {
+            0%, 100% { stroke-opacity: 0.42; }
+            50% { stroke-opacity: 0.14; }
+          }
           .iso-packet-pulse {
             animation: isoPacketPulse 0.85s linear infinite;
           }
@@ -2347,6 +3490,9 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
           }
           .iso-mutation-ring {
             animation: isoMutationPulse 1.35s ease-in-out infinite;
+          }
+          .iso-focus-ring-pulse {
+            animation: isoFocusRingPulse 1.8s ease-in-out infinite;
           }
         `}</style>
 
@@ -2420,149 +3566,123 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
               />
             )}
 
-            {/* Layer 1: Isometric 3D Multi-Layer PCB Zone Platforms (sorted outer-to-inner) */}
-            {layout?.zones.map((zone) => {
-              const compareRole = compareNodeRoleMap.get(zone.entity.id) ?? null;
-              const isActive = visibleActiveEntitySet.has(zone.entity.id);
-              const isFocused = visibleFocusId === zone.entity.id;
-              const isSelected = visibleSelectedId === zone.entity.id;
-              const isHovered = hoveredEntityId === zone.entity.id;
-              const isMutated = visibleMutatedSet.has(zone.entity.id);
-              const stepNums = stepSequenceNumbersByNodeId.get(zone.entity.id);
-              const hasHighlightedChild = hasCompareMode
-                ? compareAncestorZoneSet.has(zone.entity.id)
-                : activeAncestorZoneSet.has(zone.entity.id);
-              const isDimmed = hasCompareMode
-                ? !compareRole && !hasHighlightedChild
-                : hasActiveFlowStep && !isActive && !isFocused && !hasHighlightedChild;
+            {layout?.isStackedFloorLayout ? (
+              /* ===================================================================== */
+              /* Z-STACKED ISOMETRIC FLOORS: Strict Bottom-to-Top Painter's Order      */
+              /* Floor 0 (Physical HW PCB) -> Kernel -> Virt/Tenancy -> App Glass Deck */
+              /* ===================================================================== */
+              <>
+                {/* Subtle vertical dashed corner alignment pillars tying all stacked decks into one server tower */}
+                {layout.floorGuideCorners &&
+                  stackedFloorLevels.length >= 2 &&
+                  (() => {
+                    const topLvl = stackedFloorLevels[stackedFloorLevels.length - 1];
+                    const topLift = computeStackFloorLiftY(
+                      topLvl,
+                      layout.stackFloorHeight,
+                      effectiveExplodeFactor,
+                      activeViewPreset,
+                    );
+                    return (
+                      <g pointerEvents="none" data-iso-ui="stack-floor-guides">
+                        {layout.floorGuideCorners!.map((corner2D, ci) => {
+                          const baseIso = toIso(corner2D.x, corner2D.y, 0);
+                          return (
+                            <line
+                              key={`guide-${ci}`}
+                              x1={baseIso.x}
+                              y1={baseIso.y}
+                              x2={baseIso.x}
+                              y2={baseIso.y + topLift}
+                              stroke={theme === 'dark' ? '#64748B' : '#94A3B8'}
+                              strokeWidth={1.1}
+                              strokeDasharray="4 4"
+                              opacity={theme === 'dark' ? 0.36 : 0.32}
+                            />
+                          );
+                        })}
+                      </g>
+                    );
+                  })()}
 
-              const isTraceActive = traceHighlight.mode !== 'none';
-              const isLitZone = isTraceActive && traceHighlight.litEntityIds.has(zone.entity.id);
-              const hasTraceLitChild = isTraceActive && traceAncestorZoneSet.has(zone.entity.id);
-              const traceDimmed = isTraceActive && !isLitZone && !hasTraceLitChild;
-              const lensBadgeNumber =
-                traceHighlight.mode === 'lens'
-                  ? (traceHighlight.lensEntityNumbers.get(zone.entity.id) ?? null)
-                  : null;
-              const lensGlowColor = lensBadgeNumber != null ? traceHighlight.lensColor : null;
-              const isTraceFocus =
-                traceHighlight.mode === 'trace' && traceHighlight.focusEntityId === zone.entity.id;
+                {/* Render each floor strictly bottom-to-top: slab -> intra-floor traces -> chips -> pills -> rising inter-floor trunks */}
+                {stackedFloorLevels.map((floorLvl) => {
+                  const floorZones = layout.zones.filter((z) => z.stackFloorLevel === floorLvl);
+                  const floorBlocks = groundBlocks.filter((b) => b.stackFloorLevel === floorLvl);
+                  const intraEdges = layeredIndividualEdges.filter(
+                    (e) => e.sourceFloorLevel === floorLvl && e.targetFloorLevel === floorLvl,
+                  );
+                  const adjTrunkRisers = layeredTrunks.filter((t) => {
+                    if (t.isExteriorRiser) return false;
+                    const lo = Math.min(t.sourceFloorLevel ?? 0, t.targetFloorLevel ?? 0);
+                    const hi = Math.max(t.sourceFloorLevel ?? 0, t.targetFloorLevel ?? 0);
+                    return lo === floorLvl && hi === floorLvl + 1;
+                  });
+                  const adjIndivRisers = layeredIndividualEdges.filter((e) => {
+                    const lo = Math.min(e.sourceFloorLevel ?? 0, e.targetFloorLevel ?? 0);
+                    const hi = Math.max(e.sourceFloorLevel ?? 0, e.targetFloorLevel ?? 0);
+                    return lo === floorLvl && hi === floorLvl + 1;
+                  });
 
-              return (
-                <IsoZone
-                  key={`mat-${zone.entity.id}`}
-                  node={zone}
-                  theme={theme}
-                  isActive={isActive}
-                  isFocused={isFocused}
-                  isSelected={isSelected}
-                  isHovered={isHovered}
-                  isMutated={isMutated}
-                  isDimmed={isDimmed}
-                  compareRole={compareRole}
-                  stepSequenceNumbers={stepNums}
-                  specDotColors={specDotColorsByEntityId.get(zone.entity.id)}
-                  showSpecDots={activeShowSpecDots}
-                  lensBadgeNumber={lensBadgeNumber}
-                  lensGlowColor={lensGlowColor}
-                  traceDimmed={traceDimmed}
-                  isTraceFocus={isTraceFocus}
-                  renderPart="mat"
-                  zoomScale={lodScale}
-                  explodeFactor={effectiveExplodeFactor}
-                  showSpecLayers={activeShowSpecLayers}
-                  showHeatsink={activeShowHeatsink}
-                  xrayMode={activeXrayMode}
-                  showCalloutLabels={activeShowCalloutLabels}
-                  cadViewPreset={activeViewPreset}
-                  onSelect={handleSelectEntity}
-                  onDrillDown={handleDrillDown}
-                  onHoverChange={setHoveredEntityId}
-                />
-              );
-            })}
+                  return (
+                    <g key={`stack-floor-layer-${floorLvl}`} data-stack-floor-layer={floorLvl}>
+                      {floorZones.map((zone) => renderZoneNode(zone, 'mat'))}
+                      {intraEdges.map((edge) => renderEdgePass(edge, 'path'))}
+                      {floorBlocks.map((block) => renderBlockNode(block, 'body'))}
+                      {floorBlocks.map((block) => renderBlockNode(block, 'pill'))}
+                      {adjTrunkRisers.map((edge) => renderEdgePass(edge, 'path'))}
+                      {adjIndivRisers.map((edge) => renderEdgePass(edge, 'path'))}
+                    </g>
+                  );
+                })}
 
-            {/* Layer 2a: Ground-Floor Physical Interconnect Traces & Live Packet Dots (Z=0) */}
-            {groundEdges.map((edge) => renderEdgePass(edge, 'path'))}
+                {/* Exterior multi-floor bypass trunks + revealed multi-floor individual wires */}
+                {layeredTrunks
+                  .filter((t) => t.isExteriorRiser)
+                  .map((edge) => renderEdgePass(edge, 'path'))}
+                {layeredIndividualEdges
+                  .filter(
+                    (e) =>
+                      Math.abs((e.sourceFloorLevel ?? 0) - (e.targetFloorLevel ?? 0)) >= 2,
+                  )
+                  .map((edge) => renderEdgePass(edge, 'path'))}
 
-            {/* Layer 3a: Solid Physical Ground-Floor Hardware Assemblies & Chips (Z=0) */}
-            {groundBlocks.map((block) =>
-              renderBlockNode(block, block.isMacroAssembly ? 'body' : 'both'),
+                {/* Left-wing Large Architectural Floor Header Cards (always crisp & unobstructed) */}
+                {layout.zones.map((zone) => renderZoneNode(zone, 'pill'))}
+
+                {/* Trunk ×N Labels & Revealed Active/Hovered Individual Wire Labels */}
+                {layeredTrunks.map((edge) => renderEdgePass(edge, 'label'))}
+                {layeredIndividualEdges.map((edge) => renderEdgePass(edge, 'label'))}
+              </>
+            ) : (
+              <>
+                {/* Layer 1: Isometric 3D Multi-Layer PCB Zone Platforms (sorted outer-to-inner) */}
+                {layout?.zones.map((zone) => renderZoneNode(zone, 'mat'))}
+
+                {/* Layer 2a: Ground-Floor Physical Interconnect Traces & Live Packet Dots (Z=0) */}
+                {groundEdges.map((edge) => renderEdgePass(edge, 'path'))}
+
+                {/* Layer 3a: Solid Physical Ground-Floor Hardware Assemblies & Chips (Z=0) */}
+                {groundBlocks.map((block) =>
+                  renderBlockNode(block, block.isMacroAssembly ? 'body' : 'both'),
+                )}
+
+                {/* Layer 3b: Cross-Plane Holographic Links Rising to Floating Glass Planes */}
+                {crossPlaneEdges.map((edge) => renderEdgePass(edge, 'path'))}
+
+                {/* Layer 3c: Floating Holographic SW, Protocol, Logical & Spec Glass Planes (Z+1 -> Z+2) */}
+                {floatingBlocks.map((block) =>
+                  renderBlockNode(block, block.isMacroAssembly ? 'body' : 'both'),
+                )}
+
+                {/* Layer 4a: Zone Callout Pills */}
+                {layout?.zones.map((zone) => renderZoneNode(zone, 'pill'))}
+
+                {/* Layer 4b: Compact Floating Edge Callout Pills (ground-floor wires, then cross-plane) */}
+                {groundEdges.map((edge) => renderEdgePass(edge, 'label'))}
+                {crossPlaneEdges.map((edge) => renderEdgePass(edge, 'label'))}
+              </>
             )}
-
-            {/* Layer 3b: Cross-Plane Holographic Links Rising to Floating Glass Planes */}
-            {crossPlaneEdges.map((edge) => renderEdgePass(edge, 'path'))}
-
-            {/* Layer 3c: Floating Holographic SW, Protocol, Logical & Spec Glass Planes (Z+1 -> Z+2) */}
-            {floatingBlocks.map((block) =>
-              renderBlockNode(block, block.isMacroAssembly ? 'body' : 'both'),
-            )}
-
-            {/* Layer 4a: Zone Callout Pills */}
-            {layout?.zones.map((zone) => {
-              const compareRole = compareNodeRoleMap.get(zone.entity.id) ?? null;
-              const isActive = visibleActiveEntitySet.has(zone.entity.id);
-              const isFocused = visibleFocusId === zone.entity.id;
-              const isSelected = visibleSelectedId === zone.entity.id;
-              const isHovered = hoveredEntityId === zone.entity.id;
-              const isMutated = visibleMutatedSet.has(zone.entity.id);
-              const stepNums = stepSequenceNumbersByNodeId.get(zone.entity.id);
-              const hasHighlightedChild = hasCompareMode
-                ? compareAncestorZoneSet.has(zone.entity.id)
-                : activeAncestorZoneSet.has(zone.entity.id);
-              const isDimmed = hasCompareMode
-                ? !compareRole && !hasHighlightedChild
-                : hasActiveFlowStep && !isActive && !isFocused && !hasHighlightedChild;
-
-              const isTraceActive = traceHighlight.mode !== 'none';
-              const isLitZone = isTraceActive && traceHighlight.litEntityIds.has(zone.entity.id);
-              const hasTraceLitChild = isTraceActive && traceAncestorZoneSet.has(zone.entity.id);
-              const traceDimmed = isTraceActive && !isLitZone && !hasTraceLitChild;
-              const lensBadgeNumber =
-                traceHighlight.mode === 'lens'
-                  ? (traceHighlight.lensEntityNumbers.get(zone.entity.id) ?? null)
-                  : null;
-              const lensGlowColor = lensBadgeNumber != null ? traceHighlight.lensColor : null;
-              const isTraceFocus =
-                traceHighlight.mode === 'trace' && traceHighlight.focusEntityId === zone.entity.id;
-
-              return (
-                <IsoZone
-                  key={`pill-${zone.entity.id}`}
-                  node={zone}
-                  theme={theme}
-                  isActive={isActive}
-                  isFocused={isFocused}
-                  isSelected={isSelected}
-                  isHovered={isHovered}
-                  isMutated={isMutated}
-                  isDimmed={isDimmed}
-                  compareRole={compareRole}
-                  stepSequenceNumbers={stepNums}
-                  specDotColors={specDotColorsByEntityId.get(zone.entity.id)}
-                  showSpecDots={activeShowSpecDots}
-                  lensBadgeNumber={lensBadgeNumber}
-                  lensGlowColor={lensGlowColor}
-                  traceDimmed={traceDimmed}
-                  isTraceFocus={isTraceFocus}
-                  renderPart="pill"
-                  zoomScale={lodScale}
-                  explodeFactor={effectiveExplodeFactor}
-                  showSpecLayers={activeShowSpecLayers}
-                  showHeatsink={activeShowHeatsink}
-                  xrayMode={activeXrayMode}
-                  showCalloutLabels={activeShowCalloutLabels}
-                  cadViewPreset={activeViewPreset}
-                  onSelect={handleSelectEntity}
-                  onDrillDown={handleDrillDown}
-                  onHoverChange={setHoveredEntityId}
-                />
-              );
-            })}
-
-            {/* Layer 4b: Compact Floating Edge Callout Pills (ground-floor wires, then cross-plane) */}
-            {groundEdges.map((edge) => renderEdgePass(edge, 'label'))}
-            {crossPlaneEdges.map((edge) => renderEdgePass(edge, 'label'))}
 
             {/* Layer 4c: Topmost Macro Hardware & Floating Glass Callout Pills (never washed out behind glass!) */}
             {groundBlocks
@@ -2597,9 +3717,326 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
                 onHoverPortChange={setHoveredPortId}
               />
             )}
+
+            {/* Layer 4d: Step Focus Overlays (Focus Ring, Active Auras, Hop-by-Hop Pulses & Numbered Hop Markers) */}
+            {activeFlow && hasActiveFlowStep && !hasCompareMode && layout && (
+              <g pointerEvents="none" data-iso-ui="step-focus-overlay">
+                {/* Subtle luminous perimeter aura on non-focus active step entities */}
+                {isStepFocusActive &&
+                  Array.from(visibleActiveEntitySet).map((aid) => {
+                    if (aid === visibleFocusId) return null;
+                    const n = layout.nodesById[aid];
+                    if (!n || n.kind === 'zone') return null;
+                    const liftY = getFloatingPlaneLiftY(
+                      n,
+                      effectiveExplodeFactor,
+                      activeViewPreset,
+                    );
+                    const ringRect = {
+                      x: n.rect.x - 3,
+                      y: n.rect.y - 3,
+                      width: n.rect.width + 6,
+                      height: n.rect.height + 6,
+                    };
+                    const zBase = n.isMacroAssembly ? 12 : 1;
+                    const ringPath = pointsToSvgPath(extrudeTopFace(ringRect, zBase), true);
+                    const ringColor = n.entity.zoneColor || '#0EA5E9';
+                    return (
+                      <path
+                        key={`active-aura-${aid}`}
+                        d={ringPath}
+                        transform={`translate(0, ${(liftY - 5).toFixed(1)})`}
+                        fill="none"
+                        stroke={ringColor}
+                        strokeWidth={2.1}
+                        strokeLinejoin="round"
+                        opacity={0.78}
+                        style={{
+                          filter: `drop-shadow(0 0 6px ${hexToRgba(ringColor, 0.55)})`,
+                        }}
+                      />
+                    );
+                  })}
+
+                {/* Faint dotted destination preview ring on next step's focus entity */}
+                {isStepFocusActive &&
+                  nextStepVisibleFocusId &&
+                  !visibleActiveEntitySet.has(nextStepVisibleFocusId) &&
+                  (() => {
+                    const nextNode = layout.nodesById[nextStepVisibleFocusId];
+                    if (!nextNode) return null;
+                    const liftY = getFloatingPlaneLiftY(
+                      nextNode,
+                      effectiveExplodeFactor,
+                      activeViewPreset,
+                    );
+                    const ringRect = {
+                      x: nextNode.rect.x - 4,
+                      y: nextNode.rect.y - 4,
+                      width: nextNode.rect.width + 8,
+                      height: nextNode.rect.height + 8,
+                    };
+                    const zBase =
+                      nextNode.kind === 'zone' ? 0 : nextNode.isMacroAssembly ? 12 : 1;
+                    const ringPath = pointsToSvgPath(extrudeTopFace(ringRect, zBase), true);
+                    return (
+                      <path
+                        data-iso-ui="next-focus-preview-ring"
+                        d={ringPath}
+                        transform={liftY !== 0 ? `translate(0, ${liftY.toFixed(1)})` : undefined}
+                        fill="none"
+                        stroke={theme === 'dark' ? '#38BDF8' : '#0284C7'}
+                        strokeWidth={1.8}
+                        strokeDasharray="4 4"
+                        strokeLinejoin="round"
+                        opacity={0.44}
+                      />
+                    );
+                  })()}
+
+                {/* Strong Focus Ring around the step's focus entity */}
+                {visibleFocusId &&
+                  (() => {
+                    const focusNode = layout.nodesById[visibleFocusId];
+                    if (!focusNode) return null;
+                    const liftY = getFloatingPlaneLiftY(
+                      focusNode,
+                      effectiveExplodeFactor,
+                      activeViewPreset,
+                    );
+                    const yShift =
+                      liftY + (focusNode.kind === 'zone' ? 0 : isStepFocusActive ? -9 : -6);
+                    const pad = focusNode.kind === 'zone' ? 5 : 6;
+                    const ringRect = {
+                      x: focusNode.rect.x - pad,
+                      y: focusNode.rect.y - pad,
+                      width: focusNode.rect.width + pad * 2,
+                      height: focusNode.rect.height + pad * 2,
+                    };
+                    const zBase =
+                      focusNode.kind === 'zone' ? 0 : focusNode.isMacroAssembly ? 12 : 1;
+                    const corners = extrudeTopFace(ringRect, zBase);
+                    const ringPath = pointsToSvgPath(corners, true);
+                    const ringColor = theme === 'dark' ? '#FBBF24' : '#F59E0B';
+                    return (
+                      <g
+                        data-iso-ui="focus-entity-ring"
+                        data-focus-entity={visibleFocusId}
+                        transform={`translate(0, ${yShift.toFixed(1)})`}
+                      >
+                        <path
+                          d={ringPath}
+                          fill="none"
+                          stroke={ringColor}
+                          strokeWidth={9.5}
+                          strokeLinejoin="round"
+                          className="iso-focus-ring-pulse"
+                        />
+                        <path
+                          d={ringPath}
+                          fill="none"
+                          stroke={theme === 'dark' ? '#0F172A' : '#FFFFFF'}
+                          strokeWidth={4.5}
+                          strokeLinejoin="round"
+                          opacity={0.92}
+                        />
+                        <path
+                          d={ringPath}
+                          fill="none"
+                          stroke={ringColor}
+                          strokeWidth={2.6}
+                          strokeLinejoin="round"
+                          style={{
+                            filter: `drop-shadow(0 0 8px ${hexToRgba(ringColor, 0.72)})`,
+                          }}
+                        />
+                        {corners.map((c, ci) => (
+                          <circle
+                            key={`fc-${ci}`}
+                            cx={c.x}
+                            cy={c.y}
+                            r={3.2}
+                            fill={ringColor}
+                            stroke={theme === 'dark' ? '#0F172A' : '#FFFFFF'}
+                            strokeWidth={1.3}
+                          />
+                        ))}
+                      </g>
+                    );
+                  })()}
+
+                {/* Sequential Hop-by-Hop Animated Packet Pulse along ordered activeLinkIds */}
+                {activeLivePackets &&
+                  orderedFlowHops.length > 0 &&
+                  (() => {
+                    const nHops = orderedFlowHops.length;
+                    const hopDur = 0.92;
+                    const cycleDur = Math.max(1.45, nHops * hopDur);
+                    const pulseScale = Math.min(1.45, Math.max(0.9, 0.78 / Math.max(0.18, lodScale)));
+
+                    return orderedFlowHops.map((hop, idx) => {
+                      if (nHops === 1) {
+                        return (
+                          <g key={`hop-pulse-${hop.key}`} data-iso-ui="flow-hop-pulse">
+                            <g>
+                              <circle cx={0} cy={0} r={7.2 * pulseScale} fill={hop.color} opacity={0.28} />
+                              <circle
+                                cx={0}
+                                cy={0}
+                                r={4.1 * pulseScale}
+                                fill={hop.color}
+                                stroke="#FFFFFF"
+                                strokeWidth={1.1 * pulseScale}
+                              />
+                              <circle cx={0} cy={0} r={1.6 * pulseScale} fill="#FFFFFF" />
+                              <animateMotion
+                                path={hop.orientedPath}
+                                dur={`${cycleDur.toFixed(2)}s`}
+                                repeatCount="indefinite"
+                              />
+                            </g>
+                          </g>
+                        );
+                      }
+
+                      const t0 = idx / nHops;
+                      const t1 = (idx + 1) / nHops;
+                      const eps = Math.min(0.018, (t1 - t0) * 0.08);
+                      let keyPoints: string;
+                      let keyTimes: string;
+                      let opValues: string;
+                      let opKeyTimes: string;
+
+                      if (idx === 0) {
+                        keyPoints = '0;1;1';
+                        keyTimes = `0;${t1.toFixed(4)};1`;
+                        opValues = '1;1;0;0';
+                        opKeyTimes = `0;${(t1 - eps).toFixed(4)};${t1.toFixed(4)};1`;
+                      } else if (idx === nHops - 1) {
+                        keyPoints = '0;0;1';
+                        keyTimes = `0;${t0.toFixed(4)};1`;
+                        opValues = '0;0;1;1';
+                        opKeyTimes = `0;${t0.toFixed(4)};${(t0 + eps).toFixed(4)};1`;
+                      } else {
+                        keyPoints = '0;0;1;1';
+                        keyTimes = `0;${t0.toFixed(4)};${t1.toFixed(4)};1`;
+                        opValues = '0;0;1;1;0;0';
+                        opKeyTimes = `0;${t0.toFixed(4)};${(t0 + eps).toFixed(4)};${(t1 - eps).toFixed(4)};${t1.toFixed(4)};1`;
+                      }
+
+                      return (
+                        <g key={`hop-pulse-${hop.key}`} data-iso-ui="flow-hop-pulse">
+                          <g opacity={0}>
+                            <circle cx={0} cy={0} r={7.2 * pulseScale} fill={hop.color} opacity={0.3} />
+                            <circle
+                              cx={0}
+                              cy={0}
+                              r={4.2 * pulseScale}
+                              fill={hop.color}
+                              stroke="#FFFFFF"
+                              strokeWidth={1.15 * pulseScale}
+                            />
+                            <circle cx={0} cy={0} r={1.65 * pulseScale} fill="#FFFFFF" />
+                            <animateMotion
+                              path={hop.orientedPath}
+                              dur={`${cycleDur.toFixed(2)}s`}
+                              keyPoints={keyPoints}
+                              keyTimes={keyTimes}
+                              calcMode="linear"
+                              repeatCount="indefinite"
+                            />
+                            <animate
+                              attributeName="opacity"
+                              values={opValues}
+                              keyTimes={opKeyTimes}
+                              dur={`${cycleDur.toFixed(2)}s`}
+                              repeatCount="indefinite"
+                            />
+                          </g>
+                        </g>
+                      );
+                    });
+                  })()}
+
+                {/* Numbered Hop Markers (1 -> 2 -> 3...) + Midpoint Direction Chevrons */}
+                {orderedFlowHops.map((hop) => {
+                  const badgeScale = lodLabelFactor(lodScale, 10.5, 1.45, 10.6);
+                  const chevScale = Math.min(1.5, Math.max(0.95, 0.78 / Math.max(0.18, lodScale)));
+                  return (
+                    <g key={`hop-marker-${hop.key}`}>
+                      {/* Midpoint directional arrow chevron oriented along true hop direction */}
+                      <polygon
+                        points="-4.5,-3.8 4.2,0 -4.5,3.8"
+                        fill={hop.color}
+                        stroke={theme === 'dark' ? '#0F172A' : '#FFFFFF'}
+                        strokeWidth={1.1}
+                        transform={`translate(${hop.chevronAnchor.x.toFixed(1)}, ${hop.chevronAnchor.y.toFixed(1)}) rotate(${hop.angleDeg.toFixed(1)}) scale(${chevScale.toFixed(3)})`}
+                      />
+                      {/* Counter-transformed numbered hop badge */}
+                      <g
+                        data-iso-ui="flow-hop-badge"
+                        data-hop-number={hop.hopNumber}
+                        transform={`${getCadCounterTransform(hop.badgeAnchor.x, hop.badgeAnchor.y, activeViewPreset)} scale(${badgeScale.toFixed(3)})`}
+                      >
+                        <circle
+                          cx={0}
+                          cy={0}
+                          r={12.4}
+                          fill={hexToRgba(hop.color, theme === 'dark' ? 0.34 : 0.24)}
+                        />
+                        <circle
+                          cx={0}
+                          cy={0}
+                          r={9.8}
+                          fill={hop.color}
+                          stroke={theme === 'dark' ? '#0F172A' : '#FFFFFF'}
+                          strokeWidth={2}
+                          style={{
+                            filter: `drop-shadow(0 2px 6px ${hexToRgba(hop.color, 0.58)})`,
+                          }}
+                        />
+                        <text
+                          x={0}
+                          y={3.6}
+                          textAnchor="middle"
+                          fill="#FFFFFF"
+                          fontSize={10.5}
+                          fontWeight={800}
+                          fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                          style={{ fontVariantNumeric: 'tabular-nums' }}
+                        >
+                          {hop.hopNumber}
+                        </text>
+                      </g>
+                    </g>
+                  );
+                })}
+              </g>
+            )}
           </g>
         </g>
       </svg>
+
+      {/* Step Focus Caption Card anchored next to focus entity (collision-avoiding, flips sides) */}
+      {activeFlow && activeStep && stepCaptionGeometry && (
+        <IsoStepCaptionCard
+          step={activeStep}
+          stepDisplayNumber={activeStepDisplayNumber}
+          totalVisibleSteps={totalVisibleSteps}
+          entityById={entityById}
+          busById={busById}
+          focusScreenRect={stepCaptionGeometry.focusScreenRect}
+          activeBlockRects={stepCaptionGeometry.activeBlockRects}
+          otherBlockRects={stepCaptionGeometry.otherBlockRects}
+          activeEdgePoints={stepCaptionGeometry.activeEdgePoints}
+          isFocusMode={isStepFocusActive}
+          hudObstacles={stepCaptionGeometry.hudObstacles}
+          safeBounds={stepCaptionGeometry.safeBounds}
+          viewport={viewport}
+          theme={theme}
+          onSelectEntity={handleSelectEntity}
+        />
+      )}
 
       {/* Rich Hover Tooltip for blocks/zones */}
       {hoveredNode && (

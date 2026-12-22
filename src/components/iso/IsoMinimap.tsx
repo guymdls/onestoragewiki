@@ -1,6 +1,7 @@
 import React, { useCallback, useRef } from 'react';
-import type { IsoLayoutResult } from '../../layout/elkIsoLayout';
+import { computeStackFloorLiftY, type IsoLayoutResult } from '../../layout/elkIsoLayout';
 import { CANVAS_PALETTE, PLANE_THEME, hexToRgba } from './isoMath';
+import { resolveStackBandMaterial } from './isoShaders';
 
 export interface IsoMinimapCamera {
   x: number;
@@ -141,8 +142,8 @@ export const IsoMinimap: React.FC<IsoMinimapProps> = ({
         onPointerCancel={handlePointerUp}
       >
         <g transform={`translate(${offsetX.toFixed(2)}, ${offsetY.toFixed(2)}) scale(${mapScale.toFixed(5)})`}>
-          {/* Drilled outer chassis frame */}
-          {layout.chassis && (
+          {/* Drilled outer chassis frame (skip on stacked floors where Floor 0 is the solid base) */}
+          {layout.chassis && !layout.chassis.isStackedFloorChassis && (
             <path
               d={layout.chassis.topPath}
               fill={hexToRgba(
@@ -154,23 +155,31 @@ export const IsoMinimap: React.FC<IsoMinimapProps> = ({
             />
           )}
 
-          {/* Zone mats */}
+          {/* Zone mats & stacked horizontal/Z-stacked tier bands */}
           {layout.zones.map((zone) => {
-            const color = zone.entity.zoneColor || '#3B82F6';
+            const bandAccent =
+              zone.isStackBand && zone.stackBandKind
+                ? resolveStackBandMaterial(zone.stackBandKind, theme).accent
+                : null;
+            const color = bandAccent ?? zone.entity.zoneColor ?? '#3B82F6';
             const isSel = selectedEntityId === zone.entity.id;
+            const ly = zone.isStackedFloor
+              ? computeStackFloorLiftY(zone.stackFloorLevel, zone.stackFloorHeight, 0.35)
+              : 0;
             return (
               <path
                 key={`mm-z-${zone.entity.id}`}
                 d={zone.topPath}
-                fill={hexToRgba(color, theme === 'dark' ? 0.28 : 0.2)}
-                stroke={isSel ? color : hexToRgba(color, 0.7)}
-                strokeWidth={(isSel ? 2.2 : 1) / mapScale}
+                transform={Math.abs(ly) > 0.05 ? `translate(0, ${ly.toFixed(1)})` : undefined}
+                fill={hexToRgba(color, zone.isStackBand ? (theme === 'dark' ? 0.24 : 0.18) : theme === 'dark' ? 0.28 : 0.2)}
+                stroke={isSel ? color : hexToRgba(color, zone.isStackBand ? 0.85 : 0.7)}
+                strokeWidth={(isSel ? 2.2 : zone.isStackBand ? 1.3 : 1) / mapScale}
               />
             );
           })}
 
-          {/* Edges */}
-          {layout.edges.map((edge) => {
+          {/* Edges (use trunks on layered boards to stay clean) */}
+          {(layout.isLayeredTierBoard && layout.tierTrunks ? layout.tierTrunks : layout.edges).map((edge) => {
             const color = (PLANE_THEME[edge.dominantPlane] ?? PLANE_THEME[edge.bus.plane]).color;
             return (
               <path
@@ -188,10 +197,14 @@ export const IsoMinimap: React.FC<IsoMinimapProps> = ({
             const color = block.entity.zoneColor || '#3B82F6';
             const isSel = selectedEntityId === block.entity.id;
             const isAct = activeEntityIds?.has(block.entity.id) ?? false;
+            const ly = block.isStackedFloor
+              ? computeStackFloorLiftY(block.stackFloorLevel, block.stackFloorHeight, 0.35)
+              : 0;
             return (
               <path
                 key={`mm-b-${block.entity.id}`}
                 d={block.topPath}
+                transform={Math.abs(ly) > 0.05 ? `translate(0, ${ly.toFixed(1)})` : undefined}
                 fill={hexToRgba(color, isSel || isAct ? 0.95 : 0.65)}
                 stroke={isSel ? palette.text : 'none'}
                 strokeWidth={isSel ? 1.5 / mapScale : 0}

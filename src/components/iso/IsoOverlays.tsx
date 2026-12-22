@@ -1,13 +1,15 @@
-import React from 'react';
-import { ArrowLeftRight, ArrowRight, Cpu, Layers, X } from 'lucide-react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeftRight, ArrowRight, Cable, ChevronDown, ChevronUp, Cpu, Layers, Sparkles, X } from 'lucide-react';
 import type { IsoLayoutEdge, IsoLayoutNode } from '../../layout/elkIsoLayout';
-import type { Entity, PlaneId } from '../../schema/atlas';
+import type { BusLink, Entity, FlowStep, PlaneId } from '../../schema/atlas';
 import {
   CANVAS_PALETTE,
   INTERCONNECT_MEDIUM_LABELS,
   PLANE_THEME,
   hexToRgba,
   resolveBusMedium,
+  resolveWireStyleFamily,
+  truncateText,
 } from './isoMath';
 
 interface AnchorPos {
@@ -21,19 +23,22 @@ function clampOverlayPosition(
   boxW: number,
   boxH: number,
   offset = 14,
+  safeBottom = 104,
 ): { left: number; top: number } {
-  const margin = 12;
+  const marginX = 12;
+  const safeTop = 58;
   let left = anchor.x + offset;
-  if (left + boxW > viewport.width - margin) {
+  if (left + boxW > viewport.width - marginX) {
     left = anchor.x - boxW - offset;
   }
-  left = Math.max(margin, Math.min(viewport.width - boxW - margin, left));
+  left = Math.max(marginX, Math.min(viewport.width - boxW - marginX, left));
 
+  const maxBottom = Math.max(safeTop + 80, viewport.height - safeBottom);
   let top = anchor.y + offset;
-  if (top + boxH > viewport.height - margin) {
+  if (top + boxH > maxBottom) {
     top = anchor.y - boxH - offset;
   }
-  top = Math.max(margin, Math.min(viewport.height - boxH - margin, top));
+  top = Math.max(safeTop, Math.min(Math.max(safeTop, maxBottom - boxH), top));
   return { left, top };
 }
 
@@ -63,13 +68,26 @@ export const IsoNodeTooltip: React.FC<IsoNodeTooltipProps> = ({
   const shownChildren = previewChildren.slice(0, 6);
   const extraChildren = Math.max(0, previewChildren.length - shownChildren.length);
   const estH =
-    152 +
-    (specs.length > 0 ? Math.ceil(specs.length / 2) * 28 : 0) +
-    (shownChildren.length > 0 ? 54 : 0);
-  const pos = clampOverlayPosition(anchor, viewport, 304, estH);
+    176 +
+    (specs.length > 0 ? Math.ceil(specs.length / 2) * 32 : 0) +
+    (shownChildren.length > 0 ? Math.ceil(shownChildren.length / 2) * 24 + 34 : 0);
+  const tooltipRef = useRef<HTMLDivElement | null>(null);
+  const [measuredH, setMeasuredH] = useState(estH);
+
+  useLayoutEffect(() => {
+    const el = tooltipRef.current;
+    if (!el) return;
+    const h = Math.ceil(el.getBoundingClientRect().height);
+    if (h > 20 && Math.abs(h - measuredH) > 2) {
+      setMeasuredH(h);
+    }
+  }, [entity.id, estH, measuredH]);
+
+  const pos = clampOverlayPosition(anchor, viewport, 304, Math.max(estH, measuredH));
 
   return (
     <div
+      ref={tooltipRef}
       data-iso-ui="tooltip"
       className="pointer-events-none absolute z-20 w-[304px] rounded-xl border px-3 py-2.5 shadow-xl backdrop-blur-md"
       style={{
@@ -247,11 +265,24 @@ export const IsoEdgeTooltip: React.FC<IsoEdgeTooltipProps> = ({
   const maxPreview = 5;
   const previewBuses = edge.buses.slice(0, maxPreview);
   const remaining = edge.count - previewBuses.length;
-  const estH = edge.count > 1 ? 136 + previewBuses.length * 26 : 138;
-  const pos = clampOverlayPosition(anchor, viewport, 312, estH);
+  const estH = edge.count > 1 ? 156 + previewBuses.length * 28 : 158;
+  const tooltipRef = useRef<HTMLDivElement | null>(null);
+  const [measuredH, setMeasuredH] = useState(estH);
+
+  useLayoutEffect(() => {
+    const el = tooltipRef.current;
+    if (!el) return;
+    const h = Math.ceil(el.getBoundingClientRect().height);
+    if (h > 20 && Math.abs(h - measuredH) > 2) {
+      setMeasuredH(h);
+    }
+  }, [edge.id, estH, measuredH]);
+
+  const pos = clampOverlayPosition(anchor, viewport, 312, Math.max(estH, measuredH));
 
   return (
     <div
+      ref={tooltipRef}
       data-iso-ui="tooltip"
       className="pointer-events-none absolute z-20 w-[312px] rounded-xl border px-3 py-2.5 shadow-xl backdrop-blur-md"
       style={{
@@ -610,5 +641,521 @@ export const IsoEdgeBundlePopover: React.FC<IsoEdgeBundlePopoverProps> = ({
         })}
       </div>
     </div>
+  );
+};
+
+/* ------------------------------------------------------------------------- */
+/* Step Focus Caption Card (anchored near focus entity with collision-avoid) */
+/* ------------------------------------------------------------------------- */
+
+export interface ScreenRect {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+export interface IsoStepCaptionCardProps {
+  step: FlowStep;
+  stepDisplayNumber: number;
+  totalVisibleSteps: number;
+  entityById: Map<string, Entity>;
+  busById: Map<string, BusLink>;
+  focusScreenRect: ScreenRect;
+  activeBlockRects: ScreenRect[];
+  otherBlockRects: ScreenRect[];
+  activeEdgePoints?: AnchorPos[];
+  isFocusMode?: boolean;
+  hudObstacles: ScreenRect[];
+  safeBounds: ScreenRect;
+  viewport: { width: number; height: number };
+  theme: 'light' | 'dark';
+  onSelectEntity?: (entityId: string) => void;
+}
+
+function rectOverlapArea(a: ScreenRect, b: ScreenRect): number {
+  const ox = Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX));
+  if (ox <= 0) return 0;
+  const oy = Math.max(0, Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY));
+  return ox * oy;
+}
+
+function extractOneLineWhy(explanation: string): string {
+  const cleaned = explanation.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  // Take first sentence (ending in period/exclamation/question followed by space or end)
+  const match = cleaned.match(/^.{18,165}?[.!?](?=\s|$)/);
+  if (match) return match[0];
+  return truncateText(cleaned, 148);
+}
+
+function closestBorderPoint(rect: ScreenRect, targetX: number, targetY: number): AnchorPos {
+  const cx = Math.max(rect.minX, Math.min(rect.maxX, targetX));
+  const cy = Math.max(rect.minY, Math.min(rect.maxY, targetY));
+  return { x: cx, y: cy };
+}
+
+export const IsoStepCaptionCard: React.FC<IsoStepCaptionCardProps> = ({
+  step,
+  stepDisplayNumber,
+  totalVisibleSteps,
+  entityById,
+  busById,
+  focusScreenRect,
+  activeBlockRects,
+  otherBlockRects,
+  activeEdgePoints = [],
+  isFocusMode = true,
+  hudObstacles,
+  safeBounds,
+  viewport,
+  theme,
+  onSelectEntity,
+}) => {
+  const palette = CANVAS_PALETTE[theme];
+  const isDark = theme === 'dark';
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const [collapsed, setCollapsed] = useState(false);
+
+  // Auto-reopen whenever stepping to a new step
+  useEffect(() => {
+    setCollapsed(false);
+  }, [step.id]);
+
+  const cardW = Math.min(296, Math.max(216, Math.floor(viewport.width - 24)));
+  const [measuredH, setMeasuredH] = useState(142);
+
+  useLayoutEffect(() => {
+    const el = cardRef.current;
+    if (!el) return;
+    const h = Math.ceil(el.getBoundingClientRect().height);
+    if (h > 20 && Math.abs(h - measuredH) > 2) {
+      setMeasuredH(h);
+    }
+  }, [step.id, collapsed, cardW, measuredH]);
+
+  const cardH = collapsed ? 36 : measuredH;
+
+  // Derive From -> To, bus/protocol, and concise why (100% domain-agnostic)
+  const meta = useMemo(() => {
+    const validBuses: BusLink[] = [];
+    for (const lid of step.activeLinkIds) {
+      const b = busById.get(lid);
+      if (b) validBuses.push(b);
+    }
+
+    let fromEntity: Entity | null = null;
+    let toEntity: Entity | null = null;
+
+    if (validBuses.length > 0) {
+      fromEntity = entityById.get(validBuses[0].fromEntityId) ?? null;
+      toEntity = entityById.get(validBuses[validBuses.length - 1].toEntityId) ?? null;
+      if (fromEntity && toEntity && fromEntity.id === toEntity.id && validBuses.length > 1) {
+        const distinct = validBuses
+          .map((b) => entityById.get(b.toEntityId))
+          .find((e) => e && e.id !== fromEntity!.id);
+        if (distinct) toEntity = distinct;
+      }
+    } else if (step.activeEntityIds.length >= 2) {
+      fromEntity = entityById.get(step.activeEntityIds[0]) ?? null;
+      toEntity = entityById.get(step.activeEntityIds[step.activeEntityIds.length - 1]) ?? null;
+    }
+
+    const focusEntity = entityById.get(step.focusEntityId) ?? null;
+    const primaryBus =
+      validBuses.find(
+        (b) => b.fromEntityId === step.focusEntityId || b.toEntityId === step.focusEntityId,
+      ) ??
+      validBuses[0] ??
+      null;
+
+    const wireFamily = primaryBus ? resolveWireStyleFamily(primaryBus, theme) : null;
+    const protocolChips: string[] = [];
+    const seenProto = new Set<string>();
+    for (const b of validBuses) {
+      for (const layer of b.protocolLayers) {
+        const trimmed = layer.trim();
+        if (trimmed && !seenProto.has(trimmed.toLowerCase())) {
+          seenProto.add(trimmed.toLowerCase());
+          protocolChips.push(trimmed);
+          if (protocolChips.length >= 2) break;
+        }
+      }
+      if (protocolChips.length >= 2) break;
+    }
+
+    const busLabel = primaryBus
+      ? primaryBus.interconnectType ?? primaryBus.label
+      : step.specOverlays[0]?.specName
+        ? truncateText(step.specOverlays[0].specName, 26)
+        : focusEntity?.category ?? 'Architecture Step';
+
+    const bandwidthOrWidth = primaryBus?.bandwidth ?? primaryBus?.lanesOrWidth ?? null;
+    const accentColor =
+      wireFamily?.color ??
+      (focusEntity?.planeTags[0] ? PLANE_THEME[focusEntity.planeTags[0]].color : null) ??
+      focusEntity?.zoneColor ??
+      '#0284C7';
+
+    return {
+      fromEntity,
+      toEntity,
+      focusEntity,
+      validBuses,
+      busLabel,
+      bandwidthOrWidth,
+      protocolChips,
+      accentColor,
+      why: extractOneLineWhy(step.explanation),
+    };
+  }, [step, entityById, busById, theme]);
+
+  // Collision-avoiding anchor solver with side-flipping around focusScreenRect
+  const placement = useMemo(() => {
+    const effW = collapsed ? Math.min(230, cardW) : cardW;
+    const effH = cardH;
+    const safeMinX = safeBounds.minX;
+    const safeMinY = safeBounds.minY;
+    const safeMaxX = Math.max(safeMinX + effW, safeBounds.maxX);
+    const safeMaxY = Math.max(safeMinY + effH, safeBounds.maxY);
+
+    const clampRect = (left: number, top: number): ScreenRect => {
+      const clampedLeft = Math.max(safeMinX, Math.min(safeMaxX - effW, left));
+      const clampedTop = Math.max(safeMinY, Math.min(safeMaxY - effH, top));
+      return {
+        minX: clampedLeft,
+        minY: clampedTop,
+        maxX: clampedLeft + effW,
+        maxY: clampedTop + effH,
+      };
+    };
+
+    const fCx = (focusScreenRect.minX + focusScreenRect.maxX) * 0.5;
+    const fCy = (focusScreenRect.minY + focusScreenRect.maxY) * 0.5;
+    const gap = 18;
+
+    const rawCandidates: Array<{ left: number; top: number; bias: number }> = [
+      // Primary 4 cardinal sides (flip sides cleanly)
+      { left: focusScreenRect.maxX + gap, top: fCy - effH * 0.5, bias: 0 }, // Right
+      { left: focusScreenRect.minX - effW - gap, top: fCy - effH * 0.5, bias: 4 }, // Left
+      { left: fCx - effW * 0.5, top: focusScreenRect.minY - effH - gap, bias: 6 }, // Top
+      { left: fCx - effW * 0.5, top: focusScreenRect.maxY + gap, bias: 8 }, // Bottom
+      // 4 diagonals
+      { left: focusScreenRect.maxX + 14, top: focusScreenRect.minY - effH - 10, bias: 16 }, // Top-Right
+      { left: focusScreenRect.minX - effW - 14, top: focusScreenRect.minY - effH - 10, bias: 18 }, // Top-Left
+      { left: focusScreenRect.maxX + 14, top: focusScreenRect.maxY + 10, bias: 20 }, // Bottom-Right
+      { left: focusScreenRect.minX - effW - 14, top: focusScreenRect.maxY + 10, bias: 22 }, // Bottom-Left
+      // 4 HUD-safe corners as guaranteed fallbacks
+      { left: safeMaxX - effW, top: safeMinY, bias: 42 },
+      { left: safeMinX, top: safeMinY, bias: 46 },
+      { left: safeMinX, top: safeMaxY - effH, bias: 48 },
+      { left: safeMaxX - effW, top: safeMaxY - effH, bias: 50 },
+    ];
+
+    let bestRect = clampRect(rawCandidates[0].left, rawCandidates[0].top);
+    let bestScore = Number.POSITIVE_INFINITY;
+
+    for (const cand of rawCandidates) {
+      const r = clampRect(cand.left, cand.top);
+      let cost = cand.bias;
+
+      // Never overlap the focus entity
+      const focusOv = rectOverlapArea(r, {
+        minX: focusScreenRect.minX - 10,
+        minY: focusScreenRect.minY - 10,
+        maxX: focusScreenRect.maxX + 10,
+        maxY: focusScreenRect.maxY + 10,
+      });
+      if (focusOv > 0) {
+        cost += 60000 + focusOv * 24;
+      }
+
+      // Strongly avoid active step blocks
+      for (const blk of activeBlockRects) {
+        const ov = rectOverlapArea(r, {
+          minX: blk.minX - 10,
+          minY: blk.minY - 10,
+          maxX: blk.maxX + 10,
+          maxY: blk.maxY + 10,
+        });
+        if (ov > 0) {
+          cost += 20000 + ov * 16;
+        }
+      }
+
+      // Never overlap HUD bars/buttons
+      for (const hud of hudObstacles) {
+        const ov = rectOverlapArea(r, hud);
+        if (ov > 0) {
+          cost += 28000 + ov * 20;
+        }
+      }
+
+      // Avoid covering active hop lines & hop badges
+      for (const pt of activeEdgePoints) {
+        if (
+          pt.x >= r.minX - 10 &&
+          pt.x <= r.maxX + 10 &&
+          pt.y >= r.minY - 10 &&
+          pt.y <= r.maxY + 10
+        ) {
+          cost += 4200;
+        }
+      }
+
+      // Gently avoid non-active blocks (much lighter weight in Focus mode where they are dimmed to 15%)
+      const otherBase = isFocusMode ? 22 : 220;
+      const otherAreaWeight = isFocusMode ? 0.03 : 0.45;
+      for (const other of otherBlockRects) {
+        const ov = rectOverlapArea(r, other);
+        if (ov > 0) {
+          cost += otherBase + ov * otherAreaWeight;
+        }
+      }
+
+      const rCx = (r.minX + r.maxX) * 0.5;
+      const rCy = (r.minY + r.maxY) * 0.5;
+      cost += Math.hypot(rCx - fCx, rCy - fCy) * 0.75;
+
+      if (cost < bestScore) {
+        bestScore = cost;
+        bestRect = r;
+      }
+    }
+
+    const rCx = (bestRect.minX + bestRect.maxX) * 0.5;
+    const rCy = (bestRect.minY + bestRect.maxY) * 0.5;
+    const cardAnchor = closestBorderPoint(bestRect, fCx, fCy);
+    const focusAnchor = closestBorderPoint(focusScreenRect, rCx, rCy);
+    const tetherDist = Math.hypot(
+      cardAnchor.x - focusAnchor.x,
+      cardAnchor.y - focusAnchor.y,
+    );
+
+    return {
+      rect: bestRect,
+      width: effW,
+      cardAnchor,
+      focusAnchor,
+      showTether: tetherDist >= 8 && tetherDist <= 380,
+    };
+  }, [
+    collapsed,
+    cardW,
+    cardH,
+    safeBounds,
+    focusScreenRect,
+    activeBlockRects,
+    otherBlockRects,
+    activeEdgePoints,
+    isFocusMode,
+    hudObstacles,
+  ]);
+
+  return (
+    <>
+      {/* Subtle CAD callout leader line linking caption card to the focus entity */}
+      {placement.showTether && (
+        <svg
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-[18] h-full w-full overflow-visible"
+        >
+          <line
+            x1={placement.cardAnchor.x}
+            y1={placement.cardAnchor.y}
+            x2={placement.focusAnchor.x}
+            y2={placement.focusAnchor.y}
+            stroke={hexToRgba(meta.accentColor, isDark ? 0.72 : 0.62)}
+            strokeWidth={1.6}
+            strokeDasharray="4 3"
+            strokeLinecap="round"
+          />
+          <circle
+            cx={placement.focusAnchor.x}
+            cy={placement.focusAnchor.y}
+            r={3.5}
+            fill={meta.accentColor}
+            stroke={isDark ? '#0F172A' : '#FFFFFF'}
+            strokeWidth={1.4}
+          />
+        </svg>
+      )}
+
+      <div
+        ref={cardRef}
+        data-iso-ui="step-caption-card"
+        className="pointer-events-auto absolute z-[19] overflow-hidden rounded-xl border shadow-xl backdrop-blur-md transition-[left,top] duration-200 ease-out"
+        style={{
+          left: Math.round(placement.rect.minX),
+          top: Math.round(placement.rect.minY),
+          width: placement.width,
+          backgroundColor: isDark ? 'rgba(15, 23, 42, 0.94)' : 'rgba(255, 255, 255, 0.96)',
+          borderColor: hexToRgba(meta.accentColor, isDark ? 0.55 : 0.45),
+          color: palette.text,
+          boxShadow: isDark
+            ? `0 12px 28px -8px rgba(2, 6, 23, 0.72), 0 0 0 1px ${hexToRgba(meta.accentColor, 0.2)}`
+            : `0 12px 28px -8px rgba(15, 23, 42, 0.16), 0 0 0 1px ${hexToRgba(meta.accentColor, 0.14)}`,
+        }}
+        onPointerDown={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+        onWheel={(e) => e.stopPropagation()}
+      >
+        {/* Top accent stripe */}
+        <div className="h-[3px] w-full" style={{ backgroundColor: meta.accentColor }} />
+
+        <div className="px-3 py-2">
+          {/* Header Row: Step pill + Title + Collapse toggle */}
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <span
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 font-mono text-[9.5px] font-bold uppercase tracking-wide text-white tabular-nums"
+                  style={{ backgroundColor: meta.accentColor }}
+                >
+                  <Sparkles size={9} />
+                  <span>
+                    Step {stepDisplayNumber}/{totalVisibleSteps}
+                  </span>
+                </span>
+                {meta.validBuses.length > 0 && (
+                  <span
+                    className="shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[9px] font-semibold tabular-nums"
+                    style={{
+                      backgroundColor: isDark
+                        ? 'rgba(148, 163, 184, 0.14)'
+                        : 'rgba(15, 23, 42, 0.06)',
+                      color: palette.mutedText,
+                    }}
+                  >
+                    {meta.validBuses.length} {meta.validBuses.length === 1 ? 'hop' : 'hops'}
+                  </span>
+                )}
+              </div>
+              <div className="mt-1 line-clamp-2 font-display text-[12px] font-semibold leading-snug">
+                {step.title}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setCollapsed((v) => !v)}
+              aria-label={collapsed ? 'Expand step caption' : 'Collapse step caption'}
+              title={collapsed ? 'Expand caption' : 'Minimize caption'}
+              className="mt-0.5 shrink-0 rounded-md p-0.5 opacity-65 transition hover:bg-black/5 hover:opacity-100 dark:hover:bg-white/10"
+            >
+              {collapsed ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+            </button>
+          </div>
+
+          {!collapsed && (
+            <>
+              {/* From -> To Row */}
+              <div
+                className="mt-1.5 flex items-center gap-1.5 rounded-lg border px-2 py-1 font-mono text-[10px]"
+                style={{
+                  borderColor: palette.surfaceBorder,
+                  backgroundColor: isDark
+                    ? 'rgba(30, 41, 59, 0.55)'
+                    : 'rgba(241, 245, 249, 0.78)',
+                }}
+              >
+                {meta.fromEntity && meta.toEntity && meta.fromEntity.id !== meta.toEntity.id ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onSelectEntity?.(meta.fromEntity!.id)}
+                      className="min-w-0 truncate font-semibold hover:underline"
+                      title={meta.fromEntity.name}
+                    >
+                      {meta.fromEntity.shortLabel || meta.fromEntity.name}
+                    </button>
+                    <ArrowRight
+                      size={11}
+                      className="shrink-0"
+                      style={{ color: meta.accentColor }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => onSelectEntity?.(meta.toEntity!.id)}
+                      className="min-w-0 truncate font-semibold hover:underline"
+                      title={meta.toEntity.name}
+                    >
+                      {meta.toEntity.shortLabel || meta.toEntity.name}
+                    </button>
+                  </>
+                ) : meta.focusEntity ? (
+                  <button
+                    type="button"
+                    onClick={() => onSelectEntity?.(meta.focusEntity!.id)}
+                    className="flex min-w-0 items-center gap-1.5 font-semibold hover:underline"
+                    title={meta.focusEntity.name}
+                  >
+                    <span
+                      className="inline-block h-2 w-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: meta.focusEntity.zoneColor || meta.accentColor }}
+                    />
+                    <span className="truncate">
+                      Focus: {meta.focusEntity.shortLabel || meta.focusEntity.name}
+                    </span>
+                  </button>
+                ) : null}
+              </div>
+
+              {/* Bus / Protocol Row */}
+              <div className="mt-1.5 flex flex-wrap items-center gap-1 font-mono text-[9.5px]">
+                <span
+                  className="inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 font-semibold"
+                  style={{
+                    borderColor: hexToRgba(meta.accentColor, 0.45),
+                    backgroundColor: hexToRgba(meta.accentColor, isDark ? 0.18 : 0.09),
+                    color: isDark ? '#F1F5F9' : meta.accentColor,
+                  }}
+                >
+                  <Cable size={9.5} className="shrink-0" />
+                  <span className="truncate">{truncateText(meta.busLabel, 24)}</span>
+                </span>
+                {meta.bandwidthOrWidth && (
+                  <span
+                    className="rounded px-1.5 py-0.5 font-semibold tabular-nums"
+                    style={{
+                      backgroundColor: isDark
+                        ? 'rgba(56, 189, 248, 0.16)'
+                        : 'rgba(37, 99, 235, 0.09)',
+                      color: isDark ? '#7DD3FC' : '#1D4ED8',
+                    }}
+                  >
+                    {meta.bandwidthOrWidth}
+                  </span>
+                )}
+                {meta.protocolChips.map((proto) => (
+                  <span
+                    key={proto}
+                    className="rounded px-1.5 py-0.5"
+                    style={{
+                      backgroundColor: isDark
+                        ? 'rgba(148, 163, 184, 0.13)'
+                        : 'rgba(15, 23, 42, 0.05)',
+                      color: palette.mutedText,
+                    }}
+                  >
+                    {truncateText(proto, 18)}
+                  </span>
+                ))}
+              </div>
+
+              {/* Concise One-Line Why */}
+              {meta.why && (
+                <p
+                  className="mt-1.5 line-clamp-2 text-[11px] leading-snug"
+                  style={{ color: palette.mutedText }}
+                >
+                  {meta.why}
+                </p>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </>
   );
 };

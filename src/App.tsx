@@ -68,6 +68,10 @@ export function App() {
   const stepIndex = useAtlasStore((s) => s.stepIndex);
   const isPlaying = useAtlasStore((s) => s.isPlaying);
   const playbackSpeed = useAtlasStore((s) => s.playbackSpeed);
+  const flowContextMode = useAtlasStore((s) => s.flowContextMode);
+  const hideInactiveFlowWires = useAtlasStore((s) => s.hideInactiveFlowWires);
+  const flowAutoFramePaused = useAtlasStore((s) => s.flowAutoFramePaused);
+  const recenterFlowNonce = useAtlasStore((s) => s.recenterFlowNonce);
 
   const activePlanes = useAtlasStore((s) => s.activePlanes);
   const viewMode = useAtlasStore((s) => s.viewMode);
@@ -118,6 +122,10 @@ export function App() {
   const prevStep = useAtlasStore((s) => s.prevStep);
   const togglePlay = useAtlasStore((s) => s.togglePlay);
   const setPlaybackSpeed = useAtlasStore((s) => s.setPlaybackSpeed);
+  const setFlowContextMode = useAtlasStore((s) => s.setFlowContextMode);
+  const setHideInactiveFlowWires = useAtlasStore((s) => s.setHideInactiveFlowWires);
+  const setFlowAutoFramePaused = useAtlasStore((s) => s.setFlowAutoFramePaused);
+  const triggerRecenterFlow = useAtlasStore((s) => s.triggerRecenterFlow);
 
   const togglePlane = useAtlasStore((s) => s.togglePlane);
   const setViewMode = useAtlasStore((s) => s.setViewMode);
@@ -182,6 +190,10 @@ export function App() {
     },
     [selectFlow],
   );
+
+  const handleManualPanPause = useCallback(() => {
+    setFlowAutoFramePaused(true);
+  }, [setFlowAutoFramePaused]);
 
   const handleFollowPeerEntity = useCallback((entityId: string) => {
     const state = useAtlasStore.getState();
@@ -450,6 +462,11 @@ export function App() {
               showSpecDots={showSpecDots}
               zoomToFocusNonce={zoomToFocusNonce}
               fitAllNonce={fitAllNonce}
+              flowContextMode={flowContextMode}
+              hideInactiveFlowWires={hideInactiveFlowWires}
+              flowAutoFramePaused={flowAutoFramePaused}
+              recenterFlowNonce={recenterFlowNonce}
+              onManualPanPause={handleManualPanPause}
               showLegend={showLegend}
               onSetShowLegend={setShowLegend}
               canGoBack={canGoBack}
@@ -533,6 +550,12 @@ export function App() {
             playbackSpeed={playbackSpeed}
             activeTriggerPath={triggerPath}
             paramValues={paramValues}
+            entities={entities}
+            buses={buses}
+            selectedEntityId={selectedEntityId}
+            flowContextMode={flowContextMode}
+            hideInactiveFlowWires={hideInactiveFlowWires}
+            flowAutoFramePaused={flowAutoFramePaused}
             onStepChange={setStepIndex}
             onTogglePlay={togglePlay}
             onPrevStep={prevStep}
@@ -540,6 +563,10 @@ export function App() {
             onSpeedChange={setPlaybackSpeed}
             onTriggerPathChange={setTriggerPath}
             onParamChange={setParamValue}
+            onSelectEntity={selectEntity}
+            onFlowContextModeChange={setFlowContextMode}
+            onHideInactiveFlowWiresChange={setHideInactiveFlowWires}
+            onRecenter={triggerRecenterFlow}
             onExitFlow={exitFlow}
           />
         </div>
@@ -566,6 +593,7 @@ export function App() {
         isOpen={flowPickerOpen}
         onClose={() => setFlowPickerOpen(false)}
         flows={flows}
+        entities={entities}
         activeFlowId={activeFlowId}
         mode="primary"
         onSelectFlow={(flowId) => selectFlow(flowId)}
@@ -576,6 +604,7 @@ export function App() {
         isOpen={comparePickerOpen}
         onClose={() => setComparePickerOpen(false)}
         flows={flows}
+        entities={entities}
         activeFlowId={activeFlowId}
         compareFlowId={compareFlowId}
         mode="compare"

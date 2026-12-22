@@ -41,7 +41,11 @@ import {
   RequirementLevel,
   SpecOverlay,
 } from '../../schema/atlas';
-import { useAtlasStore, type InspectorTab } from '../../store/atlasStore';
+import {
+  resolveActiveStepNumbering,
+  useAtlasStore,
+  type InspectorTab,
+} from '../../store/atlasStore';
 import { resolveEntityStateVisual, StateVisualRenderer } from '../micro';
 import { OverviewPanel } from '../overview';
 import { CopyButton } from './CopyButton';
@@ -336,6 +340,17 @@ export function InspectorDrawer({
     const clamped = Math.max(0, Math.min(stepIndex, activeFlow.steps.length - 1));
     return activeFlow.steps[clamped] ?? null;
   }, [activeFlow, stepIndex]);
+
+  const stepNumbering = useMemo(
+    () =>
+      resolveActiveStepNumbering(
+        activeFlow,
+        stepIndex,
+        activeTriggerPath ?? null,
+        paramValues,
+      ),
+    [activeFlow, stepIndex, activeTriggerPath, paramValues],
+  );
 
   // Switch context smartly when entity/bus selection or step changes.
   useEffect(() => {
@@ -903,8 +918,13 @@ export function InspectorDrawer({
                 <section className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/70">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <span className="inline-flex items-center gap-1 rounded-full bg-blue-600 px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-white">
-                        STEP {stepIndex + 1}/{activeFlow.steps.length}
+                      <span
+                        data-inspector-step-badge="true"
+                        className="inline-flex items-center gap-1 rounded-full bg-blue-600 px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-white"
+                      >
+                        {stepNumbering.isOnPath
+                          ? `STEP ${stepNumbering.displayNumber}/${stepNumbering.totalSteps}`
+                          : `OFF-PATH · ${stepNumbering.totalSteps} ON-PATH`}
                       </span>
                       <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
                         {activeFlow.domain}

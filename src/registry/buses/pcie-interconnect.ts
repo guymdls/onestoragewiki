@@ -541,4 +541,252 @@ export const buses: BusLink[] = [
     sourceCitation:
       'PCI Express Base Specification, Revision 6.0, Section 9.3.3, pp. 1450-1463',
   },
+  {
+    id: 'bus-config-to-sriov-cap',
+    fromEntityId: 'pcie-config-space',
+    toEntityId: 'pcie-sriov-capability',
+    plane: 'control-admin',
+    label: 'PF0 ECAM CfgWr0/CfgRd0 -> SR-IOV ExtCap (0010h)',
+    protocolLayers: ['PCIe CfgRd0 / CfgWr0', 'SR-IOV ExtCap 0010h (+00h..3Ch)'],
+    interconnectType: 'PCIe 6.0 Type 0 Config ECAM (CfgRd0/Wr0)',
+    bandwidth: 'Non-Posted 1-DW Cfg',
+    lanesOrWidth: 'PF0 ExtCap Chain (0010h)',
+    medium: 'on-die-crossbar',
+    summary:
+      'Routes host/hypervisor Configuration Space reads and writes on PF0 to the SR-IOV Extended Capability structure (TotalVFs, NumVFs, VF Enable, VF MSE, VF BAR0..5).',
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: 'Section 9.3.2 & Section 9.3.3 (pp. 1450–1463)',
+        requirementLevel: 'optional',
+        fieldsOrRegisters: [
+          {
+            name: 'PF0 Type 0 Extended Config Access',
+            offset: 'ExtCap 0010h (+00h..3Ch)',
+            description: 'Host writes System Page Size (+20h), VF BAR0..5 (+24h..38h), NumVFs (+10h), then sets VF Enable (+08h[0]) and VF MSE (+08h[3]).',
+          },
+        ],
+        notes: 'SR-IOV Extended Capability exists only in PF Type 0 Configuration Space, never in VFs or Type 1 Bridges.',
+        sourceCitation: 'PCI Express Base Specification, Revision 6.0, Section 9.3.2-9.3.3 (pp. 1450-1463)',
+      },
+    ],
+    sourceCitation: 'PCI Express Base Specification, Revision 6.0, Section 9.3.2-9.3.3 (pp. 1450-1463)',
+  },
+  {
+    id: 'bus-sriov-cap-to-vf-array',
+    fromEntityId: 'pcie-sriov-capability',
+    toEntityId: 'pcie-sriov-vf-array',
+    plane: 'control-admin',
+    label: 'VF Enable / NumVFs / Stride / VF BAR0 Activation',
+    protocolLayers: ['SR-IOV Control (+08h)', 'NumVFs (+10h)', 'First VF Offset / Stride (+14h/+16h)'],
+    interconnectType: 'SR-IOV Function Instantiation Control',
+    bandwidth: 'Hardware Function Gate',
+    lanesOrWidth: '1..TotalVFs ARI RIDs + VF BARs',
+    medium: 'on-die-crossbar',
+    summary:
+      'Propagates SR-IOV Control (VF Enable, VF MSE, ARI Capable Hierarchy) and VF Routing ID / BAR parameters to instantiate and decode VF1..NumVFs in hardware.',
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: 'Section 5.10.1, Section 6.13, Section 6.22.2 & Section 9.3.3',
+        requirementLevel: 'optional',
+        fieldsOrRegisters: [
+          {
+            name: 'VF Enable & 1.0 s Init / VF MSE D0active',
+            description: 'Setting VF Enable instantiates NumVFs VFs within 1.0 s (Section 6.22.2); VF MSE enables VF BAR Memory Space (Table 7-4).',
+          },
+        ],
+        notes: 'Clearing VF Enable immediately destroys VF state and implicitly forces associated NVMe Secondary Controllers Offline.',
+        sourceCitation: 'PCI Express Base Specification, Revision 6.0, Section 5.10.1, 6.13, 6.22.2 & 9.3.3 (pp. 1450-1463)',
+      },
+    ],
+    sourceCitation: 'PCI Express Base Specification, Revision 6.0, Section 5.10.1, 6.22.2 & 9.3.3 (pp. 1450-1463)',
+  },
+  {
+    id: 'bus-ats-pri-to-iommu',
+    fromEntityId: 'pcie-ats-pri',
+    toEntityId: 'host-iommu',
+    plane: 'control-admin',
+    label: 'ATS Translation Req/Cpl, ATC Invalidate & PRI Page Req <-> IOMMU',
+    protocolLayers: ['MRd (AT=01b) / CplD', 'ATS Invalidate Req/Cpl Msg', 'PRI Page Req / PRG Resp Msg'],
+    interconnectType: 'PCIe 6.0 ATS & PRI Translation Protocol',
+    bandwidth: '32 GB/s – 128 GB/s',
+    lanesOrWidth: 'AT=01b + OHC-A1/A4 + DSV',
+    medium: 'serdes-lanes',
+    summary:
+      'Exchanges ATS Translation Requests (MRd AT=01b) / Completions, ATC Invalidation Request/Completion Messages, and PRI Page Request / PRG Response Messages with the Root Complex IOMMU.',
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: 'Section 2.2.4.1–2.2.4.2, Section 6.20 & Chapter 10 (10.2–10.4)',
+        requirementLevel: 'optional',
+        fieldsOrRegisters: [
+          {
+            name: 'ATS Translation Request (MRd AT=01b) & OHC-A1 NW',
+            description: 'Queries host-iommu Translation Agent on ATC miss; Flit Mode Translation Requests include OHC-A1 with NW (No Write) and optional PASID.',
+          },
+          {
+            name: 'ATS Invalidate & PRI Messages (Sections 10.3–10.4)',
+            description: 'Maintains ATC coherency on page unmap and faults missing pages via Page Request / PRG Response Messages (requiring DSV=1b in Flit Mode when Segment Captured is Set).',
+          },
+        ],
+        notes: 'OCP DSSD v2.8 PCI-28 mandates ATS support on datacenter NVMe SSDs.',
+        sourceCitation: 'PCI Express Base Specification, Revision 6.0, Section 2.2.4.1-2.2.4.2 (pp. 145-146), 6.20 (p. 791) & Sections 10.2-10.4 (pp. 1478-1513); OCP DSSD v2.8 PCI-28',
+      },
+    ],
+    sourceCitation: 'PCI Express Base Specification, Revision 6.0, Sections 2.2.4.2, 6.20 & 10.2-10.4 (pp. 145-146, 791, 1478-1513)',
+  },
+  {
+    id: 'bus-ats-pri-to-tl',
+    fromEntityId: 'pcie-ats-pri',
+    toEntityId: 'pcie-transaction-layer',
+    plane: 'in-band-data',
+    label: 'ATC Hit -> Translated Address (AT=10b) DMA TLPs',
+    protocolLayers: ['ATC Cached HPA', 'MRd64 / MWr64 (AT=10b)', 'AtomicOp (R=1,W=1,U=0)'],
+    interconnectType: 'Endpoint ATC-to-TLP Address Injection Pipe',
+    bandwidth: '128 GB/s',
+    lanesOrWidth: '64-bit Translated HPA + AT=10b',
+    medium: 'on-die-crossbar',
+    summary:
+      'Injects ATC-cached Translated Host Physical Addresses (marking TLP header AT=10b) into Transaction Layer DMA Read/Write/AtomicOp TLPs to bypass IOMMU walks.',
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: 'Section 2.2.4.1 (Figures 2-18 & 2-19), Section 6.15.2 & Section 10.2.1',
+        requirementLevel: 'optional',
+        fieldsOrRegisters: [
+          {
+            name: 'Translated Memory Request (AT=10b)',
+            offset: 'Flit DW3 Byte 15[1:0] (64b) / Non-Flit DW0 Byte 2[3:2]',
+            description: 'Tags DMA TLPs with AT=10b so Root Complex bypasses IOMMU lookup and ACS Direct Translated P2P can route peer DMAs directly.',
+          },
+        ],
+        notes: 'Translated Requests carrying PASID require both PASID Enable and Translated Requests with PASID Enable to be Set (Section 6.20.1).',
+        sourceCitation: 'PCI Express Base Specification, Revision 6.0, Section 2.2.4.1 (pp. 145-146), 6.15.2, 6.20.1 (p. 791) & Table 10-1 (p. 1480)',
+      },
+    ],
+    sourceCitation: 'PCI Express Base Specification, Revision 6.0, Section 2.2.4.1 (pp. 145-146) & Section 6.20.1 (p. 791)',
+  },
+  {
+    id: 'bus-pasid-to-tl',
+    fromEntityId: 'pcie-pasid',
+    toEntityId: 'pcie-transaction-layer',
+    plane: 'control-admin',
+    label: 'PASID 20-Bit Tag -> Flit OHC-A1/A4 or NFM End-End Prefix',
+    protocolLayers: ['OHC-A1 / OHC-A4 (Flit)', 'PASID TLP Prefix (NFM)', '20-bit PASID + PMR/ER'],
+    interconnectType: 'Endpoint TLP Header Prefix Injector',
+    bandwidth: '1-DW Per TLP',
+    lanesOrWidth: '20-bit PASID + PV/PMR/ER',
+    medium: 'on-die-crossbar',
+    summary:
+      'Attaches process-scoped 20-bit PASID, PV, PMR, and ER fields into Flit Mode OHC-A1/A4 headers or Non-Flit End-End PASID TLP Prefixes on permitted Memory and Message TLPs.',
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: 'Section 2.2.1.2 (Figures 2-7 & 2-10) & Section 6.20 (Figure 6-20, Table 6-15)',
+        requirementLevel: 'optional',
+        fieldsOrRegisters: [
+          {
+            name: 'OHC-A1 / OHC-A4 / PASID TLP Prefix',
+            size: '1 DW',
+            description: 'Permitted only on Memory/AtomicOp Requests, ATS Translation Requests, ATS Invalidation Requests, Page Requests, and PRG Responses.',
+          },
+        ],
+        notes: 'Must not emit PASID >= 2^(Max PASID Width) or emit any PASID while PASID Enable is Clear (Section 6.20.2.2).',
+        sourceCitation: 'PCI Express Base Specification, Revision 6.0, Section 2.2.1.2 (pp. 131-132) & Section 6.20 (pp. 791-795)',
+      },
+    ],
+    sourceCitation: 'PCI Express Base Specification, Revision 6.0, Section 2.2.1.2 (pp. 131-132) & Section 6.20 (pp. 791-795)',
+  },
+  {
+    id: 'bus-pasid-to-ats-pri',
+    fromEntityId: 'pcie-pasid',
+    toEntityId: 'pcie-ats-pri',
+    plane: 'control-admin',
+    label: 'PASID Process Context Qualification for ATC & PRI',
+    protocolLayers: ['20-bit PASID Context', 'ATS Translation / Invalidate', 'PRI Page Request / PRG'],
+    interconnectType: 'Endpoint PASID-to-ATC Context Bus',
+    bandwidth: '20-bit Context Tag',
+    lanesOrWidth: 'ReqID + PASID Tuple',
+    medium: 'on-die-crossbar',
+    summary:
+      'Qualifies Endpoint ATC lookups, ATS Translation/Invalidation exchanges, and PRI Page Request / PRG Response Messages with per-Function 20-bit PASID process context.',
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: 'Section 6.20 (6.20.1, 6.20.2.2) & Chapter 10 (10.3.8, 10.4.1.1, 10.4.2.2)',
+        requirementLevel: 'optional',
+        fieldsOrRegisters: [
+          {
+            name: 'ReqID + PASID Process Space Binding',
+            description: 'Each Function maintains an independent 20-bit PASID space; graceful PASID stop must satisfy Chapter 10 ATS/PRI invalidation and Stop Marker rules.',
+          },
+        ],
+        notes: 'Requires both PASID Enable and Translated Requests with PASID Enable to issue Translated DMAs tagged with PASID.',
+        sourceCitation: 'PCI Express Base Specification, Revision 6.0, Section 6.20 (pp. 791-793) & Sections 10.3.8, 10.4.1-10.4.2 (pp. 1505-1513)',
+      },
+    ],
+    sourceCitation: 'PCI Express Base Specification, Revision 6.0, Section 6.20 (pp. 791-793) & Section 10.4.1.1 (p. 1508)',
+  },
+  {
+    id: 'bus-switch-to-acs',
+    fromEntityId: 'pcie-switch-domain',
+    toEntityId: 'pcie-acs',
+    plane: 'security-crypto',
+    label: 'Switch DSP Ingress -> ACS Source / AT / P2P Policy Inspection',
+    protocolLayers: ['ACS ExtCap (Sec 7.7.11)', 'Table 6-11 (E / R / Vec)', 'ACS Enhanced Checks'],
+    interconnectType: 'Switch Downstream Port ACS Policy Pipeline',
+    bandwidth: '128 GB/s Line-Rate',
+    lanesOrWidth: 'Per-DSP Ingress Check',
+    medium: 'on-die-crossbar',
+    summary:
+      'Subjects every Upstream TLP arriving at a Switch Downstream Port to ACS Source Validation, Translation Blocking, Upstream Forwarding, and Table 6-11 P2P Redirect/Egress checks.',
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: 'Section 6.12.1.1, Section 6.12.3 (Table 6-11) & Section 6.12.4–6.12.5',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'Ingress Source Validation, Translation Blocking & Egress Vector',
+            description: 'Blocks spoofed Bus Numbers or disallowed AT!=00b Requests as ACS Violations (CA + AER ACS Violation + Target Abort) before P2P routing.',
+          },
+        ],
+        notes: 'ACS Direct Translated P2P allows AT=10b Translated P2P Memory Requests to route directly between Switch Downstream Ports without upstream redirect.',
+        sourceCitation: 'PCI Express Base Specification, Revision 6.0, Section 6.12.1.1, 6.12.3-6.12.5 (Table 6-11, pp. 752-759)',
+      },
+    ],
+    sourceCitation: 'PCI Express Base Specification, Revision 6.0, Section 6.12.1.1 & 6.12.3-6.12.5 (pp. 752-759)',
+  },
+  {
+    id: 'bus-acs-redirect-to-iommu',
+    fromEntityId: 'pcie-acs',
+    toEntityId: 'host-iommu',
+    plane: 'security-crypto',
+    label: 'ACS P2P Request / Completion Redirect Upstream -> RC IOMMU',
+    protocolLayers: ['ACS P2P Request Redirect (R=1b)', 'ACS P2P Cpl Redirect (RO=0b)', 'RC Validation / GPA->HPA'],
+    interconnectType: 'PCIe 6.0 ACS Upstream Redirect Path',
+    bandwidth: '128 GB/s',
+    lanesOrWidth: 'x16 PAM4 Upstream Redirect',
+    medium: 'serdes-lanes',
+    summary:
+      'Redirects peer-to-peer Requests (and RO=0b Completions) upstream from Switch Downstream Ports to Root Complex validation and IOMMU GPA->HPA translation before reflection or ACS Violation.',
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: 'Section 6.12.1.1, Section 6.12.3 (Table 6-11), Section 6.12.4 & Section 6.12.6',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'Redirected Request Validation & GPA Translation',
+            description:
+              'Forces VM-assigned Functions issuing Untranslated P2P Requests upstream to the host Translation Agent (IOMMU) so GPAs are translated to HPAs and access-checked before reflection.',
+          },
+        ],
+        notes: 'ACS P2P Completion Redirect routes RO=0b P2P Completions upstream to preserve PCIe ordering relative to redirected P2P Requests (Section 6.12.6).',
+        sourceCitation: 'PCI Express Base Specification, Revision 6.0, Section 6.12.1.1, 6.12.3, 6.12.4 & 6.12.6 (pp. 752-761)',
+      },
+    ],
+    sourceCitation: 'PCI Express Base Specification, Revision 6.0, Section 6.12.1.1, 6.12.3 & 6.12.6 (pp. 752-761)',
+  },
 ];

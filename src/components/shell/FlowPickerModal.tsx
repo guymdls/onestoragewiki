@@ -1,11 +1,203 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Check, GitBranch, Search, Sliders, X } from 'lucide-react';
-import { Flow } from '../../schema/atlas';
+import { BookOpen, Check, GitBranch, Layers, Search, Sliders, X } from 'lucide-react';
+import type { Entity, Flow } from '../../schema/atlas';
+
+export type FlowLayerChipId = 'App' | 'Virt' | 'Kernel' | 'HW' | 'Device';
+
+const LAYER_ORDER: FlowLayerChipId[] = ['App', 'Virt', 'Kernel', 'HW', 'Device'];
+
+const LAYER_CHIP_STYLES: Record<
+  FlowLayerChipId,
+  { badge: string; activeFilter: string; dot: string; title: string }
+> = {
+  App: {
+    badge:
+      'border-sky-500/35 bg-sky-500/10 text-sky-800 dark:border-sky-400/35 dark:bg-sky-500/15 dark:text-sky-200',
+    activeFilter: 'bg-sky-600 text-white border-sky-600',
+    dot: '#0284C7',
+    title: 'Touches Application / User-Space layer',
+  },
+  Virt: {
+    badge:
+      'border-violet-500/35 bg-violet-500/10 text-violet-800 dark:border-violet-400/35 dark:bg-violet-500/15 dark:text-violet-200',
+    activeFilter: 'bg-violet-600 text-white border-violet-600',
+    dot: '#7C3AED',
+    title: 'Touches Virtualization / Tenancy / SR-IOV / Containers layer',
+  },
+  Kernel: {
+    badge:
+      'border-cyan-500/35 bg-cyan-500/10 text-cyan-800 dark:border-cyan-400/35 dark:bg-cyan-500/15 dark:text-cyan-200',
+    activeFilter: 'bg-cyan-600 text-white border-cyan-600',
+    dot: '#0891B2',
+    title: 'Touches OS Kernel / Driver / Block layer',
+  },
+  HW: {
+    badge:
+      'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:bg-amber-500/15 dark:text-amber-200',
+    activeFilter: 'bg-amber-600 text-white border-amber-600',
+    dot: '#D97706',
+    title: 'Touches Host Hardware / CPU / DRAM / GPU / PCIe Fabric layer',
+  },
+  Device: {
+    badge:
+      'border-emerald-500/35 bg-emerald-500/10 text-emerald-800 dark:border-emerald-400/35 dark:bg-emerald-500/15 dark:text-emerald-200',
+    activeFilter: 'bg-emerald-600 text-white border-emerald-600',
+    dot: '#059669',
+    title: 'Touches Storage Device / NVMe / SSD / NAND / OOB / Security layer',
+  },
+};
+
+const ACRONYMS = new Set([
+  'os',
+  'io',
+  'pcie',
+  'nvme',
+  'ssd',
+  'soc',
+  'ftl',
+  'nand',
+  'ocp',
+  'dssd',
+  'hbf',
+  'oob',
+  'mi',
+  'vm',
+  'gpu',
+  'cpu',
+  'ai',
+  'fdp',
+  'spdm',
+  'tcg',
+  'sriov',
+  'iommu',
+]);
+
+function formatDomainTitle(slug: string): string {
+  return slug
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .map((tok) => {
+      const lower = tok.toLowerCase();
+      if (lower === 'pcie') return 'PCIe';
+      if (lower === 'nvme') return 'NVMe';
+      if (lower === 'sriov') return 'SR-IOV';
+      if (ACRONYMS.has(lower)) return lower.toUpperCase();
+      return tok.charAt(0).toUpperCase() + tok.slice(1);
+    })
+    .join(' ');
+}
+
+const VIRT_DIRECT_TOKEN_RE =
+  /\b(virtualization|virtualization-tier|guest[-_\s]?vm|guest[-_\s]?kernel|guest[-_\s]?virtio|guest[-_\s]?nvme|hypervisor|kvm|qemu|vmm|vhost|container|cgroup|linux[-_\s]+namespaces?|tenant|tenancy|bare[-_\s]?metal|sr[-_\s]?iov|sriov|sriov[-_\s]?vf[-_\s]?array|mig|vgpu|gpu[-_\s]?slice|gpu[-_\s]?tenancy|secondary[-_\s]?controller|vfio|vmx|ept|virt[-_\s]?mgmt|flex[-_\s]?resources|ats[-_\s]?pri|pcie[-_\s]?acs|pcie[-_\s]?pasid)\b/i;
+const VIRT_ICON_TYPES = new Set([
+  'vm',
+  'container',
+  'hypervisor',
+  'gpu-slice',
+  'sriov-vf-array',
+  'secondary-controller',
+]);
+const APP_TOKEN_RE =
+  /\b(software-tier|app|application|user[-_\s]?space|ai[-_\s]?framework|spdk|database[-_\s]?engine|workload|client[-_\s]?app)\b/i;
+const KERNEL_TOKEN_RE =
+  /\b(kernel|kernel-tier|os[-_\s]?kernel|vfs|page[-_\s]?cache|blk[-_\s]?mq|block[-_\s]?layer|nvme[-_\s]?driver|driver|vfio|dma[-_\s]?api|irq[-_\s]?msix|syscall)\b/i;
+const DEVICE_TOKEN_RE =
+  /\b(nvme|ssd|ftl|nand|flash|hbf|storage|l2p|ldpc|plp|oob|mctp|spdm|opal|tcg|dice|ocp|dssd|telemetry|endurance|reclaim|namespace|bar0|submission[-_\s]?queue|completion[-_\s]?queue|controller|media|die|base[-_\s]?die|tsv|ucie)\b/i;
+const HW_TOKEN_RE =
+  /\b(hardware-tier|cpu|core|dram|dimm|gpu|hbm|tensor|mmu|tlb|iommu|root[-_\s]?complex|host[-_\s]?bridge|dma[-_\s]?engine|pcie|switch|retimer|serdes|phy|slot|connector|bmc|compute|fabric)\b/i;
+
+function classifyEntityLayers(
+  entity: Entity,
+  entityById: Map<string, Entity>,
+): FlowLayerChipId[] {
+  const out = new Set<FlowLayerChipId>();
+
+  // Walk entity + its ancestor chain so classification derives 100% from layerKind, category, iconType & ancestors
+  const chain: Entity[] = [];
+  let cur: Entity | undefined = entity;
+  const seen = new Set<string>();
+  while (cur && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    chain.push(cur);
+    cur = cur.parentId ? entityById.get(cur.parentId) : undefined;
+  }
+
+  // 1. Virtualization / Tenancy tag: check explicit virtualization tier/icon on ancestors, or direct virt signals on the entity itself
+  const selfTokens = [
+    entity.category,
+    entity.iconType,
+    entity.visualArchetype,
+    entity.shortLabel,
+    entity.name,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const isDirectVirt =
+    VIRT_ICON_TYPES.has(entity.iconType.trim().toLowerCase()) ||
+    VIRT_DIRECT_TOKEN_RE.test(selfTokens);
+  const hasVirtAncestor = chain.some(
+    (node) =>
+      node.category.trim().toLowerCase() === 'virtualization-tier' ||
+      VIRT_ICON_TYPES.has(node.iconType.trim().toLowerCase()),
+  );
+  if (isDirectVirt || hasVirtAncestor) {
+    out.add('Virt');
+  }
+
+  // 2. Primary architectural layer (most specific entity first, then climbing ancestors)
+  for (const node of chain) {
+    const tokens = [
+      node.category,
+      node.iconType,
+      node.visualArchetype,
+      node.shortLabel,
+      node.name,
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    if (KERNEL_TOKEN_RE.test(tokens)) {
+      out.add('Kernel');
+      break;
+    }
+    if (APP_TOKEN_RE.test(tokens) && !KERNEL_TOKEN_RE.test(tokens)) {
+      out.add('App');
+      break;
+    }
+    if (
+      node.layerKind === 'protocol-plane' ||
+      node.layerKind === 'logical-plane' ||
+      node.layerKind === 'compliance-plane'
+    ) {
+      out.add('Device');
+      break;
+    }
+    if (node.layerKind === 'physical-interconnect') {
+      out.add('HW');
+      break;
+    }
+    if (HW_TOKEN_RE.test(tokens) && !DEVICE_TOKEN_RE.test(tokens)) {
+      out.add('HW');
+      break;
+    }
+    if (DEVICE_TOKEN_RE.test(tokens)) {
+      out.add('Device');
+      break;
+    }
+    if (node.layerKind === 'software-plane') {
+      out.add(out.has('Virt') ? 'Virt' : 'Kernel');
+      break;
+    }
+  }
+
+  return LAYER_ORDER.filter((l) => out.has(l));
+}
 
 export interface FlowPickerModalProps {
   isOpen: boolean;
   onClose: () => void;
   flows: Flow[];
+  entities?: Entity[];
   activeFlowId: string | null;
   compareFlowId?: string | null;
   mode?: 'primary' | 'compare';
@@ -16,6 +208,7 @@ export function FlowPickerModal({
   isOpen,
   onClose,
   flows,
+  entities = [],
   activeFlowId,
   compareFlowId,
   mode = 'primary',
@@ -23,12 +216,14 @@ export function FlowPickerModal({
 }: FlowPickerModalProps) {
   const [filterText, setFilterText] = useState('');
   const [selectedDomain, setSelectedDomain] = useState<string>('all');
+  const [selectedLayer, setSelectedLayer] = useState<FlowLayerChipId | 'all'>('all');
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (isOpen) {
       setFilterText('');
       setSelectedDomain('all');
+      setSelectedLayer('all');
       const timer = window.setTimeout(() => inputRef.current?.focus(), 20);
       return () => window.clearTimeout(timer);
     }
@@ -46,6 +241,56 @@ export function FlowPickerModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, onClose]);
 
+  const entityById = useMemo(
+    () => new Map(entities.map((e) => [e.id, e])),
+    [entities],
+  );
+
+  // Derive which architectural layers (App / Virt / Kernel / HW / Device) each flow touches
+  const layersByFlowId = useMemo(() => {
+    const map = new Map<string, FlowLayerChipId[]>();
+    if (entityById.size === 0) return map;
+
+    const entityLayerCache = new Map<string, FlowLayerChipId[]>();
+    const getEntityLayers = (eid: string): FlowLayerChipId[] => {
+      const cached = entityLayerCache.get(eid);
+      if (cached) return cached;
+      const ent = entityById.get(eid);
+      const res = ent ? classifyEntityLayers(ent, entityById) : [];
+      entityLayerCache.set(eid, res);
+      return res;
+    };
+
+    for (const flow of flows) {
+      const touched = new Set<FlowLayerChipId>();
+      for (const step of flow.steps) {
+        for (const l of getEntityLayers(step.focusEntityId)) touched.add(l);
+        for (const eid of step.activeEntityIds) {
+          for (const l of getEntityLayers(eid)) touched.add(l);
+        }
+        for (const patch of step.stateVisualPatches) {
+          for (const l of getEntityLayers(patch.targetEntityId)) touched.add(l);
+        }
+      }
+      map.set(
+        flow.id,
+        LAYER_ORDER.filter((l) => touched.has(l)),
+      );
+    }
+    return map;
+  }, [flows, entityById]);
+
+  const availableLayerCounts = useMemo(() => {
+    const counts = new Map<FlowLayerChipId, number>();
+    for (const flow of flows) {
+      if (mode === 'compare' && flow.id === activeFlowId) continue;
+      for (const l of layersByFlowId.get(flow.id) ?? []) {
+        counts.set(l, (counts.get(l) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [flows, layersByFlowId, mode, activeFlowId]);
+
   const domains = useMemo(() => {
     const set = new Set<string>();
     for (const flow of flows) {
@@ -61,12 +306,16 @@ export function FlowPickerModal({
     for (const flow of flows) {
       if (selectedDomain !== 'all' && flow.domain !== selectedDomain) continue;
       if (mode === 'compare' && flow.id === activeFlowId) continue;
+      const flowLayers = layersByFlowId.get(flow.id) ?? [];
+      if (selectedLayer !== 'all' && !flowLayers.includes(selectedLayer)) continue;
       if (q) {
         const match =
           flow.title.toLowerCase().includes(q) ||
           flow.domain.toLowerCase().includes(q) ||
+          formatDomainTitle(flow.domain).toLowerCase().includes(q) ||
           flow.summary.toLowerCase().includes(q) ||
-          flow.sourceCitation.toLowerCase().includes(q);
+          flow.sourceCitation.toLowerCase().includes(q) ||
+          flowLayers.some((l) => l.toLowerCase().includes(q));
         if (!match) continue;
       }
 
@@ -76,7 +325,7 @@ export function FlowPickerModal({
     }
 
     return Array.from(groups.entries()).sort(([a], [b]) => a.localeCompare(b));
-  }, [flows, filterText, selectedDomain, mode, activeFlowId]);
+  }, [flows, filterText, selectedDomain, selectedLayer, layersByFlowId, mode, activeFlowId]);
 
   if (!isOpen) return null;
 
@@ -84,7 +333,7 @@ export function FlowPickerModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-slate-950/55 px-4 pt-14 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-slate-950/55 px-4 pt-12 backdrop-blur-sm"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -100,12 +349,12 @@ export function FlowPickerModal({
             <GitBranch className="h-4 w-4 text-blue-600 dark:text-blue-400" />
             <div>
               <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                {mode === 'compare' ? 'Compare with Flow B' : 'Protocol & State Flows'}
+                {mode === 'compare' ? 'Compare with Flow B' : 'Protocol & Architecture Flows'}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {mode === 'compare'
                   ? 'Select a second flow to overlay A-only, B-only, and shared topology impacts.'
-                  : `${flows.length} interactive multi-step flows grouped by domain`}
+                  : `${flows.length} interactive multi-step flows grouped by domain & architectural layers`}
               </p>
             </div>
           </div>
@@ -134,7 +383,7 @@ export function FlowPickerModal({
           </div>
         </div>
 
-        {/* Search + Dynamic Domain Tabs */}
+        {/* Search + Dynamic Domain Tabs + Layer Chips */}
         <div className="space-y-2.5 border-b border-slate-200 bg-slate-50/70 px-5 py-3 dark:border-slate-800 dark:bg-slate-950/50">
           <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 dark:border-slate-700 dark:bg-slate-900">
             <Search className="h-3.5 w-3.5 text-slate-400" />
@@ -143,11 +392,22 @@ export function FlowPickerModal({
               type="text"
               value={filterText}
               onChange={(e) => setFilterText(e.target.value)}
-              placeholder="Filter flows by title, domain, summary, or citation..."
+              placeholder="Search flows by title, domain, layer (App, Virt, Kernel, HW, Device), or spec..."
               className="w-full bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100"
             />
+            {filterText && (
+              <button
+                type="button"
+                onClick={() => setFilterText('')}
+                aria-label="Clear flow search"
+                className="rounded p-0.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
           </div>
 
+          {/* Domain Filter Pills */}
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
@@ -171,14 +431,60 @@ export function FlowPickerModal({
                     : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
                 }`}
               >
-                {domain}
+                {formatDomainTitle(domain)}
               </button>
             ))}
           </div>
+
+          {/* Layer Filter Chips (App / Virt / Kernel / HW / Device) */}
+          {entityById.size > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                <Layers className="h-3 w-3" />
+                <span>Layers</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedLayer('all')}
+                className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
+                  selectedLayer === 'all'
+                    ? 'border-slate-800 bg-slate-800 text-white dark:border-slate-200 dark:bg-slate-200 dark:text-slate-900'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                }`}
+              >
+                Any
+              </button>
+              {LAYER_ORDER.map((layer) => {
+                const count = availableLayerCounts.get(layer) ?? 0;
+                const style = LAYER_CHIP_STYLES[layer];
+                const isActive = selectedLayer === layer;
+                return (
+                  <button
+                    key={layer}
+                    type="button"
+                    disabled={count === 0}
+                    onClick={() => setSelectedLayer(isActive ? 'all' : layer)}
+                    title={style.title}
+                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold transition-colors disabled:opacity-35 ${
+                      isActive ? style.activeFilter : style.badge
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{ backgroundColor: isActive ? '#FFFFFF' : style.dot }}
+                    />
+                    <span>{layer}</span>
+                    <span className="tabular-nums opacity-75">{count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Grouped Flows List */}
-        <div className="max-h-[58vh] space-y-5 overflow-y-auto p-5">
+        <div className="max-h-[56vh] space-y-5 overflow-y-auto p-5">
           {groupedFlows.length === 0 ? (
             <div className="py-10 text-center text-sm text-slate-500 dark:text-slate-400">
               No flows match the current filter.
@@ -188,20 +494,22 @@ export function FlowPickerModal({
               <div key={domain} className="space-y-2">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-1 dark:border-slate-800">
                   <span className="font-display text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    {domain}
+                    {formatDomainTitle(domain)}
                   </span>
                   <span className="font-mono text-[11px] tabular-nums text-slate-400">
-                    {domainFlows.length}
+                    {domainFlows.length} {domainFlows.length === 1 ? 'flow' : 'flows'}
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   {domainFlows.map((flow) => {
                     const isSelected = selectedId === flow.id;
+                    const flowLayers = layersByFlowId.get(flow.id) ?? [];
                     return (
                       <button
                         key={flow.id}
                         type="button"
+                        data-flow-card-id={flow.id}
                         onClick={() => {
                           onSelectFlow(flow.id);
                           onClose();
@@ -224,11 +532,39 @@ export function FlowPickerModal({
                           <p className="mt-1 line-clamp-2 text-xs text-slate-600 dark:text-slate-300">
                             {flow.summary}
                           </p>
+
+                          {/* Layer Chips touched by this flow */}
+                          {flowLayers.length > 0 && (
+                            <div
+                              data-flow-layers={flowLayers.join(',')}
+                              className="mt-2 flex flex-wrap items-center gap-1"
+                            >
+                              {flowLayers.map((layer) => {
+                                const style = LAYER_CHIP_STYLES[layer];
+                                return (
+                                  <span
+                                    key={layer}
+                                    title={style.title}
+                                    className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${style.badge}`}
+                                  >
+                                    <span
+                                      aria-hidden="true"
+                                      className="h-1.5 w-1.5 rounded-full"
+                                      style={{ backgroundColor: style.dot }}
+                                    />
+                                    <span>{layer}</span>
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
 
-                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 text-[10px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 text-[10px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
                           <div className="flex items-center gap-2 font-mono tabular-nums">
-                            <span>{flow.steps.length} steps</span>
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                              {flow.steps.length} steps
+                            </span>
                             {flow.parameters.length > 0 && (
                               <span className="inline-flex items-center gap-1">
                                 <Sliders className="h-2.5 w-2.5" />
@@ -238,7 +574,7 @@ export function FlowPickerModal({
                           </div>
 
                           <span
-                            className="inline-flex max-w-[180px] items-center gap-1 truncate font-mono"
+                            className="inline-flex max-w-[175px] items-center gap-1 truncate font-mono"
                             title={flow.sourceCitation}
                           >
                             <BookOpen className="h-2.5 w-2.5 shrink-0" />

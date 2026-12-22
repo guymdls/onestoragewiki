@@ -45,7 +45,7 @@ interface LevelOption {
   description: string;
 }
 
-const LEVEL_OPTIONS: LevelOption[] = [
+const ROOT_LEVEL_OPTIONS: LevelOption[] = [
   {
     id: 'macro',
     code: 'L1',
@@ -68,6 +68,24 @@ const LEVEL_OPTIONS: LevelOption[] = [
       'L3 · Deep Silicon — Nested sub-zones, queues, registers, tables & silicon dies',
   },
 ];
+
+function getDepthLevelMeta(levelNum: number): { code: string; label: string } {
+  if (levelNum <= 1) return { code: 'L1', label: 'System' };
+  if (levelNum === 2) return { code: 'L2', label: 'Board' };
+  if (levelNum === 3) return { code: 'L3', label: 'Subsystem' };
+  if (levelNum === 4) return { code: 'L4', label: 'Silicon' };
+  return { code: `L${levelNum}`, label: 'Deep' };
+}
+
+interface DepthStepItem {
+  key: string;
+  levelNum: number;
+  code: string;
+  label: string;
+  title: string;
+  isActive: boolean;
+  onClick: () => void;
+}
 
 export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
   entities,
@@ -102,6 +120,166 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
     return { entityById: byId, childCountById: counts };
   }, [entities]);
   const busById = useMemo(() => new Map(buses.map((b) => [b.id, b])), [buses]);
+
+  // Ancestor chain from root-level domain down to `zoomEntityId` for arbitrary-depth L1..Ln navigation
+  const ancestorChain = useMemo(() => {
+    if (zoomEntityId === null) return [] as Entity[];
+    const chain: Entity[] = [];
+    const seen = new Set<string>();
+    let cur: string | null = zoomEntityId;
+    while (cur !== null && !seen.has(cur)) {
+      const ent = entityById.get(cur);
+      if (!ent) break;
+      seen.add(cur);
+      chain.unshift(ent);
+      cur = ent.parentId;
+    }
+    return chain;
+  }, [zoomEntityId, entityById]);
+
+  const currentDepth = ancestorChain.length;
+  const currentLevelNum = currentDepth + 1;
+
+  const [depthOverflowOpen, setDepthOverflowOpen] = useState(false);
+  const depthOverflowRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setDepthOverflowOpen(false);
+  }, [zoomEntityId]);
+
+  useEffect(() => {
+    if (!depthOverflowOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (depthOverflowRef.current && !depthOverflowRef.current.contains(e.target as Node)) {
+        setDepthOverflowOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDepthOverflowOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [depthOverflowOpen]);
+
+  const { visibleDepthSteps, collapsedDepthSteps } = useMemo(() => {
+    if (currentDepth === 0) {
+      const steps: DepthStepItem[] = ROOT_LEVEL_OPTIONS.map((opt, idx) => ({
+        key: opt.id,
+        levelNum: idx + 1,
+        code: opt.code,
+        label: opt.label,
+        title: opt.description,
+        isActive: effectiveMode === opt.id,
+        onClick: () => onSelectLevel(opt.id),
+      }));
+      return { visibleDepthSteps: steps, collapsedDepthSteps: [] as DepthStepItem[] };
+    }
+
+    const totalLevels = Math.max(3, currentLevelNum);
+    const allSteps: DepthStepItem[] = [];
+
+    for (let lvl = 1; lvl <= totalLevels; lvl++) {
+      const meta = getDepthLevelMeta(lvl);
+      if (lvl === 1) {
+        allSteps.push({
+          key: 'depth-1',
+          levelNum: 1,
+          code: meta.code,
+          label: meta.label,
+          title: 'L1 · System Overview — jump up to top-level system map',
+          isActive: false,
+          onClick: () => onSelectLevel('macro'),
+        });
+        continue;
+      }
+
+      if (lvl === 2) {
+        const ent = ancestorChain[0];
+        const isCurrent = currentDepth === 1;
+        allSteps.push({
+          key: 'depth-2',
+          levelNum: 2,
+          code: meta.code,
+          label: meta.label,
+          title: isCurrent
+            ? `L2 · Board: ${ent?.name ?? 'Current Board'}`
+            : `Jump up to L2 · Board: ${ent?.name ?? 'Board'}`,
+          isActive: isCurrent && effectiveMode === 'overview',
+          onClick: () => {
+            if (isCurrent) {
+              onSelectLevel('overview');
+            } else if (ent) {
+              onNavigateToEntity(ent.id);
+            }
+          },
+        });
+        continue;
+      }
+
+      if (lvl === 3) {
+        const ent = ancestorChain[1];
+        const isAtDepth1 = currentDepth === 1;
+        const isCurrent = currentDepth === 2;
+        allSteps.push({
+          key: 'depth-3',
+          levelNum: 3,
+          code: meta.code,
+          label: meta.label,
+          title: isAtDepth1
+            ? `L3 · Subsystem — expand deeper inside ${ancestorChain[0]?.name ?? 'Board'}`
+            : isCurrent
+              ? `L3 · Subsystem: ${ent?.name ?? 'Current Subsystem'}`
+              : `Jump up to L3 · Subsystem: ${ent?.name ?? 'Subsystem'}`,
+          isActive: (isAtDepth1 && effectiveMode === 'detailed') || isCurrent,
+          onClick: () => {
+            if (isAtDepth1 || isCurrent) {
+              onSelectLevel('detailed');
+            } else if (ent) {
+              onNavigateToEntity(ent.id);
+            }
+          },
+        });
+        continue;
+      }
+
+      // L4+ arbitrary depth derived directly from ancestor chain
+      const ent = ancestorChain[lvl - 2];
+      const isCurrent = lvl === currentLevelNum;
+      allSteps.push({
+        key: `depth-${lvl}`,
+        levelNum: lvl,
+        code: meta.code,
+        label: meta.label,
+        title: isCurrent
+          ? `${meta.code} · ${meta.label}: ${ent?.name ?? 'Current View'}`
+          : `Jump up to ${meta.code} · ${meta.label}: ${ent?.name ?? meta.label}`,
+        isActive: isCurrent,
+        onClick: () => {
+          if (!isCurrent && ent) {
+            onNavigateToEntity(ent.id);
+          }
+        },
+      });
+    }
+
+    // Keep switcher compact even at very deep hierarchies (L6+): collapse middle steps into a clickable popover
+    if (allSteps.length > 5) {
+      return {
+        visibleDepthSteps: [
+          allSteps[0],
+          allSteps[1],
+          allSteps[allSteps.length - 2],
+          allSteps[allSteps.length - 1],
+        ],
+        collapsedDepthSteps: allSteps.slice(2, allSteps.length - 2),
+      };
+    }
+    return { visibleDepthSteps: allSteps, collapsedDepthSteps: [] as DepthStepItem[] };
+  }, [currentDepth, currentLevelNum, effectiveMode, ancestorChain, onSelectLevel, onNavigateToEntity]);
 
   // Dynamic L1 Quick-Jump chips: physical root assemblies (elevationTier === 0, parentId === null)
   const physicalRootAssemblies = useMemo(() => {
@@ -172,7 +350,7 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
     );
     const pool = drillable.length >= 2 ? drillable : sorted;
 
-    const MAX_INLINE_SIBLINGS = 5;
+    const MAX_INLINE_SIBLINGS = visibleDepthSteps.length >= 4 ? 4 : 5;
     let inline: Entity[];
     let overflow: Entity[];
     if (pool.length <= MAX_INLINE_SIBLINGS) {
@@ -202,7 +380,7 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
       inlineSiblings: inline,
       overflowSiblings: overflow,
     };
-  }, [entities, zoomEntityId, entityById, childCountById]);
+  }, [entities, zoomEntityId, entityById, childCountById, visibleDepthSteps.length]);
 
   const packetStatus = useMemo(() => {
     if (!activeStep) return null;
@@ -247,48 +425,101 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
       onPointerDown={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
     >
-      {/* Crisp Compact Segmented L1 System | L2 Board | L3 Silicon Switcher */}
+      {/* Crisp Compact Arbitrary-Depth Level Switcher (L1 System | L2 Board | L3 Subsystem | L4+ Silicon/Deep) */}
       <div
         role="group"
         aria-label="Semantic abstraction level"
+        data-level-depth={currentLevelNum}
         className="pointer-events-auto inline-flex shrink-0 items-center gap-0.5 rounded-xl border p-1 shadow-md backdrop-blur-md"
         style={glassStyle}
       >
-        {LEVEL_OPTIONS.map((opt) => {
-          const isActive = effectiveMode === opt.id;
-          const jumpsToRoot = opt.id === 'macro' && zoomEntityId !== null;
+        {visibleDepthSteps.map((step, idx) => {
+          const insertEllipsisBefore = collapsedDepthSteps.length > 0 && idx === 2;
+          const compactInactiveOnMobile =
+            !step.isActive && (visibleDepthSteps.length >= 4 || zoomEntityId !== null);
           return (
-            <button
-              key={opt.id}
-              type="button"
-              aria-pressed={isActive}
-              title={
-                jumpsToRoot
-                  ? `${opt.description} — click to jump up to top-level L1 System map`
-                  : opt.description
-              }
-              onClick={() => onSelectLevel(opt.id)}
-              className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11.5px] font-semibold transition-all ${
-                isActive
-                  ? 'bg-[#0284C7] text-white shadow-sm'
-                  : isDark
-                    ? 'text-slate-300 hover:bg-white/10 hover:text-white'
-                    : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'
-              }`}
-            >
-              <span
-                className={`rounded px-1 py-0.5 font-mono text-[9.5px] font-bold leading-none tracking-tight ${
-                  isActive
-                    ? 'bg-white/20 text-white'
+            <React.Fragment key={step.key}>
+              {insertEllipsisBefore && (
+                <div ref={depthOverflowRef} className="relative inline-flex shrink-0">
+                  <button
+                    type="button"
+                    aria-expanded={depthOverflowOpen}
+                    aria-haspopup="menu"
+                    title={`Show ${collapsedDepthSteps.length} intermediate hierarchy ${collapsedDepthSteps.length === 1 ? 'level' : 'levels'}`}
+                    onClick={() => setDepthOverflowOpen((open) => !open)}
+                    className={`inline-flex items-center rounded-lg px-1.5 py-1 font-mono text-[10.5px] font-bold transition ${
+                      isDark
+                        ? 'text-slate-300 hover:bg-white/10 hover:text-white'
+                        : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'
+                    }`}
+                  >
+                    …
+                  </button>
+                  {depthOverflowOpen && (
+                    <div
+                      role="menu"
+                      className="absolute left-0 top-full z-40 mt-1.5 flex min-w-[168px] flex-col gap-0.5 rounded-xl border p-1 shadow-xl backdrop-blur-md"
+                      style={glassStyle}
+                    >
+                      {collapsedDepthSteps.map((mid) => (
+                        <button
+                          key={mid.key}
+                          type="button"
+                          role="menuitem"
+                          title={mid.title}
+                          onClick={() => {
+                            setDepthOverflowOpen(false);
+                            mid.onClick();
+                          }}
+                          className={`flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold transition ${
+                            isDark
+                              ? 'text-slate-200 hover:bg-white/10 hover:text-white'
+                              : 'text-slate-700 hover:bg-slate-900/5 hover:text-slate-900'
+                          }`}
+                        >
+                          <span
+                            className={`rounded px-1 py-0.5 font-mono text-[9px] font-bold ${
+                              isDark ? 'bg-slate-800 text-sky-300' : 'bg-slate-200 text-slate-700'
+                            }`}
+                          >
+                            {mid.code}
+                          </span>
+                          <span className="truncate">{mid.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+              <button
+                type="button"
+                aria-pressed={step.isActive}
+                title={step.title}
+                onClick={step.onClick}
+                className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11.5px] font-semibold transition-all ${
+                  step.isActive
+                    ? 'bg-[#0284C7] text-white shadow-sm'
                     : isDark
-                      ? 'bg-slate-800 text-sky-300'
-                      : 'bg-slate-200/85 text-slate-700'
+                      ? 'text-slate-300 hover:bg-white/10 hover:text-white'
+                      : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'
                 }`}
               >
-                {opt.code}
-              </span>
-              <span>{opt.label}</span>
-            </button>
+                <span
+                  className={`rounded px-1 py-0.5 font-mono text-[9.5px] font-bold leading-none tracking-tight ${
+                    step.isActive
+                      ? 'bg-white/20 text-white'
+                      : isDark
+                        ? 'bg-slate-800 text-sky-300'
+                        : 'bg-slate-200/85 text-slate-700'
+                  }`}
+                >
+                  {step.code}
+                </span>
+                <span className={compactInactiveOnMobile ? 'hidden sm:inline' : undefined}>
+                  {step.label}
+                </span>
+              </button>
+            </React.Fragment>
           );
         })}
       </div>
@@ -412,7 +643,11 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
               <div
                 role="group"
                 aria-label="Switch sibling board"
-                className="hidden min-w-0 max-w-[min(680px,calc(100vw-660px))] flex-nowrap items-center gap-0.5 overflow-x-auto md:inline-flex"
+                className={`hidden min-w-0 flex-nowrap items-center gap-0.5 overflow-x-auto md:inline-flex ${
+                  visibleDepthSteps.length >= 4
+                    ? 'max-w-[min(560px,calc(100vw-740px))]'
+                    : 'max-w-[min(680px,calc(100vw-660px))]'
+                }`}
               >
                 {inlineSiblings.map((sib) => {
                   const isCurrent = sib.id === zoomEntityId;

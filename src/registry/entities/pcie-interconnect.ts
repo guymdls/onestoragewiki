@@ -860,11 +860,11 @@ export const entities: Entity[] = [
     planeTags: ['in-band-data', 'control-admin', 'security-crypto'],
     parentId: 'pcie-endpoint-interface',
     zoneColor: '#2563eb',
-    iconType: 'git-branch',
+    iconType: 'sriov-vf-array',
     summary:
       'Hardware SR-IOV PF0 + VF1..VF64 demultiplexer mapping ARI Requester IDs and strided VF BAR0 doorbell apertures to NVMe Primary/Secondary controllers',
     deepDetails:
-      'Governed by the SR-IOV Extended Capability (ID 0010h, Ver 1h) in PF0 Type 0 Configuration Space. Programs TotalVFs/InitialVFs (up to 64 VFs), NumVFs (+10h), System Page Size (+20h), and VF BAR0/BAR1 (+24h/+28h), allocating each VFv an isolated MMIO aperture at VFBAR0 + (v - 1) * ApertureSize and an ARI 8-bit Function ID (First VF Offset + (v - 1) * VF Stride). Pairs directly with NVMe Virtualization Management (Admin Opcode 1Ch, Identify CNS 15h Secondary Controller List) to assign Flexible Resources—Virtual Queues (VQ) and Virtual Interrupts (VI)—before transitioning Secondary Controllers Online.',
+      'Governed by the SR-IOV Extended Capability (ID 0010h, Section 9.3.3) in PF0 Type 0 Configuration Space. Programs TotalVFs/InitialVFs (+0Eh/+0Ch), NumVFs (+10h), System Page Size (+20h), and VF BAR0..VF BAR5 (+24h..+38h), allocating each VFv an isolated MMIO aperture and an ARI 8-bit Function ID (First VF Offset +14h and VF Stride +16h). Pairs directly with NVMe Virtualization Enhancements (Admin Opcode 1Ch Section 5.3.6, Identify CNS 15h Secondary Controller List Section 5.2.14.3.2) to assign Flexible Resources—Virtual Queues (VQ) and Virtual Interrupts (VI)—before VF FLR and transitioning Secondary Controllers Online.',
     visualArchetype: 'switch-fabric',
     specs: [
       { label: 'ExtCap ID', value: '0010h (SR-IOV v1 · ARI Hierarchy)' },
@@ -961,24 +961,24 @@ export const entities: Entity[] = [
       },
       {
         specName: 'NVM Express Base Specification, Revision 2.4',
-        sectionRef: 'Section 5.2.31 Virtualization Management (Opcode 1Ch) & Section 8.2.4',
+        sectionRef: 'Section 5.3.6 Virtualization Management (Opcode 1Ch) & Section 8.2.7',
         requirementLevel: 'optional',
         fieldsOrRegisters: [
           {
-            name: 'Virtualization Management CDW10 (ACT / RT / CNTLID)',
-            bits: '31:0',
+            name: 'Virtualization Management CDW10 (CNTLID / RT / ACT)',
+            bits: '31:16 / 10:8 / 3:0',
             description:
-              'ACT=001b Primary Flexible Alloc, 011b/111b Secondary VQ/VI Assignment, 1000b/1001b Secondary Offline/Online.',
+              'ACT=1h Primary Flexible Alloc, 7h Secondary Offline, 8h Secondary VQ/VI Assign, 9h Secondary Online; RT=000b VQ, 001b VI.',
           },
         ],
         notes:
-          'Secondary controllers bound to VFs remain Offline until PF0 assigns VQ/VI resources and enables Online state.',
+          'Secondary controllers bound to VFs remain Offline until PF0 assigns VQ/VI resources, runs VF FLR, and enables Online state.',
         sourceCitation:
-          'NVM Express Base Specification, Revision 2.4, Section 5.2.31 & 8.2.4, pp. 549-552, 770-771',
+          'NVM Express Base Specification, Revision 2.4, Section 5.3.6 (pp. 530-532) & Section 8.2.7 (pp. 750-754)',
       },
     ],
     sourceCitation:
-      'PCI Express Base Specification, Revision 6.0, Section 9.3.3, pp. 1450-1463; NVM Express Base Specification, Revision 2.4, Section 8.2.4, pp. 770-771',
+      'PCI Express Base Specification, Revision 6.0, Section 9.3.3 (pp. 1450-1463); NVM Express Base Specification, Revision 2.4, Section 8.2.7 (pp. 750-754)',
   },
   {
     id: 'pcie-config-space',
@@ -2367,5 +2367,582 @@ export const entities: Entity[] = [
     ],
     sourceCitation:
       'PCI Express Base Specification, Revision 6.0, Section 6.33 & 7.9.26, pp. 862-863, 881-883, 1303-1312',
+  },
+  {
+    id: 'pcie-sriov-capability',
+    name: 'SR-IOV Extended Capability Structure (ExtCap 0010h)',
+    shortLabel: 'SR-IOV ExtCap',
+    category: 'register-space',
+    planeTags: ['control-admin'],
+    parentId: 'pcie-sriov-vf-array',
+    zoneColor: '#4f46e5',
+    iconType: 'sliders',
+    summary:
+      'PF Type 0 SR-IOV Extended Capability (Section 9.3.3) governing VF Enable, VF MSE, TotalVFs, NumVFs, First VF Offset, VF Stride, Page Sizes, and VF BAR0..5.',
+    deepDetails:
+      'Located exclusively in a Physical Function Type 0 Extended Configuration Space (Section 9.3.3, pp. 1450–1463). Exposes SR-IOV Capabilities (+04h), SR-IOV Control (+08h: VF Enable, VF MSE, ARI Capable Hierarchy, VF 10-Bit/14-Bit Tag Requester Enables), SR-IOV Status (+0Ah), InitialVFs (+0Ch), TotalVFs (+0Eh), NumVFs (+10h), Function Dependency Link (+12h), First VF Offset (+14h), VF Stride (+16h), VF Device ID (+1Ah), Supported/System Page Sizes (+1Ch/+20h), and VF BAR0..VF BAR5 (+24h..+38h). Per Section 6.22.2 and Section 5.10.1, after software sets VF Enable, VF internal initialization must complete within 1.0 s (or upon responding without RRS / sending FRS), and VFs enter D0active once VF Bus Master Enable or SR-IOV VF MSE is set (VF Command MSE/IOSE bits are ROZ per Table 7-4). Enabling ARI Forwarding (Device Control 2 bit 5 in the upstream Downstream Port, Section 6.13 / Table 7-34) expands each bus from 8 to 256 Functions.',
+    layerKind: 'physical-interconnect',
+    elevationTier: 0,
+    visualArchetype: 'register-bank',
+    specs: [
+      { label: 'ExtCap ID', value: '0010h (PF Type 0 · Offsets 00h–3Ch)' },
+      { label: 'VF Counts', value: 'InitialVFs +0Ch · TotalVFs +0Eh · NumVFs +10h' },
+      { label: 'RID Stride', value: 'First VF Offset +14h · VF Stride +16h (ARI)' },
+      { label: 'VF BAR Map', value: 'Sys Page +20h · VF BAR0..5 (+24h..38h)' },
+    ],
+    defaultStateVisual: {
+      kind: 'BitfieldStrip',
+      title: 'SR-IOV Extended Capability Key Control & VF Count Registers (Section 9.3.3)',
+      subtitle: 'SR-IOV Control (+08h[15:0]) | TotalVFs (+0Eh) | NumVFs (+10h) | First VF Offset (+14h)',
+      bitWidth: 64,
+      fields: [
+        {
+          id: 'sriov-vfe',
+          name: 'VF Enable (+08h[0])',
+          msb: 0,
+          lsb: 0,
+          valueHex: '0x1',
+          valueBin: '1',
+          description:
+            'SR-IOV Control[0] (Section 9.3.3.3.1): Set to instantiate NumVFs VFs (1.0 s init window per Section 6.22.2); clearing destroys VF context.',
+          enumOptions: [
+            { label: 'VFs Disabled', value: '0', hex: '0x0', notes: 'Allows programming NumVFs (+10h)' },
+            { label: 'VFs Enabled', value: '1', hex: '0x1', notes: 'Instantiates VF1..NumVFs in fabric' },
+          ],
+        },
+        {
+          id: 'sriov-ctl-rsvd1',
+          name: 'Ctrl[2:1]',
+          msb: 2,
+          lsb: 1,
+          valueHex: '0x0',
+          valueBin: '00',
+          description: 'SR-IOV Control (+08h) bits [2:1] (Section 9.3.3.3, Table 9-4).',
+        },
+        {
+          id: 'sriov-vf-mse',
+          name: 'VF MSE (+08h[3])',
+          msb: 3,
+          lsb: 3,
+          valueHex: '0x1',
+          valueBin: '1',
+          description:
+            'SR-IOV Control[3]: Controls Memory Space Enable across enabled VFs (VF Command MSE bit is ROZ per Section 7.5.1.1.3 Table 7-4).',
+        },
+        {
+          id: 'sriov-ari',
+          name: 'ARI Hier (+08h[4])',
+          msb: 4,
+          lsb: 4,
+          valueHex: '0x1',
+          valueBin: '1',
+          description:
+            'SR-IOV Control[4]: ARI Capable Hierarchy enabling 8-bit Function Numbers (0..255 per bus, Section 6.13) with upstream ARI Forwarding Enable.',
+        },
+        {
+          id: 'sriov-ctl-rsvd2',
+          name: 'VF 10b Tag (+08h[5])',
+          msb: 5,
+          lsb: 5,
+          valueHex: '0x0',
+          valueBin: '0',
+          description:
+            'SR-IOV Control[5]: VF 10-Bit Tag Requester Enable (governs VF DevCtl2[12] per Section 7.5.3.16 Table 7-34). Must be Clear (0b) whenever VF 14-Bit Tag Requester Enable (+08h[6]) is Set (PCIe 6.0 Section 9.3.3.3 Table 9-4, p. 1455).',
+        },
+        {
+          id: 'sriov-vf-14btag',
+          name: 'VF 14b Tag (+08h[6])',
+          msb: 6,
+          lsb: 6,
+          valueHex: '0x1',
+          valueBin: '1',
+          description:
+            'SR-IOV Control[6]: VF 14-Bit Tag Requester Enable for Flit Mode high-concurrency DMA (mutually exclusive with VF 10-Bit Tag Requester Enable at bit 5 per Section 9.3.3.3 Table 9-4).',
+        },
+        {
+          id: 'sriov-ctl-hi',
+          name: 'Ctrl[15:7]',
+          msb: 15,
+          lsb: 7,
+          valueHex: '0x000',
+          description: 'Upper SR-IOV Control (+08h) bits [15:7] (Section 9.3.3.3, Table 9-4).',
+        },
+        {
+          id: 'sriov-totalvfs',
+          name: 'TotalVFs (+0Eh)',
+          msb: 31,
+          lsb: 16,
+          valueHex: '0x0040',
+          description: 'TotalVFs (16-bit RO, Offset 0Eh, Section 9.3.3.6): Maximum number of VFs supported by PF0 (0040h = 64 VFs).',
+        },
+        {
+          id: 'sriov-numvfs',
+          name: 'NumVFs (+10h)',
+          msb: 47,
+          lsb: 32,
+          valueHex: '0x0004',
+          description:
+            'NumVFs (16-bit RW, Offset 10h, Section 9.3.3.7): Number of VFs made visible when VF Enable=1b (written only while VF Enable=0b).',
+        },
+        {
+          id: 'sriov-first-vf-offset',
+          name: 'First VF Off (+14h)',
+          msb: 63,
+          lsb: 48,
+          valueHex: '0x0001',
+          description:
+            'First VF Offset (16-bit RO, Offset 14h, Section 9.3.3.9): Routing ID delta from PF0 to VF1 (paired with VF Stride at Offset 16h, Section 9.3.3.10).',
+        },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: 'Section 9.3.3 (9.3.3.1–9.3.3.15, Tables 9-1..9-8) & Sections 5.10, 6.13, 6.22.2, 7.5',
+        requirementLevel: 'optional',
+        fieldsOrRegisters: [
+          {
+            name: 'SR-IOV Header / Capabilities / Control / Status',
+            offset: '00h / 04h / 08h / 0Ah',
+            description:
+              'ExtCap ID 0010h (9.3.3.1), Capabilities (9.3.3.2: ARI Preserved, VF Larger-Tag Support), Control (9.3.3.3: VF Enable, VF MSE), Status (9.3.3.4).',
+          },
+          {
+            name: 'InitialVFs / TotalVFs / NumVFs / FDL',
+            offset: '0Ch / 0Eh / 10h / 12h',
+            size: '2 B each',
+            description: 'Advertises max/initial VF capacity and programs active NumVFs while VF Enable is Clear (Sections 9.3.3.5–9.3.3.8).',
+          },
+          {
+            name: 'First VF Offset / VF Stride / VF Device ID',
+            offset: '14h / 16h / 1Ah',
+            size: '2 B each',
+            description: 'Defines VF Routing ID algorithm (Table 9-1, p. 1447) and shared VF Device ID (Sections 9.3.3.9–9.3.3.11).',
+          },
+          {
+            name: 'Supported Page Sizes / System Page Size / VF BAR0..5',
+            offset: '1Ch / 20h / 24h..38h',
+            description: 'Aligns per-VF BAR apertures to host OS/hypervisor page granularity (Sections 9.3.3.12–9.3.3.14).',
+          },
+          {
+            name: 'ARI Forwarding Enable & VF Command ROZ Rules',
+            offset: 'Upstream DevCtl2 +28h[5] / VF Cmd +04h[1:0]',
+            description:
+              'Upstream Downstream Port enables 256-Function ARI routing (Table 7-34); VF Command MSE/IOSE are ROZ (Table 7-4) and controlled by PF VF MSE.',
+          },
+        ],
+        notes:
+          'PF D3hot->D0 transition with No_Soft_Reset Clear resets VF Enable and destroys VF state (Section 5.10.2); Phantom Functions and BIST are prohibited while VF Enable is Set.',
+        sourceCitation:
+          'PCI Express Base Specification, Revision 6.0, Section 5.10.1-5.10.2, 6.13, 6.22.2, 7.5.1.1.3, 7.5.3.16 & 9.3.3 (pp. 1447, 1450-1463)',
+      },
+      {
+        specName: 'OCP Datacenter NVMe SSD Specification v2.8',
+        sectionRef: 'Section 5 PCI-22 & PCI-25',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'PCI-22 / PCI-25 (SR-IOV PF & VF Rules)',
+            description:
+              'Sum of Memory BAR sizes for a PF without CMB/PMR <= 1 MiB (PCI-22); Device Serial Number Extended Capability supported on PFs and excluded on VFs (PCI-25).',
+          },
+        ],
+        notes: 'Ensures predictable MMIO aperture sizing and consistent device serial number reporting across PF/VF hierarchies.',
+        sourceCitation: 'OCP Datacenter NVMe SSD Specification v2.8, Section 5 (PCI-22, PCI-25)',
+      },
+    ],
+    sourceCitation:
+      'PCI Express Base Specification, Revision 6.0, Section 5.10, 6.13, 6.22.2, 7.5 & 9.3.3 (pp. 1447, 1450-1463); OCP DSSD v2.8 Section 5 (PCI-22, PCI-25)',
+  },
+  {
+    id: 'pcie-ats-pri',
+    name: 'PCIe Address Translation Services (ATS / ATC) & PRI',
+    shortLabel: 'ATS / ATC & PRI',
+    category: 'translation-cache',
+    planeTags: ['in-band-data', 'control-admin'],
+    parentId: 'pcie-endpoint-interface',
+    zoneColor: '#0891b2',
+    iconType: 'table',
+    summary:
+      'Endpoint Address Translation Cache (ATC) issuing ATS Translation Requests (AT=01b), Translated DMAs (AT=10b), ATC Invalidations, and PRI Page Requests.',
+    deepDetails:
+      'Implements PCIe 6.0 Chapter 10 Address Translation Services (Section 10.2–10.3 & 10.5.1) and Page Request Services (Section 10.4 & 10.5.2), mandated for datacenter NVMe SSDs by OCP DSSD v2.8 PCI-28. When an Endpoint misses in its local Address Translation Cache (ATC), it issues an ATS Translation Request (Memory Read with AT=01b per Section 6.20, p. 791; using Flit OHC-A1 NW bit per Table 2-6 / Figure 2-7, pp. 131–132) to the Root Complex Translation Agent (`host-iommu`) and caches the returned Translated HPA. Subsequent DMA Memory Reads/Writes carry AT=10b (located in DW0 Byte 2[3:2] in Non-Flit Mode or DW3 Byte 15[1:0] / DW2 Byte 11[1:0] in Flit Mode per Figures 2-16..2-19, pp. 145–146) to bypass IOMMU page walks and enable ACS Direct Translated P2P. Coherency with IOMMU page-table unmaps is maintained via ATS Invalidate Request / Invalidate Completion Messages (Section 10.3), while demand-paged unmapped buffers trigger PRI Page Request and PRG Response Messages (Section 10.4).',
+    layerKind: 'physical-interconnect',
+    elevationTier: 0,
+    visualArchetype: 'register-bank',
+    specs: [
+      { label: 'ATS ExtCap', value: 'Sec 10.5.1 (+00h Hdr · +04h Cap · +06h Ctl)' },
+      { label: 'TLP AT[1:0]', value: '00b Untrans · 01b XlatReq · 10b Translated' },
+      { label: 'PRI ExtCap', value: 'Sec 10.5.2 (+04h Ctl · +06h Sts · +08h/+0Ch)' },
+      { label: 'OCP DSSD', value: 'PCI-28 Mandatory ATS Support' },
+    ],
+    defaultStateVisual: {
+      kind: 'MappingTable',
+      title: 'Endpoint Address Translation Cache (ATC) & PRI Request State',
+      subtitle: 'IOVA / GPA (+ Optional PASID) -> Cached Translated HPA (AT=10b) · ATS Invalidate & PRI Lifecycle',
+      sourceColumnLabel: 'ATC Lookup (IOVA / PASID)',
+      targetColumnLabel: 'Translated HPA & AT Mode',
+      metaColumnLabel: 'Permissions / PRI / Invalidation State',
+      entries: [
+        {
+          id: 'atc-vf1-hit',
+          sourceKey: 'VF1 IOVA 0x0001_A000',
+          sourceHex: 'AT=10b',
+          targetValue: 'HPA 0x0008_4000_0000',
+          targetHex: 'Hit',
+          meta: 'R=1 W=1 U=0 · Direct DMA / AtomicOp Safe',
+          status: 'hit',
+        },
+        {
+          id: 'atc-vf2-hit',
+          sourceKey: 'VF2 GPA 0x0004_2000 (PASID 0042h)',
+          sourceHex: 'AT=10b',
+          targetValue: 'HPA 0x000C_1200_0000',
+          targetHex: 'Hit',
+          meta: 'PASID-Qualified ATC · Direct Translated P2P',
+          status: 'hit',
+        },
+        {
+          id: 'atc-pri-miss',
+          sourceKey: 'VF2 VA 0x7F00_9000 (PASID 0042h)',
+          sourceHex: 'PRI Req',
+          targetValue: 'Pending PRG Response (Sec 10.4.2)',
+          targetHex: 'Fault',
+          meta: 'Page Request Msg sent -> OS faults page in',
+          status: 'pending',
+        },
+        {
+          id: 'atc-inval-sync',
+          sourceKey: 'VF1 IOVA 0x0001_B000',
+          sourceHex: 'Inval',
+          targetValue: 'Evicted -> Invalidate Completion (10.3.2)',
+          targetHex: 'Flushed',
+          meta: 'IOMMU unmap ack (DSV=1b in Flit Mode)',
+          status: 'invalidated',
+        },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: 'Section 2.2.4.1–2.2.4.2, Section 6.15.2, Section 6.20 & Chapter 10 (10.2–10.5)',
+        requirementLevel: 'optional',
+        fieldsOrRegisters: [
+          {
+            name: 'AT[1:0] Address Type Field',
+            offset: 'Non-Flit DW0 Byte 2[3:2] · Flit DW3 Byte 15[1:0] (64b) / DW2 Byte 11[1:0] (32b)',
+            bits: '1:0',
+            description:
+              '00b Untranslated (default), 01b Translation Request (MRd per Sec 6.20; uses OHC-A1 NW bit in Flit Mode), 10b Translated address (Table 10-1, p. 1480).',
+          },
+          {
+            name: 'ATS Extended Capability Structure',
+            offset: '+00h Header / +04h Cap / +06h Control',
+            description: 'ATS Extended Capability Header (Table 10-9), Capability (Table 10-10), and Control (Table 10-11) in Section 10.5.1 (pp. 1513–1515).',
+          },
+          {
+            name: 'ATS Invalidate Request / Completion Messages',
+            description:
+              'Invalidates stale ATC translations (Sections 10.3.1–10.3.8, pp. 1497–1505); requires Destination Segment (DSV=1b) in Flit Mode when Segment Captured is Set (Sec 2.2.4.2).',
+          },
+          {
+            name: 'Page Request Interface (PRI) Extended Capability & Messages',
+            offset: '+00h Hdr / +04h Ctl / +06h Sts / +08h Cap / +0Ch Alloc',
+            description:
+              'Page Request Messages (Table 10-6, p. 1507), PRG Response Messages (Tables 10-7/10-8, p. 1512), and PRI capability registers (Section 10.5.2, pp. 1516–1520).',
+          },
+        ],
+        notes:
+          'ATS Translation Request Memory Reads are exempt from matching requested payload length (Section 2.3.1.1, p. 216); AtomicOp Translated Requests require R=1, W=1, U=0 (Section 6.15.2).',
+        sourceCitation:
+          'PCI Express Base Specification, Revision 6.0, Section 2.2.4.1-2.2.4.2 (pp. 145-146), 2.3.1.1 (p. 216), 6.15.2, 6.20 (p. 791) & Sections 10.2-10.5 (pp. 1478-1520)',
+      },
+      {
+        specName: 'OCP Datacenter NVMe SSD Specification v2.8',
+        sectionRef: 'Section 5 PCI-28',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'PCI-28 (Address Translation Services)',
+            description: 'The device shall support Address Translation Services (ATS).',
+          },
+        ],
+        notes: 'Enables low-latency virtualized DMA by caching IOMMU second-stage translations inside the SSD endpoint.',
+        sourceCitation: 'OCP Datacenter NVMe SSD Specification v2.8, Section 5 (PCI-28)',
+      },
+    ],
+    sourceCitation:
+      'PCI Express Base Specification, Revision 6.0, Section 2.2.4.1-2.2.4.2 (pp. 145-146), 6.20 (p. 791) & Sections 10.2-10.5 (pp. 1478-1520); OCP DSSD v2.8 Section 5 (PCI-28)',
+  },
+  {
+    id: 'pcie-pasid',
+    name: 'PCIe Process Address Space ID (PASID) TLP Tagging',
+    shortLabel: 'PASID Prefix / OHC',
+    category: 'protocol-extension',
+    planeTags: ['control-admin', 'in-band-data'],
+    parentId: 'pcie-endpoint-interface',
+    zoneColor: '#7c3aed',
+    iconType: 'sliders',
+    summary:
+      '20-bit Process Address Space ID carried in Flit Mode OHC-A1/A4 or Non-Flit End-End PASID TLP Prefix with PV, PMR, and ER attributes.',
+    deepDetails:
+      'Defined in PCIe 6.0 Section 6.20 (pp. 791–795) and configured via the PASID Extended Capability (Section 7.8.9, pp. 1148–1151: +00h Header, +04h Capability [Max PASID Width, Execute Permission Supported, Privileged Mode Supported], +06h Control [PASID Enable, Translated Requests with PASID Enable, Execute Permission Enable, Privileged Mode Enable]). Combined with the Function Requester ID, the 20-bit PASID identifies a distinct process virtual address space per Function (values are unrelated across Functions) and is permitted only on Untranslated/Translated Memory & AtomicOp Requests, ATS Translation Requests (MRd AT=01b), ATS Invalidation Requests, Page Request Messages, and PRG Response Messages. In Flit Mode, PASID is encoded in 1-DW OHC-A1 (Figure 2-7, p. 132) for Memory/Translation Requests or OHC-A4 (Figure 2-10) for ID-Routed Messages; in Non-Flit Mode, it uses a 1-DW End-End PASID TLP Prefix (Figure 6-20 / Table 6-15, p. 792). Endpoints receiving a PASID TLP while PASID Enable is Clear must signal Unsupported Request (UR).',
+    layerKind: 'physical-interconnect',
+    elevationTier: 0,
+    visualArchetype: 'register-bank',
+    specs: [
+      { label: 'PASID Width', value: '20-Bit Process Space (< 2^MaxWidth)' },
+      { label: 'Flit Layout', value: 'OHC-A1 (NW/PV/PMR/ER/PASID/BEs · Fig 2-7)' },
+      { label: 'NFM Prefix', value: 'End-End Prefix 100_1_0001b (Fig 6-20)' },
+      { label: 'ExtCap Map', value: 'Sec 7.8.9 (+00h Hdr · +04h Cap · +06h Ctl)' },
+    ],
+    defaultStateVisual: {
+      kind: 'BitfieldStrip',
+      title: 'Flit Mode OHC-A1 PASID & Byte Enables Header (Figure 2-7, p. 132)',
+      subtitle: '1-DW Orthogonal Header Content for Memory Requests, Translation Requests & Addr-Routed Msgs with PASID',
+      bitWidth: 32,
+      fields: [
+        {
+          id: 'ohca1-first-be',
+          name: '1st DW BE',
+          msb: 3,
+          lsb: 0,
+          valueHex: '0xF',
+          valueBin: '1111',
+          description: 'Byte 3 [3:0]: First DW Byte Enables (explicit when OHC-A1 is present).',
+        },
+        {
+          id: 'ohca1-last-be',
+          name: 'Last DW BE',
+          msb: 7,
+          lsb: 4,
+          valueHex: '0xF',
+          valueBin: '1111',
+          description: 'Byte 3 [7:4]: Last DW Byte Enables.',
+        },
+        {
+          id: 'ohca1-pasid',
+          name: 'PASID[19:0]',
+          msb: 27,
+          lsb: 8,
+          valueHex: '0x00042',
+          description:
+            'Byte 0 [3:0] + Byte 1 [7:0] + Byte 2 [7:0]: 20-bit Process Address Space ID (Section 6.20.2.2); valid if and only if PV is Set.',
+        },
+        {
+          id: 'ohca1-er',
+          name: 'ER',
+          msb: 28,
+          lsb: 28,
+          valueHex: '0x0',
+          valueBin: '0',
+          description:
+            'Byte 0 [4]: Execute Requested (Section 6.20.2.3) — Reserved if PV=0b; requires Execute Permission Supported & Enable.',
+        },
+        {
+          id: 'ohca1-pmr',
+          name: 'PMR',
+          msb: 29,
+          lsb: 29,
+          valueHex: '0x0',
+          valueBin: '0',
+          description:
+            'Byte 0 [5]: Privileged Mode Requested (Section 6.20.2.4) — 0b Non-Privileged, 1b Privileged; Reserved if PV=0b.',
+        },
+        {
+          id: 'ohca1-pv',
+          name: 'PV',
+          msb: 30,
+          lsb: 30,
+          valueHex: '0x1',
+          valueBin: '1',
+          description:
+            'Byte 0 [6]: PASID Valid — must be Clear if PASID is unknown/unassigned; gates validity of PASID, PMR, and ER.',
+          enumOptions: [
+            { label: 'No PASID (BEs only)', value: '0', hex: '0x0' },
+            { label: 'PASID Valid', value: '1', hex: '0x1' },
+          ],
+        },
+        {
+          id: 'ohca1-nw',
+          name: 'NW',
+          msb: 31,
+          lsb: 31,
+          valueHex: '0x0',
+          valueBin: '0',
+          description: 'Byte 0 [7]: No Write — defined exclusively for ATS Translation Requests; otherwise Reserved.',
+        },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: 'Section 2.2.1.2 (Table 2-6, Figures 2-7 & 2-10) & Section 6.20 (Figure 6-20, Table 6-15)',
+        requirementLevel: 'optional',
+        fieldsOrRegisters: [
+          {
+            name: 'Flit Mode OHC-A1 (Figure 2-7, p. 132)',
+            size: '1 DW',
+            bits: 'Byte0[7]=NW, [6]=PV, [5]=PMR, [4]=ER, Byte0[3:0]..Byte2[7:0]=PASID[19:0], Byte3=Last/1st BE',
+            description: 'Required for Memory Requests with explicit BEs and/or PASID, Translation Requests, and Address-Routed Messages with PASID.',
+          },
+          {
+            name: 'Flit Mode OHC-A4 (Figure 2-10)',
+            size: '1 DW',
+            bits: 'Byte0=DestSeg, Byte1=PASID[15:8], Byte2[7:4]=DSV/PV/PMR/R, Byte2[3:0]=PASID[19:16], Byte3=PASID[7:0]',
+            description: 'Required for ID-Routed Messages carrying Destination Segment and/or PASID (e.g., ATS Invalidate Request / PRG Response).',
+          },
+          {
+            name: 'Non-Flit PASID TLP Prefix (Figure 6-20 & Table 6-15, p. 792)',
+            size: '1 DW',
+            bits: 'Byte0[7:5]=100b, [4]=1b (End-End), [3:0]=0001b; Byte1[7]=PMR, [6]=ER, [5:4]=R; Byte1[3:0]..Byte3[7:0]=PASID[19:0]',
+            description: 'At most one End-End PASID TLP Prefix per Non-Flit TLP; requires DevCap2[21] End-End TLP Prefix Supported.',
+          },
+          {
+            name: 'PASID Extended Capability (Section 7.8.9, pp. 1148–1151)',
+            offset: '+00h Header / +04h Capability / +06h Control',
+            description:
+              'Capability exposes Max PASID Width, Execute Permission Supported, Privileged Mode Supported; Control gates PASID Enable, Translated Requests with PASID Enable, Execute/Privileged Enables.',
+          },
+        ],
+        notes:
+          'Graceful PASID stop requests (Section 6.20.1) must flush Posted writes, complete Non-Posted requests, and honor Chapter 10 ATS/PRI rules without impacting sibling PASIDs or Functions.',
+        sourceCitation:
+          'PCI Express Base Specification, Revision 6.0, Section 2.2.1.2 (Table 2-6, Figures 2-7 & 2-10, pp. 131-132), Section 6.20 (Figure 6-20, Table 6-15, pp. 791-795) & Section 7.8.9 (pp. 1148-1151)',
+      },
+    ],
+    sourceCitation:
+      'PCI Express Base Specification, Revision 6.0, Section 2.2.1.2 (pp. 131-132), Section 6.20 (pp. 791-795) & Section 7.8.9 (pp. 1148-1151)',
+  },
+  {
+    id: 'pcie-acs',
+    name: 'PCIe Access Control Services (ACS) Switch Isolation',
+    shortLabel: 'ACS Isolation',
+    category: 'security-policy',
+    planeTags: ['security-crypto', 'control-admin', 'mutation-fault'],
+    parentId: 'pcie-switch-domain',
+    zoneColor: '#dc2626',
+    iconType: 'shield-check',
+    summary:
+      'Switch Downstream Port & SR-IOV ACS enforcement: Source Validation, Translation Blocking, P2P Request/Completion Redirect, Egress Control, and Direct Translated P2P.',
+    deepDetails:
+      'Defined in PCIe 6.0 Section 6.12 (pp. 751–761) and configured via the ACS Extended Capability (Section 7.7.11, pp. 1083–1088: +00h Header, +04h Capability, +06h Control, +08h Egress Control Vector). Prevents VM-assigned Functions from spoofing Requester IDs (Source Validation checks Bus Number against Secondary..Subordinate Bus aperture or FPB), forging Translated addresses (Translation Blocking checks AT != default with precedence over P2P rules), or silently bypassing IOMMU inspection via Switch peer-to-peer routing (P2P Request Redirect + P2P Completion Redirect for RO=0b Completions + Upstream Forwarding + per-port P2P Egress Control governed by Table 6-11). ACS Direct Translated P2P exempts IOMMU-translated (AT=10b) Memory Requests so verified NVMe<->GPU P2P routes directly across the Switch. ACS Enhanced Capability (Section 6.12.4) adds I/O Request Blocking, DSP/USP Memory Target Access, and Unclaimed Request Redirect. Single-Function SR-IOV devices follow Multi-Function ACS rules (Section 6.12.1.2). Violations return Completer Abort (CA) on Non-Posted Requests, log AER ACS Violation (instead of CA), and set Signaled/Received Target Abort (Section 6.12.5).',
+    layerKind: 'physical-interconnect',
+    elevationTier: 0,
+    visualArchetype: 'register-bank',
+    specs: [
+      { label: 'ACS ExtCap', value: 'Sec 7.7.11 (+00h/+04h/+06h/+08h Vec)' },
+      { label: 'Core Guards', value: 'Source Valid · Trans Block · P2P Redir' },
+      { label: 'P2P Matrix', value: 'Table 6-11 (E / R / Egress Vector)' },
+      { label: 'Fault Action', value: 'AER ACS Violation + CA + Target Abort' },
+    ],
+    defaultStateVisual: {
+      kind: 'MappingTable',
+      title: 'Access Control Services (ACS) Enforcement & Table 6-11 P2P Matrix',
+      subtitle: 'Switch Downstream Port & SR-IOV Device Isolation Rules (PCIe 6.0 Section 6.12, pp. 751–761)',
+      sourceColumnLabel: 'ACS Mechanism (Sec 6.12)',
+      targetColumnLabel: 'Enforcement Action',
+      metaColumnLabel: 'Scope & Error / Interaction Rule',
+      entries: [
+        {
+          id: 'acs-src-val',
+          sourceKey: 'ACS Source Validation',
+          sourceHex: 'Sec 6.12.1.1',
+          targetValue: 'Check ReqID Bus in Sec..Sub Bus / FPB',
+          targetHex: 'Active',
+          meta: 'DSP Mandatory · Out-of-aperture -> ACS Violation',
+          status: 'valid',
+        },
+        {
+          id: 'acs-trans-blk',
+          sourceKey: 'ACS Translation Blocking',
+          sourceHex: 'Sec 6.12.1.1',
+          targetValue: 'Block Upstream MemReq if AT != 00b',
+          targetHex: 'Policy',
+          meta: 'Disabled for ATS-enabled VFs · Precedence over P2P',
+          status: 'pending',
+        },
+        {
+          id: 'acs-p2p-req-redir',
+          sourceKey: 'ACS P2P Request Redirect (R=1b)',
+          sourceHex: 'Table 6-11',
+          targetValue: 'Redirect P2P Req Upstream -> RC/IOMMU',
+          targetHex: 'Redirect',
+          meta: 'Untranslated P2P validated by RC (E=0,R=1 or E=1,R=1,Vec=1)',
+          status: 'valid',
+        },
+        {
+          id: 'acs-p2p-cpl-redir',
+          sourceKey: 'ACS P2P Completion Redirect',
+          sourceHex: 'Sec 6.12.6',
+          targetValue: 'Redirect P2P Cpl (RO=0b) Upstream -> RC',
+          targetHex: 'Order Safe',
+          meta: 'Prevents Cpl passing Redirected Req; RO=1b direct',
+          status: 'valid',
+        },
+        {
+          id: 'acs-up-fwd',
+          sourceKey: 'ACS Upstream Forwarding',
+          sourceHex: 'Sec 6.12.1.1',
+          targetValue: 'Forward self-targeted Req/Cpl -> RC',
+          targetHex: 'Active',
+          meta: 'DSP Mandatory · Prevents loopback bypass',
+          status: 'valid',
+        },
+        {
+          id: 'acs-p2p-egress',
+          sourceKey: 'ACS P2P Egress Control (E, Vec)',
+          sourceHex: 'Table 6-11',
+          targetValue: 'E=1,R=0,Vec=1 -> ACS Violation; Vec=0 -> Direct',
+          targetHex: 'Per-Port',
+          meta: 'Selective per-DSP / per-VF P2P allowlist (Offset +08h)',
+          status: 'valid',
+        },
+        {
+          id: 'acs-direct-trans-p2p',
+          sourceKey: 'ACS Direct Translated P2P',
+          sourceHex: 'Sec 6.12.3',
+          targetValue: 'Route AT=10b Translated P2P Direct',
+          targetHex: 'GDS / P2P',
+          meta: 'Overrides E/R redirect for IOMMU-translated NVMe<->GPU DMA',
+          status: 'hit',
+        },
+      ],
+    },
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: 'Section 6.12 (6.12.1–6.12.6, Table 6-11) & Section 7.7.11',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'ACS Extended Capability Registers',
+            offset: '+00h Header / +04h Capability / +06h Control / +08h Egress Control Vector',
+            description: 'Configuration interface for ACS policies on Root Ports, Switch Downstream Ports, and Multi-Function / SR-IOV devices (Section 7.7.11, pp. 1083–1088).',
+          },
+          {
+            name: 'Table 6-11 (P2P Control Interactions: E, R, Egress Vector)',
+            description:
+              'E=0,R=0: Direct; E=1,R=0,Vec=1: ACS Violation (Vec=0 Direct); E=1,R=1,Vec=1: Redirect Upstream (Vec=0 Direct); E=0,R=1: Redirect Upstream.',
+          },
+          {
+            name: 'ACS Enhanced Capability (Section 6.12.4, p. 758)',
+            description:
+              'Adds ACS I/O Request Blocking, ACS DSP Memory Target Access, ACS USP Memory Target Access, and ACS Unclaimed Request Redirect.',
+          },
+          {
+            name: 'ACS Violation Handling (Section 6.12.5, p. 759)',
+            description:
+              'Returns Completer Abort (CA) for Non-Posted Requests, logs AER ACS Violation (not CA; Advisory Non-Fatal if non-fatal + CA), and sets Signaled/Received Target Abort.',
+          },
+        ],
+        notes:
+          'Single-Function SR-IOV-capable devices must be treated as Multi-Function Devices for ACS; ACS Redirect ensures VM-assigned DMA Requests carrying GPAs reach the host Translation Agent (IOMMU).',
+        sourceCitation:
+          'PCI Express Base Specification, Revision 6.0, Section 6.12 (6.12.1-6.12.6, Table 6-11, pp. 751-761) & Section 7.7.11 (pp. 1083-1088)',
+      },
+    ],
+    sourceCitation:
+      'PCI Express Base Specification, Revision 6.0, Section 6.12 (Table 6-11, pp. 751-761) & Section 7.7.11 (pp. 1083-1088)',
   },
 ];

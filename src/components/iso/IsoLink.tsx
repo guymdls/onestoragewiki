@@ -1,5 +1,5 @@
 import React from 'react';
-import type { IsoLayoutEdge } from '../../layout/elkIsoLayout';
+import { computeStackFloorLiftY, type IsoLayoutEdge } from '../../layout/elkIsoLayout';
 import { DIRECTION_COLORS, type PortDirection } from '../../lib/specTrace';
 import type { BusLink, InterconnectMedium, PlaneId } from '../../schema/atlas';
 import type { CompareRole } from './IsoBlock';
@@ -25,6 +25,9 @@ import {
 } from './isoMath';
 import { ISO_SHADER_IDS, resolveCadPacketColor } from './isoShaders';
 
+export type FlowLinkRole = 'none' | 'active' | 'prev-ghost' | 'next-preview' | 'inactive';
+export type FlowSpotlightWireMode = 'none' | 'focus-hairline' | 'focus-hidden' | 'full';
+
 export interface IsoLinkProps {
   edge: IsoLayoutEdge;
   theme: 'light' | 'dark';
@@ -35,6 +38,16 @@ export interface IsoLinkProps {
   /** Highlighted because a node this edge touches is hovered. */
   isConnectedHover?: boolean;
   compareRole?: CompareRole | null;
+  /** Step Focus role: active hop, previous step ghost trail, next step dotted preview, or inactive. */
+  flowLinkRole?: FlowLinkRole;
+  /** How inactive wires collapse while a flow is active (hairlines, hidden, or full context). */
+  flowSpotlightMode?: FlowSpotlightWireMode;
+  /** True when the true bus direction runs sourceVisible -> targetVisible (false if reversed). */
+  flowDirectionForward?: boolean | null;
+  /** When an aggregated edge carries an active flow bus, prefer that bus's label & wire family. */
+  activeBusOverride?: BusLink | null;
+  /** Suppress default asynchronous packet dots when IsoCanvas drives sequential hop-by-hop pulses. */
+  suppressDefaultPackets?: boolean;
   /** Directional I/O Trace & Spec Lens highlight props (driven by traceHighlight). */
   traceDirection?: PortDirection | null;
   tracePortNumber?: number | null;
@@ -43,6 +56,8 @@ export interface IsoLinkProps {
   portAnchorPoint?: IsoPoint | null;
   /** Which visible endpoint (`source` or `target`) belongs to the traced block so arrows orient accurately. */
   traceFocusEnd?: 'source' | 'target' | null;
+  /** Optional subtle resting opacity multiplier (e.g. calm unhovered control wires on dense boards). */
+  calmRestingOpacity?: number;
   renderPart?: 'both' | 'path' | 'label';
   /** Current camera scale; drives level-of-detail for labels and stroke widths. */
   zoomScale?: number;
@@ -169,6 +184,81 @@ export function elevatePolylineY(
     pointsIso: liftedPts,
     svgPath: pointsToSvgPath(liftedPts, false),
     labelAnchorIso: { x: labelAnchor.x, y: labelAnchor.y + labelDy },
+  };
+}
+
+/**
+ * Unified polyline elevator handling BOTH Z-stacked isometric tier floor risers
+ * (`edge.floorRiserWaypoints`) and L1 floating glass cross-plane links (`edge.isCrossPlaneLink`).
+ */
+export function resolveEdgeLiftedGeometry(
+  edge: IsoLayoutEdge,
+  explodeFactor: number,
+  cadViewPreset: CadViewPresetKind = 'isometric',
+): { pointsIso: IsoPoint[]; svgPath: string; labelAnchorIso: IsoPoint } {
+  if (edge.floorRiserWaypoints && edge.floorRiserWaypoints.length >= 2) {
+    const liftedPts: IsoPoint[] = edge.floorRiserWaypoints.map((wp) => ({
+      x: wp.pt.x,
+      y:
+        wp.pt.y +
+        computeStackFloorLiftY(wp.floorLevel, edge.stackFloorHeight, explodeFactor, cadViewPreset),
+    }));
+
+    // Anchor label cleanly at the midpoint of the vertical riser segment (when crossing floors)
+    let labelAnchorIso: IsoPoint | null = null;
+    for (let i = 0; i < edge.floorRiserWaypoints.length - 1; i++) {
+      if (edge.floorRiserWaypoints[i].floorLevel !== edge.floorRiserWaypoints[i + 1].floorLevel) {
+        labelAnchorIso = {
+          x: (liftedPts[i].x + liftedPts[i + 1].x) * 0.5,
+          y: (liftedPts[i].y + liftedPts[i + 1].y) * 0.5 + (edge.trunkLabelOffsetY ?? 0),
+        };
+        break;
+      }
+    }
+    if (!labelAnchorIso) {
+      const baseLift = computeStackFloorLiftY(
+        edge.floorRiserWaypoints[0].floorLevel,
+        edge.stackFloorHeight,
+        explodeFactor,
+        cadViewPreset,
+      );
+      labelAnchorIso = {
+        x: edge.labelAnchorIso.x,
+        y: edge.labelAnchorIso.y + baseLift,
+      };
+    }
+
+    return {
+      pointsIso: liftedPts,
+      svgPath: pointsToSvgPath(liftedPts, false),
+      labelAnchorIso,
+    };
+  }
+
+  if (edge.isCrossPlaneLink) {
+    const srcLiftY = edge.sourceIsFloating
+      ? computeFloatingPlaneLiftY(
+          edge.sourceElevationTier ?? 1,
+          edge.sourceFloatingLiftPx,
+          explodeFactor,
+          cadViewPreset,
+        )
+      : 0;
+    const dstLiftY = edge.targetIsFloating
+      ? computeFloatingPlaneLiftY(
+          edge.targetElevationTier ?? 1,
+          edge.targetFloatingLiftPx,
+          explodeFactor,
+          cadViewPreset,
+        )
+      : 0;
+    return elevatePolylineY(edge.pointsIso, edge.labelAnchorIso, srcLiftY, dstLiftY);
+  }
+
+  return {
+    pointsIso: edge.pointsIso,
+    svgPath: edge.svgPath,
+    labelAnchorIso: edge.labelAnchorIso,
   };
 }
 
@@ -503,12 +593,18 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
   isDimmed,
   isConnectedHover = false,
   compareRole = null,
+  flowLinkRole = 'none',
+  flowSpotlightMode = 'none',
+  flowDirectionForward = null,
+  activeBusOverride = null,
+  suppressDefaultPackets = false,
   traceDirection = null,
   tracePortNumber = null,
   lensGlowColor = null,
   traceDimmed = false,
   portAnchorPoint = null,
   traceFocusEnd = null,
+  calmRestingOpacity,
   renderPart = 'both',
   zoomScale = 1,
   explodeFactor = 0,
@@ -522,7 +618,8 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
   onHoverWire,
 }) => {
   const isCrossPlane = Boolean(edge.isCrossPlaneLink);
-  const { bus, svgPath, labelAnchorIso, count, dominantPlane, pointsIso } = edge;
+  const { bus: defaultBus, svgPath, count, dominantPlane, pointsIso } = edge;
+  const bus = activeBusOverride ?? defaultBus;
   if (!svgPath || pointsIso.length < 2) return null;
 
   const traceColor = lensGlowColor
@@ -533,13 +630,33 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
   const isTraceLit = Boolean(traceColor);
 
   // Hide cross-plane holographic links cleanly when SW & Spec Glass is toggled OFF (unless active/selected/lit by lens or trace)
-  if (isCrossPlane && !showSpecLayers && !isActive && !isSelected && !isTraceLit) {
+  if (
+    isCrossPlane &&
+    !showSpecLayers &&
+    !isActive &&
+    !isSelected &&
+    !isTraceLit &&
+    flowLinkRole !== 'prev-ghost' &&
+    flowLinkRole !== 'next-preview'
+  ) {
+    return null;
+  }
+
+  // Hide inactive non-flow wires completely when Focus mode has hidden inactive wires toggled ON
+  if (
+    flowLinkRole === 'inactive' &&
+    flowSpotlightMode === 'focus-hidden' &&
+    !isHovered &&
+    !isSelected &&
+    !isTraceLit &&
+    !compareRole
+  ) {
     return null;
   }
 
   const palette = CANVAS_PALETTE[theme];
   const isDark = theme === 'dark';
-  const medium = edge.medium ?? resolveBusMedium(bus);
+  const medium = activeBusOverride ? resolveBusMedium(activeBusOverride) : (edge.medium ?? resolveBusMedium(bus));
   const wireFamily = resolveWireStyleFamily(
     {
       plane: bus.plane ?? dominantPlane,
@@ -554,45 +671,40 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
   const strokeColor = compareRole
     ? COMPARE_THEME[compareRole]
     : traceColor ?? wireFamily.color;
+  const isTierTrunk = Boolean(edge.isTierTrunk);
   const isHighlighted =
     isActive || isSelected || isHovered || isConnectedHover || Boolean(compareRole) || isTraceLit;
   const isAggregated = count > 1;
 
-  // Elevate cross-plane link endpoints to match their connected floating glass planes smoothly
-  const srcLiftY =
-    isCrossPlane && edge.sourceIsFloating
-      ? computeFloatingPlaneLiftY(
-          edge.sourceElevationTier ?? 1,
-          edge.sourceFloatingLiftPx,
-          explodeFactor,
-          cadViewPreset,
-        )
-      : 0;
-  const dstLiftY =
-    isCrossPlane && edge.targetIsFloating
-      ? computeFloatingPlaneLiftY(
-          edge.targetElevationTier ?? 1,
-          edge.targetFloatingLiftPx,
-          explodeFactor,
-          cadViewPreset,
-        )
-      : 0;
-
-  const elevated = isCrossPlane
-    ? elevatePolylineY(pointsIso, labelAnchorIso, srcLiftY, dstLiftY)
-    : { pointsIso, svgPath, labelAnchorIso };
+  // Elevate floor-riser waypoints OR cross-plane floating-glass links smoothly with Z-Stack Explode
+  const elevated = resolveEdgeLiftedGeometry(edge, explodeFactor, cadViewPreset);
   const effectivePointsIso = elevated.pointsIso;
   const effectiveSvgPath = elevated.svgPath;
   const effectiveLabelAnchor = elevated.labelAnchorIso;
 
+  const isFlowHairline =
+    flowLinkRole === 'inactive' &&
+    flowSpotlightMode === 'focus-hairline' &&
+    !isHovered &&
+    !isSelected &&
+    !isTraceLit &&
+    !compareRole;
+  const isFlowPrevGhost = flowLinkRole === 'prev-ghost' && !isActive && !isSelected && !isTraceLit;
+  const isFlowNextPreview = flowLinkRole === 'next-preview' && !isActive && !isSelected && !isTraceLit;
+
   const screenComp = Math.min(1.58, Math.max(1, 0.72 / Math.max(0.08, zoomScale)));
   const bundleBonus = isAggregated ? Math.min(0.75, Math.log2(count) * 0.25) : 0;
   const hoverWidthBoost = isHovered ? 1.6 : 0;
-  const stateWidthBoost = isActive || isTraceLit ? 0.55 : isSelected ? 0.45 : isConnectedHover ? 0.3 : 0;
+  const activeFlowBoost = flowLinkRole === 'active' ? 0.85 : 0;
+  const stateWidthBoost =
+    isActive || isTraceLit ? 0.55 + activeFlowBoost : isSelected ? 0.45 : isConnectedHover ? 0.3 : 0;
   const baseWidth = (wireFamily.width + bundleBonus + stateWidthBoost + hoverWidthBoost) * screenComp;
-  const arrowScale = Math.min(1.85, screenComp * (isTraceLit ? 1.24 : isAggregated ? 1.1 : 1));
+  const arrowScale = Math.min(
+    2.05,
+    screenComp * (flowLinkRole === 'active' ? 1.32 : isTraceLit ? 1.24 : isAggregated ? 1.1 : 1),
+  );
 
-  // Orient directional I/O trace arrows & animated dash flow accurately relative to the traced block!
+  // Orient directional I/O trace arrows & flow step hop arrows accurately
   const traceFlowForward =
     traceDirection === 'in'
       ? traceFocusEnd === 'target'
@@ -602,10 +714,14 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
 
   const showEndArrow = isTraceLit
     ? traceDirection === 'bi' || (traceDirection !== null && traceFlowForward)
-    : isHighlighted;
+    : flowLinkRole === 'active' || isFlowPrevGhost || isFlowNextPreview
+      ? flowDirectionForward !== false
+      : isHighlighted;
   const showStartArrow = isTraceLit
     ? traceDirection === 'bi' || (traceDirection !== null && !traceFlowForward)
-    : isHighlighted && edge.bidirectional;
+    : flowLinkRole === 'active' || isFlowPrevGhost || isFlowNextPreview
+      ? flowDirectionForward === false
+      : isHighlighted && edge.bidirectional;
 
   const endArrow = showEndArrow ? arrowTransformAt(effectivePointsIso, true, arrowScale) : null;
   const startArrow = showStartArrow ? arrowTransformAt(effectivePointsIso, false, arrowScale) : null;
@@ -621,32 +737,67 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
   // - Dimmed wires during active I/O Trace / Spec Lens hide their resting pill so zero clutter competes!
   const traceLen = polylineLength(effectivePointsIso);
   const isPrimaryHighway =
-    !isCrossPlane &&
-    traceLen >= 64 &&
-    (count >= 2 ||
-      dominantPlane === 'in-band-data' ||
-      medium === 'sideband-oob' ||
-      medium === 'die-interposer');
+    isTierTrunk ||
+    (!isCrossPlane &&
+      traceLen >= 64 &&
+      (count >= 2 ||
+        dominantPlane === 'in-band-data' ||
+        medium === 'sideband-oob' ||
+        medium === 'die-interposer'));
 
-  const showText = traceDimmed
-    ? isHovered || isSelected
-    : (showCalloutLabels &&
-        zoomScale >= LOD_EDGE_LABEL_MIN_SCALE &&
-        !edge.labelHiddenByCollision &&
-        isPrimaryHighway) ||
-      isHighlighted;
+  const showText =
+    isFlowHairline || isFlowPrevGhost || isFlowNextPreview
+      ? isHovered || isSelected
+      : traceDimmed
+        ? isHovered || isSelected
+        : isTierTrunk
+          ? (showCalloutLabels && !isDimmed) || isHighlighted
+          : (showCalloutLabels &&
+              zoomScale >= LOD_EDGE_LABEL_MIN_SCALE &&
+              !edge.labelHiddenByCollision &&
+              isPrimaryHighway) ||
+            isHighlighted;
 
-  const rawLabelText = isHighlighted
-    ? truncateText(edge.interconnectBadge || formatBusInterconnectBadge(bus, 20), 20)
-    : formatCompactCadTracePill(bus, 15);
+  const compactTrunkTag =
+    wireFamily.id === 'control-ipc'
+      ? 'Ctrl'
+      : wireFamily.id === 'pcie-data'
+        ? 'PCIe'
+        : wireFamily.id === 'memory-soc'
+          ? 'Mem'
+          : wireFamily.id === 'flash-media'
+            ? 'Flash'
+            : wireFamily.id === 'oob-sideband'
+              ? 'OOB'
+              : wireFamily.id === 'security-crypto'
+                ? 'Sec'
+                : wireFamily.id === 'power-rail'
+                  ? 'Pwr'
+                  : wireFamily.shortLabel;
+  const isStackedRiserTrunk = isTierTrunk && Boolean(edge.floorRiserWaypoints?.length);
+
+  const rawLabelText = activeBusOverride
+    ? truncateText(formatBusInterconnectBadge(activeBusOverride, 20), 20)
+    : isStackedRiserTrunk && !isHighlighted
+      ? compactTrunkTag
+      : isTierTrunk
+        ? truncateText(edge.interconnectBadge || wireFamily.shortLabel, 14)
+        : isHighlighted
+          ? truncateText(edge.interconnectBadge || formatBusInterconnectBadge(bus, 20), 20)
+          : formatCompactCadTracePill(bus, 15);
   const labelText = rawLabelText.replace(/\b([A-Za-z0-9-]+)\s+\1\b/gi, '$1');
 
-  const extraCountText = isAggregated ? `+${count - 1}` : '';
-  const countWidth = isAggregated ? Math.max(17, extraCountText.length * 5.6 + 6) : 0;
-  const textWidth = Math.min(116, Math.max(32, labelText.length * 5.1 + 4));
-  const pillHeight = 17;
-  const pillWidth = Math.min(142, 14 + textWidth + (isAggregated ? countWidth + 4 : 4));
-  const labelFactor = lodLabelFactor(zoomScale, 8.3, 1.44, 9.0);
+  const extraCountText = isAggregated ? (isTierTrunk ? `×${count}` : `+${count - 1}`) : '';
+  const countWidth = isAggregated ? Math.max(19, extraCountText.length * 5.8 + 7) : 0;
+  const textWidth = Math.min(116, Math.max(isStackedRiserTrunk && !isHighlighted ? 20 : 30, labelText.length * 5.25 + 4));
+  const pillHeight = isTierTrunk ? 18 : 17;
+  const pillWidth = Math.min(144, 14 + textWidth + (isAggregated ? countWidth + 4 : 4));
+  const labelFactor = lodLabelFactor(
+    zoomScale,
+    isTierTrunk ? 8.8 : 8.3,
+    isTierTrunk ? 1.68 : 1.44,
+    isTierTrunk ? 9.8 : 9.0,
+  );
   const portBadgeFactor = lodLabelFactor(zoomScale, 10.5, 1.42, 10.4);
 
   const effectivePortBadgeAnchor: IsoPoint | null =
@@ -666,17 +817,27 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
 
   const groupOpacity = isHovered
     ? 1
-    : traceDimmed
-      ? 0.14
-      : isCrossPlane
-        ? isHighlighted
-          ? 1
-          : isDimmed
+    : isFlowHairline
+      ? 0.17
+      : isFlowPrevGhost
+        ? 0.34
+        : isFlowNextPreview
+          ? 0.5
+          : traceDimmed
             ? 0.14
-            : 0.34
-        : isDimmed
-          ? 0.32
-          : 1;
+            : isCrossPlane
+              ? isHighlighted
+                ? 1
+                : isDimmed
+                  ? 0.14
+                  : 0.34
+              : isDimmed
+                ? isTierTrunk
+                  ? 0.16
+                  : 0.32
+                : !isHighlighted && calmRestingOpacity !== undefined
+                  ? calmRestingOpacity
+                  : 1;
 
   const crossPlaneRestingStroke = 1.25 * Math.min(1.25, screenComp);
   const crossPlaneStrokeWidth = isHovered
@@ -696,8 +857,10 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
       data-edge-count={count}
       data-edge-medium={medium}
       data-wire-family={wireFamily.id}
+      data-tier-trunk={isTierTrunk ? 'true' : undefined}
       data-cross-plane-link={isCrossPlane ? 'true' : undefined}
       data-edge-active={isActive ? 'true' : undefined}
+      data-flow-link-role={flowLinkRole !== 'none' ? flowLinkRole : undefined}
       data-trace-direction={traceDirection ?? undefined}
       data-trace-port={tracePortNumber != null ? tracePortNumber : undefined}
       style={{
@@ -721,20 +884,97 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
             d={effectiveSvgPath}
             fill="none"
             stroke="transparent"
-            strokeWidth={Math.max(16, baseWidth * 3.4)}
+            strokeWidth={isFlowHairline ? 8 : Math.max(16, baseWidth * 3.4)}
             strokeLinecap="round"
             strokeLinejoin="round"
           />
 
+          {isFlowHairline ? (
+            /* Collapsed thin faint hairline for non-active wires during Step Focus */
+            <path
+              d={effectiveSvgPath}
+              fill="none"
+              stroke={isDark ? '#64748B' : '#94A3B8'}
+              strokeWidth={Math.min(1.05, 0.78 * screenComp)}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          ) : isFlowPrevGhost ? (
+            /* Previous step path rendered as a faint ghost trail */
+            <>
+              <path
+                d={effectiveSvgPath}
+                fill="none"
+                stroke={hexToRgba(strokeColor, isDark ? 0.24 : 0.2)}
+                strokeWidth={Math.max(4.5, 4.2 * screenComp)}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <path
+                d={effectiveSvgPath}
+                fill="none"
+                stroke={isDark ? '#94A3B8' : strokeColor}
+                strokeWidth={Math.max(1.8, 1.9 * screenComp)}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              {endArrow && (
+                <polygon
+                  points="-6,-3.2 1.2,0 -6,3.2"
+                  fill={isDark ? '#94A3B8' : strokeColor}
+                  transform={endArrow}
+                />
+              )}
+              {startArrow && (
+                <polygon
+                  points="-6,-3.2 1.2,0 -6,3.2"
+                  fill={isDark ? '#94A3B8' : strokeColor}
+                  transform={startArrow}
+                />
+              )}
+            </>
+          ) : isFlowNextPreview ? (
+            /* Next step path rendered as a crisp dotted preview */
+            <>
+              <path
+                d={effectiveSvgPath}
+                fill="none"
+                stroke={strokeColor}
+                strokeWidth={Math.max(2.0, 2.1 * screenComp)}
+                strokeDasharray={`${(2.4 * screenComp).toFixed(1)} ${(5.2 * screenComp).toFixed(1)}`}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              {endArrow && (
+                <polygon
+                  points="-6.5,-3.6 1.2,0 -6.5,3.6"
+                  fill={isDark ? '#0F172A' : '#FFFFFF'}
+                  stroke={strokeColor}
+                  strokeWidth={1.3}
+                  transform={endArrow}
+                />
+              )}
+              {startArrow && (
+                <polygon
+                  points="-6.5,-3.6 1.2,0 -6.5,3.6"
+                  fill={isDark ? '#0F172A' : '#FFFFFF'}
+                  stroke={strokeColor}
+                  strokeWidth={1.3}
+                  transform={startArrow}
+                />
+              )}
+            </>
+          ) : (
+            <>
           {(isHovered || isConnectedHover || isActive) && (
             <path
               d={effectiveSvgPath}
               fill="none"
-              stroke={hexToRgba(strokeColor, isHovered ? 0.36 : isActive ? 0.3 : 0.2)}
+              stroke={hexToRgba(strokeColor, isHovered ? 0.36 : isActive ? 0.34 : 0.2)}
               strokeWidth={isCrossPlane ? crossPlaneStrokeWidth + 6.5 : baseWidth * 2.1 + 5.5}
               strokeLinecap="round"
               strokeLinejoin="round"
-              filter={isHovered ? `url(#${ISO_SHADER_IDS.traceGlowFilter})` : undefined}
+              filter={isHovered || flowLinkRole === 'active' ? `url(#${ISO_SHADER_IDS.traceGlowFilter})` : undefined}
             />
           )}
 
@@ -777,7 +1017,7 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
               ))}
 
               {/* Animated packet dot along cross-plane link when actively highlighted */}
-              {(isActive || isSelected || isHovered) && (
+              {!suppressDefaultPackets && (isActive || isSelected || isHovered) && (
                 <g pointerEvents="none">
                   <g>
                     <circle cx={0} cy={0} r={4.4 * screenComp} fill={strokeColor} opacity={0.32} />
@@ -811,10 +1051,15 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
                 shadowColor: palette.shadow,
                 baseWidth,
                 isHighlighted,
-                isActive,
+                isActive: suppressDefaultPackets ? false : isActive,
                 isDimmed: isDimmed || traceDimmed,
                 hasCompare: Boolean(compareRole),
-                livePacketsActive: livePacketsActive && !traceDimmed && !isTraceLit,
+                livePacketsActive:
+                  !suppressDefaultPackets &&
+                  livePacketsActive &&
+                  !traceDimmed &&
+                  !isTraceLit &&
+                  (!isTierTrunk || isHighlighted),
                 isDark,
                 screenComp,
                 wireFamily,
@@ -893,7 +1138,7 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
               points="-7,-4 1.4,0 -7,4"
               fill={strokeColor}
               stroke={isDark ? '#0F172A' : '#FFFFFF'}
-              strokeWidth={isTraceLit ? 0.95 : 0.7}
+              strokeWidth={isTraceLit || flowLinkRole === 'active' ? 1.0 : 0.7}
               transform={endArrow}
             />
           )}
@@ -902,9 +1147,11 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
               points="-7,-4 1.4,0 -7,4"
               fill={strokeColor}
               stroke={isDark ? '#0F172A' : '#FFFFFF'}
-              strokeWidth={isTraceLit ? 0.95 : 0.7}
+              strokeWidth={isTraceLit || flowLinkRole === 'active' ? 1.0 : 0.7}
               transform={startArrow}
             />
+          )}
+            </>
           )}
         </>
       )}

@@ -563,22 +563,22 @@ export const buses: BusLink[] = [
     specOverlays: [
       {
         specName: 'NVM Express Base Specification, Rev 2.4',
-        sectionRef: 'Section 5.2.31 (Opcode 1Ch) & Section 8.2.4 (Single Root I/O Virtualization)',
+        sectionRef: 'Section 5.3.6 (Opcode 1Ch), Section 5.2.14.3.2 (CNS 15h) & Section 8.2.7',
         requirementLevel: 'optional',
         fieldsOrRegisters: [
           {
-            name: 'Secondary Controller Entry (Identify CNS 15h)',
+            name: 'Secondary Controller Entry (Identify CNS 15h, Figure 362)',
             size: '32 B / entry',
             description:
-              'Reports SCID, PCID, SCS (Offline/Online), VFN (Virtual Function Number), NVQ (Assigned Virtual Queues), and NVI (Assigned Virtual Interrupts).',
+              'Reports SCID (01:00), PCID (03:02), SCS.OLS (Byte 04[0] Offline/Online), VFN (09:08 Virtual Function Number), NVQ (11:10), and NVI (13:12).',
           },
         ],
         notes:
-          'PF0 assigns flexible VQ/VI resources via Virtualization Management (1Ch) before transitioning each VF Secondary Controller Online.',
-        sourceCitation: 'nvme-base-2.4, Section 5.2.31 & 8.2.4, pp. 549-552, 770-771',
+          'PF0 assigns flexible VQ/VI resources via Virtualization Management (1Ch, ACT=8h) before VF FLR and transitioning each VF Secondary Controller Online (ACT=9h).',
+        sourceCitation: 'nvme-base-2.4, Section 5.2.14.3.2 (p. 401), Section 5.3.6 (pp. 530-532) & Section 8.2.7 (pp. 750-754)',
       },
     ],
-    sourceCitation: 'nvme-base-2.4, Section 5.2.31 & 8.2.4, pp. 549-552, 770-771',
+    sourceCitation: 'nvme-base-2.4, Section 5.2.14.3.2 (p. 401), Section 5.3.6 (pp. 530-532) & Section 8.2.7 (pp. 750-754)',
   },
   {
     id: 'bus-iosq-to-arbiter',
@@ -644,5 +644,248 @@ export const buses: BusLink[] = [
       },
     ],
     sourceCitation: 'nvme-base-2.4, Section 3.4.4 & 4.3, pp. 128-130, 184-191',
+  },
+  {
+    id: 'bus-sriov-pf-to-primary-ctrl',
+    fromEntityId: 'pcie-sriov-vf-array',
+    toEntityId: 'nvme-primary-controller',
+    plane: 'control-admin',
+    label: 'SR-IOV PF0 <-> NVMe Primary Controller Binding',
+    protocolLayers: ['PCIe PF0 BAR0/MMIO', 'Identify CNS 14h / 15h', 'NVMe Virt Mgmt (1Ch)'],
+    interconnectType: 'SR-IOV PF0 Primary Controller Control Fabric',
+    bandwidth: '32 GB/s',
+    lanesOrWidth: 'PF0 Type 0 BAR0 + Admin Q',
+    medium: 'on-die-crossbar',
+    summary:
+      'Binds SR-IOV Physical Function 0 (PF0) MMIO/Admin queues to the NVMe Primary Controller for privileged operations, CNS 14h/15h discovery, and Virtualization Management.',
+    specOverlays: [
+      {
+        specName: 'NVM Express Base Specification, Rev 2.4',
+        sectionRef: 'Section 8.2.7.4 (SR-IOV) & Section 5.2.14.3.1 (CNS 14h)',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'PF -> Primary Controller Rule',
+            description:
+              'In an NVM subsystem supporting both Virtualization Enhancements and SR-IOV, all SR-IOV PFs shall be primary controllers.',
+          },
+        ],
+        notes: 'Disabling, resetting (CLR), or shutting down the PF primary controller implicitly transitions all associated VF secondary controllers Offline.',
+        sourceCitation: 'NVM Express Base Specification, Rev 2.4, Section 8.2.7.3-8.2.7.4 (pp. 751-754) & Figure 22 (p. 37)',
+      },
+    ],
+    sourceCitation: 'NVM Express Base Specification, Rev 2.4, Section 8.2.7.4 (pp. 753-754) & Figure 22 (p. 37)',
+  },
+  {
+    id: 'bus-sriov-vf-to-secondary-ctrl',
+    fromEntityId: 'pcie-sriov-vf-array',
+    toEntityId: 'nvme-secondary-controller',
+    plane: 'in-band-data',
+    label: 'SR-IOV VF1..VFn <-> NVMe Secondary Controller Direct I/O',
+    protocolLayers: ['VF BAR0 Doorbells', 'ARI Function RID', 'VF FLR (PXDC.IFLR)'],
+    interconnectType: 'SR-IOV VF Secondary Controller Datapath',
+    bandwidth: '32 GB/s – 128 GB/s',
+    lanesOrWidth: 'Per-VF BAR0 + ARI RID',
+    medium: 'on-die-crossbar',
+    summary:
+      'Maps each SR-IOV Virtual Function (VFN > 0 <= TotalVFs) directly onto its NVMe Secondary Controller so guest VM drivers ring VF BAR0 doorbells with zero VMM traps.',
+    specOverlays: [
+      {
+        specName: 'NVM Express Base Specification, Rev 2.4',
+        sectionRef: 'Section 5.2.14.3.2 (Figure 362 VFN) & Section 8.2.7.4',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'VFN (Virtual Function Number)',
+            offset: 'SC Entry Bytes 09:08',
+            size: '2 B',
+            description: 'Binds each VF (1..TotalVFs) to its secondary controller SCID; VF FLR updates MSIXCAP.MXC.TS while Offline.',
+          },
+        ],
+        notes: 'Clearing SR-IOV Control.VF MSE hides VF controller properties without resetting the secondary controller; clearing VF Enable transitions VFs Offline.',
+        sourceCitation: 'NVM Express Base Specification, Rev 2.4, Section 5.2.14.3.2 (p. 401) & Section 8.2.7.3-8.2.7.4 (pp. 751-754)',
+      },
+    ],
+    sourceCitation: 'NVM Express Base Specification, Rev 2.4, Section 8.2.7.4 (pp. 753-754); NVMe over PCIe Transport 1.4, Section 3.3',
+  },
+  {
+    id: 'bus-primary-ctrl-to-virt-mgmt',
+    fromEntityId: 'nvme-primary-controller',
+    toEntityId: 'nvme-virt-mgmt-cmd',
+    plane: 'control-admin',
+    label: 'Primary Admin Queue -> Virtualization Management (1Ch)',
+    protocolLayers: ['NVMe Admin SQE (Opcode 1Ch)', 'CDW10 (CNTLID/RT/ACT)', 'CDW11 (NR)'],
+    interconnectType: 'Primary Controller Admin Command Pipe',
+    bandwidth: '64B SQE / 16B CQE',
+    lanesOrWidth: 'Admin QID 0 (OACS.VMS=1b)',
+    medium: 'on-die-crossbar',
+    summary:
+      'Dispatches Virtualization Management Admin commands (Opcode 1Ch) submitted to the Primary Controller Admin Queue and returns CQE DW0.NRM and status codes.',
+    specOverlays: [
+      {
+        specName: 'NVM Express Base Specification, Rev 2.4',
+        sectionRef: 'Section 5.3.6 (Figures 587–590)',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'Opcode 1Ch / CDW10 / CDW11 / CQE DW0',
+            description: 'Executes Primary Flexible Allocation (1h), Secondary Offline (7h), Secondary Assign (8h), and Secondary Online (9h) on primary controllers.',
+          },
+        ],
+        notes: 'Only primary controllers with Identify Controller OACS[7] (VMS) set to 1b process Virtualization Management commands.',
+        sourceCitation: 'NVM Express Base Specification, Rev 2.4, Section 5.3.6 (Figures 587-590, pp. 530-532)',
+      },
+    ],
+    sourceCitation: 'NVM Express Base Specification, Rev 2.4, Section 5.3.6 (pp. 530-532)',
+  },
+  {
+    id: 'bus-virt-mgmt-to-flex-vqvi',
+    fromEntityId: 'nvme-virt-mgmt-cmd',
+    toEntityId: 'nvme-flex-resources-vqvi',
+    plane: 'control-admin',
+    label: 'ACT=1h/7h/8h Flexible VQ/VI Pool Allocation & Reclamation',
+    protocolLayers: ['CDW10.RT (VQ=000b / VI=001b)', 'CDW11.NR', 'CQE DW0.NRM'],
+    interconnectType: 'Controller Resource Pool Allocator',
+    bandwidth: 'Atomic Pool Update',
+    lanesOrWidth: 'VQGRAN / VIGRAN Aligned',
+    medium: 'on-die-crossbar',
+    summary:
+      'Mutates the Primary Controller Flexible VQ and VI resource pools in response to ACT=1h (Primary Alloc), ACT=8h (Secondary Assign), and ACT=7h (Secondary Offline reclaim).',
+    specOverlays: [
+      {
+        specName: 'NVM Express Base Specification, Rev 2.4',
+        sectionRef: 'Section 5.3.6 & Section 8.2.7 (Figure 796)',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'ACT=1h / 7h / 8h & Status 21h / 22h',
+            description: 'Validates NR against VQFRT/VQFRSM (or VIFRT/VIFRSM) and available flexible resources, returning NRM in CQE DW0.',
+          },
+        ],
+        notes: 'ACT=1h updates take effect after the next Controller Level Reset other than a Controller Reset and persist across power cycles.',
+        sourceCitation: 'NVM Express Base Specification, Rev 2.4, Section 5.3.6 (pp. 530-532) & Section 8.2.7 (Figure 796, pp. 750-752)',
+      },
+    ],
+    sourceCitation: 'NVM Express Base Specification, Rev 2.4, Section 5.3.6 (pp. 530-532) & Section 8.2.7 (pp. 750-752)',
+  },
+  {
+    id: 'bus-virt-mgmt-to-secondary-ctrl',
+    fromEntityId: 'nvme-virt-mgmt-cmd',
+    toEntityId: 'nvme-secondary-controller',
+    plane: 'control-admin',
+    label: 'Secondary Controller Online (9h) / Offline (7h) State Transition',
+    protocolLayers: ['Opcode 1Ch ACT=7h/9h', 'SCS.OLS (CNS 15h)', 'CSTS.CFS / CSTS.RDY'],
+    interconnectType: 'Secondary Controller State Machine Control',
+    bandwidth: 'State Transition Signal',
+    lanesOrWidth: 'SCID State Gate (OLS)',
+    medium: 'on-die-crossbar',
+    summary:
+      'Applies Virtualization Management ACT=7h (Secondary Offline, clearing flexible resources and asserting CSTS.CFS=1b) and ACT=9h (Secondary Online, enabling host CC.EN=1b).',
+    specOverlays: [
+      {
+        specName: 'NVM Express Base Specification, Rev 2.4',
+        sectionRef: 'Section 5.3.6 & Section 8.2.7.3',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'SCS.OLS & Status 20h / 38h',
+            description: 'ACT=9h transitions SCS.OLS 0b->1b once >=2 VQ and >=1 VI resources are assigned; invalid state transitions abort with status 20h.',
+          },
+        ],
+        notes: 'Recommended flow runs VF FLR between ACT=8h resource assignment and ACT=9h Online transition.',
+        sourceCitation: 'NVM Express Base Specification, Rev 2.4, Section 5.3.6 (pp. 530-532) & Section 8.2.7.3 (pp. 751-753)',
+      },
+    ],
+    sourceCitation: 'NVM Express Base Specification, Rev 2.4, Section 5.3.6 (pp. 530-532) & Section 8.2.7.3 (pp. 751-753)',
+  },
+  {
+    id: 'bus-primary-ctrl-to-flex-vqvi',
+    fromEntityId: 'nvme-primary-controller',
+    toEntityId: 'nvme-flex-resources-vqvi',
+    plane: 'control-admin',
+    label: 'Primary Controller Flexible Pool Ownership & CNS 14h Accounting',
+    protocolLayers: ['Identify CNS 14h (VQFRT/VIFRT)', 'Private VQPRT/VIPRT', 'Primary VQRFAP/VIRFAP'],
+    interconnectType: 'Controller Resource Pool Ownership Bus',
+    bandwidth: 'Telemetry / Accounting',
+    lanesOrWidth: '1 Primary -> 1 Pool Scope',
+    medium: 'on-die-crossbar',
+    summary:
+      'Links the Primary Controller to its exclusively owned VQ and VI Private + Flexible Resource pools, exposing live VQFRT/VQRFA/VQRFAP and VIFRT/VIRFA/VIRFAP counts via CNS 14h.',
+    specOverlays: [
+      {
+        specName: 'NVM Express Base Specification, Rev 2.4',
+        sectionRef: 'Section 5.2.14.3.1 (Figure 360) & Section 8.2.7 (Figure 796)',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'Exclusive Primary Pool Ownership',
+            description: 'Each Flexible Resource supports assignment and removal by exactly one primary controller and assignment to at most one controller at a time.',
+          },
+        ],
+        notes: 'Primary controllers retain at least 2 Private VQ pairs and 1 Private VI (Vector 0) regardless of flexible pool assignments.',
+        sourceCitation: 'NVM Express Base Specification, Rev 2.4, Section 5.2.14.3.1 (Figure 360, p. 400) & Section 8.2.7 (pp. 750-752)',
+      },
+    ],
+    sourceCitation: 'NVM Express Base Specification, Rev 2.4, Section 5.2.14.3.1 (p. 400) & Section 8.2.7 (pp. 750-752)',
+  },
+  {
+    id: 'bus-flex-vqvi-to-secondary-ctrl',
+    fromEntityId: 'nvme-flex-resources-vqvi',
+    toEntityId: 'nvme-secondary-controller',
+    plane: 'control-admin',
+    label: 'Assigned Contiguous VQ (SQ/CQ) & VI (MSI-X) Resource Slice',
+    protocolLayers: ['VQ Resource (QID 0..NVQ-1)', 'VI Resource (Vec 0..NVI-1)', 'MSIXCAP.MXC.TS'],
+    interconnectType: 'Secondary Controller VQ/VI Slice Binding',
+    bandwidth: 'Dynamic Resource Slice',
+    lanesOrWidth: 'NVQ QPs + NVI MSI-X Vecs',
+    medium: 'on-die-crossbar',
+    summary:
+      'Binds contiguous zero-based VQ (SQ/CQ pairs) and VI (MSI-X interrupt vectors) Flexible Resource slices to an Offline Secondary Controller, updating CNS 15h NVQ/NVI and MSIXCAP.MXC.TS.',
+    specOverlays: [
+      {
+        specName: 'NVM Express Base Specification, Rev 2.4',
+        sectionRef: 'Section 8.2.7.1, 8.2.7.2 & Section 5.2.14.3.2 (Figure 362)',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'Contiguous Resource Assignment (NVQ / NVI)',
+            description: 'Secondary controllers receive contiguous IDs starting at 0 with no gaps; requires >=2 VQs and >=1 VI (Vector 0) to go Online.',
+          },
+        ],
+        notes: 'MSIXCAP.MXC.TS indicates the assigned VI count for the secondary controller and is updated only while Offline.',
+        sourceCitation: 'NVM Express Base Specification, Rev 2.4, Section 8.2.7.1-8.2.7.2 (pp. 751-752) & Figure 362 (p. 401)',
+      },
+    ],
+    sourceCitation: 'NVM Express Base Specification, Rev 2.4, Section 8.2.7.1-8.2.7.2 (pp. 751-752) & Figure 362 (p. 401)',
+  },
+  {
+    id: 'bus-secondary-ctrl-to-nvme-ctrl',
+    fromEntityId: 'nvme-secondary-controller',
+    toEntityId: 'nvme-controller',
+    plane: 'in-band-data',
+    label: 'Online Secondary Controller Queue & DMA Engine Execution',
+    protocolLayers: ['Tenant Admin/I/O SQ/CQ', 'WRR / RR Arbitration', 'PRP/SGL DMA Engine'],
+    interconnectType: 'Controller AXI4-Stream Command Pipe',
+    bandwidth: '32 GB/s – 128 GB/s',
+    lanesOrWidth: 'Isolated VF Queue Slice',
+    medium: 'on-die-crossbar',
+    summary:
+      'Connects Online VF Secondary Controller instances into the NVMe controller queue-fetch, command arbitration, PRP/SGL DMA, and CQE/MSI-X completion datapaths.',
+    specOverlays: [
+      {
+        specName: 'NVM Express Base Specification, Rev 2.4',
+        sectionRef: 'Section 8.2.7.3 & Section 8.2.7.4',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'Online Secondary Controller Execution',
+            description: 'When SCS.OLS=1b and host sets CC.EN=1b (CSTS.RDY=1b), the secondary controller operates as a full NVMe controller over its assigned VQ/VI resources.',
+          },
+        ],
+        notes: 'Privileged subsystem-wide actions remain restricted to the primary controller per Section 3.10.',
+        sourceCitation: 'NVM Express Base Specification, Rev 2.4, Section 3.10 & Section 8.2.7.3-8.2.7.4 (pp. 751-754)',
+      },
+    ],
+    sourceCitation: 'NVM Express Base Specification, Rev 2.4, Section 8.2.7.3-8.2.7.4 (pp. 751-754)',
   },
 ];

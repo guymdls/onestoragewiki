@@ -13,10 +13,13 @@ import { ISO_SHADER_IDS } from './isoShaders';
 export type HardwareSculptureArchetype =
   | 'cpu-socket'
   | 'gpu-accelerator'
+  | 'gpu-partition'
   | 'dram-dimm'
   | 'root-complex'
   | 'switch-fabric'
+  | 'sriov-vf-array'
   | 'controller-asic'
+  | 'secondary-controller'
   | 'nand-3d-stack'
   | 'capacitor-pmic'
   | 'queue-ring'
@@ -24,6 +27,11 @@ export type HardwareSculptureArchetype =
   | 'security-hsm'
   | 'bmc-module'
   | 'connector-phy'
+  | 'vm-instance'
+  | 'container-pod'
+  | 'hypervisor-slab'
+  | 'app-process'
+  | 'kernel-subsystem'
   | 'software-stack'
   | 'hardware-module';
 
@@ -191,15 +199,102 @@ const ARCHETYPE_TOKEN_MAP: Record<string, HardwareSculptureArchetype> = {
 
   // Software & kernel layers
   'software-stack': 'software-stack',
-  terminal: 'software-stack',
-  'file-code': 'software-stack',
-  folder: 'software-stack',
-  globe: 'software-stack',
+  'app-process': 'app-process',
+  app: 'app-process',
+  application: 'app-process',
+  'user-app': 'app-process',
+  'software-tier': 'app-process',
+  'application-tier': 'app-process',
+  userspace: 'app-process',
+  workload: 'app-process',
+  'ai-framework': 'app-process',
+  'database-engine': 'app-process',
+  terminal: 'app-process',
+  globe: 'app-process',
+
+  kernel: 'kernel-subsystem',
+  'os-kernel': 'kernel-subsystem',
+  'kernel-tier': 'kernel-subsystem',
+  'kernel-subsystem': 'kernel-subsystem',
+  'kernel-driver': 'kernel-subsystem',
+  'file-code': 'kernel-subsystem',
+  folder: 'kernel-subsystem',
+
   'software-layer': 'software-stack',
-  'kernel-subsystem': 'software-stack',
-  'kernel-driver': 'software-stack',
   'firmware-engine': 'software-stack',
   'firmware-unit': 'software-stack',
+
+  // Virtualization, Tenancy, VMs, Containers, Hypervisors & Partitioned Hardware
+  vm: 'vm-instance',
+  'vm-instance': 'vm-instance',
+  'guest-vm': 'vm-instance',
+  'virtual-machine': 'vm-instance',
+  'virtual-instance': 'vm-instance',
+  'guest-driver': 'vm-instance',
+  virtio: 'vm-instance',
+
+  container: 'container-pod',
+  containers: 'container-pod',
+  'container-pod': 'container-pod',
+  'container-runtime': 'container-pod',
+  'os-container': 'container-pod',
+  namespace: 'container-pod',
+  namespaces: 'container-pod',
+  cgroup: 'container-pod',
+  pod: 'container-pod',
+
+  hypervisor: 'hypervisor-slab',
+  'hypervisor-slab': 'hypervisor-slab',
+  'virtualization-tier': 'hypervisor-slab',
+  'virtualization-layer': 'hypervisor-slab',
+  kvm: 'hypervisor-slab',
+  vmm: 'hypervisor-slab',
+  qemu: 'hypervisor-slab',
+  vhost: 'hypervisor-slab',
+
+  'gpu-slice': 'gpu-partition',
+  'gpu-partition': 'gpu-partition',
+  'gpu-mig': 'gpu-partition',
+  'gpu-tenancy': 'gpu-partition',
+  'gpu-vgpu': 'gpu-partition',
+  'gpu-vf': 'gpu-partition',
+  mig: 'gpu-partition',
+  vgpu: 'gpu-partition',
+  mxgpu: 'gpu-partition',
+  'accelerator-partition': 'gpu-partition',
+
+  'sriov-vf-array': 'sriov-vf-array',
+  sriov: 'sriov-vf-array',
+  'sr-iov': 'sriov-vf-array',
+  'sriov-vf': 'sriov-vf-array',
+  'vf-array': 'sriov-vf-array',
+  'virtualization-fabric': 'sriov-vf-array',
+  'pf-vf': 'sriov-vf-array',
+
+  'primary-controller': 'controller-asic',
+  'secondary-controller': 'secondary-controller',
+  'nvme-secondary': 'secondary-controller',
+  'sub-controller': 'secondary-controller',
+  'multi-controller': 'secondary-controller',
+};
+
+/** High-specificity `iconType` tokens that take precedence over coarse fallback `visualArchetype` values. */
+const HIGH_SPECIFICITY_ICON_ARCHETYPES: Record<string, HardwareSculptureArchetype> = {
+  vm: 'vm-instance',
+  'vm-instance': 'vm-instance',
+  'guest-vm': 'vm-instance',
+  container: 'container-pod',
+  'container-pod': 'container-pod',
+  hypervisor: 'hypervisor-slab',
+  'hypervisor-slab': 'hypervisor-slab',
+  'gpu-slice': 'gpu-partition',
+  'gpu-partition': 'gpu-partition',
+  'sriov-vf-array': 'sriov-vf-array',
+  sriov: 'sriov-vf-array',
+  'secondary-controller': 'secondary-controller',
+  'primary-controller': 'controller-asic',
+  app: 'app-process',
+  kernel: 'kernel-subsystem',
 };
 
 function normalizeToken(raw: string | undefined | null): string {
@@ -208,17 +303,67 @@ function normalizeToken(raw: string | undefined | null): string {
 }
 
 /**
- * Resolve generic 3D hardware sculpture archetype from `entity.visualArchetype ?? entity.iconType ?? entity.category`.
+ * Resolve generic 3D hardware/software/virtual sculpture archetype from
+ * `entity.iconType`, `entity.visualArchetype`, `entity.category`, and `entity.layerKind`
+ * (100% domain-agnostic — ZERO hardcoded entity IDs).
  */
 export function resolveSculptureArchetype(
-  entity: Pick<Entity, 'visualArchetype' | 'iconType' | 'category'>,
+  entity: Pick<Entity, 'visualArchetype' | 'iconType' | 'category'> & {
+    layerKind?: Entity['layerKind'];
+  },
 ): HardwareSculptureArchetype {
-  for (const candidate of [entity.visualArchetype, entity.iconType, entity.category]) {
-    const token = normalizeToken(candidate);
+  const iconTok = normalizeToken(entity.iconType);
+  const archTok = normalizeToken(entity.visualArchetype);
+  const catTok = normalizeToken(entity.category);
+
+  // 1. Honor explicit high-specificity iconTypes first (e.g. 'vm', 'container', 'hypervisor', 'gpu-slice', 'sriov-vf-array', 'secondary-controller', 'app', 'kernel')
+  if (iconTok && HIGH_SPECIFICITY_ICON_ARCHETYPES[iconTok]) {
+    return HIGH_SPECIFICITY_ICON_ARCHETYPES[iconTok];
+  }
+
+  // 2. Upgrade generic legacy archetypes when category/iconType specifies a richer concrete form
+  if (archTok === 'switch-fabric' && catTok === 'virtualization-fabric') {
+    return 'sriov-vf-array';
+  }
+  if (archTok === 'software-stack') {
+    if (catTok === 'kernel-subsystem' || catTok === 'kernel-driver' || catTok === 'kernel-tier') {
+      return 'kernel-subsystem';
+    }
+    if (iconTok === 'terminal' || catTok === 'software-tier' || catTok === 'application-tier') {
+      return 'app-process';
+    }
+  }
+
+  // 3. Software-plane database/runtime apps shouldn't degrade to physical 3D NAND flash stacks
+  if (
+    entity.layerKind === 'software-plane' &&
+    iconTok === 'database' &&
+    (!archTok || archTok === 'software-stack')
+  ) {
+    return 'app-process';
+  }
+
+  for (const token of [archTok, iconTok, catTok]) {
     if (!token) continue;
     const exact = ARCHETYPE_TOKEN_MAP[token];
     if (exact) return exact;
   }
+
+  // 4. Semantic substring fallback (domain-agnostic)
+  const combined = `${archTok} ${iconTok} ${catTok}`;
+  if (/\b(guest-vm|virtual-machine|vm-instance)\b/.test(combined)) return 'vm-instance';
+  if (/\b(container|namespace|cgroup)\b/.test(combined)) return 'container-pod';
+  if (/\b(hypervisor|virtualization-tier|vmm|vhost)\b/.test(combined)) return 'hypervisor-slab';
+  if (/\b(gpu-slice|gpu-partition|mig|vgpu|mxgpu|gpu-tenancy)\b/.test(combined)) {
+    return 'gpu-partition';
+  }
+  if (/\b(sriov|sr-iov|vf-array)\b/.test(combined)) return 'sriov-vf-array';
+  if (/\b(secondary-controller|sub-controller)\b/.test(combined)) return 'secondary-controller';
+  if (/\b(kernel-tier|kernel-subsystem|kernel-driver)\b/.test(combined)) return 'kernel-subsystem';
+  if (/\b(software-tier|application|user-app|userspace|database-engine|ai-framework)\b/.test(combined)) {
+    return 'app-process';
+  }
+
   return 'hardware-module';
 }
 
@@ -537,7 +682,9 @@ const WAFER_TSV_PILLARS: Array<[number, number]> = [
 ];
 
 export interface IsoHardwareSculptureProps {
-  entity: Pick<Entity, 'visualArchetype' | 'iconType' | 'category' | 'zoneColor'>;
+  entity: Pick<Entity, 'visualArchetype' | 'iconType' | 'category' | 'zoneColor'> & {
+    layerKind?: Entity['layerKind'];
+  };
   accentColor?: string;
   theme: 'light' | 'dark';
   scale?: number;
@@ -595,6 +742,19 @@ export const IsoHardwareSculpture: React.FC<IsoHardwareSculptureProps> = React.m
     const waferGlassLeft = `url(#${ISO_SHADER_IDS.waferGlassLeft}) rgba(30, 58, 138, 0.52)`;
     const waferGlassRight = `url(#${ISO_SHADER_IDS.waferGlassRight}) rgba(15, 23, 42, 0.68)`;
     const waferActiveTop = `url(#${ISO_SHADER_IDS.waferActiveTop}) #38BDF8`;
+
+    const virtGlassTop = `url(#${ISO_SHADER_IDS.virtGlassTop}) rgba(167, 139, 250, 0.45)`;
+    const virtGlassLeft = `url(#${ISO_SHADER_IDS.virtGlassLeft}) rgba(124, 58, 237, 0.55)`;
+    const virtGlassRight = `url(#${ISO_SHADER_IDS.virtGlassRight}) rgba(91, 33, 182, 0.65)`;
+    const containerTealTop = `url(#${ISO_SHADER_IDS.containerTealTop}) #14B8A6`;
+    const containerTealLeft = `url(#${ISO_SHADER_IDS.containerTealLeft}) #0D9488`;
+    const containerTealRight = `url(#${ISO_SHADER_IDS.containerTealRight}) #0F766E`;
+    const appGlassTop = `url(#${ISO_SHADER_IDS.appGlassTop}) rgba(14, 165, 233, 0.45)`;
+    const appGlassLeft = `url(#${ISO_SHADER_IDS.appGlassLeft}) rgba(2, 132, 199, 0.52)`;
+    const appGlassRight = `url(#${ISO_SHADER_IDS.appGlassRight}) rgba(3, 105, 161, 0.6)`;
+    const kernelTealTop = `url(#${ISO_SHADER_IDS.kernelTealTop}) rgba(6, 182, 212, 0.45)`;
+    const kernelTealLeft = `url(#${ISO_SHADER_IDS.kernelTealLeft}) rgba(8, 145, 178, 0.54)`;
+    const kernelTealRight = `url(#${ISO_SHADER_IDS.kernelTealRight}) rgba(14, 116, 144, 0.62)`;
 
     const gold = '#FBBF24';
     const goldDark = '#D97706';
@@ -2519,6 +2679,656 @@ export const IsoHardwareSculpture: React.FC<IsoHardwareSculptureProps> = React.m
               leftFill={nickelLeft}
               rightFill={nickelRight}
               strokeWidth={0.5}
+            />
+          </>
+        )}
+
+        {/* ----------------------------------------------------------------- */}
+        {/* 16. VM INSTANCE: Translucent Violet Glass Chassis + Guest OS + vCPU */}
+        {/* ----------------------------------------------------------------- */}
+        {archetype === 'vm-instance' && (
+          <>
+            <PedestalContactShadow rx={25} ry={14} isHero={isHero} accent="#7C3AED" />
+
+            {/* Virtual hardware baseboard inside crystal VM chassis */}
+            <MicroPrism
+              x={-13.2}
+              y={-12.4}
+              w={26.4}
+              h={24.8}
+              z0={0.4}
+              z1={2.0}
+              topFill={theme === 'dark' ? '#2E1065' : '#DDD6FE'}
+              leftFill={virtGlassLeft}
+              rightFill={virtGlassRight}
+              stroke="#7C3AED"
+              strokeWidth={0.55}
+            />
+
+            {/* Mini Guest-OS 2-layer translucent stack on back-left */}
+            {[
+              { z0: 2.2, z1: 3.7, fill: appGlassTop },
+              { z0: 5.4, z1: 7.0, fill: waferActiveTop },
+            ].map((gl, idx) => (
+              <MicroPrism
+                key={idx}
+                x={-11.2}
+                y={-9.8}
+                w={12.0}
+                h={11.0}
+                z0={gl.z0}
+                z1={gl.z1}
+                topFill={gl.fill}
+                leftFill={appGlassLeft}
+                rightFill={appGlassRight}
+                stroke="#38BDF8"
+                strokeWidth={0.45}
+              />
+            ))}
+
+            {/* 2 Miniature Brushed-Nickel vCPU Chiplets on front-right */}
+            {[
+              { x: 2.2, y: -7.8 },
+              { x: 2.2, y: 1.6 },
+            ].map((vcpu, idx) => (
+              <React.Fragment key={idx}>
+                <MicroPrism
+                  x={vcpu.x}
+                  y={vcpu.y}
+                  w={8.4}
+                  h={7.4}
+                  z0={2.0}
+                  z1={5.8}
+                  topFill={nickelTop}
+                  leftFill={nickelLeft}
+                  rightFill={nickelRight}
+                  stroke="#7C3AED"
+                  strokeWidth={0.5}
+                />
+                <path
+                  d={[
+                    isoLinePath(vcpu.x + 2.2, vcpu.y + 3.7, vcpu.x + 6.2, vcpu.y + 3.7, 6.0),
+                    isoLinePath(vcpu.x + 4.2, vcpu.y + 1.8, vcpu.x + 4.2, vcpu.y + 5.6, 6.0),
+                  ].join(' ')}
+                  stroke="#7C3AED"
+                  strokeWidth={0.65}
+                />
+              </React.Fragment>
+            ))}
+
+            {/* Virtual memory strip along front-left */}
+            <MicroPrism
+              x={-10.8}
+              y={3.6}
+              w={10.2}
+              h={5.4}
+              z0={2.0}
+              z1={4.4}
+              topFill="#F59E0B"
+              leftFill="#D97706"
+              rightFill="#92400E"
+              strokeWidth={0.35}
+            />
+
+            {/* Outer Frosted Translucent Glass VM Canopy Box */}
+            <MicroPrism
+              x={-14.2}
+              y={-13.4}
+              w={28.4}
+              h={26.8}
+              z0={0}
+              z1={11.8}
+              topFill={virtGlassTop}
+              leftFill={virtGlassLeft}
+              rightFill={virtGlassRight}
+              stroke="#A78BFA"
+              strokeWidth={0.78}
+              opacity={0.44}
+              specularColor="#FFFFFF"
+              specularWidth={0.95}
+            />
+            <circle cx={ptIso(10.8, 9.8, 12.0).x} cy={ptIso(10.8, 9.8, 12.0).y} r={1.25} fill="#34D399" />
+          </>
+        )}
+
+        {/* ----------------------------------------------------------------- */}
+        {/* 17. CONTAINER POD: Stacked Ribbed Shipping Boxes + Namespace Ring */}
+        {/* ----------------------------------------------------------------- */}
+        {archetype === 'container-pod' && (
+          <>
+            <PedestalContactShadow rx={27} ry={15} isHero={isHero} accent="#0D9488" />
+
+            {/* Glowing Linux Namespace / cgroup v2 Dashed Isolation Ring */}
+            <ellipse
+              cx={0}
+              cy={-1.2}
+              rx={23.5}
+              ry={13.2}
+              fill={hexToRgba('#7C3AED', theme === 'dark' ? 0.14 : 0.08)}
+              stroke="#8B5CF6"
+              strokeWidth={1.15}
+              strokeDasharray="3.2 2.2"
+            />
+            {[
+              [-23.5, -1.2],
+              [23.5, -1.2],
+              [0, -14.4],
+              [0, 12.0],
+            ].map(([nx, ny], idx) => (
+              <circle
+                key={idx}
+                cx={nx}
+                cy={ny}
+                r={1.55}
+                fill="#A78BFA"
+                stroke="#FFFFFF"
+                strokeWidth={0.45}
+              />
+            ))}
+
+            {/* Back-left shipping container */}
+            <MicroPrism
+              x={-12.2}
+              y={-9.2}
+              w={11.2}
+              h={18.4}
+              z0={0.8}
+              z1={7.4}
+              topFill={containerTealTop}
+              leftFill={containerTealLeft}
+              rightFill={containerTealRight}
+              stroke="#134E4A"
+              strokeWidth={0.48}
+            />
+            {/* Front-right shipping container */}
+            <MicroPrism
+              x={0.6}
+              y={-9.2}
+              w={11.2}
+              h={18.4}
+              z0={0.8}
+              z1={7.4}
+              topFill={theme === 'dark' ? '#38BDF8' : '#0EA5E9'}
+              leftFill="#0284C7"
+              rightFill="#0369A1"
+              stroke="#0C4A6E"
+              strokeWidth={0.48}
+            />
+            {/* Top stacked offset container */}
+            <MicroPrism
+              x={-8.8}
+              y={-5.8}
+              w={17.6}
+              h={11.4}
+              z0={7.4}
+              z1={13.6}
+              topFill={virtGlassTop}
+              leftFill="#7C3AED"
+              rightFill="#5B21B6"
+              stroke="#DDD6FE"
+              strokeWidth={0.55}
+              specularColor="#FFFFFF"
+            />
+            {/* Corrugation rib lines on top container */}
+            {[-5.6, -2.4, 0.8, 4.0, 7.2].map((rx) => (
+              <path
+                key={rx}
+                d={isoLinePath(rx, -5.2, rx, 5.0, 13.75)}
+                stroke="rgba(255, 255, 255, 0.55)"
+                strokeWidth={0.55}
+              />
+            ))}
+          </>
+        )}
+
+        {/* ----------------------------------------------------------------- */}
+        {/* 18. HYPERVISOR SLAB: Arbiter Deck + Parallel VM-Exit Trap Rails   */}
+        {/* ----------------------------------------------------------------- */}
+        {archetype === 'hypervisor-slab' && (
+          <>
+            <PedestalContactShadow rx={26} ry={14.5} isHero={isHero} accent="#7C3AED" />
+
+            {/* Base Hypervisor / VMM Ring-(-1) Slab */}
+            <MicroPrism
+              x={-15.0}
+              y={-12.8}
+              w={30.0}
+              h={25.6}
+              z0={0}
+              z1={4.4}
+              topFill={theme === 'dark' ? '#312E81' : '#EDE9FE'}
+              leftFill="#5B21B6"
+              rightFill="#3B0764"
+              stroke="#8B5CF6"
+              strokeWidth={0.62}
+            />
+
+            {/* Parallel Gleaming Metallic VM-Exit Guide Rails */}
+            {[-8.8, 5.4].map((ry, idx) => (
+              <React.Fragment key={idx}>
+                <MicroPrism
+                  x={-13.6}
+                  y={ry}
+                  w={27.2}
+                  h={3.4}
+                  z0={4.4}
+                  z1={7.8}
+                  topFill={nickelTop}
+                  leftFill={nickelLeft}
+                  rightFill={nickelRight}
+                  stroke="#6D28D9"
+                  strokeWidth={0.45}
+                  specularColor="#FFFFFF"
+                />
+                {/* Amber VM-Exit / VM-Entry Trap Gate Stops on each rail */}
+                {[-9.6, 7.2].map((gx) => (
+                  <MicroPrism
+                    key={gx}
+                    x={gx}
+                    y={ry + 0.4}
+                    w={2.6}
+                    h={2.6}
+                    z0={7.8}
+                    z1={9.4}
+                    topFill={goldTop}
+                    leftFill={goldLeft}
+                    rightFill={goldRight}
+                    strokeWidth={0.3}
+                  />
+                ))}
+              </React.Fragment>
+            ))}
+
+            {/* Central Elevated EPT / vCPU Scheduler Bridge spanning both VM-Exit Rails */}
+            <MicroPrism
+              x={-5.8}
+              y={-9.6}
+              w={11.6}
+              h={19.2}
+              z0={6.4}
+              z1={10.2}
+              topFill={virtGlassTop}
+              leftFill="#7C3AED"
+              rightFill="#4C1D95"
+              stroke="#DDD6FE"
+              strokeWidth={0.62}
+              specularColor="#FFFFFF"
+            />
+            <path
+              d={[
+                isoLinePath(-3.2, -6.2, 3.2, -6.2, 10.4),
+                isoLinePath(-3.2, 0, 3.2, 0, 10.4),
+                isoLinePath(-3.2, 6.2, 3.2, 6.2, 10.4),
+              ].join(' ')}
+              stroke="#FDE68A"
+              strokeWidth={0.78}
+            />
+          </>
+        )}
+
+        {/* ----------------------------------------------------------------- */}
+        {/* 19. GPU PARTITION: CoWoS + Visible MIG / VF Grid of Slice Tiles   */}
+        {/* ----------------------------------------------------------------- */}
+        {archetype === 'gpu-partition' && (
+          <>
+            <PedestalContactShadow rx={27} ry={15} isHero={isHero} accent="#8B5CF6" />
+
+            {/* CoWoS Interposer Base */}
+            <MicroPrism
+              x={-15.6}
+              y={-12.6}
+              w={31.2}
+              h={25.2}
+              z0={0}
+              z1={2.6}
+              topFill={pcbTop}
+              leftFill={pcbLeft}
+              rightFill={pcbRight}
+              stroke={rimStroke}
+            />
+
+            {/* Side HBM Partitioned Memory Bars */}
+            {[-9.8, 0.8].map((hy, idx) => (
+              <React.Fragment key={idx}>
+                <MicroPrism
+                  x={-14.0}
+                  y={hy}
+                  w={3.6}
+                  h={9.0}
+                  z0={2.6}
+                  z1={7.4}
+                  topFill={siliconTop}
+                  leftFill={siliconLeft}
+                  rightFill={siliconRight}
+                  stroke="#38BDF8"
+                  strokeWidth={0.4}
+                />
+                <MicroPrism
+                  x={10.4}
+                  y={hy}
+                  w={3.6}
+                  h={9.0}
+                  z0={2.6}
+                  z1={7.4}
+                  topFill={siliconTop}
+                  leftFill={siliconLeft}
+                  rightFill={siliconRight}
+                  stroke="#A78BFA"
+                  strokeWidth={0.4}
+                />
+              </React.Fragment>
+            ))}
+
+            {/* Partitioned GPU Die: 2x3 Grid of Distinct MIG / VF Slice Chiplets */}
+            {[
+              { x: -8.6, y: -10.0, top: '#38BDF8', left: '#0284C7' },
+              { x: 0.6, y: -10.0, top: '#A78BFA', left: '#7C3AED' },
+              { x: -8.6, y: -3.2, top: '#34D399', left: '#059669' },
+              { x: 0.6, y: -3.2, top: '#60A5FA', left: '#2563EB' },
+              { x: -8.6, y: 3.6, top: '#C084FC', left: '#9333EA' },
+              { x: 0.6, y: 3.6, top: '#2DD4BF', left: '#0D9488' },
+            ].map((slice, sIdx) => (
+              <MicroPrism
+                key={sIdx}
+                x={slice.x}
+                y={slice.y}
+                w={7.8}
+                h={5.6}
+                z0={2.8}
+                z1={9.2}
+                topFill={slice.top}
+                leftFill={slice.left}
+                rightFill="#1E1B4B"
+                stroke="#FFFFFF"
+                strokeWidth={0.5}
+                specularColor="#FFFFFF"
+              />
+            ))}
+          </>
+        )}
+
+        {/* ----------------------------------------------------------------- */}
+        {/* 20. SR-IOV VF ARRAY: Physical Function (PF) + Row of VF Tabs      */}
+        {/* ----------------------------------------------------------------- */}
+        {archetype === 'sriov-vf-array' && (
+          <>
+            <PedestalContactShadow rx={27} ry={15} isHero={isHero} accent="#7C3AED" />
+
+            {/* PCIe Endpoint Carrier Substrate */}
+            <MicroPrism
+              x={-15.2}
+              y={-12.4}
+              w={30.4}
+              h={24.8}
+              z0={0}
+              z1={2.4}
+              topFill={pcbTop}
+              leftFill={pcbLeft}
+              rightFill={pcbRight}
+              stroke={rimStroke}
+            />
+
+            {/* Primary Physical Function (PF0) Main Silicon Block */}
+            <MicroPrism
+              x={-13.2}
+              y={-10.2}
+              w={12.4}
+              h={20.4}
+              z0={2.4}
+              z1={9.6}
+              topFill={nickelTop}
+              leftFill={nickelLeft}
+              rightFill={nickelRight}
+              stroke="#0284C7"
+              strokeWidth={0.62}
+              specularColor="#FFFFFF"
+            />
+            {/* Copper routing traces linking PF -> VF tabs */}
+            {[-7.2, -2.4, 2.4, 7.2].map((vy) => (
+              <path
+                key={vy}
+                d={isoLinePath(-0.8, vy, 3.2, vy, 2.65)}
+                stroke={gold}
+                strokeWidth={0.9}
+              />
+            ))}
+
+            {/* Row of 4 Protruding Virtual Function (VF1..VF4) Tabs */}
+            {[-9.6, -4.6, 0.4, 5.4].map((vy, idx) => (
+              <MicroPrism
+                key={idx}
+                x={3.2}
+                y={vy}
+                w={10.2}
+                h={3.9}
+                z0={2.4}
+                z1={7.0}
+                topFill={idx % 2 === 0 ? '#A78BFA' : '#8B5CF6'}
+                leftFill="#6D28D9"
+                rightFill="#4C1D95"
+                stroke="#EDE9FE"
+                strokeWidth={0.45}
+              />
+            ))}
+          </>
+        )}
+
+        {/* ----------------------------------------------------------------- */}
+        {/* 21. SECONDARY CONTROLLER: Primary Ctrl + Hanging Secondary Tiles  */}
+        {/* ----------------------------------------------------------------- */}
+        {archetype === 'secondary-controller' && (
+          <>
+            <PedestalContactShadow rx={27} ry={15} isHero={isHero} accent="#7C3AED" />
+
+            {/* Shared NVMe Subsystem Interposer Base */}
+            <MicroPrism
+              x={-15.2}
+              y={-12.4}
+              w={30.4}
+              h={24.8}
+              z0={0}
+              z1={2.2}
+              topFill={siliconTop}
+              leftFill={siliconLeft}
+              rightFill={siliconRight}
+              stroke={rimStroke}
+            />
+
+            {/* Primary Controller Anchor Block on back-left */}
+            <MicroPrism
+              x={-13.2}
+              y={-10.4}
+              w={11.8}
+              h={14.8}
+              z0={2.2}
+              z1={9.4}
+              topFill={nickelTop}
+              leftFill={nickelLeft}
+              rightFill={nickelRight}
+              stroke={gold}
+              strokeWidth={0.62}
+            />
+
+            {/* Flexible VQ/VI Bus Bridges connecting Primary -> 3 Hanging Secondary Controller Tiles */}
+            {[-6.8, 0.8, 8.4].map((sx, idx) => (
+              <React.Fragment key={idx}>
+                <path
+                  d={isoLinePath(-2.0, -3.0 + idx * 3.0, sx + 2.5, 5.6, 2.5)}
+                  stroke={idx === 2 ? '#F59E0B' : '#38BDF8'}
+                  strokeWidth={0.85}
+                />
+                <MicroPrism
+                  x={sx}
+                  y={5.4}
+                  w={6.4}
+                  h={6.0}
+                  z0={2.2}
+                  z1={7.2}
+                  topFill={idx < 2 ? '#A78BFA' : nickelLeft}
+                  leftFill={idx < 2 ? '#6D28D9' : '#475569'}
+                  rightFill="#1E1B4B"
+                  stroke="#FFFFFF"
+                  strokeWidth={0.45}
+                />
+                <circle
+                  cx={ptIso(sx + 4.8, 9.8, 7.45).x}
+                  cy={ptIso(sx + 4.8, 9.8, 7.45).y}
+                  r={0.95}
+                  fill={idx < 2 ? '#34D399' : '#FBBF24'}
+                />
+              </React.Fragment>
+            ))}
+          </>
+        )}
+
+        {/* ----------------------------------------------------------------- */}
+        {/* 22. APP PROCESS: Floating Frosted-Sky User-Space Process Window   */}
+        {/* ----------------------------------------------------------------- */}
+        {archetype === 'app-process' && (
+          <>
+            <PedestalContactShadow rx={24} ry={13.5} isHero={isHero} accent="#0284C7" />
+
+            {/* Dashed syscall footprint on floor + vertical light stems */}
+            <path
+              d={isoPolyPath(
+                [
+                  [-12.2, -10.8, 0.4],
+                  [12.2, -10.8, 0.4],
+                  [12.2, 10.8, 0.4],
+                  [-12.2, 10.8, 0.4],
+                ],
+                true,
+              )}
+              fill={hexToRgba('#38BDF8', 0.14)}
+              stroke="#0284C7"
+              strokeWidth={0.65}
+              strokeDasharray="2.5 2"
+            />
+            {[
+              [-9.5, -8.5],
+              [9.5, -8.5],
+              [-9.5, 8.5],
+              [9.5, 8.5],
+            ].map(([px, py], i) => {
+              const p0 = ptIso(px, py, 0.5);
+              const p1 = ptIso(px, py, 7.2);
+              return (
+                <line
+                  key={i}
+                  x1={p0.x}
+                  y1={p0.y}
+                  x2={p1.x}
+                  y2={p1.y}
+                  stroke="#38BDF8"
+                  strokeWidth={0.75}
+                  strokeDasharray="1.8 1.5"
+                />
+              );
+            })}
+
+            {/* Floating Frosted-Sky Application Process Window Card */}
+            <MicroPrism
+              x={-13.2}
+              y={-11.4}
+              w={26.4}
+              h={22.8}
+              z0={6.8}
+              z1={10.8}
+              topFill={appGlassTop}
+              leftFill={appGlassLeft}
+              rightFill={appGlassRight}
+              stroke="#38BDF8"
+              strokeWidth={0.75}
+              specularColor="#FFFFFF"
+            />
+            {/* Top window titlebar strip + 3 execution lane bars */}
+            <MicroPrism
+              x={-12.0}
+              y={-10.2}
+              w={24.0}
+              h={4.2}
+              z0={10.8}
+              z1={11.8}
+              topFill="#0284C7"
+              leftFill="#0369A1"
+              rightFill="#0C4A6E"
+              strokeWidth={0.3}
+            />
+            <path
+              d={[
+                isoLinePath(-9.5, -2.5, 8.5, -2.5, 11.2),
+                isoLinePath(-9.5, 2.0, 5.2, 2.0, 11.2),
+                isoLinePath(-9.5, 6.5, 9.5, 6.5, 11.2),
+              ].join(' ')}
+              stroke={theme === 'dark' ? '#E0F2FE' : '#0369A1'}
+              strokeWidth={1.2}
+              strokeLinecap="round"
+            />
+            <circle cx={ptIso(9.5, -8.1, 12.1).x} cy={ptIso(9.5, -8.1, 12.1).y} r={1.25} fill="#34D399" />
+          </>
+        )}
+
+        {/* ----------------------------------------------------------------- */}
+        {/* 23. KERNEL SUBSYSTEM: Privileged Ring-0 Teal-Cyan Etched Slab     */}
+        {/* ----------------------------------------------------------------- */}
+        {archetype === 'kernel-subsystem' && (
+          <>
+            <PedestalContactShadow rx={25} ry={14} isHero={isHero} accent="#0891B2" />
+
+            {/* Lower privileged syscall bus slab */}
+            <MicroPrism
+              x={-13.6}
+              y={-11.8}
+              w={27.2}
+              h={23.6}
+              z0={1.8}
+              z1={4.4}
+              topFill={kernelTealTop}
+              leftFill={kernelTealLeft}
+              rightFill={kernelTealRight}
+              stroke="#0891B2"
+              strokeWidth={0.62}
+            />
+            {/* Upper Ring-0 kernel glass plate */}
+            <MicroPrism
+              x={-12.2}
+              y={-10.4}
+              w={24.4}
+              h={20.8}
+              z0={6.8}
+              z1={9.8}
+              topFill={kernelTealTop}
+              leftFill={kernelTealLeft}
+              rightFill={kernelTealRight}
+              stroke="#22D3EE"
+              strokeWidth={0.72}
+              specularColor="#FFFFFF"
+            />
+            {/* Iconic Concentric Ring-0 Privileged Emblem + Driver Bus Rails */}
+            <ellipse
+              cx={ptIso(-3.6, 0, 10.1).x}
+              cy={ptIso(-3.6, 0, 10.1).y}
+              rx={5.2}
+              ry={3.0}
+              fill="none"
+              stroke={theme === 'dark' ? '#67E8F9' : '#0E7490'}
+              strokeWidth={1.05}
+            />
+            <circle
+              cx={ptIso(-3.6, 0, 10.1).x}
+              cy={ptIso(-3.6, 0, 10.1).y}
+              r={1.45}
+              fill={gold}
+            />
+            <path
+              d={[
+                isoLinePath(2.4, -5.6, 9.6, -5.6, 10.1),
+                isoLinePath(2.4, 0, 9.6, 0, 10.1),
+                isoLinePath(2.4, 5.6, 9.6, 5.6, 10.1),
+              ].join(' ')}
+              stroke={theme === 'dark' ? '#A5F3FC' : '#0E7490'}
+              strokeWidth={1.0}
+              strokeLinecap="round"
             />
           </>
         )}

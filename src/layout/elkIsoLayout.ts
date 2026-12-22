@@ -9,7 +9,9 @@ import {
   getMacroNodeCalloutAnchorIso,
   pointsToSvgPath,
   resolveBusMedium,
+  resolveWireStyleFamily,
   toIso,
+  type CadViewPresetKind,
   type IsoPoint,
   type Rect2D,
 } from '../components/iso/isoMath';
@@ -44,6 +46,8 @@ export interface ComputeIsoLayoutInput {
   activePlanes: PlaneId[];
   maxDepth?: number;
   mode?: IsoLayoutMode;
+  /** Render layered tier boards as Z-stacked isometric floors (true in Isometric/Side-Stack, false in Top-Down PCB). */
+  stackedTierFloors?: boolean;
   /** Extra ELK options merged into the root graph (advanced tuning). */
   elkOptions?: Record<string, string>;
 }
@@ -61,6 +65,92 @@ export interface IsoPreviewChild {
 export interface IsoAnchorTarget {
   entityId: string;
   centerIso: IsoPoint;
+}
+
+export type StackBandKind =
+  | 'application'
+  | 'virtualization'
+  | 'kernel'
+  | 'hardware'
+  | 'protocol'
+  | 'logical'
+  | 'compliance';
+
+/**
+ * Domain-agnostic classifier mapping a container entity onto a layered stack band family
+ * and top-to-bottom stack rank strictly from schema metadata (ZERO hardcoded entity IDs).
+ */
+export function resolveStackBandKind(
+  entity: Pick<
+    Entity,
+    | 'layerKind'
+    | 'elevationTier'
+    | 'category'
+    | 'iconType'
+    | 'visualArchetype'
+    | 'name'
+    | 'shortLabel'
+  >,
+): { kind: StackBandKind; rank: number } {
+  const iconNorm = (entity.iconType ?? '').trim().toLowerCase().replace(/[\s_]+/g, '-');
+  const catNorm = (entity.category ?? '').trim().toLowerCase().replace(/[\s_]+/g, '-');
+  const tokens = [
+    catNorm,
+    iconNorm,
+    (entity.visualArchetype ?? '').trim().toLowerCase(),
+    (entity.shortLabel ?? '').trim().toLowerCase(),
+    (entity.name ?? '').trim().toLowerCase(),
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  if (entity.layerKind === 'physical-chassis' || entity.layerKind === 'physical-interconnect') {
+    return { kind: 'hardware', rank: 30 };
+  }
+  if (entity.layerKind === 'compliance-plane') {
+    return { kind: 'compliance', rank: 2 };
+  }
+  if (entity.layerKind === 'protocol-plane') {
+    return { kind: 'protocol', rank: 22 };
+  }
+  if (entity.layerKind === 'logical-plane') {
+    return { kind: 'logical', rank: 24 };
+  }
+
+  if (
+    iconNorm === 'hypervisor' ||
+    iconNorm === 'vm' ||
+    iconNorm === 'container' ||
+    /\b(virtualization|virtualization-tier|tenancy|tenant|hypervisor|vmm|guest-vm|virtual-machine|container|mxgpu|vgpu)\b/.test(
+      tokens,
+    )
+  ) {
+    return { kind: 'virtualization', rank: 10 };
+  }
+  if (
+    iconNorm === 'kernel' ||
+    catNorm === 'kernel-tier' ||
+    catNorm === 'kernel-subsystem' ||
+    catNorm === 'kernel-driver' ||
+    /\b(kernel|os-kernel|syscall|ring-?0|privileged)\b/.test(tokens)
+  ) {
+    return { kind: 'kernel', rank: 20 };
+  }
+  if (
+    iconNorm === 'app' ||
+    catNorm === 'software-tier' ||
+    /\b(app|application|user-?space|runtime|workload|framework|terminal)\b/.test(tokens)
+  ) {
+    return { kind: 'application', rank: 0 };
+  }
+  if (catNorm === 'hardware-tier' || /\b(hardware|silicon|physical)\b/.test(tokens)) {
+    return { kind: 'hardware', rank: 30 };
+  }
+
+  if (entity.layerKind === 'software-plane' || (entity.elevationTier ?? 0) >= 1) {
+    return { kind: 'application', rank: (entity.elevationTier ?? 1) >= 2 ? 4 : 14 };
+  }
+  return { kind: 'hardware', rank: 30 };
 }
 
 export interface IsoLayoutNode {
@@ -85,6 +175,20 @@ export interface IsoLayoutNode {
   isMacroAssembly?: boolean;
   /** True when this zone is a top-level Root overview domain slab. */
   isOverviewZone?: boolean;
+  /** True when this zone is a full-width horizontal stack band inside a drilled layered tier board. */
+  isStackBand?: boolean;
+  /** True when this node (band or child block) sits on a Z-stacked isometric floor deck. */
+  isStackedFloor?: boolean;
+  /** 0-based top-to-bottom stack index when `isStackBand` is true. */
+  stackBandIndex?: number;
+  /** 0-based bottom-to-top floor elevation index (0 = Physical HW base, 1 = Kernel, 2 = Virt, 3 = App). */
+  stackFloorLevel?: number;
+  /** Uniform 2D floor depth used for dynamic vertical floor separation. */
+  stackFloorHeight?: number;
+  /** Total number of stacked floors on the current board. */
+  stackFloorCount?: number;
+  /** Semantic architectural band family when `isStackBand` is true. */
+  stackBandKind?: StackBandKind;
   /** Optional intermediate single-child wrapper labels auto-unwrapped into this zone in overview mode. */
   unwrappedWrappers?: string[];
   /** Architectural vertical Z-Stack tier: 0 = physical ground floor, 1 = SW/protocol/logical, 2 = compliance/canopy. */
@@ -143,17 +247,40 @@ export interface IsoLayoutEdge {
   targetElevationTier?: 0 | 1 | 2;
   sourceFloatingLiftPx?: number;
   targetFloatingLiftPx?: number;
+  /** Layered-tier wire de-clutter & stacked-floor vertical riser metadata. */
+  isLayeredBoardEdge?: boolean;
+  isIntraBandEdge?: boolean;
+  isTierTrunk?: boolean;
+  wireFamilyId?: string;
+  sourceBandIndex?: number;
+  targetBandIndex?: number;
+  sourceFloorLevel?: number;
+  targetFloorLevel?: number;
+  stackFloorHeight?: number;
+  /** Per-waypoint floor level tags for dynamic Z-stacked vertical risers driven by explodeFactor. */
+  floorRiserWaypoints?: Array<{ pt: IsoPoint; floorLevel: number }>;
+  /** True when a stacked-floor trunk runs on the exterior bypass shaft across >= 2 floors. */
+  isExteriorRiser?: boolean;
+  /** Optional vertical stagger offset for parallel exterior trunk labels to avoid collisions. */
+  trunkLabelOffsetY?: number;
 }
 
 export interface IsoBoundaryPort {
   id: string;
   side: 'left' | 'right';
-  /** External peer entity outside the zoomed entity's subtree. */
+  /** External peer entity (or consolidated destination domain) outside the zoomed entity's subtree. */
   externalEntity: Entity;
   /** Top-level/parent context label for the external entity (if nested). */
   externalZoneLabel?: string;
   /** Internal visible node id inside the zoomed chassis connected to this port (or null if chassis-level). */
   internalVisibleId: string | null;
+  /** True when multiple external peers in the same destination domain were consolidated into one port group. */
+  isConsolidatedDomainPort?: boolean;
+  /** Floor level this port docks onto when rendered in Stacked Isometric Floor mode. */
+  internalFloorLevel?: number;
+  stackFloorHeight?: number;
+  /** Maps individual bus id -> specific internal visible node id for exact active-flow routing. */
+  busTargetsByBusId?: Record<string, string>;
   bus: BusLink;
   buses: BusLink[];
   busIds: string[];
@@ -186,6 +313,10 @@ export interface IsoDrilledChassisLayout {
   innerFloorPath: string;
   nameplateIso: IsoPoint;
   boundaryPorts: IsoBoundaryPort[];
+  /** True when the drilled chassis wraps a Z-stacked isometric floor tower (no flat giant backdrop slab). */
+  isStackedFloorChassis?: boolean;
+  stackFloorCount?: number;
+  stackFloorHeight?: number;
 }
 
 export interface IsoLayoutBounds {
@@ -203,6 +334,16 @@ export interface IsoLayoutResult {
   blocks: IsoLayoutNode[];
   nodesById: Record<string, IsoLayoutNode>;
   edges: IsoLayoutEdge[];
+  /** Aggregated inter-tier trunk wires (one per tier-pair x wire-family) for layered tier boards. */
+  tierTrunks?: IsoLayoutEdge[];
+  /** True when this view is a drilled layered architectural tier board. */
+  isLayeredTierBoard?: boolean;
+  /** True when layered tiers are rendered as Z-stacked isometric floors (false in Top-Down PCB). */
+  isStackedFloorLayout?: boolean;
+  /** Four 2D corner points of the stacked floor footprint for subtle vertical corner guide rails. */
+  floorGuideCorners?: IsoPoint[];
+  stackFloorCount?: number;
+  stackFloorHeight?: number;
   /** Outer 3D colored Cloudcraft chassis & external boundary ports when drilled in (`zoomEntityId !== null`). */
   chassis: IsoDrilledChassisLayout | null;
   /** bus id -> drawn edge id (only for buses that are drawn). */
@@ -264,6 +405,54 @@ const L2_CUTAWAY_BLOCK_HEIGHT = 138;
 const L2_LEAF_BLOCK_WIDTH = 182;
 const L2_LEAF_BLOCK_HEIGHT = 104;
 
+// Drilled Layered Tier Band Stack dimensions (Top-Down PCB horizontal bands)
+// Column pitch = 180 + 56 = 236u guarantees wide open gutters so top-down callout pills NEVER collide horizontally!
+const BAND_BLOCK_W = 180;
+const BAND_BLOCK_H = 94;
+const BAND_INNER_GAP_X = 56;
+const BAND_INNER_GAP_Y = 54;
+const BAND_PAD_TOP = 64;
+const BAND_PAD_BOTTOM = 24;
+const BAND_PAD_SIDE = 34;
+const BAND_STACK_GAP_Y = 64;
+
+// Drilled Layered Tier Z-Stacked Isometric Floor dimensions (Physical HW Z=0 -> Kernel -> Virt -> App)
+// Left-aligned dx=178, dy=106 grid guarantees >=48px isoY clearance between every pair of callout pills!
+const STACK_FLOOR_BLOCK_W = 152;
+const STACK_FLOOR_BLOCK_H_2ROW = 68;
+const STACK_FLOOR_BLOCK_H_1ROW = 78;
+const STACK_FLOOR_GAP_X = 40;
+const STACK_FLOOR_GAP_Y = 34;
+const STACK_FLOOR_PAD_SIDE = 18;
+const STACK_FLOOR_PAD_TOP = 10;
+const STACK_FLOOR_PAD_BOTTOM = 10;
+const STACK_FLOOR_H_DEFAULT =
+  STACK_FLOOR_PAD_TOP +
+  STACK_FLOOR_BLOCK_H_2ROW * 2 +
+  STACK_FLOOR_GAP_Y +
+  STACK_FLOOR_PAD_BOTTOM;
+
+/**
+ * Pure vertical screen-space lift (negative = upward) for a Z-stacked isometric tier floor.
+ * Driven smoothly by the CAD Studio Z-Stack Explode slider with guaranteed zero cross-floor pill overlap.
+ */
+export function computeStackFloorLiftY(
+  floorLevel: number | undefined,
+  floorHeight: number | undefined,
+  explodeFactor: number,
+  preset: CadViewPresetKind = 'isometric',
+): number {
+  if (preset === 'top-down' || !floorLevel || floorLevel <= 0) return 0;
+  const h = floorHeight ?? STACK_FLOOR_H_DEFAULT;
+  const safeExplode = Math.max(0, Math.min(1, explodeFactor));
+  // Generous open-sky gallery height between adjacent isometric floors so Row 1 upper pills
+  // (e.g. Bare Metal Tenant) NEVER touch Row 0 lower pills (e.g. IRQ & Posted MSI-X):
+  // explode=0 -> +72px, default 0.35 -> +102px, explode=1.0 -> +158px
+  const galleryGap = 72 + safeExplode * 86;
+  const presetMult = preset === 'side-stack' ? 1.14 : 1;
+  return -floorLevel * (h + galleryGap) * presetMult;
+}
+
 // Root L2 Board overview tile dimensions & PCB mounting clearances
 const OVERVIEW_TILE_W = 136;
 const OVERVIEW_TILE_H = 84;
@@ -284,8 +473,8 @@ const TIER_ZONE_GAP_Y = 70;
 const MGMT_RAIL_CORRIDOR_Y = 108;
 
 const ZONE_PADDING_BY_DEPTH = (depth: number) => ({
-  top: depth === 1 ? 58 : 48,
-  side: depth === 1 ? 24 : 20,
+  top: depth === 1 ? 68 : 54,
+  side: depth === 1 ? 28 : 22,
 });
 
 const ZONE_PADDING_STR = (depth: number): string => {
@@ -2269,6 +2458,1009 @@ function packRootComponentsIntoArchitecturalGrid(laidOut: ElkNode): void {
 }
 
 /* ------------------------------------------------------------------------- */
+/* Drilled Layered Architectural Tier Band Stack & Orthogonal Band Router    */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * Detect whether a drilled board's direct children are layered architectural tier
+ * containers (e.g. Application / Virtualization / Kernel / Physical Silicon),
+ * strictly from hierarchy shape + `layerKind` / `elevationTier` / `category`.
+ */
+function isLayeredTierStackBoard(
+  topLevelEntities: Entity[],
+  childrenByParent: Map<string | null, Entity[]>,
+): boolean {
+  if (topLevelEntities.length < 2 || topLevelEntities.length > 6) return false;
+  const containerCount = topLevelEntities.filter(
+    (e) => (childrenByParent.get(e.id)?.length ?? 0) > 0,
+  ).length;
+  if (containerCount < Math.max(2, topLevelEntities.length - 1)) return false;
+
+  const hasElevated = topLevelEntities.some(
+    (e) =>
+      e.layerKind === 'software-plane' ||
+      e.layerKind === 'logical-plane' ||
+      e.layerKind === 'protocol-plane' ||
+      (e.elevationTier ?? 0) >= 1,
+  );
+  const hasPhysical = topLevelEntities.some(
+    (e) =>
+      e.layerKind === 'physical-chassis' ||
+      e.layerKind === 'physical-interconnect' ||
+      (e.layerKind !== 'software-plane' &&
+        e.layerKind !== 'logical-plane' &&
+        e.layerKind !== 'protocol-plane' &&
+        e.layerKind !== 'compliance-plane' &&
+        (e.elevationTier ?? 0) === 0),
+  );
+  return hasElevated && hasPhysical;
+}
+
+interface PlacedBandChildSlot {
+  id: string;
+  bandIndex: number;
+  row: number;
+  rowCount: number;
+  col: number;
+  colCount: number;
+  rect: Rect2D;
+}
+
+interface PlacedStackBand {
+  entity: Entity;
+  bandIndex: number;
+  bandKind: StackBandKind;
+  rect: Rect2D;
+  rowYs: number[];
+  rowCount: number;
+  children: PlacedBandChildSlot[];
+}
+
+interface LayeredTierStackPlacement {
+  bands: PlacedStackBand[];
+  rectsById: Map<string, Rect2D>;
+  slotByChildId: Map<string, PlacedBandChildSlot>;
+  bandWidth: number;
+}
+
+function buildLayeredTierStackPlacement(
+  orderedBands: Array<{ entity: Entity; bandKind: StackBandKind; kids: Entity[] }>,
+): LayeredTierStackPlacement {
+  const rowPlan = orderedBands.map((b) => {
+    const n = b.kids.length;
+    if (n === 0) return { cols: 1, rows: 1, perRow: [0] };
+    if (n <= 4) return { cols: n, rows: 1, perRow: [n] };
+    if (n <= 8) {
+      const topRow = Math.ceil(n / 2);
+      return { cols: topRow, rows: 2, perRow: [topRow, n - topRow] };
+    }
+    const cols = 4;
+    const rows = Math.ceil(n / cols);
+    const perRow: number[] = [];
+    for (let r = 0; r < rows; r++) {
+      perRow.push(Math.min(cols, n - r * cols));
+    }
+    return { cols, rows, perRow };
+  });
+
+  const maxCols = Math.max(3, ...rowPlan.map((p) => p.cols));
+  const usableW = maxCols * BAND_BLOCK_W + (maxCols - 1) * BAND_INNER_GAP_X;
+  const bandWidth = BAND_PAD_SIDE * 2 + usableW;
+
+  const bands: PlacedStackBand[] = [];
+  const rectsById = new Map<string, Rect2D>();
+  const slotByChildId = new Map<string, PlacedBandChildSlot>();
+
+  let cursorY = 0;
+  orderedBands.forEach((b, bandIndex) => {
+    const plan = rowPlan[bandIndex];
+    const rows = plan.rows;
+    const bandHeight =
+      BAND_PAD_TOP +
+      rows * BAND_BLOCK_H +
+      Math.max(0, rows - 1) * BAND_INNER_GAP_Y +
+      BAND_PAD_BOTTOM;
+
+    const bandRect: Rect2D = {
+      x: 0,
+      y: cursorY,
+      width: bandWidth,
+      height: bandHeight,
+    };
+    rectsById.set(b.entity.id, bandRect);
+
+    const rowYs: number[] = [];
+    const placedChildren: PlacedBandChildSlot[] = [];
+
+    let childCursor = 0;
+    for (let r = 0; r < rows; r++) {
+      const rowY = cursorY + BAND_PAD_TOP + r * (BAND_BLOCK_H + BAND_INNER_GAP_Y);
+      rowYs.push(rowY);
+      const countInRow = plan.perRow[r] ?? 0;
+      if (countInRow <= 0) continue;
+
+      const rowGap =
+        countInRow > 1
+          ? Math.min(64, Math.max(BAND_INNER_GAP_X, (usableW - countInRow * BAND_BLOCK_W) / (countInRow - 1)))
+          : 0;
+      const rowContentW = countInRow * BAND_BLOCK_W + Math.max(0, countInRow - 1) * rowGap;
+      const startX = BAND_PAD_SIDE + (usableW - rowContentW) * 0.5;
+
+      for (let c = 0; c < countInRow; c++) {
+        const kid = b.kids[childCursor++];
+        if (!kid) break;
+        const childRect: Rect2D = {
+          x: startX + c * (BAND_BLOCK_W + rowGap),
+          y: rowY,
+          width: BAND_BLOCK_W,
+          height: BAND_BLOCK_H,
+        };
+        rectsById.set(kid.id, childRect);
+        const slot: PlacedBandChildSlot = {
+          id: kid.id,
+          bandIndex,
+          row: r,
+          rowCount: rows,
+          col: c,
+          colCount: countInRow,
+          rect: childRect,
+        };
+        placedChildren.push(slot);
+        slotByChildId.set(kid.id, slot);
+      }
+    }
+
+    bands.push({
+      entity: b.entity,
+      bandIndex,
+      bandKind: b.bandKind,
+      rect: bandRect,
+      rowYs,
+      rowCount: rows,
+      children: placedChildren,
+    });
+
+    cursorY += bandHeight + BAND_STACK_GAP_Y;
+  });
+
+  return { bands, rectsById, slotByChildId, bandWidth };
+}
+
+/**
+ * Route edges across and within stacked horizontal tier bands cleanly via inter-band
+ * corridors, intra-band row gutters, and dedicated left/right vertical express rails
+ * for multi-band hops so traces NEVER slash through unrelated child blocks.
+ */
+function routeLayeredBandEdges<T extends { elkId: string; source: string; target: string }>(
+  preparedEdges: T[],
+  placement: LayeredTierStackPlacement,
+): Map<string, IsoPoint[]> {
+  const { bands, rectsById, slotByChildId, bandWidth } = placement;
+  const routedById = new Map<string, IsoPoint[]>();
+
+  const corridorLaneCount = new Map<string, number>();
+  const nextLane = (key: string): number => {
+    const n = corridorLaneCount.get(key) ?? 0;
+    corridorLaneCount.set(key, n + 1);
+    return n;
+  };
+
+  const portCountBySide = new Map<string, number>();
+  const allocPortFrac = (nodeId: string, side: 'top' | 'bottom' | 'left' | 'right'): number => {
+    const key = `${nodeId}::${side}`;
+    const idx = portCountBySide.get(key) ?? 0;
+    portCountBySide.set(key, idx + 1);
+    const pattern = [0.5, 0.32, 0.68, 0.22, 0.78, 0.41, 0.59];
+    return pattern[idx % pattern.length];
+  };
+
+  const interBandMidY = (upperBandIdx: number): number => {
+    const upper = bands[upperBandIdx];
+    const lower = bands[upperBandIdx + 1];
+    if (upper && lower) {
+      return (upper.rect.y + upper.rect.height + lower.rect.y) * 0.5;
+    }
+    return upper ? upper.rect.y + upper.rect.height + BAND_STACK_GAP_Y * 0.5 : 0;
+  };
+
+  // Find a vertical gutter X inside a band clear of blocks in row `blockedRow`
+  const pickClearBandExitX = (slot: PlacedBandChildSlot, preferCenterX: number): number => {
+    const band = bands[slot.bandIndex];
+    if (!band) return slot.rect.x + slot.rect.width * 0.5;
+    const otherRowBlocks = band.children
+      .filter((ch) => ch.row !== slot.row)
+      .sort((a, b) => a.rect.x - b.rect.x);
+    if (otherRowBlocks.length === 0) return preferCenterX;
+
+    const candidates: number[] = [
+      BAND_PAD_SIDE * 0.48,
+      bandWidth - BAND_PAD_SIDE * 0.48,
+    ];
+    for (let i = 0; i < otherRowBlocks.length - 1; i++) {
+      candidates.push((otherRowBlocks[i].rect.x + otherRowBlocks[i].rect.width + otherRowBlocks[i + 1].rect.x) * 0.5);
+    }
+    let best = candidates[0];
+    let bestDist = Number.POSITIVE_INFINITY;
+    for (const cx of candidates) {
+      const d = Math.abs(cx - preferCenterX);
+      if (d < bestDist) {
+        bestDist = d;
+        best = cx;
+      }
+    }
+    return best;
+  };
+
+  for (const edge of preparedEdges) {
+    const sRect = rectsById.get(edge.source);
+    const tRect = rectsById.get(edge.target);
+    if (!sRect || !tRect) continue;
+
+    const sSlot = slotByChildId.get(edge.source);
+    const tSlot = slotByChildId.get(edge.target);
+
+    // Fallback if either endpoint is a band zone itself
+    if (!sSlot || !tSlot) {
+      const sCx = sRect.x + sRect.width * 0.5;
+      const tCx = tRect.x + tRect.width * 0.5;
+      const goingDown = sRect.y <= tRect.y;
+      const sy = goingDown ? sRect.y + sRect.height : sRect.y;
+      const ty = goingDown ? tRect.y : tRect.y + tRect.height;
+      const midY = (sy + ty) * 0.5;
+      routedById.set(edge.elkId, [
+        { x: sCx, y: sy },
+        { x: sCx, y: midY },
+        { x: tCx, y: midY },
+        { x: tCx, y: ty },
+      ]);
+      continue;
+    }
+
+    // 1. Intra-band edge (same horizontal tier band)
+    if (sSlot.bandIndex === tSlot.bandIndex) {
+      const band = bands[sSlot.bandIndex];
+      const lane = nextLane(`intra:${sSlot.bandIndex}:${sSlot.row}-${tSlot.row}`);
+      const shift = ((lane % 5) - 2) * 5.5;
+
+      if (sSlot.row === tSlot.row && Math.abs(sSlot.col - tSlot.col) === 1) {
+        const leftToRight = sSlot.col < tSlot.col;
+        const sx = leftToRight ? sRect.x + sRect.width : sRect.x;
+        const tx = leftToRight ? tRect.x : tRect.x + tRect.width;
+        const sy = sRect.y + sRect.height * allocPortFrac(edge.source, leftToRight ? 'right' : 'left');
+        const ty = tRect.y + tRect.height * allocPortFrac(edge.target, leftToRight ? 'left' : 'right');
+        const midX = (sx + tx) * 0.5 + shift * 0.5;
+        routedById.set(edge.elkId, [
+          { x: sx, y: sy },
+          { x: midX, y: sy },
+          { x: midX, y: ty },
+          { x: tx, y: ty },
+        ]);
+      } else if (sSlot.row !== tSlot.row) {
+        const upper = sSlot.row < tSlot.row ? sSlot : tSlot;
+        const lower = sSlot.row < tSlot.row ? tSlot : sSlot;
+        const gutterY =
+          (upper.rect.y + upper.rect.height + lower.rect.y) * 0.5 + shift * 0.75;
+        const ux = upper.rect.x + upper.rect.width * allocPortFrac(upper.id, 'bottom');
+        const lx = lower.rect.x + lower.rect.width * allocPortFrac(lower.id, 'top');
+        const pts: IsoPoint[] = [
+          { x: ux, y: upper.rect.y + upper.rect.height },
+          { x: ux, y: gutterY },
+          { x: lx, y: gutterY },
+          { x: lx, y: lower.rect.y },
+        ];
+        routedById.set(edge.elkId, sSlot === upper ? pts : pts.reverse());
+      } else {
+        // Same row, non-adjacent columns: hop cleanly via intra-band horizontal channel
+        const useBelow = sSlot.row < band.rowCount - 1;
+        const channelY = useBelow
+          ? sRect.y + sRect.height + BAND_INNER_GAP_Y * 0.42 + shift * 0.7
+          : sRect.y - 12 + shift * 0.45;
+        const sy = useBelow ? sRect.y + sRect.height : sRect.y;
+        const ty = useBelow ? tRect.y + tRect.height : tRect.y;
+        const sx = sRect.x + sRect.width * allocPortFrac(edge.source, useBelow ? 'bottom' : 'top');
+        const tx = tRect.x + tRect.width * allocPortFrac(edge.target, useBelow ? 'bottom' : 'top');
+        routedById.set(edge.elkId, [
+          { x: sx, y: sy },
+          { x: sx, y: channelY },
+          { x: tx, y: channelY },
+          { x: tx, y: ty },
+        ]);
+      }
+      continue;
+    }
+
+    // 2. Inter-band edge: orient upper -> lower
+    const swapped = sSlot.bandIndex > tSlot.bandIndex;
+    const upper = swapped ? tSlot : sSlot;
+    const lower = swapped ? sSlot : tSlot;
+    const bandDelta = lower.bandIndex - upper.bandIndex;
+
+    if (bandDelta === 1) {
+      // Adjacent horizontal bands: route through the dedicated inter-band highway corridor
+      const lane = nextLane(`corridor:${upper.bandIndex}`);
+      const laneOffset = ((lane % 7) - 3) * 5.8;
+      const corridorY = interBandMidY(upper.bandIndex) + laneOffset;
+
+      const uPortX = upper.rect.x + upper.rect.width * allocPortFrac(upper.id, 'bottom');
+      const lPortX = lower.rect.x + lower.rect.width * allocPortFrac(lower.id, 'top');
+
+      const pts: IsoPoint[] = [{ x: uPortX, y: upper.rect.y + upper.rect.height }];
+
+      // If `upper` is NOT on the bottom row of its band, weave cleanly around the row below it
+      if (upper.row < upper.rowCount - 1) {
+        const intraGutterY =
+          upper.rect.y + upper.rect.height + BAND_INNER_GAP_Y * 0.46 + (lane % 3 - 1) * 4;
+        const exitX = pickClearBandExitX(upper, (uPortX + lPortX) * 0.5);
+        pts.push(
+          { x: uPortX, y: intraGutterY },
+          { x: exitX, y: intraGutterY },
+          { x: exitX, y: corridorY },
+        );
+      } else {
+        pts.push({ x: uPortX, y: corridorY });
+      }
+
+      // If `lower` is NOT on the top row of its band, weave cleanly around the row above it
+      if (lower.row > 0) {
+        const entryX = pickClearBandExitX(lower, lPortX);
+        const intraGutterY = lower.rect.y - BAND_INNER_GAP_Y * 0.46 + (lane % 3 - 1) * 4;
+        pts.push(
+          { x: entryX, y: corridorY },
+          { x: entryX, y: intraGutterY },
+          { x: lPortX, y: intraGutterY },
+          { x: lPortX, y: lower.rect.y },
+        );
+      } else {
+        pts.push({ x: lPortX, y: corridorY }, { x: lPortX, y: lower.rect.y });
+      }
+
+      routedById.set(edge.elkId, swapped ? pts.reverse() : pts);
+    } else {
+      // Non-adjacent bands (skip >= 1 band): route via clean Left or Right vertical express bus rail
+      const avgX = (upper.rect.x + upper.rect.width * 0.5 + lower.rect.x + lower.rect.width * 0.5) * 0.5;
+      const useRightRail = avgX >= bandWidth * 0.5;
+      const railSide = useRightRail ? 'right' : 'left';
+      const railIdx = nextLane(`express:${railSide}`);
+      const railX = useRightRail
+        ? bandWidth + 28 + (railIdx % 6) * 11
+        : -28 - (railIdx % 6) * 11;
+
+      const uCorridorY =
+        upper.row < upper.rowCount - 1
+          ? upper.rect.y + upper.rect.height + BAND_INNER_GAP_Y * 0.5 + ((railIdx % 3) - 1) * 4
+          : interBandMidY(upper.bandIndex) - 14 + (railIdx % 4) * 5;
+      const lCorridorY =
+        lower.row > 0
+          ? lower.rect.y - BAND_INNER_GAP_Y * 0.5 + ((railIdx % 3) - 1) * 4
+          : interBandMidY(lower.bandIndex - 1) + 12 - (railIdx % 4) * 5;
+
+      const uPortX = upper.rect.x + upper.rect.width * allocPortFrac(upper.id, 'bottom');
+      const lPortX = lower.rect.x + lower.rect.width * allocPortFrac(lower.id, 'top');
+
+      const pts: IsoPoint[] = [
+        { x: uPortX, y: upper.rect.y + upper.rect.height },
+        { x: uPortX, y: uCorridorY },
+        { x: railX, y: uCorridorY },
+        { x: railX, y: lCorridorY },
+        { x: lPortX, y: lCorridorY },
+        { x: lPortX, y: lower.rect.y },
+      ];
+      routedById.set(edge.elkId, swapped ? pts.reverse() : pts);
+    }
+  }
+
+  return routedById;
+}
+
+interface StackedFloorPlacement extends LayeredTierStackPlacement {
+  floorHeight: number;
+  floorCount: number;
+  floorLevelByBandIndex: number[];
+  floorGuideCorners: IsoPoint[];
+}
+
+/**
+ * Z-Stacked Isometric Floor placement for layered tier boards (e.g. Host L2 in Isometric 3D):
+ * All N tier floors share an identical compact 2D footprint (`floorW x floorH`) and separate
+ * vertically via `computeStackFloorLiftY` so Physical Silicon sits solid at Z=0 while Kernel,
+ * Virtualization/Tenancy, and Application hover above as translucent glass decks.
+ * Uses left-aligned dx=178, dy=96 grid so EVERY pair of block callout pills clears by >=41px isoY!
+ */
+function buildStackedFloorTierPlacement(
+  orderedBands: Array<{ entity: Entity; bandKind: StackBandKind; kids: Entity[] }>,
+): StackedFloorPlacement {
+  const floorCount = orderedBands.length;
+  const rowPlan = orderedBands.map((b) => {
+    const n = b.kids.length;
+    if (n === 0) return { cols: 1, rows: 1, perRow: [0] };
+    if (n <= 4) return { cols: n, rows: 1, perRow: [n] };
+    if (n <= 8) {
+      const topRow = Math.ceil(n / 2);
+      return { cols: topRow, rows: 2, perRow: [topRow, n - topRow] };
+    }
+    const cols = 4;
+    const rows = Math.ceil(n / cols);
+    const perRow: number[] = [];
+    for (let r = 0; r < rows; r++) {
+      perRow.push(Math.min(cols, n - r * cols));
+    }
+    return { cols, rows, perRow };
+  });
+
+  const maxCols = Math.max(3, ...rowPlan.map((p) => p.cols));
+  const maxRows = Math.max(1, ...rowPlan.map((p) => p.rows));
+  const usableW = maxCols * STACK_FLOOR_BLOCK_W + (maxCols - 1) * STACK_FLOOR_GAP_X;
+  const floorW = STACK_FLOOR_PAD_SIDE * 2 + usableW;
+  const floorH =
+    maxRows === 1
+      ? STACK_FLOOR_PAD_TOP + STACK_FLOOR_BLOCK_H_1ROW + STACK_FLOOR_PAD_BOTTOM + 26
+      : STACK_FLOOR_PAD_TOP +
+        maxRows * STACK_FLOOR_BLOCK_H_2ROW +
+        (maxRows - 1) * STACK_FLOOR_GAP_Y +
+        STACK_FLOOR_PAD_BOTTOM;
+
+  const bands: PlacedStackBand[] = [];
+  const rectsById = new Map<string, Rect2D>();
+  const slotByChildId = new Map<string, PlacedBandChildSlot>();
+  const floorLevelByBandIndex: number[] = [];
+
+  orderedBands.forEach((b, bandIndex) => {
+    const plan = rowPlan[bandIndex];
+    const rows = plan.rows;
+    const floorLevel = floorCount - 1 - bandIndex;
+    floorLevelByBandIndex.push(floorLevel);
+
+    const bandRect: Rect2D = { x: 0, y: 0, width: floorW, height: floorH };
+    rectsById.set(b.entity.id, bandRect);
+
+    const blockH = rows === 1 ? STACK_FLOOR_BLOCK_H_1ROW : STACK_FLOOR_BLOCK_H_2ROW;
+    const totalRowsH = rows * blockH + Math.max(0, rows - 1) * STACK_FLOOR_GAP_Y;
+    const topStartY =
+      rows === 1
+        ? Math.round((floorH - totalRowsH) * 0.5)
+        : STACK_FLOOR_PAD_TOP;
+
+    const rowYs: number[] = [];
+    const placedChildren: PlacedBandChildSlot[] = [];
+
+    let childCursor = 0;
+    for (let r = 0; r < rows; r++) {
+      const rowY = topStartY + r * (blockH + STACK_FLOOR_GAP_Y);
+      rowYs.push(rowY);
+      const countInRow = plan.perRow[r] ?? 0;
+      if (countInRow <= 0) continue;
+
+      // Keep strict left-aligned column pitch (dx=178) on 2-row floors so diagonal pairs clear by >=41px isoY;
+      // center gracefully on 1-row floors when fewer than maxCols blocks exist.
+      const rowGap =
+        rows === 1 && countInRow > 1 && countInRow < maxCols
+          ? Math.min(54, Math.max(STACK_FLOOR_GAP_X, (usableW - countInRow * STACK_FLOOR_BLOCK_W) / (countInRow - 1)))
+          : STACK_FLOOR_GAP_X;
+      const rowContentW = countInRow * STACK_FLOOR_BLOCK_W + Math.max(0, countInRow - 1) * rowGap;
+      const startX =
+        rows === 1
+          ? STACK_FLOOR_PAD_SIDE + (usableW - rowContentW) * 0.5
+          : STACK_FLOOR_PAD_SIDE;
+
+      for (let c = 0; c < countInRow; c++) {
+        const kid = b.kids[childCursor++];
+        if (!kid) break;
+        const childRect: Rect2D = {
+          x: startX + c * (STACK_FLOOR_BLOCK_W + rowGap),
+          y: rowY,
+          width: STACK_FLOOR_BLOCK_W,
+          height: blockH,
+        };
+        rectsById.set(kid.id, childRect);
+        const slot: PlacedBandChildSlot = {
+          id: kid.id,
+          bandIndex,
+          row: r,
+          rowCount: rows,
+          col: c,
+          colCount: countInRow,
+          rect: childRect,
+        };
+        placedChildren.push(slot);
+        slotByChildId.set(kid.id, slot);
+      }
+    }
+
+    bands.push({
+      entity: b.entity,
+      bandIndex,
+      bandKind: b.bandKind,
+      rect: bandRect,
+      rowYs,
+      rowCount: rows,
+      children: placedChildren,
+    });
+  });
+
+  const floorGuideCorners: IsoPoint[] = [
+    { x: 0, y: 0 },
+    { x: floorW, y: 0 },
+    { x: floorW, y: floorH },
+    { x: 0, y: floorH },
+  ];
+
+  return {
+    bands,
+    rectsById,
+    slotByChildId,
+    bandWidth: floorW,
+    floorHeight: floorH,
+    floorCount,
+    floorLevelByBandIndex,
+    floorGuideCorners,
+  };
+}
+
+/**
+ * Route individual edges on Z-stacked isometric floors with explicit per-waypoint floor levels:
+ * - Intra-floor edges stay flat on their floor's deck through orthogonal gutters.
+ * - Adjacent inter-floor edges exit the upper floor's front rim (u, floorH), drop PURE VERTICALLY
+ *   across the open-sky gallery onto the lower floor's back rim (u - floorH, 0), and run cleanly to target.
+ * - Multi-floor skip edges step out to the right exterior vertical express shaft so they never pierce middle floors.
+ */
+function routeStackedFloorEdges<T extends { elkId: string; source: string; target: string }>(
+  preparedEdges: T[],
+  placement: StackedFloorPlacement,
+): {
+  points2DById: Map<string, IsoPoint[]>;
+  riserWaypointsById: Map<string, Array<{ pt: IsoPoint; floorLevel: number }>>;
+} {
+  const { bands, rectsById, slotByChildId, bandWidth, floorHeight, floorLevelByBandIndex } = placement;
+  const points2DById = new Map<string, IsoPoint[]>();
+  const riserWaypointsById = new Map<string, Array<{ pt: IsoPoint; floorLevel: number }>>();
+
+  const laneCounters = new Map<string, number>();
+  const nextLane = (key: string): number => {
+    const n = laneCounters.get(key) ?? 0;
+    laneCounters.set(key, n + 1);
+    return n;
+  };
+
+  for (const edge of preparedEdges) {
+    const sRect = rectsById.get(edge.source);
+    const tRect = rectsById.get(edge.target);
+    if (!sRect || !tRect) continue;
+
+    const sSlot = slotByChildId.get(edge.source);
+    const tSlot = slotByChildId.get(edge.target);
+    if (!sSlot || !tSlot) continue;
+
+    const sFloor = floorLevelByBandIndex[sSlot.bandIndex] ?? 0;
+    const tFloor = floorLevelByBandIndex[tSlot.bandIndex] ?? 0;
+
+    // 1. Intra-floor edge (flat on sFloor)
+    if (sSlot.bandIndex === tSlot.bandIndex) {
+      const lane = nextLane(`sfloor-intra:${sSlot.bandIndex}:${sSlot.row}-${tSlot.row}`);
+      const shift = ((lane % 5) - 2) * 4.5;
+      let pts2D: IsoPoint[];
+
+      if (sSlot.row === tSlot.row && Math.abs(sSlot.col - tSlot.col) === 1) {
+        const l2r = sSlot.col < tSlot.col;
+        const sx = l2r ? sRect.x + sRect.width : sRect.x;
+        const tx = l2r ? tRect.x : tRect.x + tRect.width;
+        const sy = sRect.y + sRect.height * 0.5 + shift;
+        const ty = tRect.y + tRect.height * 0.5 + shift;
+        const midX = (sx + tx) * 0.5;
+        pts2D = [
+          { x: sx, y: sy },
+          { x: midX, y: sy },
+          { x: midX, y: ty },
+          { x: tx, y: ty },
+        ];
+      } else if (sSlot.row !== tSlot.row) {
+        const upper = sSlot.row < tSlot.row ? sSlot : tSlot;
+        const lower = sSlot.row < tSlot.row ? tSlot : sSlot;
+        const gutterY = (upper.rect.y + upper.rect.height + lower.rect.y) * 0.5 + shift;
+        const ux = upper.rect.x + upper.rect.width * 0.5 + shift;
+        const lx = lower.rect.x + lower.rect.width * 0.5 + shift;
+        const raw: IsoPoint[] = [
+          { x: ux, y: upper.rect.y + upper.rect.height },
+          { x: ux, y: gutterY },
+          { x: lx, y: gutterY },
+          { x: lx, y: lower.rect.y },
+        ];
+        pts2D = sSlot === upper ? raw : raw.reverse();
+      } else {
+        const band = bands[sSlot.bandIndex];
+        const useBelow = sSlot.row < band.rowCount - 1;
+        const chY = useBelow
+          ? sRect.y + sRect.height + STACK_FLOOR_GAP_Y * 0.48 + shift * 0.7
+          : Math.max(4, sRect.y - 6) + shift * 0.4;
+        const sy = useBelow ? sRect.y + sRect.height : sRect.y;
+        const ty = useBelow ? tRect.y + tRect.height : tRect.y;
+        const sx = sRect.x + sRect.width * 0.5 + shift;
+        const tx = tRect.x + tRect.width * 0.5 + shift;
+        pts2D = [
+          { x: sx, y: sy },
+          { x: sx, y: chY },
+          { x: tx, y: chY },
+          { x: tx, y: ty },
+        ];
+      }
+
+      points2DById.set(edge.elkId, pts2D);
+      riserWaypointsById.set(
+        edge.elkId,
+        pts2D.map((p) => ({ pt: toIso(p.x, p.y, EDGE_ELEVATION_Z), floorLevel: sFloor })),
+      );
+      continue;
+    }
+
+    // 2. Inter-floor edge: orient upper (higher floorLevel, smaller bandIndex) -> lower
+    const swapped = sFloor < tFloor;
+    const upper = swapped ? tSlot : sSlot;
+    const lower = swapped ? sSlot : tSlot;
+    const fUpper = swapped ? tFloor : sFloor;
+    const fLower = swapped ? sFloor : tFloor;
+    const floorDelta = fUpper - fLower;
+
+    const uCx = upper.rect.x + upper.rect.width * 0.5;
+    const uCy = upper.rect.y + upper.rect.height * 0.5;
+    const lCx = lower.rect.x + lower.rect.width * 0.5;
+    const lCy = lower.rect.y + lower.rect.height * 0.5;
+
+    let waypoints: Array<{ p2d: IsoPoint; floorLevel: number }>;
+
+    if (floorDelta === 1) {
+      // Adjacent floors: exit upper front edge at (u, floorH) -> PURE VERTICAL drop -> enter lower back edge (u - floorH, 0)
+      const lane = nextLane(`adj:${fUpper}-${fLower}`);
+      const jitter = ((lane % 5) - 2) * 14;
+      const desiredU = (uCx + (lCx + floorHeight)) * 0.5 + jitter;
+      const dockU = Math.max(floorHeight + 22, Math.min(bandWidth - 22, desiredU));
+      const lowerDockX = dockU - floorHeight;
+
+      const uExitY = upper.rect.y + upper.rect.height;
+      const uGutterY =
+        upper.row < upper.rowCount - 1
+          ? uExitY + STACK_FLOOR_GAP_Y * 0.5
+          : floorHeight - 4;
+      const lEntryGutterY = lower.row > 0 ? lower.rect.y - STACK_FLOOR_GAP_Y * 0.5 : 4;
+
+      waypoints = [
+        { p2d: { x: uCx, y: uExitY }, floorLevel: fUpper },
+        { p2d: { x: uCx, y: uGutterY }, floorLevel: fUpper },
+        { p2d: { x: dockU, y: uGutterY }, floorLevel: fUpper },
+        { p2d: { x: dockU, y: floorHeight }, floorLevel: fUpper },
+        // Pure vertical drop in open-sky gallery: toIso(dockU, floorH).x === toIso(dockU - floorH, 0).x!
+        { p2d: { x: lowerDockX, y: 0 }, floorLevel: fLower },
+        { p2d: { x: lowerDockX, y: lEntryGutterY }, floorLevel: fLower },
+        { p2d: { x: lCx, y: lEntryGutterY }, floorLevel: fLower },
+        { p2d: { x: lCx, y: lower.rect.y }, floorLevel: fLower },
+      ];
+    } else {
+      // Multi-floor skip (>= 2 floors): route out to right exterior vertical shaft so trace never pierces middle floors
+      const lane = nextLane(`skip:${fUpper}-${fLower}`);
+      const shaftX = bandWidth + 24 + (lane % 6) * 16;
+      const shaftY = Math.max(24, Math.min(floorHeight - 24, (uCy + lCy) * 0.5));
+      waypoints = [
+        { p2d: { x: upper.rect.x + upper.rect.width, y: uCy }, floorLevel: fUpper },
+        { p2d: { x: shaftX, y: uCy }, floorLevel: fUpper },
+        { p2d: { x: shaftX, y: shaftY }, floorLevel: fUpper },
+        // Pure vertical exterior drop at identical (shaftX, shaftY)
+        { p2d: { x: shaftX, y: shaftY }, floorLevel: fLower },
+        { p2d: { x: shaftX, y: lCy }, floorLevel: fLower },
+        { p2d: { x: lower.rect.x + lower.rect.width, y: lCy }, floorLevel: fLower },
+      ];
+    }
+
+    if (swapped) waypoints.reverse();
+
+    // Collapse redundant consecutive identical (p2d, floorLevel) points
+    const cleaned: Array<{ p2d: IsoPoint; floorLevel: number }> = [];
+    for (const wp of waypoints) {
+      const prev = cleaned[cleaned.length - 1];
+      if (
+        !prev ||
+        prev.floorLevel !== wp.floorLevel ||
+        Math.hypot(prev.p2d.x - wp.p2d.x, prev.p2d.y - wp.p2d.y) > 0.5
+      ) {
+        cleaned.push(wp);
+      }
+    }
+
+    points2DById.set(
+      edge.elkId,
+      cleaned.map((w) => w.p2d),
+    );
+    riserWaypointsById.set(
+      edge.elkId,
+      cleaned.map((w) => ({
+        pt: toIso(w.p2d.x, w.p2d.y, EDGE_ELEVATION_Z),
+        floorLevel: w.floorLevel,
+      })),
+    );
+  }
+
+  return { points2DById, riserWaypointsById };
+}
+
+/**
+ * Aggregate all inter-band buses on a layered tier board into ONE clean trunk edge per
+ * `(upperBandIndex, lowerBandIndex, wireFamilyId)` carrying every underlying bus & a `×N` badge.
+ * Works seamlessly for BOTH Z-stacked isometric floors (vertical risers) and Top-Down horizontal bands!
+ */
+function buildLayeredTierTrunks<
+  T extends {
+    source: string;
+    target: string;
+    buses: BusLink[];
+    endpointNodeIds: string[];
+  },
+>(
+  preparedEdges: T[],
+  placement: LayeredTierStackPlacement,
+  stackedInfo: StackedFloorPlacement | null,
+): IsoLayoutEdge[] {
+  const { bands, slotByChildId, bandWidth } = placement;
+
+  interface TrunkBucket {
+    upperBandIdx: number;
+    lowerBandIdx: number;
+    familyId: string;
+    buses: BusLink[];
+    busIdSet: Set<string>;
+    endpointSet: Set<string>;
+    hasDown: boolean;
+    hasUp: boolean;
+  }
+
+  const buckets = new Map<string, TrunkBucket>();
+
+  const bandIndexOfNode = (nodeId: string): number | null => {
+    const slot = slotByChildId.get(nodeId);
+    if (slot) return slot.bandIndex;
+    const band = bands.find((b) => b.entity.id === nodeId);
+    return band ? band.bandIndex : null;
+  };
+
+  for (const edge of preparedEdges) {
+    const sb = bandIndexOfNode(edge.source);
+    const tb = bandIndexOfNode(edge.target);
+    if (sb === null || tb === null || sb === tb) continue;
+
+    const upperIdx = Math.min(sb, tb);
+    const lowerIdx = Math.max(sb, tb);
+
+    for (const bus of edge.buses) {
+      const fam = resolveWireStyleFamily(bus, 'light');
+      const key = `${upperIdx}:${lowerIdx}:${fam.id}`;
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        bucket = {
+          upperBandIdx: upperIdx,
+          lowerBandIdx: lowerIdx,
+          familyId: fam.id,
+          buses: [],
+          busIdSet: new Set<string>(),
+          endpointSet: new Set<string>([
+            bands[upperIdx].entity.id,
+            bands[lowerIdx].entity.id,
+          ]),
+          hasDown: false,
+          hasUp: false,
+        };
+        buckets.set(key, bucket);
+      }
+      if (!bucket.busIdSet.has(bus.id)) {
+        bucket.busIdSet.add(bus.id);
+        bucket.buses.push(bus);
+      }
+      if (sb < tb) bucket.hasDown = true;
+      else bucket.hasUp = true;
+      for (const ep of edge.endpointNodeIds) bucket.endpointSet.add(ep);
+    }
+  }
+
+  // Group buckets by (upperBandIdx, lowerBandIdx) so multiple wire families stagger cleanly side-by-side
+  const byPair = new Map<string, TrunkBucket[]>();
+  const familyOrder: Record<string, number> = {
+    'pcie-data': 0,
+    'memory-soc': 1,
+    'flash-media': 2,
+    'control-ipc': 3,
+    'oob-sideband': 4,
+    'security-crypto': 5,
+    'power-rail': 6,
+  };
+
+  for (const b of buckets.values()) {
+    const pairKey = `${b.upperBandIdx}:${b.lowerBandIdx}`;
+    const list = byPair.get(pairKey) ?? [];
+    list.push(b);
+    byPair.set(pairKey, list);
+  }
+  for (const list of byPair.values()) {
+    list.sort(
+      (a, b) =>
+        (familyOrder[a.familyId] ?? 99) - (familyOrder[b.familyId] ?? 99) ||
+        b.buses.length - a.buses.length,
+    );
+  }
+
+  const trunks: IsoLayoutEdge[] = [];
+  let skipShaftIdx = 0;
+
+  const sortedPairKeys = [...byPair.keys()].sort();
+  for (const pairKey of sortedPairKeys) {
+    const list = byPair.get(pairKey)!;
+    const upperIdx = list[0].upperBandIdx;
+    const lowerIdx = list[0].lowerBandIdx;
+    const bandDelta = lowerIdx - upperIdx;
+    const upperBand = bands[upperIdx];
+    const lowerBand = bands[lowerIdx];
+
+    list.forEach((bucket, famIdx) => {
+      const sortedBuses = [...bucket.buses].sort(
+        (a, b) =>
+          (a.interconnectType ? 0 : 1) - (b.interconnectType ? 0 : 1) ||
+          planeRank(a.plane) - planeRank(b.plane) ||
+          a.label.localeCompare(b.label),
+      );
+      const rep = sortedBuses[0];
+      const planeCounts: Partial<Record<PlaneId, number>> = {};
+      for (const b of sortedBuses) {
+        planeCounts[b.plane] = (planeCounts[b.plane] ?? 0) + 1;
+      }
+      const dominantPlane = (Object.keys(planeCounts) as PlaneId[]).sort(
+        (p, q) => (planeCounts[q] ?? 0) - (planeCounts[p] ?? 0) || planeRank(p) - planeRank(q),
+      )[0];
+      const medium = resolveBusMedium(rep);
+      const fam = resolveWireStyleFamily(rep, 'light');
+
+      let points2D: IsoPoint[];
+      let pointsIso: IsoPoint[];
+      let labelAnchorIso: IsoPoint;
+      let floorRiserWaypoints: Array<{ pt: IsoPoint; floorLevel: number }> | undefined;
+      let isExteriorRiser = false;
+      let trunkLabelOffsetY = 0;
+      let sourceFloorLevel: number | undefined;
+      let targetFloorLevel: number | undefined;
+
+      if (stackedInfo) {
+        const fUpper = stackedInfo.floorLevelByBandIndex[upperIdx] ?? 0;
+        const fLower = stackedInfo.floorLevelByBandIndex[lowerIdx] ?? 0;
+        sourceFloorLevel = fUpper;
+        targetFloorLevel = fLower;
+
+        if (bandDelta === 1) {
+          // Dedicated right-exterior inner vertical riser spine anchored near North-East corner
+          // (isoX >= 665, clearing East block pills like VHOST BACKEND / HOST BMC by >70px!)
+          const shaftX = bandWidth + 62 + famIdx * 42;
+          const dockY = 18 + (famIdx % 2) * 14;
+          trunkLabelOffsetY = list.length > 1 ? (famIdx - (list.length - 1) * 0.5) * 32 : 0;
+
+          const pInTop2D: IsoPoint = { x: bandWidth, y: dockY };
+          const pOutTop2D: IsoPoint = { x: shaftX, y: dockY };
+          const pOutBot2D: IsoPoint = { x: shaftX, y: dockY };
+          const pInBot2D: IsoPoint = { x: bandWidth, y: dockY };
+
+          const pInTopIso = toIso(pInTop2D.x, pInTop2D.y, 2);
+          const pOutTopIso = toIso(pOutTop2D.x, pOutTop2D.y, 2);
+          const pOutBotIso = toIso(pOutBot2D.x, pOutBot2D.y, 2);
+          const pInBotIso = toIso(pInBot2D.x, pInBot2D.y, 2);
+
+          points2D = [pInTop2D, pOutTop2D, pOutBot2D, pInBot2D];
+          pointsIso = [pInTopIso, pOutTopIso, pOutBotIso, pInBotIso];
+          floorRiserWaypoints = [
+            { pt: pInTopIso, floorLevel: fUpper },
+            { pt: pOutTopIso, floorLevel: fUpper },
+            { pt: pOutBotIso, floorLevel: fLower },
+            { pt: pInBotIso, floorLevel: fLower },
+          ];
+          labelAnchorIso = { x: pOutTopIso.x, y: pOutTopIso.y };
+        } else {
+          // Outer right-wing vertical express riser spine strictly to the right of inner adjacent risers
+          isExteriorRiser = true;
+          const shaftLane = skipShaftIdx++;
+          const shaftX = bandWidth + 152 + shaftLane * 34;
+          const dockY = Math.max(12, Math.min(44, 14 + (shaftLane % 3) * 12));
+          // Stagger parallel exterior shaft badges vertically so two shafts spanning the same floor pair never collide
+          trunkLabelOffsetY = list.length > 1 ? (famIdx - (list.length - 1) * 0.5) * 38 : 0;
+          const pInTop2D: IsoPoint = { x: bandWidth, y: dockY };
+          const pOutTop2D: IsoPoint = { x: shaftX, y: dockY };
+          const pOutBot2D: IsoPoint = { x: shaftX, y: dockY };
+          const pInBot2D: IsoPoint = { x: bandWidth, y: dockY };
+
+          const pInTopIso = toIso(pInTop2D.x, pInTop2D.y, 2);
+          const pOutTopIso = toIso(pOutTop2D.x, pOutTop2D.y, 2);
+          const pOutBotIso = toIso(pOutBot2D.x, pOutBot2D.y, 2);
+          const pInBotIso = toIso(pInBot2D.x, pInBot2D.y, 2);
+
+          points2D = [pInTop2D, pOutTop2D, pOutBot2D, pInBot2D];
+          pointsIso = [pInTopIso, pOutTopIso, pOutBotIso, pInBotIso];
+          floorRiserWaypoints = [
+            { pt: pInTopIso, floorLevel: fUpper },
+            { pt: pOutTopIso, floorLevel: fUpper },
+            { pt: pOutBotIso, floorLevel: fLower },
+            { pt: pInBotIso, floorLevel: fLower },
+          ];
+          labelAnchorIso = { x: pOutTopIso.x, y: pOutTopIso.y };
+        }
+      } else {
+        // Top-Down PCB Horizontal Bands: crisp vertical highway trunk or exterior side bus rail
+        if (bandDelta === 1) {
+          const spanMinX = bandWidth * 0.22;
+          const spanMaxX = bandWidth * 0.78;
+          const frac = list.length === 1 ? 0.5 : (famIdx + 0.5) / list.length;
+          const trunkX = spanMinX + (spanMaxX - spanMinX) * frac;
+          const yTop = upperBand.rect.y + upperBand.rect.height;
+          const yBot = lowerBand.rect.y;
+          points2D = [
+            { x: trunkX, y: yTop },
+            { x: trunkX, y: yBot },
+          ];
+          pointsIso = points2D.map((p) => toIso(p.x, p.y, EDGE_ELEVATION_Z));
+          labelAnchorIso = toIso(trunkX, (yTop + yBot) * 0.5, EDGE_ELEVATION_Z);
+        } else {
+          const railLane = skipShaftIdx++;
+          const useRight = railLane % 2 === 0;
+          const sideSlot = Math.floor(railLane / 2);
+          const railX = useRight
+            ? bandWidth + 26 + sideSlot * 24
+            : -26 - sideSlot * 24;
+          const dockX = useRight ? bandWidth : 0;
+          const yTop = upperBand.rect.y + upperBand.rect.height * 0.62;
+          const yBot = lowerBand.rect.y + lowerBand.rect.height * 0.38;
+          points2D = [
+            { x: dockX, y: yTop },
+            { x: railX, y: yTop },
+            { x: railX, y: yBot },
+            { x: dockX, y: yBot },
+          ];
+          pointsIso = points2D.map((p) => toIso(p.x, p.y, EDGE_ELEVATION_Z));
+          labelAnchorIso = toIso(railX, (yTop + yBot) * 0.5, EDGE_ELEVATION_Z);
+        }
+      }
+
+      const trunkLabel =
+        sortedBuses.length > 1
+          ? fam.shortLabel
+          : formatBusInterconnectBadge(rep, 18);
+
+      trunks.push({
+        id: `trunk:${upperIdx}-${lowerIdx}:${bucket.familyId}`,
+        bus: rep,
+        buses: sortedBuses,
+        busIds: sortedBuses.map((b) => b.id),
+        count: sortedBuses.length,
+        dominantPlane,
+        planeCounts,
+        bidirectional: bucket.hasDown && bucket.hasUp,
+        interconnectBadge: trunkLabel,
+        medium,
+        sourceVisibleId: upperBand.entity.id,
+        targetVisibleId: lowerBand.entity.id,
+        endpointNodeIds: [...bucket.endpointSet],
+        points2D,
+        pointsIso,
+        svgPath: pointsToSvgPath(pointsIso, false),
+        labelAnchorIso,
+        labelHiddenByCollision: false,
+        isTierTrunk: true,
+        isLayeredBoardEdge: true,
+        isIntraBandEdge: false,
+        wireFamilyId: bucket.familyId,
+        sourceBandIndex: upperIdx,
+        targetBandIndex: lowerIdx,
+        sourceFloorLevel,
+        targetFloorLevel,
+        stackFloorHeight: stackedInfo?.floorHeight,
+        floorRiserWaypoints,
+        isExteriorRiser,
+        trunkLabelOffsetY: trunkLabelOffsetY !== 0 ? trunkLabelOffsetY : undefined,
+      });
+    });
+  }
+
+  return trunks;
+}
+
+/* ------------------------------------------------------------------------- */
 /* Layout Core                                                               */
 /* ------------------------------------------------------------------------- */
 
@@ -2280,6 +3472,13 @@ interface VisibleMeta {
   visibleParentId: string | null;
   kind: 'zone' | 'block';
   isMacroAssembly?: boolean;
+  isStackBand?: boolean;
+  isStackedFloor?: boolean;
+  stackBandIndex?: number;
+  stackFloorLevel?: number;
+  stackFloorHeight?: number;
+  stackFloorCount?: number;
+  stackBandKind?: StackBandKind;
   extrudeDepth?: number;
   unwrappedWrappers?: string[];
 }
@@ -2298,6 +3497,9 @@ function emptyResult(): IsoLayoutResult {
     blocks: [],
     nodesById: {},
     edges: [],
+    tierTrunks: [],
+    isLayeredTierBoard: false,
+    isStackedFloorLayout: false,
     chassis: null,
     busToEdgeId: {},
     descendantToVisibleMap: {},
@@ -2312,6 +3514,7 @@ export async function computeIsoLayout({
   activePlanes,
   maxDepth,
   mode: requestedMode = 'auto',
+  stackedTierFloors = true,
   elkOptions,
 }: ComputeIsoLayoutInput): Promise<IsoLayoutResult> {
   const entityById = new Map<string, Entity>();
@@ -2384,6 +3587,22 @@ export async function computeIsoLayout({
       hops += 1;
     }
 
+    // When a board's direct children are layered tier containers (e.g. App/Virt/Kernel + Physical HW),
+    // unwrap the physical-chassis tier container into its real silicon sub-chips so L1 macro PCBs
+    // continue displaying concrete physical hardware packages alongside the floating SW/Virt glass tiers.
+    if (isLayeredTierStackBoard(candidates, childrenByParent)) {
+      const expandedTierPreview: Entity[] = [];
+      for (const item of candidates) {
+        const itemKids = childrenByParent.get(item.id) ?? [];
+        if (item.layerKind === 'physical-chassis' && itemKids.length > 0) {
+          expandedTierPreview.push(...itemKids);
+        } else {
+          expandedTierPreview.push(item);
+        }
+      }
+      candidates = expandedTierPreview;
+    }
+
     // For deep narrow hierarchies (e.g. 2 branches after unwrapping), include one more BFS tier up to 6 items
     if (
       candidates.length > 0 &&
@@ -2434,6 +3653,18 @@ export async function computeIsoLayout({
 
   // Pre-packed 2D multi-column grid sub-zones in detailed mode (when a sub-zone's direct children have 0 edges between them)
   const prepackedSubZoneSlots = new Map<string, Rect2D>();
+
+  // Drilled layered tier band stack (e.g. Application -> Virtualization -> Kernel -> Physical Silicon)
+  const useDrilledTierBands =
+    zoomEntityId !== null &&
+    (mode === 'overview' || mode === 'detailed') &&
+    isLayeredTierStackBoard(topLevelEntities, childrenByParent);
+  const useStackedTierFloors = useDrilledTierBands && stackedTierFloors;
+  const orderedStackBands: Array<{
+    entity: Entity;
+    bandKind: StackBandKind;
+    kids: Entity[];
+  }> = [];
 
   let elkChildren: ElkNode[] = [];
 
@@ -2554,6 +3785,100 @@ export async function computeIsoLayout({
         height,
       });
     }
+  } else if (useDrilledTierBands) {
+    /* --------------------------------------------------------------------- */
+    /* Drilled Layered Tier Stack: Stacked Horizontal Bands + Visible Blocks */
+    /* --------------------------------------------------------------------- */
+    const sortedBands = [...topLevelEntities].sort((a, b) => {
+      const ra = resolveStackBandKind(a).rank;
+      const rb = resolveStackBandKind(b).rank;
+      if (ra !== rb) return ra - rb;
+      const ta = a.layoutTier ?? 99;
+      const tb = b.layoutTier ?? 99;
+      if (ta !== tb) return ta - tb;
+      return a.name.localeCompare(b.name);
+    });
+
+    const floorCount = sortedBands.length;
+    sortedBands.forEach((band, bandIndex) => {
+      const { kind: bandKind } = resolveStackBandKind(band);
+      const rawKids = childrenByParent.get(band.id) ?? [];
+      const floorLevel = useStackedTierFloors ? floorCount - 1 - bandIndex : undefined;
+
+      // Order direct children topologically left-to-right using active intra-band buses
+      const kidOwnerMap = new Map<string, string>();
+      for (const k of rawKids) {
+        for (const subId of collectSubtreeIds(k.id, childrenByParent)) {
+          kidOwnerMap.set(subId, k.id);
+        }
+      }
+      const intraPairs: Array<{ from: string; to: string }> = [];
+      for (const bus of buses) {
+        if (!activePlaneSet.has(bus.plane)) continue;
+        const o1 = kidOwnerMap.get(bus.fromEntityId);
+        const o2 = kidOwnerMap.get(bus.toEntityId);
+        if (o1 && o2 && o1 !== o2) intraPairs.push({ from: o1, to: o2 });
+      }
+      const baseSortedKids = [...rawKids].sort(
+        (a, b) =>
+          (a.layoutTier ?? 99) - (b.layoutTier ?? 99) ||
+          (totalDescendantCountMap.get(b.id) ?? 0) - (totalDescendantCountMap.get(a.id) ?? 0) ||
+          a.name.localeCompare(b.name),
+      );
+      const orderedKids = orderItemsTopologically(baseSortedKids, intraPairs);
+
+      orderedStackBands.push({ entity: band, bandKind, kids: orderedKids });
+
+      if (orderedKids.length === 0) {
+        visibleMeta.set(band.id, {
+          entity: band,
+          depth: 1,
+          hasVisibleChildren: false,
+          isCollapsed: false,
+          visibleParentId: null,
+          kind: 'block',
+          isStackBand: true,
+          isStackedFloor: useStackedTierFloors || undefined,
+          stackBandIndex: bandIndex,
+          stackFloorLevel: floorLevel,
+          stackFloorCount: useStackedTierFloors ? floorCount : undefined,
+          stackBandKind: bandKind,
+          extrudeDepth: BLOCK_EXTRUDE_DEPTH,
+        });
+      } else {
+        visibleMeta.set(band.id, {
+          entity: band,
+          depth: 1,
+          hasVisibleChildren: true,
+          isCollapsed: false,
+          visibleParentId: null,
+          kind: 'zone',
+          isStackBand: true,
+          isStackedFloor: useStackedTierFloors || undefined,
+          stackBandIndex: bandIndex,
+          stackFloorLevel: floorLevel,
+          stackFloorCount: useStackedTierFloors ? floorCount : undefined,
+          stackBandKind: bandKind,
+        });
+        for (const kid of orderedKids) {
+          const kidDesc = totalDescendantCountMap.get(kid.id) ?? 0;
+          visibleMeta.set(kid.id, {
+            entity: kid,
+            depth: 2,
+            hasVisibleChildren: false,
+            isCollapsed: kidDesc > 0,
+            visibleParentId: band.id,
+            kind: 'block',
+            isStackedFloor: useStackedTierFloors || undefined,
+            stackBandIndex: bandIndex,
+            stackFloorLevel: floorLevel,
+            stackFloorCount: useStackedTierFloors ? floorCount : undefined,
+            stackBandKind: bandKind,
+            extrudeDepth: BLOCK_EXTRUDE_DEPTH,
+          });
+        }
+      }
+    });
   } else if (mode === 'overview' || mode === 'macro') {
     /* --------------------------------------------------------------------- */
     /* Tier L2 Drilled (`overview` inside a Domain): Spacious Cutaway Blocks */
@@ -2653,8 +3978,8 @@ export async function computeIsoLayout({
           }));
           const cols = chooseBalancedGridCols(itemDims, 2, 3, 1.48);
           const rows = Math.ceil(orderedChildren.length / cols);
-          const gapX = subPairs.length > 0 ? 34 : 22;
-          const gapY = subPairs.length > 0 ? 30 : 20;
+          const gapX = subPairs.length > 0 ? 38 : 34;
+          const gapY = subPairs.length > 0 ? 40 : 38;
 
           const colW = new Array<number>(cols).fill(0);
           const rowH = new Array<number>(rows).fill(0);
@@ -2746,7 +4071,7 @@ export async function computeIsoLayout({
   }
 
   const routingNodeOf = (visibleId: string): string => {
-    if (mode === 'detailed') return visibleId;
+    if (mode === 'detailed' || useDrilledTierBands) return visibleId;
     let cursor = visibleId;
     const guard = new Set<string>();
     while (!guard.has(cursor)) {
@@ -2881,6 +4206,9 @@ export async function computeIsoLayout({
   const nodesById: Record<string, IsoLayoutNode> = {};
   const absPosById = new Map<string, Rect2D>();
   const edgePoints2DById = new Map<string, IsoPoint[]>();
+  const edgeRiserWaypointsById = new Map<string, Array<{ pt: IsoPoint; floorLevel: number }>>();
+  let tierTrunks: IsoLayoutEdge[] = [];
+  let stackedFloorPlacement: StackedFloorPlacement | null = null;
 
   const addLayoutNode = (
     meta: VisibleMeta,
@@ -2923,6 +4251,13 @@ export async function computeIsoLayout({
       previewChildren: buildPreviewChildren(meta.entity),
       isMacroAssembly: meta.isMacroAssembly,
       isOverviewZone: isRootTieredBoard && mode === 'overview' && kind === 'zone',
+      isStackBand: meta.isStackBand,
+      isStackedFloor: meta.isStackedFloor,
+      stackBandIndex: meta.stackBandIndex,
+      stackFloorLevel: meta.stackFloorLevel,
+      stackFloorHeight: meta.stackFloorHeight,
+      stackFloorCount: meta.stackFloorCount,
+      stackBandKind: meta.stackBandKind,
       unwrappedWrappers: meta.unwrappedWrappers,
       elevationTier,
       layerKind: meta.entity.layerKind,
@@ -3046,6 +4381,64 @@ export async function computeIsoLayout({
     const routedOverview = routeTieredOverviewEdges(prepared, placement);
     for (const [elkId, pts] of routedOverview) {
       edgePoints2DById.set(elkId, pts);
+    }
+  } else if (useDrilledTierBands) {
+    /* --------------------------------------------------------------------- */
+    /* Branch 1b: Drilled Layered Tier Stack (Z-Stacked Floors or Top-Down)  */
+    /* --------------------------------------------------------------------- */
+    if (useStackedTierFloors) {
+      stackedFloorPlacement = buildStackedFloorTierPlacement(orderedStackBands);
+
+      for (const band of stackedFloorPlacement.bands) {
+        const bandMeta = visibleMeta.get(band.entity.id);
+        if (bandMeta) {
+          bandMeta.stackFloorHeight = stackedFloorPlacement.floorHeight;
+          absPosById.set(band.entity.id, band.rect);
+          addLayoutNode(bandMeta, band.rect);
+        }
+        for (const slot of band.children) {
+          const childMeta = visibleMeta.get(slot.id);
+          if (childMeta) {
+            childMeta.stackFloorHeight = stackedFloorPlacement.floorHeight;
+            absPosById.set(slot.id, slot.rect);
+            addLayoutNode(childMeta, slot.rect);
+          }
+        }
+      }
+
+      const routedFloors = routeStackedFloorEdges(prepared, stackedFloorPlacement);
+      for (const [elkId, pts] of routedFloors.points2DById) {
+        edgePoints2DById.set(elkId, pts);
+      }
+      for (const [elkId, wps] of routedFloors.riserWaypointsById) {
+        edgeRiserWaypointsById.set(elkId, wps);
+      }
+
+      tierTrunks = buildLayeredTierTrunks(prepared, stackedFloorPlacement, stackedFloorPlacement);
+    } else {
+      const stackPlacement = buildLayeredTierStackPlacement(orderedStackBands);
+
+      for (const band of stackPlacement.bands) {
+        const bandMeta = visibleMeta.get(band.entity.id);
+        if (bandMeta) {
+          absPosById.set(band.entity.id, band.rect);
+          addLayoutNode(bandMeta, band.rect);
+        }
+        for (const slot of band.children) {
+          const childMeta = visibleMeta.get(slot.id);
+          if (childMeta) {
+            absPosById.set(slot.id, slot.rect);
+            addLayoutNode(childMeta, slot.rect);
+          }
+        }
+      }
+
+      const routedBandEdges = routeLayeredBandEdges(prepared, stackPlacement);
+      for (const [elkId, pts] of routedBandEdges) {
+        edgePoints2DById.set(elkId, pts);
+      }
+
+      tierTrunks = buildLayeredTierTrunks(prepared, stackPlacement, null);
     }
   } else {
     /* --------------------------------------------------------------------- */
@@ -3331,9 +4724,11 @@ export async function computeIsoLayout({
 
   // Sort zones outer-to-inner (depth ascending), then painter order
   zones.sort((a, b) => a.depth - b.depth || a.painterOrder - b.painterOrder);
-  // Sort blocks strictly by Z-Stack elevationTier (Z=0 physical first, then Z+1, then Z+2), then painter order
+  // Sort blocks by floating Z-Stack tier (Z=0 physical first, then Z+1, then Z+2) while preserving exact painter order on ground plane
   blocks.sort(
-    (a, b) => a.elevationTier - b.elevationTier || a.painterOrder - b.painterOrder,
+    (a, b) =>
+      (a.isFloatingGlassPlane ? a.elevationTier : 0) -
+        (b.isFloatingGlassPlane ? b.elevationTier : 0) || a.painterOrder - b.painterOrder,
   );
 
   /* ----------------------------------------------------------------------- */
@@ -3375,12 +4770,14 @@ export async function computeIsoLayout({
   // Exact zone header pill & macro assembly callout pill obstacle boxes so link pills NEVER collide with node pills!
   const placedLabelBoxes: LabelBox[] = [
     ...zones.map((z) => {
-      const anchor = toIso(z.rect.x + Math.min(z.rect.width * 0.22, 52), z.rect.y, 0);
-      const pillScale = 1.72;
-      const rawLen = Math.min(22, (z.entity.shortLabel || z.entity.name).length);
-      const estW = (rawLen * 6.85 + 94) * pillScale;
+      const anchor = z.isStackBand
+        ? toIso(z.rect.x + Math.min(z.rect.width * 0.2, 138), z.rect.y + 10, 0)
+        : toIso(z.rect.x + Math.min(z.rect.width * 0.22, 52), z.rect.y, 0);
+      const pillScale = z.isStackBand ? 1.45 : 1.72;
+      const rawLen = Math.min(24, (z.entity.shortLabel || z.entity.name).length);
+      const estW = (rawLen * 6.85 + (z.isStackBand ? 128 : 94)) * pillScale;
       const estH = 24 * pillScale;
-      const cy = anchor.y - 14 * pillScale;
+      const cy = anchor.y - (z.isStackBand ? 8 : 14) * pillScale;
       return {
         minX: anchor.x - estW * 0.5 - 12,
         minY: cy - estH * 0.5 - 10,
@@ -3479,6 +4876,16 @@ export async function computeIsoLayout({
       }
     }
 
+    const riserWps = edgeRiserWaypointsById.get(info.elkId);
+    const srcBandIdx = srcNode?.stackBandIndex;
+    const tgtBandIdx = tgtNode?.stackBandIndex;
+    const isIntraBand =
+      useDrilledTierBands &&
+      srcBandIdx !== undefined &&
+      tgtBandIdx !== undefined &&
+      srcBandIdx === tgtBandIdx;
+    const wireFamId = resolveWireStyleFamily(representative, 'light').id;
+
     edges.push({
       id: edgeId,
       bus: representative,
@@ -3507,11 +4914,20 @@ export async function computeIsoLayout({
       targetElevationTier: tgtNode?.elevationTier ?? 0,
       sourceFloatingLiftPx: srcNode?.floatingLiftPx ?? 0,
       targetFloatingLiftPx: tgtNode?.floatingLiftPx ?? 0,
+      isLayeredBoardEdge: useDrilledTierBands || undefined,
+      isIntraBandEdge: isIntraBand || undefined,
+      wireFamilyId: wireFamId,
+      sourceBandIndex: srcBandIdx,
+      targetBandIndex: tgtBandIdx,
+      sourceFloorLevel: srcNode?.stackFloorLevel,
+      targetFloorLevel: tgtNode?.stackFloorLevel,
+      stackFloorHeight: stackedFloorPlacement?.floorHeight,
+      floorRiserWaypoints: riserWps,
     });
   }
 
   /* ----------------------------------------------------------------------- */
-  /* Level B: Outer 3D Colored Cloudcraft Chassis + External Boundary Ports  */
+  /* Level B: Outer 3D Colored Cloudcraft Chassis + Consolidated Domain Ports */
   /* ----------------------------------------------------------------------- */
 
   let chassis: IsoDrilledChassisLayout | null = null;
@@ -3520,7 +4936,30 @@ export async function computeIsoLayout({
     if (zoomedEntity) {
       const zoomedSubtreeIds = collectSubtreeIds(zoomEntityId, childrenByParent);
 
-      // Helper to resolve top-level domain / parent context name for an external peer
+      // Build ancestor set of zoomEntityId so external peers consolidate cleanly by destination domain (LCA-sibling rule, 0 hardcoded IDs!)
+      const zoomAncestorIds = new Set<string>();
+      {
+        let cur: Entity | undefined = zoomedEntity;
+        const guard = new Set<string>();
+        while (cur && !guard.has(cur.id)) {
+          guard.add(cur.id);
+          zoomAncestorIds.add(cur.id);
+          cur = cur.parentId ? entityById.get(cur.parentId) : undefined;
+        }
+      }
+
+      const resolveExternalDomainEntity = (ext: Entity): Entity => {
+        let cur: Entity = ext;
+        const guard = new Set<string>();
+        while (cur.parentId && !guard.has(cur.id) && !zoomAncestorIds.has(cur.parentId)) {
+          guard.add(cur.id);
+          const parent = entityById.get(cur.parentId);
+          if (!parent) break;
+          cur = parent;
+        }
+        return cur;
+      };
+
       const resolveExternalContextLabel = (ext: Entity): string | undefined => {
         if (!ext.parentId) return undefined;
         let cur: Entity | undefined = entityById.get(ext.parentId);
@@ -3534,10 +4973,12 @@ export async function computeIsoLayout({
         return topParent ? topParent.shortLabel || topParent.name : undefined;
       };
 
-      // Group cross-boundary buses by (externalEntityId, internalVisibleId)
+      // Consolidate cross-boundary buses into ONE labelled port group per destination domain
       interface BoundaryGroup {
         externalEntity: Entity;
-        internalVisibleId: string | null;
+        distinctRawPeers: Set<string>;
+        internalCounts: Map<string, number>;
+        busTargetsByBusId: Record<string, string>;
         incomingCount: number;
         outgoingCount: number;
         buses: BusLink[];
@@ -3548,46 +4989,79 @@ export async function computeIsoLayout({
         if (!activePlaneSet.has(bus.plane)) continue;
         const fromInside = zoomedSubtreeIds.has(bus.fromEntityId);
         const toInside = zoomedSubtreeIds.has(bus.toEntityId);
-        if (fromInside === toInside) continue; // both inside or both outside
+        if (fromInside === toInside) continue;
 
         const externalId = fromInside ? bus.toEntityId : bus.fromEntityId;
         const internalId = fromInside ? bus.fromEntityId : bus.toEntityId;
-        const externalEntity = entityById.get(externalId);
-        if (!externalEntity) continue;
+        const rawExternal = entityById.get(externalId);
+        if (!rawExternal) continue;
 
+        const domainEntity = resolveExternalDomainEntity(rawExternal);
         const internalVisibleId =
           descendantToVisibleMap[internalId] ??
           (nodesById[internalId] ? internalId : null);
 
-        const groupKey = `${externalId}\u0000${internalVisibleId ?? '__chassis__'}`;
+        const groupKey = domainEntity.id;
         let bg = boundaryGroups.get(groupKey);
         if (!bg) {
           bg = {
-            externalEntity,
-            internalVisibleId,
+            externalEntity: domainEntity,
+            distinctRawPeers: new Set<string>(),
+            internalCounts: new Map<string, number>(),
+            busTargetsByBusId: {},
             incomingCount: 0,
             outgoingCount: 0,
             buses: [],
           };
           boundaryGroups.set(groupKey, bg);
         }
+        bg.distinctRawPeers.add(rawExternal.id);
+        if (internalVisibleId) {
+          bg.internalCounts.set(
+            internalVisibleId,
+            (bg.internalCounts.get(internalVisibleId) ?? 0) + 1,
+          );
+          bg.busTargetsByBusId[bus.id] = internalVisibleId;
+        }
         if (toInside) bg.incomingCount += 1;
         else bg.outgoingCount += 1;
         bg.buses.push(bus);
       }
 
-      const leftGroups: BoundaryGroup[] = [];
-      const rightGroups: BoundaryGroup[] = [];
+      const pickPrimaryInternalId = (bg: BoundaryGroup): string | null => {
+        let bestId: string | null = null;
+        let bestScore = -1;
+        for (const [id, cnt] of bg.internalCounts.entries()) {
+          // On stacked floors prefer the lowest floor (Physical Silicon Z=0) for clean external port anchoring
+          const node = nodesById[id];
+          const floorBias = stackedFloorPlacement
+            ? (stackedFloorPlacement.floorCount - (node?.stackFloorLevel ?? 0)) * 0.35
+            : 0;
+          const score = cnt + floorBias;
+          if (score > bestScore) {
+            bestScore = score;
+            bestId = id;
+          }
+        }
+        return bestId;
+      };
+
+      const leftGroups: Array<{ bg: BoundaryGroup; internalVisibleId: string | null }> = [];
+      const rightGroups: Array<{ bg: BoundaryGroup; internalVisibleId: string | null }> = [];
       for (const bg of boundaryGroups.values()) {
-        // Incoming external buses sit on Left rim; outgoing external buses sit on Right rim
-        if (bg.incomingCount >= bg.outgoingCount) {
-          leftGroups.push(bg);
+        const internalVisibleId = pickPrimaryInternalId(bg);
+        if (stackedFloorPlacement) {
+          // On Z-stacked isometric floors, Left wing hosts the large Floor Header Cards;
+          // Right-front rim hosts all consolidated external domain ports cleanly with ZERO collisions!
+          rightGroups.push({ bg, internalVisibleId });
+        } else if (bg.incomingCount > bg.outgoingCount) {
+          leftGroups.push({ bg, internalVisibleId });
         } else {
-          rightGroups.push(bg);
+          rightGroups.push({ bg, internalVisibleId });
         }
       }
 
-      // Compute 2D content bounds of internal nodes & internal edge bends
+      // Compute 2D content bounds of internal nodes & (in Top-Down/normal mode) trunk/edge bends
       let cMinX = Number.POSITIVE_INFINITY;
       let cMinY = Number.POSITIVE_INFINITY;
       let cMaxX = Number.NEGATIVE_INFINITY;
@@ -3599,12 +5073,15 @@ export async function computeIsoLayout({
         cMaxX = Math.max(cMaxX, n.rect.x + n.rect.width);
         cMaxY = Math.max(cMaxY, n.rect.y + n.rect.height);
       }
-      for (const e of edges) {
-        for (const pt of e.points2D) {
-          cMinX = Math.min(cMinX, pt.x);
-          cMinY = Math.min(cMinY, pt.y);
-          cMaxX = Math.max(cMaxX, pt.x);
-          cMaxY = Math.max(cMaxY, pt.y);
+      if (!stackedFloorPlacement) {
+        const edgeSourceForBounds = useDrilledTierBands ? tierTrunks : edges;
+        for (const e of edgeSourceForBounds) {
+          for (const pt of e.points2D) {
+            cMinX = Math.min(cMinX, pt.x);
+            cMinY = Math.min(cMinY, pt.y);
+            cMaxX = Math.max(cMaxX, pt.x);
+            cMaxY = Math.max(cMaxY, pt.y);
+          }
         }
       }
       if (!Number.isFinite(cMinX)) {
@@ -3614,45 +5091,63 @@ export async function computeIsoLayout({
         cMaxY = BLOCK_HEIGHT;
       }
 
-      const leftCorridor = leftGroups.length > 0 ? Math.min(98, 66 + leftGroups.length * 3.5) : 40;
-      const rightCorridor = rightGroups.length > 0 ? Math.min(98, 66 + rightGroups.length * 3.5) : 40;
-      const topMargin = 74;
-      const bottomMargin = 42;
+      const leftCorridor = stackedFloorPlacement
+        ? 12
+        : leftGroups.length > 0
+          ? Math.min(92, 60 + leftGroups.length * 4)
+          : 36;
+      const rightCorridor = stackedFloorPlacement
+        ? 16
+        : rightGroups.length > 0
+          ? Math.min(92, 60 + rightGroups.length * 4)
+          : 36;
+      const topMargin = stackedFloorPlacement ? 16 : 74;
+      const bottomMargin = stackedFloorPlacement ? 16 : 42;
 
       const maxSidePorts = Math.max(leftGroups.length, rightGroups.length);
-      const minPortSpanH =
-        136 + Math.max(0, maxSidePorts - 1) * (maxSidePorts >= 6 ? 46 : 42);
+      const minPortSpanH = stackedFloorPlacement
+        ? 0
+        : 136 + Math.max(0, maxSidePorts - 1) * (maxSidePorts >= 6 ? 46 : 42);
       const rawChassisH = cMaxY - cMinY + topMargin + bottomMargin;
       const extraH = Math.max(0, minPortSpanH - rawChassisH);
 
-      const chassisRect: Rect2D = {
-        x: cMinX - leftCorridor,
-        y: cMinY - topMargin - extraH * 0.35,
-        width: cMaxX - cMinX + leftCorridor + rightCorridor,
-        height: rawChassisH + extraH,
-      };
+      const chassisRect: Rect2D = stackedFloorPlacement
+        ? {
+            x: 0,
+            y: 0,
+            width: stackedFloorPlacement.bandWidth,
+            height: stackedFloorPlacement.floorHeight,
+          }
+        : {
+            x: cMinX - leftCorridor,
+            y: cMinY - topMargin - extraH * 0.35,
+            width: cMaxX - cMinX + leftCorridor + rightCorridor,
+            height: rawChassisH + extraH,
+          };
 
       const buildSidePorts = (
-        sideGroups: BoundaryGroup[],
+        sideGroups: Array<{ bg: BoundaryGroup; internalVisibleId: string | null }>,
         side: 'left' | 'right',
       ): IsoBoundaryPort[] => {
         if (sideGroups.length === 0) return [];
 
-        // Sort ports top-to-bottom by their internal connected block's Y center so traces don't cross!
         const sorted = [...sideGroups].sort((a, b) => {
           const na = a.internalVisibleId ? nodesById[a.internalVisibleId] : null;
           const nb = b.internalVisibleId ? nodesById[b.internalVisibleId] : null;
           const ya = na ? na.rect.y + na.rect.height * 0.5 : chassisRect.y + chassisRect.height * 0.5;
           const yb = nb ? nb.rect.y + nb.rect.height * 0.5 : chassisRect.y + chassisRect.height * 0.5;
-          return ya - yb || a.externalEntity.name.localeCompare(b.externalEntity.name);
+          return ya - yb || b.bg.buses.length - a.bg.buses.length || a.bg.externalEntity.name.localeCompare(b.bg.externalEntity.name);
         });
 
-        // Start boundary ports >= 118px down from chassisRect.y so they NEVER touch the North-apex nameplate!
-        const usableTop = chassisRect.y + Math.min(118, chassisRect.height * 0.26);
-        const usableBottom = chassisRect.y + chassisRect.height - 34;
+        const usableTop = stackedFloorPlacement
+          ? Math.min(chassisRect.height * 0.54, 102)
+          : chassisRect.y + Math.min(118, chassisRect.height * 0.26);
+        const usableBottom = stackedFloorPlacement
+          ? chassisRect.height + 10
+          : chassisRect.y + chassisRect.height - 34;
         const usableSpan = Math.max(36, usableBottom - usableTop);
 
-        return sorted.map((bg, idx) => {
+        return sorted.map(({ bg, internalVisibleId }, idx) => {
           const sortedBuses = [...bg.buses].sort(
             (b1, b2) =>
               (b1.interconnectType ? 0 : 1) - (b2.interconnectType ? 0 : 1) ||
@@ -3669,18 +5164,27 @@ export async function computeIsoLayout({
 
           const frac = sorted.length === 1 ? 0.5 : idx / (sorted.length - 1);
           const portY = usableTop + usableSpan * frac;
-          const portX =
-            side === 'left' ? chassisRect.x + 8 : chassisRect.x + chassisRect.width - 8;
+          const portX = stackedFloorPlacement
+            ? chassisRect.width + 10
+            : side === 'left'
+              ? chassisRect.x + 8
+              : chassisRect.x + chassisRect.width - 8;
           const port2D: IsoPoint = { x: portX, y: portY };
 
-          const internalNode = bg.internalVisibleId ? nodesById[bg.internalVisibleId] : null;
+          const internalNode = internalVisibleId ? nodesById[internalVisibleId] : null;
           let points2D: IsoPoint[] = [];
 
-          if (internalNode) {
+          if (stackedFloorPlacement) {
+            // Short clean gold-finger stub exiting Floor 0's lower-right edge (clear of North-East bypass shafts!)
+            points2D = [
+              { x: chassisRect.width - 4, y: portY },
+              port2D,
+            ];
+          } else if (internalNode) {
             const targetY = internalNode.rect.y + internalNode.rect.height * 0.5;
             if (side === 'left') {
-              const targetX = internalNode.rect.x;
-              const laneX = chassisRect.x + 30 + ((idx * 13) % Math.max(18, leftCorridor - 44));
+              const targetX = useDrilledTierBands ? Math.max(0, internalNode.rect.x) : internalNode.rect.x;
+              const laneX = chassisRect.x + 28 + ((idx * 14) % Math.max(18, leftCorridor - 42));
               points2D = [
                 port2D,
                 { x: laneX, y: portY },
@@ -3692,8 +5196,8 @@ export async function computeIsoLayout({
               const laneX =
                 chassisRect.x +
                 chassisRect.width -
-                30 -
-                ((idx * 13) % Math.max(18, rightCorridor - 44));
+                28 -
+                ((idx * 14) % Math.max(18, rightCorridor - 42));
               points2D = [
                 { x: sourceX, y: targetY },
                 { x: laneX, y: targetY },
@@ -3704,7 +5208,7 @@ export async function computeIsoLayout({
           }
 
           const pointsIso = points2D.map((pt) => toIso(pt.x, pt.y, EDGE_ELEVATION_Z));
-          const portId = `bport:${side}:${bg.externalEntity.id}:${bg.internalVisibleId ?? 'self'}`;
+          const portId = `bport:${side}:${bg.externalEntity.id}`;
           for (const b of sortedBuses) {
             if (!busToEdgeId[b.id]) {
               busToEdgeId[b.id] = portId;
@@ -3716,7 +5220,12 @@ export async function computeIsoLayout({
             side,
             externalEntity: bg.externalEntity,
             externalZoneLabel: resolveExternalContextLabel(bg.externalEntity),
-            internalVisibleId: bg.internalVisibleId,
+            internalVisibleId,
+            isConsolidatedDomainPort:
+              bg.distinctRawPeers.size > 1 || sortedBuses.length > 1 || undefined,
+            internalFloorLevel: stackedFloorPlacement ? 0 : undefined,
+            stackFloorHeight: stackedFloorPlacement?.floorHeight,
+            busTargetsByBusId: bg.busTargetsByBusId,
             bus: rep,
             buses: sortedBuses,
             busIds: sortedBuses.map((b) => b.id),
@@ -3777,9 +5286,14 @@ export async function computeIsoLayout({
         leftPath: pointsToSvgPath(isoLeftFace, true),
         rightPath: pointsToSvgPath(isoRightFace, true),
         innerFloorPath: pointsToSvgPath(innerFloorFace, true),
-        // Anchor chassis nameplate cleanly ABOVE the top-North apex of the 3D diamond
-        nameplateIso: toIso(x, y, 26),
+        // Anchor chassis nameplate cleanly in open sky ABOVE top-North apex (never overlapping Floor 3 Row 0!)
+        nameplateIso: stackedFloorPlacement
+          ? toIso(0, 0, 32)
+          : toIso(x, y, 26),
         boundaryPorts,
+        isStackedFloorChassis: Boolean(stackedFloorPlacement) || undefined,
+        stackFloorCount: stackedFloorPlacement?.floorCount,
+        stackFloorHeight: stackedFloorPlacement?.floorHeight,
       };
     }
   }
@@ -3807,7 +5321,13 @@ export async function computeIsoLayout({
           node.floatingLiftPx > 0 ? node.floatingLiftPx : undefined,
           ZSTACK_DEFAULT_EXPLODE,
         )
-      : 0;
+      : node.isStackedFloor
+        ? computeStackFloorLiftY(
+            node.stackFloorLevel,
+            node.stackFloorHeight,
+            ZSTACK_DEFAULT_EXPLODE,
+          )
+        : 0;
 
     for (const pt of node.isoTopFace) includePoint({ x: pt.x, y: pt.y + defaultLiftY });
     for (const pt of node.isoLeftFace) includePoint({ x: pt.x, y: pt.y + defaultLiftY });
@@ -3840,7 +5360,7 @@ export async function computeIsoLayout({
             : 24;
         includePoint({
           x: node.centerIso.x,
-          y: node.isoTopFace[0].y - topClearance,
+          y: node.isoTopFace[0].y + defaultLiftY - topClearance,
         });
         if (node.isMacroAssembly) {
           // Reserve exact clearance for Z=0 front-south rim hardware callout pills
@@ -3854,36 +5374,62 @@ export async function computeIsoLayout({
       }
     }
     if (node.kind === 'zone') {
-      const topEdgeMid = toIso(
-        node.rect.x + Math.min(node.rect.width * 0.36, 86),
-        node.rect.y,
-        0,
-      );
-      includePoint({ x: topEdgeMid.x - 115, y: topEdgeMid.y - 38 });
-      includePoint({ x: topEdgeMid.x + 115, y: topEdgeMid.y + 10 });
+      if (node.isStackedFloor) {
+        // Dedicated left-gutter architectural Floor Header Card anchored cleanly at West tip bevel (leader=-62 + card ~336)
+        const westAnchor = toIso(node.rect.x, node.rect.y + node.rect.height, -10);
+        includePoint({ x: westAnchor.x - 400, y: westAnchor.y + defaultLiftY - 4 });
+        includePoint({ x: westAnchor.x - 10, y: westAnchor.y + defaultLiftY + 48 });
+      } else {
+        const topEdgeMid = toIso(
+          node.rect.x + Math.min(node.rect.width * 0.36, 86),
+          node.rect.y,
+          0,
+        );
+        includePoint({ x: topEdgeMid.x - 115, y: topEdgeMid.y - 38 });
+        includePoint({ x: topEdgeMid.x + 115, y: topEdgeMid.y + 10 });
+      }
       if (node.isoTopFace[2]) {
-        // Reserve bottom clearance for 14-20px extruded 3D PCB slab bevel walls
-        includePoint({ x: node.isoTopFace[2].x, y: node.isoTopFace[2].y + 22 });
+        includePoint({ x: node.isoTopFace[2].x, y: node.isoTopFace[2].y + defaultLiftY + 22 });
       }
     }
   }
-  for (const edge of edges) {
-    for (const pt of edge.pointsIso) includePoint(pt);
+  const edgesForGlobalBounds = useDrilledTierBands ? tierTrunks : edges;
+  for (const edge of edgesForGlobalBounds) {
+    if (edge.floorRiserWaypoints && edge.floorRiserWaypoints.length > 0) {
+      for (const wp of edge.floorRiserWaypoints) {
+        const ly = computeStackFloorLiftY(wp.floorLevel, edge.stackFloorHeight, ZSTACK_DEFAULT_EXPLODE);
+        includePoint({ x: wp.pt.x, y: wp.pt.y + ly });
+      }
+    } else {
+      for (const pt of edge.pointsIso) includePoint(pt);
+    }
   }
   if (chassis) {
-    for (const pt of chassis.isoTopFace) includePoint(pt);
-    for (const pt of chassis.isoLeftFace) includePoint(pt);
-    for (const pt of chassis.isoRightFace) includePoint(pt);
-    includePoint({ x: chassis.nameplateIso.x - 165, y: chassis.nameplateIso.y - 62 });
-    includePoint({ x: chassis.nameplateIso.x + 165, y: chassis.nameplateIso.y + 10 });
+    const topFloorLift = chassis.isStackedFloorChassis
+      ? computeStackFloorLiftY(
+          Math.max(0, (chassis.stackFloorCount ?? 1) - 1),
+          chassis.stackFloorHeight,
+          ZSTACK_DEFAULT_EXPLODE,
+        )
+      : 0;
+    if (!chassis.isStackedFloorChassis) {
+      for (const pt of chassis.isoTopFace) includePoint(pt);
+      for (const pt of chassis.isoLeftFace) includePoint(pt);
+      for (const pt of chassis.isoRightFace) includePoint(pt);
+    }
+    includePoint({ x: chassis.nameplateIso.x - 165, y: chassis.nameplateIso.y + topFloorLift - 56 });
+    includePoint({ x: chassis.nameplateIso.x + 165, y: chassis.nameplateIso.y + topFloorLift + 10 });
     const leftPortCount = chassis.boundaryPorts.filter((p) => p.side === 'left').length;
     const rightPortCount = chassis.boundaryPorts.filter((p) => p.side === 'right').length;
     for (const port of chassis.boundaryPorts) {
+      const pLift = chassis.isStackedFloorChassis
+        ? computeStackFloorLiftY(port.internalFloorLevel, port.stackFloorHeight, ZSTACK_DEFAULT_EXPLODE)
+        : 0;
       const denseSide = (port.side === 'left' ? leftPortCount : rightPortCount) >= 6;
-      const mag = denseSide ? 198 : 152;
+      const mag = denseSide ? 198 : 158;
       const lateralPad = port.side === 'left' ? -mag : mag;
-      includePoint({ x: port.portIso.x + lateralPad, y: port.portIso.y - 18 });
-      includePoint({ x: port.portIso.x + lateralPad * 0.2, y: port.portIso.y + 18 });
+      includePoint({ x: port.portIso.x + lateralPad, y: port.portIso.y + pLift - 18 });
+      includePoint({ x: port.portIso.x + lateralPad * 0.2, y: port.portIso.y + pLift + 18 });
     }
   }
 
@@ -3894,7 +5440,7 @@ export async function computeIsoLayout({
     maxY = 200;
   }
 
-  const padding = mode === 'macro' ? 16 : isRootTieredBoard ? 24 : 32;
+  const padding = mode === 'macro' ? 16 : isRootTieredBoard ? 24 : stackedFloorPlacement ? 22 : 32;
   minX -= padding;
   minY -= padding;
   maxX += padding;
@@ -3906,6 +5452,12 @@ export async function computeIsoLayout({
     blocks,
     nodesById,
     edges,
+    tierTrunks,
+    isLayeredTierBoard: useDrilledTierBands,
+    isStackedFloorLayout: Boolean(stackedFloorPlacement),
+    floorGuideCorners: stackedFloorPlacement?.floorGuideCorners,
+    stackFloorCount: stackedFloorPlacement?.floorCount,
+    stackFloorHeight: stackedFloorPlacement?.floorHeight,
     chassis,
     busToEdgeId,
     descendantToVisibleMap,

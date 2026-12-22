@@ -109,7 +109,7 @@ const REFERENCE_BOOK_EXCLUSION_RE =
   /\b(?:Edition|Ed\.?|OSTEP|Perspective|Quantitative|Systems\s+Performance|MindShare|Inside\s+(?:Solid\s+State\s+Drives?|SSDs?)|Three\s+Easy\s+Pieces|Computer\s+(?:Architecture|Systems))\b/i;
 
 const FORMAL_SPEC_SIGNAL_RE =
-  /\b(?:Specification|Spec\.?|Standard|Revision|Rev\.?|Version|Ver\.?|v0\.|v2\.|v\d+\.\d+|NVMe|NVM\s+Express|PCIe?|PCI\s+Express|OCP|TCG|SPDM|DICE|HBF|IEEE|ANSI|ISO|JEDEC|CXL|ONFI|SNIA|DMTF|IETF|RFC\s*\d+)\b/i;
+  /\b(?:Specification|Spec\.?|Standard|Revision|Rev\.?|Version|Ver\.?|v0\.|v2\.|v\d+\.\d+|NVMe|NVM\s+Express|PCIe?|PCI\s+Express|OCP|TCG|SPDM|DICE|HBF|IEEE|ANSI|ISO|JEDEC|ONFI|SNIA|DMTF|IETF|RFC\s*\d+)\b/i;
 
 const FEATURED_BOOK_RE = /\bInside\s+(?:Solid\s+State\s+Drives?|SSDs?)\b/i;
 

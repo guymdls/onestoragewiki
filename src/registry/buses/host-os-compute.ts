@@ -924,4 +924,584 @@ export const buses: BusLink[] = [
     ],
     sourceCitation: 'nvme-mi Sec. 5 (pp. 137-138), Appendix A (pp. 198-199)',
   },
+  {
+    id: 'bus-ai-framework-to-vfs',
+    fromEntityId: 'host-app-ai-framework',
+    toEntityId: 'host-vfs-page-cache',
+    plane: 'in-band-data',
+    label: 'PyTorch DataLoader & DCP Async File I/O',
+    protocolLayers: ['PyTorch DataLoader / DCP FileSystemWriter', 'POSIX read/write / O_DIRECT', 'VFS Extent Map'],
+    interconnectType: 'POSIX / O_DIRECT AI Checkpoint IPC',
+    bandwidth: '64 GB/s Multi-Worker',
+    lanesOrWidth: 'Multi-Worker Async Staging',
+    medium: 'software-ipc',
+    summary:
+      'PyTorch DataLoader worker processes and Distributed Checkpoint (dcp.async_save) background writers issue staged dataset reads and checkpoint uploads through VFS.',
+    specOverlays: [
+      {
+        specName: 'NVIDIA MIG / vGPU User Guides',
+        sectionRef: 'PyTorch Distributed Checkpoint (DCP) async_save & FileSystemWriter',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'dcp.async_save Background Storage Write',
+            description:
+              'Copies model/optimizer tensors to host pinned staging memory and writes shards asynchronously to file system storage without blocking GPU steps.',
+          },
+        ],
+        notes:
+          'Avoids synchronous GPU badput while background CPU threads persist checkpoint shards.',
+        sourceCitation:
+          'PyTorch Distributed Checkpoint (DCP) Documentation; book-systems-perf-2e Ch. 8 Sec. 8.3.8 (p. 366)',
+      },
+    ],
+    sourceCitation:
+      'PyTorch Distributed Checkpoint (DCP) Documentation; book-systems-perf-2e Ch. 8 Sec. 8.3.8 (p. 366)',
+  },
+  {
+    id: 'bus-ai-framework-to-gds',
+    fromEntityId: 'host-app-ai-framework',
+    toEntityId: 'gpu-dma-p2p-gds',
+    plane: 'control-admin',
+    label: 'torch.cuda.gds / cuFile BAR1 Zero-Copy Checkpoint Control',
+    protocolLayers: ['torch.cuda.gds GdsFile', 'CUDA cuFileBufRegister / cuFileRead', 'nvidia-fs P2PDMA'],
+    interconnectType: 'CUDA cuFile / nvidia-fs P2P IPC',
+    bandwidth: 'Zero-Copy GDS Control',
+    lanesOrWidth: '4 KiB Aligned BAR1 SGL',
+    medium: 'software-ipc',
+    summary:
+      'PyTorch GdsFile invokes cuFile APIs to register GPU HBM3e tensor storage in PCIe BAR1 and stream checkpoints directly between NVMe and GPU without host DDR5 bounce buffers.',
+    specOverlays: [
+      {
+        specName: 'NVIDIA MIG / vGPU User Guides',
+        sectionRef: 'NVIDIA GPUDirect Storage (cuFile) & PyTorch torch.cuda.gds',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'GdsFile.save_storage / load_storage (cuFile)',
+            description:
+              'Opens files with O_DIRECT and maps target GPU untyped storage via BAR1 for direct NVMe P2P DMA transfers.',
+          },
+        ],
+        notes:
+          'Automatically chunks transfers exceeding the available BAR1 aperture window.',
+        sourceCitation:
+          'NVIDIA Magnum IO GPUDirect Storage Documentation, "cuFile API & BAR1 P2P Design Guide"; PyTorch torch.cuda.gds Documentation',
+      },
+    ],
+    sourceCitation:
+      'NVIDIA Magnum IO GPUDirect Storage Documentation; PyTorch torch.cuda.gds Documentation',
+  },
+  {
+    id: 'bus-db-to-vfs-odirect',
+    fromEntityId: 'host-app-database-engine',
+    toEntityId: 'host-vfs-page-cache',
+    plane: 'in-band-data',
+    label: 'Database O_DIRECT Extent Resolve & fsync(2) WAL Commit',
+    protocolLayers: ['open(O_DIRECT)', 'VFS Extent Lookup (Page Cache Bypass)', 'fsync(2) Durability Barrier'],
+    interconnectType: 'POSIX O_DIRECT + fsync IPC',
+    bandwidth: 'Aligned Block Direct I/O',
+    lanesOrWidth: '4 KiB / 16 KiB DB Pages',
+    medium: 'software-ipc',
+    summary:
+      'Database engines resolve file-to-LBA extents through VFS with O_DIRECT (skipping Page Cache double-buffering) and issue fsync(2) barriers to guarantee WAL crash consistency.',
+    specOverlays: [
+      {
+        specName: 'Systems Performance, Second Edition',
+        sectionRef: 'Chapter 8 Sec. 8.3.7-8.3.8 (Synchronous & Direct I/O) & Sec. 8.5.6',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'O_DIRECT + fsync(2)',
+            description:
+              'Skips OS read/write caching to avoid double caching against the DBMS buffer pool while preserving file-system extent resolution and crash-safe commits.',
+          },
+        ],
+        notes:
+          'Requires I/O sizes aligned to the underlying file system block size.',
+        sourceCitation:
+          'book-systems-perf-2e Ch. 8 Sec. 8.3.7-8.3.8 (pp. 365-366), Sec. 8.5.6 (p. 389); book-ostep Ch. 39 Sec. 39.6 (pp. 463-464)',
+      },
+    ],
+    sourceCitation:
+      'book-systems-perf-2e Ch. 8 Sec. 8.3.7-8.3.8 (pp. 365-366); book-ostep Ch. 39 Sec. 39.6 (pp. 463-464)',
+  },
+  {
+    id: 'bus-db-to-blkmq-odirect',
+    fromEntityId: 'host-app-database-engine',
+    toEntityId: 'host-blk-mq',
+    plane: 'in-band-data',
+    label: 'Database O_DIRECT / Raw Block Bypass to blk-mq',
+    protocolLayers: ['O_DIRECT / Raw Block Device', 'Zero Page-Cache Copy', 'blk-mq Direct bio Submit'],
+    interconnectType: 'Linux Direct Block I/O IPC',
+    bandwidth: 'Zero-Bounce Block I/O',
+    lanesOrWidth: 'Aligned DB Page Vector',
+    medium: 'software-ipc',
+    summary:
+      'Submits block-aligned database reads, WAL writes, and FUA commits straight into blk-mq without allocating or copying Linux Page Cache frames.',
+    specOverlays: [
+      {
+        specName: 'Systems Performance, Second Edition',
+        sectionRef: 'Chapter 8 Sec. 8.3.8 (Raw & Direct I/O) & Chapter 9 Sec. 9.4.3 (blk-mq)',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'Direct / Raw Block Submission',
+            description:
+              'Bypasses file system buffering so DBMS controls eviction, write ordering, and WAL flush durability directly.',
+          },
+        ],
+        notes:
+          'Pairs with blk-mq per-CPU staging queues for scalable multi-core OLTP/LSM throughput.',
+        sourceCitation:
+          'book-systems-perf-2e Ch. 8 Sec. 8.3.8 (p. 366), Ch. 9 Sec. 9.4 & 9.4.3 (pp. 447, 488-489); book-ostep Ch. 40 Sec. 40.7 (p. 490)',
+      },
+    ],
+    sourceCitation:
+      'book-systems-perf-2e Ch. 8 Sec. 8.3.8 (p. 366), Ch. 9 Sec. 9.4.3 (pp. 488-489); book-ostep Ch. 40 Sec. 40.7 (p. 490)',
+  },
+  {
+    id: 'bus-spdk-to-vfio',
+    fromEntityId: 'host-app-spdk-userspace',
+    toEntityId: 'host-kernel-vfio',
+    plane: 'control-admin',
+    label: 'SPDK VFIO Device Bind, BAR0 mmap & Hugepage DMA Map',
+    protocolLayers: ['vfio-pci / /dev/vfio/vfio', 'VFIO_IOMMU_MAP_DMA', 'PCIe BAR0 User mmap'],
+    interconnectType: 'Linux VFIO Control ioctl IPC',
+    bandwidth: 'Control-Plane Setup',
+    lanesOrWidth: 'IOMMU Group + Hugepage Map',
+    medium: 'software-ipc',
+    summary:
+      'SPDK binds the NVMe PCIe function through vfio-pci, maps pinned user-space hugepage buffers into the IOMMU via VFIO_IOMMU_MAP_DMA, and mmaps BAR0 into Ring-3 memory.',
+    specOverlays: [
+      {
+        specName: 'Linux Kernel Virtualization Documentation',
+        sectionRef: 'VFIO Driver API (vfio.rst) & SPDK NVMe User-Space Driver',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'VFIO_GROUP_SET_CONTAINER & VFIO_IOMMU_MAP_DMA',
+            description:
+              'Establishes an IOMMU-isolated DMA address space for Ring-3 SPDK hugepages and exposes BAR0 registers without kernel data-path syscalls.',
+          },
+        ],
+        notes:
+          'Once initialized via VFIO control ioctls, the kernel is completely absent from the SPDK I/O data path.',
+        sourceCitation:
+          'Linux Kernel Documentation, "VFIO - Virtual Function I/O" (docs.kernel.org/driver-api/vfio.html); SPDK NVMe Driver Documentation; book-systems-perf-2e Ch. 10 Sec. 10.4.3 (p. 523)',
+      },
+    ],
+    sourceCitation:
+      'Linux Kernel Documentation, "VFIO - Virtual Function I/O"; SPDK NVMe Driver Documentation; book-systems-perf-2e Ch. 10 Sec. 10.4.3 (p. 523)',
+  },
+  {
+    id: 'bus-spdk-to-dram',
+    fromEntityId: 'host-app-spdk-userspace',
+    toEntityId: 'host-dram-memory',
+    plane: 'in-band-data',
+    label: 'SPDK Pinned Hugepage SQ/CQ Rings & Zero-Copy DMA Buffers',
+    protocolLayers: ['spdk_dma_malloc Hugepages', '64B NVMe SQE / 16B CQE', 'User-Space CQ Phase Poll'],
+    interconnectType: 'DDR5-6400 8-Ch Memory Bus',
+    bandwidth: '409.6 GB/s Zero-Copy',
+    lanesOrWidth: '2 MiB Pinned Hugepages',
+    medium: 'memory-bus',
+    summary:
+      'SPDK writes 64-byte NVMe SQEs and payload buffers directly in pinned user-space hugepages and polls 16-byte CQ Phase Tags in coherent LLC/DDR5 without kernel copies.',
+    specOverlays: [
+      {
+        specName: 'NVM Express Base Specification, Revision 2.4',
+        sectionRef: 'Section 4.1-4.3 (SQE/CQE/PRP/SGL) & SPDK Polled-Mode Driver',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'User-Resident SQ/CQ & Hugepage PRP/SGL Buffers',
+            description:
+              'Physically contiguous pinned hugepages minimize TLB/IOTLB misses and let the NVMe controller DMA directly into application memory.',
+          },
+        ],
+        notes:
+          'DDIO cache injection lets SPDK polling loops observe newly posted CQEs directly in CPU LLC.',
+        sourceCitation:
+          'nvme-base-2.4 Sec. 4.1-4.3 (pp. 165-189); SPDK NVMe Driver Documentation',
+      },
+    ],
+    sourceCitation:
+      'nvme-base-2.4 Sec. 4.1-4.3 (pp. 165-189); SPDK NVMe Driver Documentation',
+  },
+  {
+    id: 'bus-spdk-to-nvme-bar0',
+    fromEntityId: 'host-app-spdk-userspace',
+    toEntityId: 'nvme-bar0-registers',
+    plane: 'control-admin',
+    label: 'Direct User-Space BAR0 Doorbell Write (Zero Kernel Bypass)',
+    protocolLayers: ['Ring-3 UC MMIO Store', 'VFIO-mmapped BAR0 + 1000h', 'SQyTDBL / CQyHDBL'],
+    interconnectType: 'PCIe 6.0 Posted MMIO Doorbell',
+    bandwidth: '32-bit Posted MWr (Zero Syscall)',
+    lanesOrWidth: 'Direct Ring-3 BAR0 mmap',
+    medium: 'on-die-crossbar',
+    summary:
+      'SPDK reactor threads execute uncacheable 32-bit MMIO pointer stores straight to VFIO-mapped NVMe BAR0 SQyTDBL/CQyHDBL doorbells, bypassing the OS kernel entirely.',
+    specOverlays: [
+      {
+        specName: 'NVM Express over PCIe Transport Specification, Revision 1.4',
+        sectionRef: 'Section 3.1.2 (Doorbells at BAR0 + 1000h)',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'SQyTDBL / CQyHDBL Direct User-Space Write',
+            offset: 'BAR0 + 1000h + (2y / 2y+1) * (4 << CAP.DSTRD)',
+            size: '32-bit aligned',
+            description:
+              'Batched SQ tail and CQ head doorbell updates written directly from user space over PCIe Posted MWr TLPs.',
+          },
+        ],
+        notes:
+          'Eliminates ring-transition and syscall overhead on every I/O submission batch.',
+        sourceCitation:
+          'nvme-pcie-transport Sec. 3.1.2 (pp. 9-11); SPDK NVMe Driver Documentation; book-systems-perf-2e Ch. 3 Sec. 3.2.1 (p. 94)',
+      },
+    ],
+    sourceCitation:
+      'nvme-pcie-transport Sec. 3.1.2 (pp. 9-11); SPDK NVMe Driver Documentation; book-systems-perf-2e Ch. 3 Sec. 3.2.1 (p. 94)',
+  },
+  {
+    id: 'bus-nvme-drv-to-dma-api',
+    fromEntityId: 'host-nvme-driver',
+    toEntityId: 'host-kernel-dma-api-iommu',
+    plane: 'control-admin',
+    label: 'nvme.ko dma_map_sg() Scatterlist IOVA Mapping',
+    protocolLayers: ['Linux DMA-API (<linux/dma-mapping.h>)', 'dma_map_sg() / pci_p2pdma', 'IOVA Allocation'],
+    interconnectType: 'Linux Kernel DMA-API Call',
+    bandwidth: 'Per-Request IOVA Map',
+    lanesOrWidth: 'Scatterlist -> PRP/SGL IOVA',
+    medium: 'software-ipc',
+    summary:
+      'The host NVMe kernel driver invokes dma_map_sg() to map bio scatterlists into per-device IOVA addresses before encoding PRP/SGL descriptors into 64B SQEs.',
+    specOverlays: [
+      {
+        specName: 'Linux Kernel Virtualization Documentation',
+        sectionRef: 'Dynamic DMA Mapping Guide (dma_map_sg / dma_unmap_sg)',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'dma_map_sg() -> IOVA Handle',
+            description:
+              'Coalesces discontiguous physical pages into device-visible IOVA segments within the NVMe controller iommu_domain.',
+          },
+        ],
+        notes:
+          'Keeps nvme.ko independent of underlying VT-d / AMD-Vi IOMMU hardware registers.',
+        sourceCitation:
+          'Linux Kernel Documentation, "Dynamic DMA Mapping Guide" (docs.kernel.org/core-api/dma-api.html)',
+      },
+    ],
+    sourceCitation:
+      'Linux Kernel Documentation, "Dynamic DMA Mapping Guide" (docs.kernel.org/core-api/dma-api.html)',
+  },
+  {
+    id: 'bus-dma-api-to-iommu',
+    fromEntityId: 'host-kernel-dma-api-iommu',
+    toEntityId: 'host-iommu',
+    plane: 'control-admin',
+    label: 'IOMMU Domain Page-Table Update & IOTLB Invalidation',
+    protocolLayers: ['IOMMU Driver (intel-iommu / amd_iommu)', 'I/O PTE Program', 'IOTLB / ATS Invalidation'],
+    interconnectType: 'IOMMU Control & Invalidation Queue',
+    bandwidth: 'MMIO Queue Invalidation',
+    lanesOrWidth: 'Domain PTE + IOTLB Sync',
+    medium: 'on-die-crossbar',
+    summary:
+      'Programs hardware IOMMU domain page tables on DMA map/unmap and dispatches queued IOTLB and PCIe ATS Device-TLB invalidations.',
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: 'Section 10.3.7-10.3.8 (ATS Invalidation Request & Completion)',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'IOTLB & ATS Invalidation Synchronization',
+            description:
+              'Ensures stale translated entries are evicted from both host IOTLB and endpoint ATC before physical pages are freed.',
+          },
+        ],
+        notes:
+          'Prevents use-after-free DMA access after dma_unmap_sg() completes.',
+        sourceCitation:
+          'pcie-base-6.0 Sec. 10.3.7-10.3.8 (pp. 1504-1505); Linux Kernel Documentation, "Dynamic DMA Mapping Guide"',
+      },
+    ],
+    sourceCitation:
+      'pcie-base-6.0 Sec. 10.3.7-10.3.8 (pp. 1504-1505); Linux Kernel Documentation, "Dynamic DMA Mapping Guide"',
+  },
+  {
+    id: 'bus-vfio-to-iommu-stage2',
+    fromEntityId: 'host-kernel-vfio',
+    toEntityId: 'iommu-second-stage-tables',
+    plane: 'control-admin',
+    label: 'VFIO_IOMMU_MAP_DMA -> Stage-2 GPA/IOVA Table Program',
+    protocolLayers: ['VFIO Type1 / iommufd', 'Pin Host RAM Pages', 'Stage-2 IOMMU PTE Write'],
+    interconnectType: 'VFIO / iommufd Stage-2 Control IPC',
+    bandwidth: 'Guest Memory Pin & Map',
+    lanesOrWidth: 'GPA/IOVA -> HPA Radix PTEs',
+    medium: 'software-ipc',
+    summary:
+      'VFIO pins guest RAM or SPDK hugepages and populates the hardware IOMMU Second-Stage translation tables mapping each VF/device GPA or IOVA range to validated Host Physical Addresses.',
+    specOverlays: [
+      {
+        specName: 'Linux Kernel Virtualization Documentation',
+        sectionRef: 'VFIO Driver API (VFIO_IOMMU_MAP_DMA) & iommufd',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'Stage-2 GPA -> HPA Hardware Table Binding',
+            description:
+              'Grants directly assigned VFs hardware-enforced DMA access strictly within the owning VM memory slots.',
+          },
+        ],
+        notes:
+          'Hardware IOMMU rejects any VF DMA targeting unmapped HPAs outside the VM Stage-2 table.',
+        sourceCitation:
+          'Linux Kernel Documentation, "VFIO - Virtual Function I/O" (docs.kernel.org/driver-api/vfio.html); pcie-base-6.0 Sec. 6.12.4 (pp. 753-754)',
+      },
+    ],
+    sourceCitation:
+      'Linux Kernel Documentation, "VFIO - Virtual Function I/O"; pcie-base-6.0 Sec. 6.12.4 (pp. 753-754)',
+  },
+  {
+    id: 'bus-iommu-to-stage2-tables',
+    fromEntityId: 'host-iommu',
+    toEntityId: 'iommu-second-stage-tables',
+    plane: 'in-band-data',
+    label: 'IOMMU Translation Agent Stage-2 Radix Walk (GPA/IOVA->HPA)',
+    protocolLayers: ['Requester BDF + PASID', 'Stage-2 Context & Page Walk', 'IOTLB Fill / Fault Block'],
+    interconnectType: 'IOMMU Hardware Page-Walker Bus',
+    bandwidth: '128 GB/s Translation Pipe',
+    lanesOrWidth: 'BDF/PASID -> 52-bit HPA',
+    medium: 'on-die-crossbar',
+    summary:
+      'On an IOTLB miss or ATS Translation Request, the hardware IOMMU Translation Agent walks the Second-Stage radix tables to resolve GPA/IOVA to HPA and verify RW permissions.',
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: 'Section 6.12.4 (GPA Translation) & Chapter 10 Sec. 10.1-10.2 (ATS TA)',
+        requirementLevel: 'conditional',
+        fieldsOrRegisters: [
+          {
+            name: 'Stage-2 Context & PTE Resolution',
+            description:
+              'Resolves Untranslated (AT=00b) DMA requests and ATS Translation Requests (AT=01b) from assigned VFs into validated HPAs.',
+          },
+        ],
+        notes:
+          'Blocks unauthorized cross-tenant DMA writes before they reach the coherent Host Bridge.',
+        sourceCitation:
+          'pcie-base-6.0 Sec. 6.12.4 (pp. 753-754), Sec. 10.1-10.2 (pp. 1469-1488)',
+      },
+    ],
+    sourceCitation:
+      'pcie-base-6.0 Sec. 6.12.4 & 10.1-10.2 (pp. 753-754, 1469-1488)',
+  },
+  {
+    id: 'bus-msix-router-to-irq-kernel',
+    fromEntityId: 'rc-msix-router',
+    toEntityId: 'host-kernel-irq-msix',
+    plane: 'control-admin',
+    label: 'IRTE-Validated MSI-X Vector & Posted-Interrupt Dispatch',
+    protocolLayers: ['IRTE Source-ID Check', 'x2APIC Vector / Posted IRQ PID', 'Linux Generic IRQ Layer'],
+    interconnectType: 'MSI-X Posted Write 0xFEE0_xxxx',
+    bandwidth: 'Sub-100ns Edge / Posted IRQ',
+    lanesOrWidth: 'IRTE Handle -> Vector / PID',
+    medium: 'on-die-crossbar',
+    summary:
+      'Delivers IRTE-validated MSI-X interrupts to the host Linux IRQ subsystem for bare-metal ISR dispatch or updates KVM APICv/AVIC Posted Interrupt Descriptors for assigned VFs.',
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: 'Section 6.1.4.4-6.1.4.6 (MSI-X Ordering & Message Delivery)',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'MSI-X Posted MWr (RO=0b, NS=0b) -> IRTE',
+            description:
+              'Guarantees prior DMA payloads and CQEs are globally visible before the host ISR or guest posted interrupt runs.',
+          },
+        ],
+        notes:
+          'Per-vector MSI-X routing enables 1:1 queue-to-core affinity and exit-free VF guest interrupts.',
+        sourceCitation:
+          'pcie-base-6.0 Sec. 6.1.4.4-6.1.4.6 (p. 664); nvme-pcie-transport Sec. 3.5.1.1 (p. 15); Linux Kernel Documentation, "SMP IRQ Affinity & KVM APICv"',
+      },
+    ],
+    sourceCitation:
+      'pcie-base-6.0 Sec. 6.1.4 (p. 664); nvme-pcie-transport Sec. 3.5.1.1 (p. 15); Linux Kernel Documentation, "SMP IRQ Affinity & KVM APICv"',
+  },
+  {
+    id: 'bus-irq-kernel-to-nvme-drv',
+    fromEntityId: 'host-kernel-irq-msix',
+    toEntityId: 'host-nvme-driver',
+    plane: 'control-admin',
+    label: 'Core-Affine MSI-X ISR Callback (nvme_irq -> CQE Reap)',
+    protocolLayers: ['Linux Generic IRQ Dispatch', 'SMP Core Affinity', 'nvme_irq() CQE Phase Check'],
+    interconnectType: 'Linux Kernel IRQ ISR Dispatch',
+    bandwidth: 'Per-Core Lockless ISR',
+    lanesOrWidth: '1:1 Vector <-> I/O CQ',
+    medium: 'software-ipc',
+    summary:
+      'Invokes nvme.ko per-queue MSI-X completion handler on the affine CPU core to reap 16B CQEs and advance CQyHDBL.',
+    specOverlays: [
+      {
+        specName: 'Systems Performance, Second Edition',
+        sectionRef: 'Chapter 5 Sec. 5.2.7 & Chapter 9 Sec. 9.4.3',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'Core-Affine nvme_irq() Completion',
+            description:
+              'Completes blk-mq tags on the same CPU core that submitted the I/O, hitting LLC-warmed CQE and request structures.',
+          },
+        ],
+        notes:
+          'Avoided completely when io_uring IOPOLL or SPDK user-space polling is active.',
+        sourceCitation:
+          'book-systems-perf-2e Ch. 5 Sec. 5.2.7 (pp. 181-182), Ch. 9 Sec. 9.4.3 (pp. 488-489); book-ostep Ch. 36 Sec. 36.4 (pp. 408-409)',
+      },
+    ],
+    sourceCitation:
+      'book-systems-perf-2e Ch. 5 Sec. 5.2.7 (pp. 181-182); book-ostep Ch. 36 Sec. 36.4 (pp. 408-409)',
+  },
+  {
+    id: 'bus-cpu-core-to-vmx-ept',
+    fromEntityId: 'host-cpu-core',
+    toEntityId: 'host-cpu-vmx-ept',
+    plane: 'in-band-data',
+    label: 'vCPU Non-Root Execution, VM-Exit & EPT/NPT Walk',
+    protocolLayers: ['VMX Root / Non-Root Mode', 'Hardware 2D Page Walk (EPT/NPT)', 'VPID/ASID TLB Lookup'],
+    interconnectType: 'On-Core Hardware Virtualization Pipe',
+    bandwidth: 'Native Core Clock Speed',
+    lanesOrWidth: 'GVA -> GPA -> 52-bit HPA',
+    medium: 'on-die-crossbar',
+    summary:
+      'Executes guest VM instructions natively on CPU cores in VMX Non-Root mode, resolving GVA->GPA->HPA translations via EPT/NPT and trapping privileged ops via VM-exits.',
+    specOverlays: [
+      {
+        specName: 'Systems Performance, Second Edition',
+        sectionRef: 'Chapter 11, Section 11.2.2 (CPU Guest Exits & EPT/NPT Memory Mapping)',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'Direct Execution + Hardware 2D Paging',
+            description:
+              'Runs guest compute at near bare-metal speed until a privileged instruction, EPT violation, or intercepted MMIO triggers a VM-exit.',
+          },
+        ],
+        notes:
+          'VPID/ASID tagging prevents flushing host and sibling guest TLB entries on VM-entry/VM-exit.',
+        sourceCitation:
+          'book-systems-perf-2e Ch. 11 Sec. 11.2.2 (pp. 589-593); book-ostep Appendix B Sec. B.3-B.4 (pp. 3-9)',
+      },
+    ],
+    sourceCitation:
+      'book-systems-perf-2e Ch. 11 Sec. 11.2.2 (pp. 589-593); book-ostep Appendix B Sec. B.3-B.4 (pp. 3-9)',
+  },
+  {
+    id: 'bus-mig-slice-to-hbm3e',
+    fromEntityId: 'gpu-mig-slice-array',
+    toEntityId: 'gpu-hbm3e-stacks',
+    plane: 'in-band-data',
+    label: 'Isolated MIG / Partition HBM3e Memory Controller Channels',
+    protocolLayers: ['Dedicated L2 Slice', 'Isolated HBM Memory Controller', '2.5D CoWoS TSV Channels'],
+    interconnectType: '2.5D CoWoS HBM3e Partition Bus',
+    bandwidth: 'Dedicated Per-Slice HBM BW',
+    lanesOrWidth: 'Isolated HBM Pseudo-Channels',
+    medium: 'die-interposer',
+    summary:
+      'Binds each hardware GPU partition (MIG GPU Instance or AMD NPS memory slice) exclusively to dedicated L2 cache banks and HBM3e memory controllers with zero cross-tenant bandwidth interference.',
+    specOverlays: [
+      {
+        specName: 'NVIDIA MIG / vGPU User Guides',
+        sectionRef: 'MIG User Guide — Memory & L2 Cache Slice Isolation',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'Dedicated Memory & L2 Slice Paths',
+            description:
+              'Each GPU Instance receives isolated address buses, L2 banks, and HBM slices preventing cache thrashing across tenants.',
+          },
+        ],
+        notes:
+          'Delivers deterministic memory bandwidth and fault containment per hardware slice.',
+        sourceCitation:
+          'NVIDIA MIG User Guide, "MIG Architecture" & "Supported MIG Profiles"; AMD Instinct Virtualization Documentation',
+      },
+    ],
+    sourceCitation:
+      'NVIDIA MIG User Guide, "MIG Architecture"; AMD Instinct Virtualization Documentation',
+  },
+  {
+    id: 'bus-mig-slice-to-sm',
+    fromEntityId: 'gpu-mig-slice-array',
+    toEntityId: 'gpu-sm-tensor-cores',
+    plane: 'in-band-data',
+    label: 'Dedicated GPC / SM Compute Instance Allocation',
+    protocolLayers: ['MIG GPU Instance (GI)', 'Compute Instance (CI) / XCD Slice', 'Dedicated SM Warp Schedulers'],
+    interconnectType: 'GPU Internal Compute Partition Crossbar',
+    bandwidth: 'Hardware-Isolated SM Compute',
+    lanesOrWidth: '1g / 2g / 3g / 7g GPC Slices',
+    medium: 'on-die-crossbar',
+    summary:
+      'Maps hardware Compute Instances (CIs) or AMD XCD partitions onto dedicated Streaming Multiprocessors and Tensor Cores for concurrent parallel multi-tenant execution.',
+    specOverlays: [
+      {
+        specName: 'NVIDIA MIG / vGPU User Guides',
+        sectionRef: 'MIG User Guide — GPU Instances & Compute Instances',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'Dedicated GPC / SM Compute Partitioning',
+            description:
+              'Unlike time-sliced vGPU, MIG slices execute tenant kernels truly in parallel on separate physical GPCs/SMs.',
+          },
+        ],
+        notes:
+          'Multiple Compute Instances can further subdivide compute within a single GPU Instance.',
+        sourceCitation:
+          'NVIDIA MIG User Guide, "MIG Architecture" & "Supported MIG Profiles"',
+      },
+    ],
+    sourceCitation:
+      'NVIDIA MIG User Guide, "MIG Architecture" & "Supported MIG Profiles"',
+  },
+  {
+    id: 'bus-gds-to-mig-slice',
+    fromEntityId: 'gpu-dma-p2p-gds',
+    toEntityId: 'gpu-mig-slice-array',
+    plane: 'in-band-data',
+    label: 'GPU BAR1 P2P DMA -> Isolated Tenant Memory Slice',
+    protocolLayers: ['PCIe 6.0 BAR1 MWr64', 'GPU MMU Partition Gate', 'Slice-Scoped L2/HBM Route'],
+    interconnectType: 'GPU Internal Crossbar (BAR1->Slice)',
+    bandwidth: '128 GB/s Partitioned BAR1',
+    lanesOrWidth: 'Tenant-Scoped BAR1 Aperture',
+    medium: 'on-die-crossbar',
+    summary:
+      'Routes GPUDirect Storage PCIe BAR1 P2P DMA transfers through GPU MMU partition checks directly into the owning tenant hardware memory and L2 slices.',
+    specOverlays: [
+      {
+        specName: 'NVIDIA MIG / vGPU User Guides',
+        sectionRef: 'GPUDirect Storage BAR1 P2P & MIG Hardware Memory Isolation',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'Partition-Enforced BAR1 MMU Translation',
+            description:
+              'Translates tenant-scoped BAR1 offsets exclusively into the HBM physical slices assigned to that GPU Instance or SR-IOV VF.',
+          },
+        ],
+        notes:
+          'Enforces hardware memory isolation between tenants sharing one physical GPU package.',
+        sourceCitation:
+          'NVIDIA Magnum IO GPUDirect Storage Documentation; NVIDIA MIG User Guide, "MIG Architecture"; AMD Instinct Virtualization Documentation',
+      },
+    ],
+    sourceCitation:
+      'NVIDIA Magnum IO GPUDirect Storage Documentation; NVIDIA MIG User Guide; AMD Instinct Virtualization Documentation',
+  },
 ];

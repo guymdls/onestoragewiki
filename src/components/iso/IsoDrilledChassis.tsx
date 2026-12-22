@@ -1,5 +1,9 @@
 import React, { useMemo } from 'react';
-import type { IsoBoundaryPort, IsoDrilledChassisLayout } from '../../layout/elkIsoLayout';
+import {
+  computeStackFloorLiftY,
+  type IsoBoundaryPort,
+  type IsoDrilledChassisLayout,
+} from '../../layout/elkIsoLayout';
 import type { Entity } from '../../schema/atlas';
 import type { CompareRole } from './IsoBlock';
 import { IsoHardwareSculpture } from './IsoHardwareSculpture';
@@ -54,6 +58,7 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
   compareLinkRoleMap,
   hoveredPortId = null,
   renderPart = 'both',
+  explodeFactor = 0,
   xrayMode = false,
   showCalloutLabels = true,
   livePacketsActive = true,
@@ -75,13 +80,25 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
     extrudeDepth,
     nameplateIso,
     boundaryPorts,
+    isStackedFloorChassis,
+    stackFloorCount,
+    stackFloorHeight,
   } = chassis;
+  const topFloorLiftY = isStackedFloorChassis
+    ? computeStackFloorLiftY(
+        Math.max(0, (stackFloorCount ?? 1) - 1),
+        stackFloorHeight,
+        explodeFactor,
+        cadViewPreset,
+      )
+    : 0;
 
   const palette = CANVAS_PALETTE[theme];
   const isDark = theme === 'dark';
   const baseColor = entity.zoneColor || '#0EA5E9';
   const isChassisSelected = selectedEntityId === entity.id;
   const pcb = resolvePcbSubstrateMaterial(entity, theme);
+  const isGlassChassis = pcb.kind === 'virtual-glass' || pcb.kind === 'software-glass';
 
   const showSlab = renderPart === 'both' || renderPart === 'slab';
   const showOverlay = renderPart === 'both' || renderPart === 'overlay';
@@ -145,9 +162,9 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
 
   const portFactor = lodLabelFactor(
     zoomScale,
-    8.2,
-    maxSideCount >= 6 ? 1.08 : 1.24,
-    maxSideCount >= 6 ? 8.2 : 8.8,
+    9.0,
+    maxSideCount >= 6 ? 1.28 : 1.62,
+    maxSideCount >= 6 ? 9.2 : 10.0,
   );
   const screenComp = Math.min(1.55, Math.max(1, 0.75 / Math.max(0.08, zoomScale)));
 
@@ -211,6 +228,9 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
     <g data-drilled-chassis-id={entity.id} data-pcb-kind={pcb.kind}>
       {showSlab && (
         <>
+          {/* Skip flat backdrop slab when rendered as a Z-stacked isometric floor tower (Floor 0 IS the solid PCB!) */}
+          {!isStackedFloorChassis && (
+            <>
           {/* Soft architectural studio board shadows (light in Light theme, rich in Dark theme) */}
           <path
             d={ambientShadowPath}
@@ -241,8 +261,8 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
             strokeLinejoin="round"
           />
 
-          {/* Internal PCB copper plane laminate seam */}
-          {!xrayMode && (
+          {/* Internal PCB copper plane laminate seam (only on physical hardware PCBs) */}
+          {!xrayMode && !isGlassChassis && (
             <path
               d={pcbWallSeamPath}
               fill="none"
@@ -253,7 +273,7 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
             />
           )}
 
-          {/* Theme-Aware Multi-Layer PCB Top Deck (Crisp Light Titanium/Mint in Light Mode!) */}
+          {/* Theme-Aware Multi-Layer PCB / Frosted Software-Virtual Top Deck */}
           <path
             d={topPath}
             fill={
@@ -265,7 +285,7 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
             }
             stroke={rimStroke}
             strokeWidth={isChassisSelected ? 2.6 : 1.65}
-            strokeDasharray={xrayMode ? '6 4' : undefined}
+            strokeDasharray={xrayMode || isGlassChassis ? '6 4' : undefined}
             strokeLinejoin="round"
             style={{ cursor: 'pointer' }}
             onClick={(e) => {
@@ -277,7 +297,7 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
           {!xrayMode && (
             <path
               d={topPath}
-              fill={`url(#${ISO_SHADER_IDS.zoneBoardSheen})`}
+              fill={`url(#${isGlassChassis ? ISO_SHADER_IDS.glassSpecularSheen : ISO_SHADER_IDS.zoneBoardSheen})`}
               pointerEvents="none"
             />
           )}
@@ -314,35 +334,55 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
             pointerEvents="none"
           />
 
-          {/* 4 Brushed Silver Cylindrical M3 Corner Mounting Screw Standoffs */}
-          {innerFloorFace.map((corner, idx) => (
-            <g
-              key={idx}
-              transform={`translate(${corner.x.toFixed(1)}, ${corner.y.toFixed(1)})`}
-              pointerEvents="none"
-            >
-              <ellipse
-                cx={0}
-                cy={0.6}
-                rx={6.3}
-                ry={3.65}
-                fill={isDark ? 'rgba(148, 163, 184, 0.22)' : 'rgba(255, 255, 255, 0.7)'}
-                stroke={isDark ? 'rgba(203, 213, 225, 0.45)' : '#94A3B8'}
-                strokeWidth={0.75}
-              />
-              <ellipse cx={0} cy={0.5} rx={4.7} ry={2.75} fill={pcb.screwCollarFill} />
-              <ellipse
-                cx={0}
-                cy={-0.8}
-                rx={4.5}
-                ry={2.6}
-                fill={`url(#${ISO_SHADER_IDS.m3ScrewTop}) #CBD5E1`}
-                stroke={isDark ? '#CBD5E1' : '#94A3B8'}
-                strokeWidth={0.65}
-              />
-              <ellipse cx={0} cy={-0.8} rx={1.6} ry={0.92} fill="#475569" />
-            </g>
-          ))}
+          {/* 4 Brushed Silver Cylindrical M3 Corner Mounting Screw Standoffs (physical PCBs) or Glass Anchor Nodes */}
+          {innerFloorFace.map((corner, idx) =>
+            isGlassChassis ? (
+              <g
+                key={idx}
+                transform={`translate(${corner.x.toFixed(1)}, ${corner.y.toFixed(1)})`}
+                pointerEvents="none"
+              >
+                <circle
+                  cx={0}
+                  cy={0}
+                  r={3.2}
+                  fill={isDark ? '#0F172A' : '#FFFFFF'}
+                  stroke={pcb.wallStroke}
+                  strokeWidth={1.3}
+                />
+                <circle cx={0} cy={0} r={1.25} fill={pcb.wallStroke} />
+              </g>
+            ) : (
+              <g
+                key={idx}
+                transform={`translate(${corner.x.toFixed(1)}, ${corner.y.toFixed(1)})`}
+                pointerEvents="none"
+              >
+                <ellipse
+                  cx={0}
+                  cy={0.6}
+                  rx={6.3}
+                  ry={3.65}
+                  fill={isDark ? 'rgba(148, 163, 184, 0.22)' : 'rgba(255, 255, 255, 0.7)'}
+                  stroke={isDark ? 'rgba(203, 213, 225, 0.45)' : '#94A3B8'}
+                  strokeWidth={0.75}
+                />
+                <ellipse cx={0} cy={0.5} rx={4.7} ry={2.75} fill={pcb.screwCollarFill} />
+                <ellipse
+                  cx={0}
+                  cy={-0.8}
+                  rx={4.5}
+                  ry={2.6}
+                  fill={`url(#${ISO_SHADER_IDS.m3ScrewTop}) #CBD5E1`}
+                  stroke={isDark ? '#CBD5E1' : '#94A3B8'}
+                  strokeWidth={0.65}
+                />
+                <ellipse cx={0} cy={-0.8} rx={1.6} ry={0.92} fill="#475569" />
+              </g>
+            ),
+          )}
+            </>
+          )}
 
           {/* Burnished Copper Boundary Port Microstrip Traces + Streaming Packet Dots */}
           {boundaryPorts.map((port) => {
@@ -352,11 +392,22 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
             const isHighlighted = isActive || isSelected || isHovered || Boolean(compareRole);
             const hasAnyActiveStep = activeLinkSet.size > 0;
             const portDimmed = hasAnyActiveStep && !isActive;
+            const portLiftY = isStackedFloorChassis
+              ? computeStackFloorLiftY(
+                  port.internalFloorLevel,
+                  port.stackFloorHeight,
+                  explodeFactor,
+                  cadViewPreset,
+                )
+              : 0;
 
             return (
               <g
                 key={`bport-trace-${port.id}`}
                 data-link-id={port.bus.id}
+                transform={
+                  Math.abs(portLiftY) > 0.05 ? `translate(0, ${portLiftY.toFixed(1)})` : undefined
+                }
                 style={{ cursor: 'pointer' }}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -400,7 +451,7 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
           {/* Sleek Floating White CAD Chassis Header Card (Counter-Transformed!) */}
           <g
             data-iso-ui="chassis-nameplate"
-            transform={`${getCadCounterTransform(nameplateIso.x, nameplateIso.y - 24 * headerFactor, cadViewPreset)} scale(${headerFactor.toFixed(3)}) translate(${(-plateW * 0.5).toFixed(1)}, ${(-plateH * 0.5).toFixed(1)})`}
+            transform={`${getCadCounterTransform(nameplateIso.x, nameplateIso.y + topFloorLiftY - (isStackedFloorChassis ? 46 : 24) * headerFactor, cadViewPreset)} scale(${headerFactor.toFixed(3)}) translate(${(-plateW * 0.5).toFixed(1)}, ${(-plateH * 0.5).toFixed(1)})`}
             style={{ cursor: 'pointer' }}
             onClick={(e) => {
               e.stopPropagation();
@@ -467,21 +518,29 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
 
             const peerLabel = truncateText(
               port.externalEntity.shortLabel || port.externalEntity.name,
-              14,
+              18,
             );
             const dirText = port.bidirectional
               ? port.side === 'left'
                 ? `↔ ${peerLabel}`
-                : `${peerLabel} ↔`
+                : `↔ ${peerLabel}`
               : port.side === 'left'
                 ? `← ${peerLabel}`
-                : `${peerLabel} →`;
+                : `→ ${peerLabel}`;
 
-            const extraCount = port.count > 1 ? `+${port.count - 1}` : '';
-            const countW = extraCount ? 18 : 0;
-            const tabW = Math.min(126, Math.max(78, Math.ceil(dirText.length * 5.25) + 18 + countW));
-            const tabH = 15.5;
+            const extraCount = port.count > 1 ? `×${port.count}` : '';
+            const countW = extraCount ? Math.max(20, extraCount.length * 5.6 + 8) : 0;
+            const tabW = Math.min(162, Math.max(84, Math.ceil(dirText.length * 5.45) + 20 + countW));
+            const tabH = 18;
             const extColor = port.externalEntity.zoneColor || strokeColor;
+            const portLiftY = isStackedFloorChassis
+              ? computeStackFloorLiftY(
+                  port.internalFloorLevel,
+                  port.stackFloorHeight,
+                  explodeFactor,
+                  cadViewPreset,
+                )
+              : 0;
 
             const tabAnchor = decollidedTabAnchorById.get(port.id) ?? {
               x: port.portIso.x + (port.side === 'left' ? -14 : 14),
@@ -493,7 +552,11 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
               <g
                 key={`bport-pad-${port.id}`}
                 data-iso-ui="boundary-port"
+                data-consolidated-port={port.isConsolidatedDomainPort ? 'true' : undefined}
                 data-link-id={port.bus.id}
+                transform={
+                  Math.abs(portLiftY) > 0.05 ? `translate(0, ${portLiftY.toFixed(1)})` : undefined
+                }
                 onMouseEnter={() => onHoverPortChange?.(port.id)}
                 onMouseLeave={() => onHoverPortChange?.(null)}
               >
@@ -571,12 +634,12 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
                         onJumpToExternalEntity(port.externalEntity);
                       }}
                     />
-                    <circle cx={7.2} cy={tabH * 0.5} r={2.3} fill={extColor} />
+                    <circle cx={8} cy={tabH * 0.5} r={2.6} fill={extColor} />
                     <text
-                      x={12.5}
-                      y={tabH * 0.5 + 2.7}
+                      x={14}
+                      y={tabH * 0.5 + 3.0}
                       fill={isDark ? '#F8FAFC' : '#0F172A'}
-                      fontSize={7.8}
+                      fontSize={8.5}
                       fontWeight={700}
                       fontFamily="var(--font-display, 'Space Grotesk', sans-serif)"
                       style={{ cursor: 'pointer' }}
@@ -589,7 +652,7 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
                     </text>
                     {extraCount && (
                       <g
-                        transform={`translate(${tabW - 19}, 2.4)`}
+                        transform={`translate(${tabW - countW - 3}, 3.2)`}
                         style={{ cursor: 'pointer' }}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -599,19 +662,20 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
                         <rect
                           x={0}
                           y={0}
-                          width={16.5}
-                          height={10.6}
-                          rx={5.3}
+                          width={countW}
+                          height={11.6}
+                          rx={5.8}
                           fill={strokeColor}
                         />
                         <text
-                          x={8.25}
-                          y={7.8}
+                          x={countW * 0.5}
+                          y={8.4}
                           textAnchor="middle"
                           fill="#FFFFFF"
-                          fontSize={7.0}
-                          fontWeight={700}
+                          fontSize={7.6}
+                          fontWeight={800}
                           fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                          style={{ fontVariantNumeric: 'tabular-nums' }}
                         >
                           {extraCount}
                         </text>

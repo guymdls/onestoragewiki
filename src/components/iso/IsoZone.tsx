@@ -1,6 +1,10 @@
 import React from 'react';
 import { ZoomIn } from 'lucide-react';
-import type { IsoLayoutNode } from '../../layout/elkIsoLayout';
+import {
+  computeStackFloorLiftY,
+  resolveStackBandKind,
+  type IsoLayoutNode,
+} from '../../layout/elkIsoLayout';
 import type { CompareRole } from './IsoBlock';
 import { IsoHardwareSculpture } from './IsoHardwareSculpture';
 import {
@@ -17,7 +21,11 @@ import {
   truncateText,
   type CadViewPresetKind,
 } from './isoMath';
-import { ISO_SHADER_IDS, resolvePcbSubstrateMaterial } from './isoShaders';
+import {
+  ISO_SHADER_IDS,
+  resolvePcbSubstrateMaterial,
+  resolveStackBandMaterial,
+} from './isoShaders';
 
 export interface IsoZoneProps {
   node: IsoLayoutNode;
@@ -93,9 +101,21 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
   } = node;
   const isDark = theme === 'dark';
 
+  const isStackBand = Boolean(node.isStackBand);
+  const isStackedFloor = Boolean(node.isStackedFloor);
+  const stackBandKind = isStackBand
+    ? (node.stackBandKind ?? resolveStackBandKind(entity).kind)
+    : null;
+  const bandMat = stackBandKind ? resolveStackBandMaterial(stackBandKind, theme) : null;
+  const floorLiftY = isStackedFloor
+    ? computeStackFloorLiftY(node.stackFloorLevel, node.stackFloorHeight, explodeFactor, cadViewPreset)
+    : 0;
+
   const baseColor = compareRole
     ? COMPARE_THEME[compareRole]
-    : entity.zoneColor || '#0EA5E9';
+    : bandMat
+      ? bandMat.accent
+      : entity.zoneColor || '#0EA5E9';
 
   const isHighlighted =
     isActive ||
@@ -106,6 +126,10 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
     Boolean(lensGlowColor) ||
     isTraceFocus;
   const pcb = resolvePcbSubstrateMaterial(entity, theme);
+  const isGlassSubstrate =
+    (bandMat ? !bandMat.isSolidPcb : false) ||
+    pcb.kind === 'virtual-glass' ||
+    pcb.kind === 'software-glass';
 
   const rimStroke = lensGlowColor
     ? lensGlowColor
@@ -115,14 +139,26 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
         ? baseColor
         : isHovered || isActive
           ? shadeHexColor(baseColor, isDark ? 0.24 : -0.1)
-          : pcb.wallStroke;
+          : bandMat
+            ? bandMat.borderStroke
+            : pcb.wallStroke;
 
   const mutationColor = entity.planeTags.includes('mutation-fault')
     ? '#E11D48'
     : VERIFIED_MUTATION_COLOR;
 
-  const slabDepth = node.depth === 1 ? OUTER_PCB_SLAB_DEPTH : INNER_PCB_SLAB_DEPTH;
-  const subZoneExplodeLift = node.depth > 1 && explodeFactor > 0 ? explodeFactor * 14 : 0;
+  const slabDepth = bandMat
+    ? isStackedFloor
+      ? bandMat.isSolidPcb
+        ? 15
+        : 6.5
+      : bandMat.slabDepth
+    : node.depth === 1
+      ? OUTER_PCB_SLAB_DEPTH
+      : INNER_PCB_SLAB_DEPTH;
+  const subZoneExplodeLift =
+    !isStackedFloor && node.depth > 1 && explodeFactor > 0 ? explodeFactor * 14 : 0;
+  const totalMatTranslateY = isStackedFloor ? floorLiftY : -subZoneExplodeLift;
 
   const ambientShadowPath = pointsToSvgPath(
     [
@@ -179,9 +215,9 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
   );
   const topEdgeSpecularPath = extrudeFrontVRidgePath(rect, 0);
 
-  // 4 Brushed Silver Cylindrical M3 Corner Mounting Screw Standoffs
+  // 4 Brushed Silver Cylindrical M3 Corner Mounting Screw Standoffs (only on solid physical PCB decks!)
   const screwInset = node.depth === 1 ? 13 : 9;
-  const showCornerScrews = rect.width >= 96 && rect.height >= 76;
+  const showCornerScrews = !isGlassSubstrate && rect.width >= 96 && rect.height >= 76;
   const cornerScrewPts = showCornerScrews
     ? [
         toIso(rect.x + screwInset, rect.y + screwInset, 0),
@@ -190,6 +226,26 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
         toIso(rect.x + screwInset, rect.y + rect.height - screwInset, 0),
       ]
     : [];
+
+  // Colored West-edge tier stripe + subtle right-side etched watermark for stacked horizontal tier bands
+  const bandWestRailPath = bandMat
+    ? pointsToSvgPath(
+        [
+          toIso(rect.x + 2, rect.y + 3, 0.35),
+          toIso(rect.x + 9.5, rect.y + 3, 0.35),
+          toIso(rect.x + 9.5, rect.y + rect.height - 3, 0.35),
+          toIso(rect.x + 2, rect.y + rect.height - 3, 0.35),
+        ],
+        true,
+      )
+    : '';
+  const bandWatermarkIso = bandMat
+    ? toIso(rect.x + rect.width - 68, rect.y + 18, 0.4)
+    : null;
+  const bandTierOrdinal =
+    typeof node.stackBandIndex === 'number'
+      ? String(node.stackBandIndex + 1).padStart(2, '0')
+      : '';
 
   const silkInset = node.depth === 1 ? 7 : 5;
   const innerSilkscreenPath =
@@ -225,26 +281,59 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
         })
       : [];
 
-  // Sleek Floating White `• LABEL` 3D Callout Pill
-  const topEdgeMid = toIso(rect.x + Math.min(rect.width * 0.24, 56), rect.y, 0);
+  // Architectural floor display title derived 100% from generic bandKind/entity metadata (0 hardcoded IDs)
+  const stackedFloorTitle =
+    stackBandKind === 'application'
+      ? 'APPLICATION'
+      : stackBandKind === 'virtualization'
+        ? 'VIRT & TENANCY'
+        : stackBandKind === 'kernel'
+          ? 'KERNEL (RING 0)'
+          : stackBandKind === 'hardware'
+            ? 'PHYSICAL HW'
+            : truncateText((entity.shortLabel || entity.name).toUpperCase(), 18);
+  const floorHeaderLabel = bandTierOrdinal
+    ? `${bandTierOrdinal} · ${stackedFloorTitle}`
+    : stackedFloorTitle;
+  // Anchor leader dot on the exposed West corner bevel of the floor slab (below/left of all block callout pills!)
+  const westDeckEdgeIso = isStackedFloor
+    ? toIso(rect.x, rect.y + rect.height, -slabDepth - 6)
+    : null;
+  const floorHeaderFactor = lodLabelFactor(zoomScale, 11.2, 1.62, 11.6);
+  const floorLabelW = Math.max(92, Math.ceil(floorHeaderLabel.length * 6.95) + 12);
+  const floorCountBadgeText = totalDescendantCount > 0 ? `+${totalDescendantCount}` : '';
+  const floorCountW = floorCountBadgeText
+    ? Math.max(24, Math.ceil(floorCountBadgeText.length * 5.8) + 8)
+    : 0;
+  const floorZoomW = totalDescendantCount > 0 ? 17 : 0;
+  const floorCardW = 14 + floorLabelW + floorCountW + floorZoomW + 6;
+  const floorCardH = 26;
+
+  // Sleek Floating White `• LABEL` 3D Callout Pill (or `[BADGE] LABEL` for Top-Down Horizontal Tier Bands)
+  const topEdgeMid = isStackBand
+    ? toIso(rect.x + Math.min(rect.width * 0.2, 138), rect.y + 10, 0)
+    : toIso(rect.x + Math.min(rect.width * 0.24, 56), rect.y, 0);
   const rawLabel = (entity.shortLabel || entity.name).toUpperCase();
-  const pillLabel = truncateText(rawLabel, 22);
+  const pillLabel = truncateText(rawLabel, isStackBand ? 24 : 22);
   const countBadgeText = totalDescendantCount > 0 ? `+${totalDescendantCount}` : '';
 
   const pillFontPx = 10.0;
-  const maxPillScale = node.isOverviewZone ? 1.54 : 1.26;
+  const maxPillScale = node.isOverviewZone ? 1.54 : isStackBand ? 1.44 : 1.26;
   const pillFactor = lodLabelFactor(
     zoomScale,
     pillFontPx,
     maxPillScale,
-    node.isOverviewZone ? 10.4 : 9.4,
+    node.isOverviewZone ? 10.4 : isStackBand ? 10.2 : 9.4,
   );
   const pillLiftY =
-    (node.isOverviewZone ? 14 : 9) * pillFactor +
+    (node.isOverviewZone ? 14 : isStackBand ? 8 : 9) * pillFactor +
     (pillFactor > 1.35 ? 8 * (pillFactor - 1.35) : 0) +
     subZoneExplodeLift;
 
-  const labelWidth = Math.min(180, Math.max(52, Math.ceil(pillLabel.length * 6.35) + 12));
+  const bandBadgeText = bandMat ? bandMat.badge : '';
+  const bandBadgeW = bandBadgeText ? Math.max(30, Math.ceil(bandBadgeText.length * 5.6) + 12) : 0;
+  const pillLeadX = bandBadgeText ? 7 + bandBadgeW + 6 : 18.5;
+  const labelWidth = Math.min(192, Math.max(52, Math.ceil(pillLabel.length * 6.35) + 12));
   const countWidth = countBadgeText
     ? Math.max(23, Math.ceil(countBadgeText.length * 5.8) + 8)
     : 0;
@@ -253,14 +342,14 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
   const visibleSpecDots = showSpecDots ? (specDotColors ?? []).slice(0, 4) : [];
   const specDotsWidth = visibleSpecDots.length > 0 ? visibleSpecDots.length * 8.0 + 4 : 0;
   const totalPillWidth =
-    14 +
+    pillLeadX +
     labelWidth +
     countWidth +
     zoomBtnWidth +
     (ioFlagWidth > 0 ? ioFlagWidth + 5 : 0) +
     specDotsWidth +
     6;
-  const pillHeight = 20.5;
+  const pillHeight = isStackBand ? 22 : 20.5;
 
   const showMat = renderPart === 'both' || renderPart === 'mat';
   const showPill =
@@ -275,6 +364,13 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
       data-zone-id={showMat ? entity.id : undefined}
       data-zone-pill-id={showPill ? entity.id : undefined}
       data-pcb-kind={pcb.kind}
+      data-stack-band={bandMat ? bandMat.kind : undefined}
+      data-stack-band-index={
+        bandMat && typeof node.stackBandIndex === 'number' ? node.stackBandIndex : undefined
+      }
+      data-stack-floor-level={
+        isStackedFloor && typeof node.stackFloorLevel === 'number' ? node.stackFloorLevel : undefined
+      }
       data-lens-badge={lensBadgeNumber != null ? lensBadgeNumber : undefined}
       style={{
         cursor: 'pointer',
@@ -295,47 +391,53 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
       {showMat && (
         <g
           transform={
-            subZoneExplodeLift > 0 ? `translate(0, ${(-subZoneExplodeLift).toFixed(1)})` : undefined
+            Math.abs(totalMatTranslateY) > 0.05
+              ? `translate(0, ${totalMatTranslateY.toFixed(1)})`
+              : undefined
           }
           style={{
             opacity: matOpacity,
             transition: 'opacity 220ms ease',
           }}
         >
-          {/* Soft architectural studio shadows under 3D PCB slab */}
-          <path
-            d={ambientShadowPath}
-            fill={isDark ? 'rgba(2, 6, 23, 0.45)' : 'rgba(15, 23, 42, 0.1)'}
-            opacity={xrayMode ? 0.14 : 1}
-            pointerEvents="none"
-          />
-          <path
-            d={contactShadowPath}
-            fill={isDark ? 'rgba(2, 6, 23, 0.62)' : 'rgba(15, 23, 42, 0.15)'}
-            opacity={xrayMode ? 0.16 : 1}
-            pointerEvents="none"
-          />
+          {/* Soft architectural studio shadows under 3D PCB slab (omitted on translucent upper glass decks) */}
+          {(!isStackedFloor || !isGlassSubstrate) && (
+            <>
+              <path
+                d={ambientShadowPath}
+                fill={isDark ? 'rgba(2, 6, 23, 0.45)' : 'rgba(15, 23, 42, 0.1)'}
+                opacity={xrayMode ? 0.14 : 1}
+                pointerEvents="none"
+              />
+              <path
+                d={contactShadowPath}
+                fill={isDark ? 'rgba(2, 6, 23, 0.62)' : 'rgba(15, 23, 42, 0.15)'}
+                opacity={xrayMode ? 0.16 : 1}
+                pointerEvents="none"
+              />
+            </>
+          )}
 
-          {/* Thick 3D Extruded PCB Left & Right Side-Wall Skirts */}
+          {/* Thick 3D Extruded PCB / Frosted Band Left & Right Side-Wall Skirts */}
           <path
             d={leftRimPath}
-            fill={pcb.leftWallFill}
+            fill={bandMat ? bandMat.leftWallFill : pcb.leftWallFill}
             fillOpacity={xrayMode ? 0.25 : 1}
-            stroke={xrayMode ? '#0284C7' : pcb.wallStroke}
+            stroke={xrayMode ? '#0284C7' : bandMat ? bandMat.borderStroke : pcb.wallStroke}
             strokeWidth={1.05}
             strokeLinejoin="round"
           />
           <path
             d={rightRimPath}
-            fill={pcb.rightWallFill}
+            fill={bandMat ? bandMat.rightWallFill : pcb.rightWallFill}
             fillOpacity={xrayMode ? 0.25 : 1}
-            stroke={xrayMode ? '#0284C7' : pcb.wallStroke}
+            stroke={xrayMode ? '#0284C7' : bandMat ? bandMat.borderStroke : pcb.wallStroke}
             strokeWidth={1.05}
             strokeLinejoin="round"
           />
 
-          {/* Internal multi-layer copper power/ground plane stripe along PCB edge */}
-          {!xrayMode && (
+          {/* Internal multi-layer copper power/ground plane stripe along solid physical PCB edge */}
+          {!xrayMode && !isGlassSubstrate && (
             <path
               d={copperLayerPath}
               fill="none"
@@ -353,7 +455,7 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
             pointerEvents="none"
           />
 
-          {/* Theme-Aware Multi-Layer PCB Top Surface (Crisp Light Titanium/Mint in Light Mode!) */}
+          {/* Theme-Aware Multi-Layer PCB / Translucent Tier Band Top Surface */}
           <path
             d={topPath}
             fill={
@@ -361,13 +463,34 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
                 ? isDark
                   ? 'rgba(15, 23, 42, 0.22)'
                   : 'rgba(224, 242, 254, 0.38)'
-                : node.depth > 1
-                  ? pcb.subZoneTopFill
-                  : pcb.topFill
+                : bandMat
+                  ? bandMat.topFill
+                  : node.depth > 1
+                    ? pcb.subZoneTopFill
+                    : pcb.topFill
             }
+            fillOpacity={isStackedFloor && isGlassSubstrate && !xrayMode ? (isDark ? 0.84 : 0.88) : 1}
             stroke={xrayMode ? '#0284C7' : rimStroke}
-            strokeWidth={isFocused ? 2.5 : isSelected ? 2.2 : isHovered ? 1.85 : 1.25}
-            strokeDasharray={xrayMode ? '5 3.5' : undefined}
+            strokeWidth={
+              isFocused
+                ? 2.5
+                : isSelected
+                  ? 2.2
+                  : isHovered
+                    ? 1.9
+                    : bandMat
+                      ? 1.55
+                      : 1.25
+            }
+            strokeDasharray={
+              xrayMode
+                ? '5 3.5'
+                : bandMat
+                  ? bandMat.borderDashArray
+                  : isGlassSubstrate
+                    ? '6 3.5'
+                    : undefined
+            }
             strokeLinejoin="round"
             style={{
               filter: isFocused
@@ -381,7 +504,7 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
           {!xrayMode && (
             <path
               d={topPath}
-              fill={`url(#${ISO_SHADER_IDS.zoneBoardSheen})`}
+              fill={`url(#${isGlassSubstrate ? ISO_SHADER_IDS.glassSpecularSheen : ISO_SHADER_IDS.zoneBoardSheen})`}
               pointerEvents="none"
             />
           )}
@@ -390,12 +513,44 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
           <path
             d={topEdgeSpecularPath}
             fill="none"
-            stroke={isFocused ? '#FEF08A' : pcb.rimHighlight}
+            stroke={isFocused ? '#FEF08A' : bandMat ? bandMat.rimHighlight : pcb.rimHighlight}
             strokeWidth={1.2}
             strokeLinecap="round"
             strokeLinejoin="round"
             pointerEvents="none"
           />
+
+          {/* Colored West-Edge Architectural Tier Rail Stripe & Etched Tier Watermark for Stack Bands */}
+          {bandMat && !xrayMode && (
+            <>
+              <path
+                d={bandWestRailPath}
+                fill={bandMat.railStripeFill}
+                opacity={isDark ? 0.78 : 0.85}
+                pointerEvents="none"
+              />
+              {bandWatermarkIso && (
+                <g
+                  transform={`translate(${bandWatermarkIso.x.toFixed(1)}, ${bandWatermarkIso.y.toFixed(1)}) matrix(0.866, 0.5, -0.866, 0.5, 0, 0)`}
+                  pointerEvents="none"
+                >
+                  <text
+                    x={0}
+                    y={0}
+                    textAnchor="end"
+                    fill={bandMat.accent}
+                    fontSize={9.5}
+                    fontWeight={800}
+                    letterSpacing="0.09em"
+                    opacity={isDark ? 0.72 : 0.68}
+                    fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                  >
+                    {`${bandTierOrdinal} · ${bandMat.subBadge}`}
+                  </text>
+                </g>
+              )}
+            </>
+          )}
 
           {/* 24K Gold edge-connector fingers on ingress edge of Storage PCBs */}
           {goldEdgeFingers.map((finger) => (
@@ -409,13 +564,20 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
             />
           ))}
 
-          {/* Subtle PCB silkscreen perimeter guide */}
+          {/* Subtle PCB / Band silkscreen perimeter guide */}
           {innerSilkscreenPath && (
             <path
               d={innerSilkscreenPath}
-              fill="none"
-              stroke={xrayMode ? 'rgba(2, 132, 199, 0.4)' : pcb.silkscreenStroke}
+              fill={bandMat ? bandMat.innerFloorFill : 'none'}
+              stroke={
+                xrayMode
+                  ? 'rgba(2, 132, 199, 0.4)'
+                  : bandMat
+                    ? bandMat.silkscreenStroke
+                    : pcb.silkscreenStroke
+              }
               strokeWidth={0.8}
+              strokeDasharray={bandMat && !bandMat.isSolidPcb ? '4 3' : undefined}
               pointerEvents="none"
             />
           )}
@@ -524,8 +686,135 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
         </g>
       )}
 
-      {/* Sleek Floating White `• LABEL` 3D Callout Pill (Counter-Transformed for Top-Down/Side-Stack!) */}
-      {showPill && (
+      {/* Architectural Left-Wing Floor Header Card (Stacked Floors) OR Floating Top-Edge Zone Callout Pill */}
+      {showPill && isStackedFloor && westDeckEdgeIso && bandMat ? (
+        <g
+          data-iso-ui="stack-floor-header"
+          style={{
+            opacity: pillOpacity,
+            transition: 'opacity 220ms ease',
+          }}
+        >
+          {/* Colored 45-deg chamfered CAD leader + anchor dot below West tip bevel so card & leader clear ALL block pills */}
+          <path
+            d={`M ${(westDeckEdgeIso.x - 62).toFixed(1)} ${(westDeckEdgeIso.y + floorLiftY + 24).toFixed(1)} L ${(westDeckEdgeIso.x - 24).toFixed(1)} ${(westDeckEdgeIso.y + floorLiftY + 24).toFixed(1)} L ${westDeckEdgeIso.x.toFixed(1)} ${(westDeckEdgeIso.y + floorLiftY).toFixed(1)}`}
+            fill="none"
+            stroke={bandMat.accent}
+            strokeWidth={1.8}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            pointerEvents="none"
+          />
+          <circle
+            cx={westDeckEdgeIso.x}
+            cy={westDeckEdgeIso.y + floorLiftY}
+            r={3.4}
+            fill={bandMat.accent}
+            stroke={isDark ? '#0F172A' : '#FFFFFF'}
+            strokeWidth={1.3}
+            pointerEvents="none"
+          />
+          <g
+            transform={`${getCadCounterTransform(westDeckEdgeIso.x - 62, westDeckEdgeIso.y + floorLiftY + 24, cadViewPreset)} scale(${floorHeaderFactor.toFixed(3)}) translate(${(-floorCardW).toFixed(1)}, ${(-floorCardH * 0.5).toFixed(1)})`}
+          >
+            <rect
+              x={0}
+              y={0}
+              width={floorCardW}
+              height={floorCardH}
+              rx={8}
+              fill={
+                isTraceFocus && !lensGlowColor
+                  ? isDark
+                    ? '#F8FAFC'
+                    : '#0F172A'
+                  : isDark
+                    ? 'rgba(15, 23, 42, 0.96)'
+                    : '#FFFFFF'
+              }
+              stroke={
+                lensGlowColor
+                  ? lensGlowColor
+                  : isFocused
+                    ? '#FBBF24'
+                    : isSelected || isHovered
+                      ? bandMat.accent
+                      : hexToRgba(bandMat.accent, isDark ? 0.65 : 0.48)
+              }
+              strokeWidth={lensGlowColor || isHovered || isSelected || isFocused ? 2.0 : 1.35}
+              style={{
+                filter: isDark
+                  ? 'drop-shadow(0 4px 10px rgba(2, 6, 23, 0.68))'
+                  : 'drop-shadow(0 3px 9px rgba(15, 23, 42, 0.14))',
+              }}
+            />
+            <rect
+              x={3.5}
+              y={4}
+              width={4}
+              height={floorCardH - 8}
+              rx={2}
+              fill={bandMat.accent}
+            />
+            <text
+              x={13}
+              y={floorCardH * 0.5 + 3.8}
+              fill={
+                isTraceFocus && !lensGlowColor
+                  ? isDark
+                    ? '#0F172A'
+                    : '#FFFFFF'
+                  : isDark
+                    ? '#F8FAFC'
+                    : '#0F172A'
+              }
+              fontSize={11.2}
+              fontWeight={800}
+              letterSpacing="0.03em"
+              fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+            >
+              {floorHeaderLabel}
+            </text>
+            {floorCountBadgeText && (
+              <g transform={`translate(${13 + floorLabelW - 4}, ${(floorCardH * 0.5 - 8).toFixed(1)})`}>
+                <rect
+                  x={0}
+                  y={0}
+                  width={floorCountW}
+                  height={16}
+                  rx={8}
+                  fill={bandMat.badgeBg}
+                  stroke={hexToRgba(bandMat.accent, 0.35)}
+                  strokeWidth={0.7}
+                />
+                <text
+                  x={floorCountW * 0.5}
+                  y={11.2}
+                  textAnchor="middle"
+                  fill={bandMat.badgeText}
+                  fontSize={8.8}
+                  fontWeight={800}
+                  fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                >
+                  {floorCountBadgeText}
+                </text>
+              </g>
+            )}
+            {totalDescendantCount > 0 && (
+              <g
+                transform={`translate(${floorCardW - 18}, ${(floorCardH * 0.5 - 6).toFixed(1)})`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDrillDown(entity.id);
+                }}
+              >
+                <title>{`Drill into ${entity.name}`}</title>
+                <ZoomIn size={12} color={bandMat.accent} strokeWidth={2.4} />
+              </g>
+            )}
+          </g>
+        </g>
+      ) : showPill ? (
         <g
           transform={`${getCadCounterTransform(topEdgeMid.x, topEdgeMid.y - pillLiftY, cadViewPreset)} scale(${pillFactor.toFixed(3)}) translate(${(-totalPillWidth * 0.5).toFixed(1)}, ${(-pillHeight * 0.5).toFixed(1)})`}
           style={{
@@ -602,10 +891,37 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
             }}
           />
 
-          <circle cx={10.5} cy={pillHeight * 0.5} r={3.2} fill={lensGlowColor ?? baseColor} />
+          {bandMat ? (
+            <g transform={`translate(5.5, ${(pillHeight * 0.5 - 7).toFixed(1)})`}>
+              <rect
+                x={0}
+                y={0}
+                width={bandBadgeW}
+                height={14}
+                rx={7}
+                fill={bandMat.badgeBg}
+                stroke={hexToRgba(bandMat.accent, isDark ? 0.55 : 0.45)}
+                strokeWidth={0.7}
+              />
+              <text
+                x={bandBadgeW * 0.5}
+                y={9.8}
+                textAnchor="middle"
+                fill={bandMat.badgeText}
+                fontSize={7.8}
+                fontWeight={800}
+                letterSpacing="0.04em"
+                fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+              >
+                {bandMat.badge}
+              </text>
+            </g>
+          ) : (
+            <circle cx={10.5} cy={pillHeight * 0.5} r={3.2} fill={lensGlowColor ?? baseColor} />
+          )}
 
           <text
-            x={18.5}
+            x={pillLeadX}
             y={pillHeight * 0.5 + 3.4}
             fill={
               isTraceFocus && !lensGlowColor
@@ -625,7 +941,7 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
           </text>
 
           {countBadgeText && (
-            <g transform={`translate(${14 + labelWidth}, 2.8)`}>
+            <g transform={`translate(${pillLeadX + labelWidth - 4.5}, ${(pillHeight * 0.5 - 7.4).toFixed(1)})`}>
               <rect
                 x={0}
                 y={0}
@@ -651,7 +967,7 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
 
           {totalDescendantCount > 0 && (
             <g
-              transform={`translate(${14 + labelWidth + countWidth + 3}, 2.3)`}
+              transform={`translate(${pillLeadX + labelWidth - 4.5 + countWidth + 3}, ${(pillHeight * 0.5 - 8).toFixed(1)})`}
               onClick={(e) => {
                 e.stopPropagation();
                 onDrillDown(entity.id);
@@ -677,7 +993,7 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
 
           {isFocused && (
             <g
-              transform={`translate(${14 + labelWidth + countWidth + zoomBtnWidth + 5}, 2.3)`}
+              transform={`translate(${pillLeadX + labelWidth - 4.5 + countWidth + zoomBtnWidth + 5}, ${(pillHeight * 0.5 - 7.9).toFixed(1)})`}
               pointerEvents="none"
             >
               <rect
@@ -708,7 +1024,7 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
           {visibleSpecDots.length > 0 && (
             <g
               data-iso-ui="spec-dots"
-              transform={`translate(${14 + labelWidth + countWidth + zoomBtnWidth + (ioFlagWidth > 0 ? ioFlagWidth + 5 : 0) + 4}, ${(pillHeight * 0.5).toFixed(1)})`}
+              transform={`translate(${pillLeadX + labelWidth - 4.5 + countWidth + zoomBtnWidth + (ioFlagWidth > 0 ? ioFlagWidth + 5 : 0) + 4}, ${(pillHeight * 0.5).toFixed(1)})`}
               pointerEvents="none"
             >
               {visibleSpecDots.map((dotColor, dIdx) => (
@@ -725,7 +1041,7 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
             </g>
           )}
         </g>
-      )}
+      ) : null}
     </g>
   );
 };
