@@ -15,6 +15,8 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FileCode2,
+  FlaskConical,
   GitBranch,
   Layers,
   LayoutGrid,
@@ -24,7 +26,9 @@ import {
   SlidersHorizontal,
   Sparkles,
   Table2,
+  Terminal,
   X,
+  Zap,
   ZoomIn,
 } from 'lucide-react';
 import {
@@ -55,6 +59,7 @@ import type {
 } from '../../lib/stackConfigurator';
 import {
   BusLink,
+  EngineeringWorkbench,
   Entity,
   Flow,
   RequirementLevel,
@@ -62,6 +67,7 @@ import {
   type StackConfiguratorDefinition,
   type StackLayerDefinition,
   type StackLayerGroup,
+  type WorkbenchTeamPersona,
 } from '../../schema/atlas';
 import {
   resolveActiveStepNumbering,
@@ -131,6 +137,9 @@ export interface InspectorDrawerProps {
   onSetStackDisplayMode?: (mode: StackDisplayMode) => void;
   onGoFullAtlas?: () => void;
   onResetToShowAll?: () => void;
+  /** Specialized 3D Engineering Workbenches & launcher callback. */
+  workbenches?: EngineeringWorkbench[];
+  onOpenWorkbench?: (workbenchId?: string) => void;
 }
 
 const REQ_BADGE_STYLE: Record<RequirementLevel, string> = {
@@ -165,6 +174,40 @@ const STACK_LAYER_GROUP_DOT: Record<StackLayerGroup, string> = {
   interconnect: '#D97706',
   'nvme-protocol': '#7C3AED',
   'ssd-media': '#059669',
+};
+
+const WORKBENCH_PERSONA_STYLE: Record<
+  WorkbenchTeamPersona,
+  {
+    color: string;
+    pillClass: string;
+    Icon: typeof Cpu;
+  }
+> = {
+  'device-nand': {
+    color: '#059669',
+    pillClass:
+      'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/35 dark:bg-emerald-500/15 dark:text-emerald-300',
+    Icon: Cpu,
+  },
+  'workload-test': {
+    color: '#0284C7',
+    pillClass:
+      'border-sky-500/35 bg-sky-500/10 text-sky-700 dark:border-sky-400/35 dark:bg-sky-500/15 dark:text-sky-300',
+    Icon: Terminal,
+  },
+  'firmware-spec': {
+    color: '#7C3AED',
+    pillClass:
+      'border-violet-500/35 bg-violet-500/10 text-violet-700 dark:border-violet-400/35 dark:bg-violet-500/15 dark:text-violet-300',
+    Icon: FileCode2,
+  },
+  'physical-ee': {
+    color: '#D97706',
+    pillClass:
+      'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:bg-amber-500/15 dark:text-amber-300',
+    Icon: Zap,
+  },
 };
 
 const STACK_SCORECARD_BARS: Array<{
@@ -361,6 +404,8 @@ export function InspectorDrawer({
   onSetStackDisplayMode,
   onGoFullAtlas,
   onResetToShowAll,
+  workbenches = [],
+  onOpenWorkbench,
 }: InspectorDrawerProps) {
   const [contextMode, setContextMode] = useState<'step' | 'entity'>('step');
   const [activeSpecTab, setActiveSpecTab] = useState<string>('');
@@ -535,6 +580,39 @@ export function InspectorDrawer({
     () => (selectedBusId ? busById.get(selectedBusId) ?? null : null),
     [selectedBusId, busById],
   );
+
+  const orderedWorkbenches = useMemo(
+    () =>
+      [...workbenches].sort(
+        (a, b) => a.order - b.order || a.id.localeCompare(b.id),
+      ),
+    [workbenches],
+  );
+
+  // Match specialized 3D labs whose anchorEntityIds intersect selectedEntity, its ancestors, or descendants.
+  const matchedWorkbenches = useMemo(() => {
+    if (!selectedEntity || orderedWorkbenches.length === 0) return [];
+    const ancestors = new Set<string>();
+    let cur: string | null = selectedEntity.id;
+    while (cur && !ancestors.has(cur)) {
+      ancestors.add(cur);
+      cur = entityById.get(cur)?.parentId ?? null;
+    }
+    const subtree = hierarchy.getSubtreeIds(selectedEntity.id);
+
+    const ranked: Array<{ wb: EngineeringWorkbench; rank: number }> = [];
+    for (const wb of orderedWorkbenches) {
+      if (wb.anchorEntityIds.includes(selectedEntity.id)) {
+        ranked.push({ wb, rank: 0 });
+      } else if (wb.anchorEntityIds.some((aid) => ancestors.has(aid))) {
+        ranked.push({ wb, rank: 1 });
+      } else if (wb.anchorEntityIds.some((aid) => subtree.has(aid))) {
+        ranked.push({ wb, rank: 2 });
+      }
+    }
+    ranked.sort((a, b) => a.rank - b.rank || a.wb.order - b.wb.order);
+    return ranked.map((r) => r.wb);
+  }, [selectedEntity, orderedWorkbenches, entityById, hierarchy]);
 
   const currentStep = useMemo(() => {
     if (!activeFlow || activeFlow.steps.length === 0) return null;
@@ -1540,6 +1618,62 @@ export function InspectorDrawer({
                     </div>
                   </section>
 
+                  {/* 4-Team Specialized 3D Engineering Labs Launcher */}
+                  {orderedWorkbenches.length > 0 && onOpenWorkbench && (
+                    <section
+                      data-inspector-card="overview-engineering-labs"
+                      className="space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 px-0.5">
+                        <h3 className="flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          <FlaskConical className="h-3 w-3 shrink-0 text-blue-600 dark:text-blue-400" />
+                          <span>4-Team Engineering Labs</span>
+                        </h3>
+                        <span className="font-mono text-[9.5px] tabular-nums text-slate-400 dark:text-slate-500">
+                          {orderedWorkbenches.length} labs
+                        </span>
+                      </div>
+                      <div className="space-y-1">
+                        {orderedWorkbenches.map((wb) => {
+                          const pStyle = WORKBENCH_PERSONA_STYLE[wb.teamPersona];
+                          const Icon = pStyle.Icon;
+                          return (
+                            <button
+                              key={wb.id}
+                              type="button"
+                              data-overview-lab-btn={wb.id}
+                              onClick={() => onOpenWorkbench(wb.id)}
+                              className="group flex w-full cursor-pointer items-center gap-2 rounded-lg border border-slate-200/90 bg-white px-2.5 py-2 text-left transition-colors hover:border-blue-400/80 hover:bg-blue-50/40 dark:border-slate-800 dark:bg-slate-900/75 dark:hover:border-blue-500/70 dark:hover:bg-blue-950/30"
+                            >
+                              <span
+                                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-slate-200/80 bg-slate-50 dark:border-slate-700 dark:bg-slate-800"
+                                style={{ color: pStyle.color }}
+                              >
+                                <Icon className="h-3.5 w-3.5" />
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="truncate font-display text-xs font-semibold text-slate-900 group-hover:text-blue-700 dark:text-slate-100 dark:group-hover:text-blue-300">
+                                    {wb.shortTitle}
+                                  </span>
+                                  <span
+                                    className={`shrink-0 rounded border px-1 py-0.2 font-mono text-[8.5px] font-bold uppercase ${pStyle.pillClass}`}
+                                  >
+                                    {wb.teamLabel}
+                                  </span>
+                                </div>
+                                <p className="mt-0.5 line-clamp-1 text-[10.5px] text-slate-500 dark:text-slate-400">
+                                  {wb.tagline}
+                                </p>
+                              </div>
+                              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-600 dark:group-hover:text-blue-400" />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  )}
+
                   {/* Badge-Highlighted Recommended Flows for this Stack */}
                   {onStartFlow && stackOverviewData.recommendedFlows.length > 0 && (
                     <section
@@ -1768,17 +1902,75 @@ export function InspectorDrawer({
                   )}
                 </div>
               ) : (
-                <OverviewPanel
-                  entities={entities}
-                  buses={buses}
-                  flows={flows}
-                  title={appTitle}
-                  description={appDescription}
-                  onSelectEntity={handleInspectEntity}
-                  onDrillIn={onDrillDown}
-                  onSelectBus={(busId) => handleInspectBus(busId, true)}
-                  onStartFlow={onStartFlow}
-                />
+                <div className="space-y-4">
+                  {/* 4-Team Specialized 3D Engineering Labs Launcher (Full Atlas Overview) */}
+                  {orderedWorkbenches.length > 0 && onOpenWorkbench && (
+                    <section
+                      data-inspector-card="overview-engineering-labs"
+                      className="space-y-2 rounded-xl border border-blue-500/25 bg-gradient-to-b from-blue-50/70 to-slate-50/75 p-3 dark:border-blue-400/25 dark:from-blue-950/30 dark:to-slate-900/75"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-300">
+                          <FlaskConical className="h-3.5 w-3.5 shrink-0" />
+                          <span>4-Team Engineering Labs</span>
+                        </h3>
+                        <span className="font-mono text-[9.5px] tabular-nums text-slate-500 dark:text-slate-400">
+                          {orderedWorkbenches.length} specialized
+                        </span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {orderedWorkbenches.map((wb) => {
+                          const pStyle = WORKBENCH_PERSONA_STYLE[wb.teamPersona];
+                          const Icon = pStyle.Icon;
+                          return (
+                            <button
+                              key={wb.id}
+                              type="button"
+                              data-overview-lab-btn={wb.id}
+                              onClick={() => onOpenWorkbench(wb.id)}
+                              className="group flex w-full cursor-pointer items-center gap-2 rounded-lg border border-slate-200/90 bg-white px-2.5 py-2 text-left transition-colors hover:border-blue-400 hover:bg-blue-50/45 dark:border-slate-800 dark:bg-slate-900/90 dark:hover:border-blue-500/70 dark:hover:bg-blue-950/35"
+                            >
+                              <span
+                                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-slate-200/80 bg-slate-50 dark:border-slate-700 dark:bg-slate-800"
+                                style={{ color: pStyle.color }}
+                              >
+                                <Icon className="h-3.5 w-3.5" />
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="truncate font-display text-xs font-semibold text-slate-900 group-hover:text-blue-700 dark:text-slate-100 dark:group-hover:text-blue-300">
+                                    {wb.shortTitle}
+                                  </span>
+                                  <span
+                                    className={`shrink-0 rounded border px-1 py-0.2 font-mono text-[8.5px] font-bold uppercase ${pStyle.pillClass}`}
+                                  >
+                                    {wb.teamLabel}
+                                  </span>
+                                </div>
+                                <p className="mt-0.5 line-clamp-1 text-[10.5px] text-slate-500 dark:text-slate-400">
+                                  {wb.tagline}
+                                </p>
+                              </div>
+                              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-600 dark:group-hover:text-blue-400" />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  )}
+
+                  <OverviewPanel
+                    entities={entities}
+                    buses={buses}
+                    flows={flows}
+                    title={appTitle}
+                    description={appDescription}
+                    onSelectEntity={handleInspectEntity}
+                    onDrillIn={onDrillDown}
+                    onSelectBus={(busId) => handleInspectBus(busId, true)}
+                    onStartFlow={onStartFlow}
+                  />
+                </div>
               ))}
 
             {/* Step Narrative Mode */}
@@ -2397,6 +2589,77 @@ export function InspectorDrawer({
                     />
                   </p>
                 </section>
+
+                {/* Specialized 3D Engineering Lab Card (when entity or ancestor/descendant matches anchorEntityIds) */}
+                {matchedWorkbenches.length > 0 && onOpenWorkbench && (
+                  <section
+                    data-inspector-card="specialized-engineering-lab"
+                    className="space-y-2 rounded-xl border border-indigo-500/35 bg-gradient-to-br from-indigo-50/85 via-blue-50/70 to-white p-3 shadow-2xs dark:border-indigo-400/35 dark:from-indigo-950/45 dark:via-blue-950/35 dark:to-slate-900/85"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                        <FlaskConical className="h-3.5 w-3.5 shrink-0" />
+                        <span>Specialized 3D Engineering Lab</span>
+                      </div>
+                      {matchedWorkbenches.length > 1 && (
+                        <span className="font-mono text-[9.5px] font-semibold tabular-nums text-indigo-600/85 dark:text-indigo-300/85">
+                          {matchedWorkbenches.length} matched
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="space-y-2">
+                      {matchedWorkbenches.map((wb, idx) => {
+                        const pStyle = WORKBENCH_PERSONA_STYLE[wb.teamPersona];
+                        const Icon = pStyle.Icon;
+                        const isPrimary = idx === 0;
+                        return (
+                          <div
+                            key={wb.id}
+                            data-matched-lab-id={wb.id}
+                            className={`rounded-lg border p-2.5 ${
+                              isPrimary
+                                ? 'border-indigo-300/80 bg-white/95 dark:border-indigo-500/40 dark:bg-slate-950/70'
+                                : 'border-slate-200/85 bg-white/75 dark:border-slate-800 dark:bg-slate-950/45'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <span
+                                  className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.2 font-mono text-[9px] font-bold uppercase tracking-wider ${pStyle.pillClass}`}
+                                >
+                                  <Icon className="h-2.5 w-2.5 shrink-0" />
+                                  <span>{wb.teamLabel}</span>
+                                </span>
+                                <h3 className="font-display text-xs font-bold leading-snug text-slate-900 dark:text-slate-100">
+                                  {wb.title}
+                                </h3>
+                                <p className="line-clamp-2 text-[11px] leading-snug text-slate-600 dark:text-slate-300">
+                                  {wb.tagline}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="mt-2 flex justify-end">
+                              <button
+                                type="button"
+                                data-open-lab-btn={wb.id}
+                                onClick={() => onOpenWorkbench(wb.id)}
+                                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                                  isPrimary
+                                    ? 'bg-indigo-600 text-white shadow-xs hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400'
+                                    : 'border border-indigo-500/35 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 dark:border-indigo-400/35 dark:bg-indigo-950/60 dark:text-indigo-200 dark:hover:bg-indigo-950'
+                                }`}
+                              >
+                                <span>Open 3D Lab</span>
+                                <ArrowRight className="h-3 w-3" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
 
                 {/* 2. CONNECTIONS PANEL — All Buses In/Out (incl. Descendants'), Grouped by Destination Domain */}
                 <section

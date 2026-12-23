@@ -33,9 +33,14 @@ import {
   type CustomStackDisplayMode,
 } from './store/atlasStore';
 
-// Heavy secondary view: loaded on demand the first time the user opens it.
+// Heavy secondary views: loaded on demand the first time the user opens them.
 const MicroWorkspace = lazy(() =>
   import('./components/micro/MicroWorkspace').then((m) => ({ default: m.MicroWorkspace })),
+);
+const WorkbenchShell = lazy(() =>
+  import('./components/workbench/WorkbenchShell').then((m) => ({
+    default: m.WorkbenchShell,
+  })),
 );
 
 function ViewLoading({ label }: { label: string }) {
@@ -60,6 +65,7 @@ export function App() {
   const entities = useAtlasStore((s) => s.entities);
   const buses = useAtlasStore((s) => s.buses);
   const flows = useAtlasStore((s) => s.flows);
+  const workbenches = useAtlasStore((s) => s.workbenches);
   const validation = useAtlasStore((s) => s.validation);
 
   const zoomEntityId = useAtlasStore((s) => s.zoomEntityId);
@@ -88,6 +94,7 @@ export function App() {
 
   const activePlanes = useAtlasStore((s) => s.activePlanes);
   const viewMode = useAtlasStore((s) => s.viewMode);
+  const activeWorkbenchId = useAtlasStore((s) => s.activeWorkbenchId);
   const theme = useAtlasStore((s) => s.theme);
 
   const explodeFactor = useAtlasStore((s) => s.explodeFactor);
@@ -159,6 +166,7 @@ export function App() {
 
   const togglePlane = useAtlasStore((s) => s.togglePlane);
   const setViewMode = useAtlasStore((s) => s.setViewMode);
+  const openWorkbench = useAtlasStore((s) => s.openWorkbench);
   const toggleTheme = useAtlasStore((s) => s.toggleTheme);
 
   const setExplodeFactor = useAtlasStore((s) => s.setExplodeFactor);
@@ -237,8 +245,9 @@ export function App() {
       flows,
       glossary: registryGlossary,
       ...(stackConfigurator ? { stackConfigurator } : {}),
+      ...(workbenches.length > 0 ? { workbenches } : {}),
     }),
-    [entities, buses, flows, registryGlossary, stackConfigurator],
+    [entities, buses, flows, registryGlossary, stackConfigurator, workbenches],
   );
 
   const effectiveStackDisplayMode: StackDisplayMode =
@@ -713,6 +722,23 @@ export function App() {
               onSetStackDisplayMode={setStackDisplayMode}
               onGoFullAtlas={goFullAtlas}
             />
+          ) : viewMode === 'workbench' ? (
+            <Suspense fallback={<ViewLoading label="Loading 3D engineering labs…" />}>
+              <WorkbenchShell
+                workbenches={workbenches}
+                activeWorkbenchId={activeWorkbenchId}
+                theme={theme}
+                stackMode={stackMode}
+                stackProfile={resolvedStack}
+                entities={entities}
+                flows={flows}
+                onSelectWorkbench={openWorkbench}
+                onBackToMap={() => setViewMode('iso')}
+                onNavigateToEntity={locateEntityOnCanvas}
+                onStartFlow={selectFlow}
+                onOpenStackBuilder={() => openBuilder()}
+              />
+            </Suspense>
           ) : (
             <Suspense fallback={<ViewLoading label="Loading micro view…" />}>
               <MicroWorkspace
@@ -762,7 +788,7 @@ export function App() {
             />
           )}
 
-          {!inspectorOpen && (
+          {!inspectorOpen && viewMode !== 'workbench' && (
             <button
               type="button"
               onClick={() => setInspectorOpen(true)}
@@ -778,7 +804,7 @@ export function App() {
           )}
         </main>
 
-        {inspectorOpen && (
+        {inspectorOpen && viewMode !== 'workbench' && (
           <InspectorDrawer
             entities={entities}
             buses={buses}
@@ -815,12 +841,14 @@ export function App() {
             onOpenStackBuilder={openBuilder}
             onSetStackDisplayMode={setStackDisplayMode}
             onGoFullAtlas={goFullAtlas}
+            workbenches={workbenches}
+            onOpenWorkbench={openWorkbench}
           />
         )}
       </div>
 
       {/* Bottom Dock: StepScrubber when a flow is active */}
-      {activeFlow && (
+      {activeFlow && viewMode !== 'workbench' && (
         <div className="shrink-0 border-t border-slate-200/80 bg-canvas/90 pt-1 backdrop-blur-sm dark:border-slate-800/80">
           <StepScrubber
             flow={activeFlow}

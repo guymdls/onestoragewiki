@@ -4,7 +4,7 @@
  *
  * Hash format (all keys optional, order-insensitive):
  *   #zoom=<entityId>&sel=<entityId>&bus=<busId>&flow=<flowId>&cmp=<flowId>
- *    &trig=<triggerPath>&step=<index>&view=iso|micro&theme=light|dark
+ *    &trig=<triggerPath>&step=<index>&view=iso|workbench|micro&wb=<workbenchId>&theme=light|dark
  *
  * Every ID is validated against the loaded registry; unknown values are
  * silently ignored so stale or hand-edited links degrade gracefully.
@@ -35,6 +35,7 @@ export interface UrlState {
   triggerPath?: string | null;
   stepIndex?: number;
   viewMode?: ViewMode;
+  activeWorkbenchId?: string | null;
   flowViewMode?: FlowViewMode;
   theme?: ThemeMode;
   stack?: string;
@@ -51,6 +52,7 @@ const KEYS = {
   trig: 'trig',
   step: 'step',
   view: 'view',
+  wb: 'wb',
   theme: 'theme',
   stack: 'stack',
   sm: 'sm',
@@ -86,12 +88,14 @@ export function hasDeepLinkInHash(hash: string): boolean {
     nonEmpty(KEYS.sel) ||
     nonEmpty(KEYS.bus) ||
     nonEmpty(KEYS.stack) ||
-    nonEmpty(KEYS.lvl)
+    nonEmpty(KEYS.lvl) ||
+    nonEmpty(KEYS.wb) ||
+    params.get(KEYS.view) === 'workbench'
   );
 }
 
 function isViewMode(value: unknown): value is ViewMode {
-  return value === 'iso' || value === 'micro';
+  return value === 'iso' || value === 'workbench' || value === 'micro';
 }
 
 function isFlowViewMode(value: unknown): value is FlowViewMode {
@@ -148,6 +152,13 @@ export function parseHash(hash: string): UrlState {
   } else if (isViewMode(view)) {
     out.viewMode = view;
   }
+  const wb = str(KEYS.wb);
+  if (wb !== undefined) {
+    out.activeWorkbenchId = wb;
+    if (out.viewMode === undefined) {
+      out.viewMode = 'workbench';
+    }
+  }
   const theme = str(KEYS.theme);
   if (isThemeMode(theme)) out.theme = theme;
 
@@ -171,6 +182,7 @@ type SerializableSlice = Pick<
   | 'triggerPath'
   | 'stepIndex'
   | 'viewMode'
+  | 'activeWorkbenchId'
   | 'flowViewMode'
   | 'theme'
   | 'stackConfigurator'
@@ -197,6 +209,9 @@ export function serializeState(state: SerializableSlice): string {
   }
   if (state.viewMode !== 'iso') {
     params.set(KEYS.view, state.viewMode);
+    if (state.viewMode === 'workbench' && state.activeWorkbenchId) {
+      params.set(KEYS.wb, state.activeWorkbenchId);
+    }
   } else if (state.activeFlowId) {
     params.set(KEYS.view, state.flowViewMode);
   }
@@ -333,6 +348,16 @@ export function applyUrlState(url: UrlState): void {
 
   const view: ViewMode = url.viewMode ?? 'iso';
   if (current.viewMode !== view) patch.viewMode = view;
+
+  const { workbenches } = store.getState();
+  if (url.activeWorkbenchId) {
+    const matchedWb = workbenches.find((wb) => wb.id === url.activeWorkbenchId);
+    if (matchedWb && current.activeWorkbenchId !== matchedWb.id) {
+      patch.activeWorkbenchId = matchedWb.id;
+    }
+  } else if (view === 'workbench' && !current.activeWorkbenchId && workbenches.length > 0) {
+    patch.activeWorkbenchId = workbenches[0].id;
+  }
 
   if (Object.keys(patch).length > 0) store.setState(patch);
 }

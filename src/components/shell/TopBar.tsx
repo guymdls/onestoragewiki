@@ -7,6 +7,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  FlaskConical,
   GitBranch,
   GitCompare,
   Info,
@@ -44,8 +45,8 @@ export interface TopBarProps {
   onToggleCompare: () => void;
   onOpenComparePicker?: () => void;
   onSelectCompareFlow?: (flowId: string | null) => void;
-  viewMode: 'iso' | 'micro';
-  onViewModeChange: (mode: 'iso' | 'micro') => void;
+  viewMode: 'iso' | 'workbench' | 'micro';
+  onViewModeChange: (mode: 'iso' | 'workbench' | 'micro') => void;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   onOpenSearch: () => void;
@@ -608,14 +609,19 @@ export function TopBar({
             </div>
           )}
 
-          {/* View Mode Toggle (3D CAD / Micro) */}
-          <div className="inline-flex shrink-0 rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-700 dark:bg-slate-900">
+          {/* View Mode Toggle (3D CAD / 3D Labs / Micro) */}
+          <div
+            role="group"
+            aria-label="Workspace view mode"
+            className="inline-flex shrink-0 rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-700 dark:bg-slate-900"
+          >
             <button
               type="button"
               onClick={() => onViewModeChange('iso')}
+              aria-pressed={viewMode === 'iso'}
               aria-label="3D CAD topology view"
               title="3D CAD isometric topology view"
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors ${
+              className={`inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-xs font-medium transition-colors ${
                 viewMode === 'iso'
                   ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-white'
                   : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
@@ -626,10 +632,28 @@ export function TopBar({
             </button>
             <button
               type="button"
+              data-topbar-labs-button="true"
+              onClick={() => onViewModeChange('workbench')}
+              aria-pressed={viewMode === 'workbench'}
+              aria-label="3D Engineering Labs"
+              title="Specialized 3D Engineering Labs (NAND/FTL, Workload Test, FW Logs/EREC, EE Power/PLP)"
+              className={`inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-xs font-medium transition-colors ${
+                viewMode === 'workbench'
+                  ? 'bg-white text-blue-700 shadow-sm dark:bg-slate-800 dark:text-blue-300'
+                  : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              <FlaskConical className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden sm:inline xl:hidden">Labs</span>
+              <span className="hidden xl:inline">3D Labs</span>
+            </button>
+            <button
+              type="button"
               onClick={() => onViewModeChange('micro')}
+              aria-pressed={viewMode === 'micro'}
               aria-label="Micro state view"
               title="Micro state view (queues, registers, mappings)"
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors ${
+              className={`inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-xs font-medium transition-colors ${
                 viewMode === 'micro'
                   ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-white'
                   : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
