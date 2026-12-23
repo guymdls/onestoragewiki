@@ -38,6 +38,7 @@ import {
   type EntityLocationInfo,
   type EntityPlaneBadge,
 } from '../../lib/flowPath';
+import { extractEntityRoleSentence } from '../../lib/pipelineModel';
 import {
   buildSpecCatalog,
   computeDirectionalPorts,
@@ -59,6 +60,7 @@ import {
   Flow,
   RequirementLevel,
   SpecOverlay,
+  type StateVisual,
   type StackConfiguratorDefinition,
   type StackLayerDefinition,
   type StackLayerGroup,
@@ -382,18 +384,110 @@ function CollapsibleSection({
   );
 }
 
-function ClampedSpecText({
+interface StructuredFieldRow {
+  key: string;
+  field: string;
+  bitsOrHex: string;
+  rule: string;
+}
+
+function extractStructuredFieldRows(
+  overlays: SpecOverlay[],
+  bitfieldVisual?: StateVisual | null,
+): StructuredFieldRow[] {
+  const rows: StructuredFieldRow[] = [];
+  const seen = new Set<string>();
+
+  for (const overlay of overlays) {
+    for (const f of overlay.fieldsOrRegisters) {
+      const cleanName = f.name.trim();
+      if (!cleanName) continue;
+      const dedupeKey = cleanName.toLowerCase();
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+
+      const metaParts = [f.offset, f.bits ?? f.size, f.value ?? f.access]
+        .map((v) => v?.trim())
+        .filter((v): v is string => Boolean(v));
+
+      rows.push({
+        key: `${dedupeKey}-${rows.length}`,
+        field: cleanName,
+        bitsOrHex: metaParts.length > 0 ? metaParts.join(' · ') : '—',
+        rule: f.description.trim() || overlay.notes.trim() || '—',
+      });
+    }
+  }
+
+  if (bitfieldVisual && bitfieldVisual.kind === 'BitfieldStrip') {
+    for (const bf of bitfieldVisual.fields) {
+      const cleanName = bf.name.trim();
+      if (!cleanName) continue;
+      const dedupeKey = cleanName.toLowerCase();
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+
+      const bitRange = bf.msb === bf.lsb ? `[${bf.lsb}]` : `[${bf.msb}:${bf.lsb}]`;
+      const bitsOrHex = bf.valueHex?.trim()
+        ? `${bitRange} · ${bf.valueHex.trim()}`
+        : bitRange;
+
+      rows.push({
+        key: `bf-${dedupeKey}-${rows.length}`,
+        field: cleanName,
+        bitsOrHex,
+        rule: bf.description.trim() || '—',
+      });
+    }
+  }
+
+  return rows;
+}
+
+function resolveCatalogSpecForOverlayName(
+  specName: string,
+  specCatalog: SpecCatalog,
+  candidateSpecs: SpecCatalogEntry[],
+): SpecCatalogEntry | null {
+  const target = specName.trim().toLowerCase();
+  if (!target) return null;
+
+  const searchList = candidateSpecs.length > 0 ? candidateSpecs : specCatalog.specs;
+  for (const sp of searchList) {
+    if (sp.fullName.trim().toLowerCase() === target) return sp;
+  }
+  for (const sp of specCatalog.specs) {
+    if (sp.fullName.trim().toLowerCase() === target) return sp;
+  }
+  for (const sp of searchList) {
+    const full = sp.fullName.trim().toLowerCase();
+    const short = sp.shortLabel.trim().toLowerCase();
+    if (full.includes(target) || target.includes(full) || (short && target.includes(short))) {
+      return sp;
+    }
+  }
+  for (const sp of specCatalog.specs) {
+    const full = sp.fullName.trim().toLowerCase();
+    const short = sp.shortLabel.trim().toLowerCase();
+    if (full.includes(target) || target.includes(full) || (short && target.includes(short))) {
+      return sp;
+    }
+  }
+  return null;
+}
+
+function RoleSentenceBlock({
   text,
   contextEntityId,
-  lines = 2,
-  threshold = 110,
   resetKey,
+  expandLabel = 'Read more ▾',
+  collapseLabel = 'Show less ▴',
 }: {
   text: string;
   contextEntityId?: string | null;
-  lines?: 2 | 3;
-  threshold?: number;
   resetKey?: string | null;
+  expandLabel?: string;
+  collapseLabel?: string;
 }) {
   const [expanded, setExpanded] = useState(false);
 
@@ -401,29 +495,290 @@ function ClampedSpecText({
     setExpanded(false);
   }, [resetKey]);
 
-  const trimmed = text.trim();
-  if (!trimmed) return null;
-  const canExpand = trimmed.length > threshold || trimmed.includes('\n');
-  const clampClass = !expanded
-    ? lines === 3
-      ? 'line-clamp-3'
-      : 'line-clamp-2'
-    : '';
+  const { firstSentence, remainder } = useMemo(
+    () => extractEntityRoleSentence(text),
+    [text],
+  );
+
+  if (!firstSentence) return null;
 
   return (
-    <div className="space-y-1">
-      <p className={`text-[11.5px] leading-relaxed text-slate-700 dark:text-slate-300 ${clampClass}`}>
-        <SpecRichText text={trimmed} contextEntityId={contextEntityId} />
+    <div data-inspector-role="true" className="space-y-1">
+      <div className="font-mono text-[9px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+        Role
+      </div>
+      <p className="text-[11.5px] leading-relaxed text-slate-700 dark:text-slate-200">
+        <SpecRichText
+          text={expanded && remainder ? `${firstSentence} ${remainder}` : firstSentence}
+          contextEntityId={contextEntityId}
+        />
       </p>
-      {canExpand && (
+      {remainder && (
         <button
           type="button"
+          data-inspector-role-toggle="true"
           aria-expanded={expanded}
           onClick={() => setExpanded((v) => !v)}
           className="inline-flex cursor-pointer items-center gap-0.5 text-[10.5px] font-semibold text-blue-600 transition hover:text-blue-700 hover:underline dark:text-sky-400 dark:hover:text-sky-300"
         >
-          <span>{expanded ? 'Show less ▴' : 'Read more ▾'}</span>
+          <span>{expanded ? collapseLabel : expandLabel}</span>
         </button>
+      )}
+    </div>
+  );
+}
+
+function KeyFieldsTable({
+  rows,
+  fallbackKvRows,
+  fallbackTitle = 'Key Specifications',
+  contextEntityId,
+  resetKey,
+}: {
+  rows: StructuredFieldRow[];
+  fallbackKvRows?: Array<{ label: string; value: string }>;
+  fallbackTitle?: string;
+  contextEntityId?: string | null;
+  resetKey?: string | null;
+}) {
+  const [showAll, setShowAll] = useState(false);
+
+  useEffect(() => {
+    setShowAll(false);
+  }, [resetKey]);
+
+  if (rows.length > 0) {
+    const visibleRows = showAll ? rows : rows.slice(0, 5);
+    return (
+      <div data-inspector-fields-table="true" className="space-y-1">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+            Key Fields / Registers
+          </span>
+          <span className="font-mono text-[9.5px] tabular-nums text-slate-400 dark:text-slate-500">
+            {rows.length}
+          </span>
+        </div>
+        <div className="overflow-x-auto rounded-lg border border-slate-200/90 bg-white dark:border-slate-800 dark:bg-slate-950/65">
+          <table className="w-full border-collapse text-left text-[10.5px]">
+            <thead>
+              <tr className="border-b border-slate-200/90 bg-slate-50/90 font-mono text-[9px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-400">
+                <th className="px-2 py-1">Field</th>
+                <th className="px-2 py-1">Bits / Hex</th>
+                <th className="px-2 py-1">Rule</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+              {visibleRows.map((row) => (
+                <tr
+                  key={row.key}
+                  className="align-top transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-900/50"
+                >
+                  <td className="max-w-[96px] break-words px-2 py-1 font-mono text-[10px] font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                    <SpecRichText text={row.field} contextEntityId={contextEntityId} hoverOnly />
+                  </td>
+                  <td className="max-w-[84px] break-words px-2 py-1 font-mono text-[9.5px] tabular-nums text-blue-700 dark:text-sky-300">
+                    {row.bitsOrHex}
+                  </td>
+                  <td className="min-w-[110px] px-2 py-1 text-[10.5px] leading-snug text-slate-600 dark:text-slate-300">
+                    <SpecRichText text={row.rule} contextEntityId={contextEntityId} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {rows.length > 5 && (
+          <button
+            type="button"
+            data-inspector-fields-toggle="true"
+            aria-expanded={showAll}
+            onClick={() => setShowAll((v) => !v)}
+            className="inline-flex cursor-pointer items-center gap-0.5 text-[10.5px] font-semibold text-blue-600 transition hover:text-blue-700 hover:underline dark:text-sky-400 dark:hover:text-sky-300"
+          >
+            <span>{showAll ? 'Show top 5 ▴' : `Show all ${rows.length} fields ▾`}</span>
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  if (fallbackKvRows && fallbackKvRows.length > 0) {
+    const visibleKv = showAll ? fallbackKvRows : fallbackKvRows.slice(0, 5);
+    return (
+      <div data-inspector-fields-table="true" className="space-y-1">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+            {fallbackTitle}
+          </span>
+          <span className="font-mono text-[9.5px] tabular-nums text-slate-400 dark:text-slate-500">
+            {fallbackKvRows.length}
+          </span>
+        </div>
+        <div className="overflow-x-auto rounded-lg border border-slate-200/90 bg-white dark:border-slate-800 dark:bg-slate-950/65">
+          <table className="w-full border-collapse text-left text-[10.5px]">
+            <thead>
+              <tr className="border-b border-slate-200/90 bg-slate-50/90 font-mono text-[9px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-400">
+                <th className="px-2 py-1">Parameter</th>
+                <th className="px-2 py-1">Value</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+              {visibleKv.map((item, idx) => (
+                <tr
+                  key={`${item.label}-${idx}`}
+                  className="align-top transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-900/50"
+                >
+                  <td className="w-[38%] break-words px-2 py-1 font-mono text-[10px] font-semibold text-slate-700 dark:text-slate-300">
+                    {item.label}
+                  </td>
+                  <td className="break-words px-2 py-1 font-mono text-[10px] tabular-nums text-slate-900 dark:text-slate-100">
+                    <SpecRichText text={item.value} contextEntityId={contextEntityId} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {fallbackKvRows.length > 5 && (
+          <button
+            type="button"
+            data-inspector-fields-toggle="true"
+            aria-expanded={showAll}
+            onClick={() => setShowAll((v) => !v)}
+            className="inline-flex cursor-pointer items-center gap-0.5 text-[10.5px] font-semibold text-blue-600 transition hover:text-blue-700 hover:underline dark:text-sky-400 dark:hover:text-sky-300"
+          >
+            <span>{showAll ? 'Show top 5 ▴' : `Show all ${fallbackKvRows.length} fields ▾`}</span>
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  return null;
+}
+
+function SpecRefFooter({
+  overlays,
+  fallbackSpecs = [],
+  specCatalog,
+  activeSpecLensId,
+  sourceCitation,
+  onSelectSpecLens,
+}: {
+  overlays: SpecOverlay[];
+  fallbackSpecs?: SpecCatalogEntry[];
+  specCatalog: SpecCatalog;
+  activeSpecLensId: string | null;
+  sourceCitation?: string;
+  onSelectSpecLens: (specId: string, openTab: boolean) => void;
+}) {
+  const refBadges = useMemo(() => {
+    const out: Array<{
+      key: string;
+      label: string;
+      specEntry: SpecCatalogEntry | null;
+    }> = [];
+    const seen = new Set<string>();
+
+    for (const ov of overlays) {
+      const specEntry = resolveCatalogSpecForOverlayName(
+        ov.specName,
+        specCatalog,
+        fallbackSpecs,
+      );
+      const displaySpec = specEntry?.shortLabel || ov.specName.trim();
+      const section = ov.sectionRef?.trim() ?? '';
+      const key = `${displaySpec.toLowerCase()}::${section.toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        key,
+        label: section ? `${displaySpec} · ${section}` : displaySpec,
+        specEntry,
+      });
+    }
+
+    if (out.length === 0 && fallbackSpecs.length > 0) {
+      for (const sp of fallbackSpecs) {
+        const key = `fallback::${sp.id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({
+          key,
+          label: sp.shortLabel,
+          specEntry: sp,
+        });
+      }
+    }
+
+    return out;
+  }, [overlays, fallbackSpecs, specCatalog]);
+
+  if (refBadges.length === 0 && !sourceCitation) return null;
+
+  return (
+    <div
+      data-inspector-spec-ref="true"
+      className="space-y-1.5 border-t border-slate-200/80 pt-2 dark:border-slate-800"
+    >
+      {refBadges.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="mr-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+            Spec Ref
+          </span>
+          {refBadges.map((badge) => {
+            const sp = badge.specEntry;
+            const isActive = Boolean(sp && activeSpecLensId === sp.id);
+            const dotColor = sp?.color ?? '#0284C7';
+
+            if (sp) {
+              return (
+                <button
+                  key={badge.key}
+                  type="button"
+                  onClick={() => onSelectSpecLens(sp.id, true)}
+                  title={`${sp.fullName} — open in Spec Lens`}
+                  className={`inline-flex max-w-full cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[9.5px] transition-all hover:brightness-95 dark:hover:brightness-110 ${
+                    isActive
+                      ? 'font-bold text-slate-950 dark:text-white'
+                      : 'font-semibold text-slate-800 dark:text-slate-100'
+                  }`}
+                  style={{
+                    borderColor: isActive ? dotColor : hexToRgba(dotColor, 0.45),
+                    backgroundColor: hexToRgba(dotColor, isActive ? 0.18 : 0.09),
+                  }}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: dotColor }}
+                  />
+                  <span className="truncate">{badge.label}</span>
+                </button>
+              );
+            }
+
+            return (
+              <span
+                key={badge.key}
+                className="inline-flex max-w-full items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-0.5 font-mono text-[9.5px] font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+              >
+                <span className="truncate">{badge.label}</span>
+              </span>
+            );
+          })}
+        </div>
+      )}
+
+      {sourceCitation && (
+        <div className="flex items-center gap-1.5 font-mono text-[9.5px] text-slate-500 dark:text-slate-400">
+          <BookOpen className="h-3 w-3 shrink-0 opacity-75" />
+          <span className="min-w-0 flex-1 truncate" title={sourceCitation}>
+            {sourceCitation}
+          </span>
+          <CopyButton text={sourceCitation} />
+        </div>
       )}
     </div>
   );
@@ -671,16 +1026,16 @@ export function InspectorDrawer({
   const handleFollowPeer = useCallback(
     (entityId: string) => {
       setContextMode('entity');
+      if (onFollowPeerEntity) {
+        onFollowPeerEntity(entityId);
+        return;
+      }
       const store = useAtlasStore.getState();
-      if (store.entities.some((e) => e.id === entityId)) {
+      if (store.viewMode === 'iso' && store.entities.some((e) => e.id === entityId)) {
         store.locateEntityOnCanvas(entityId);
         return;
       }
-      if (onFollowPeerEntity) {
-        onFollowPeerEntity(entityId);
-      } else {
-        onSelectEntity(entityId);
-      }
+      onSelectEntity(entityId);
     },
     [onFollowPeerEntity, onSelectEntity],
   );
@@ -973,6 +1328,116 @@ export function InspectorDrawer({
       .filter((s): s is SpecCatalogEntry => Boolean(s));
   }, [selectedBus, specCatalog]);
 
+  // Scannable In → Out Strip peers for selectedEntity (deduplicated by peer entity, with wire-family dot)
+  const selectedEntityIoPeers = useMemo(() => {
+    const incoming: Array<{
+      entityId: string;
+      label: string;
+      fullName: string;
+      wireColor: string;
+      busLabel: string;
+    }> = [];
+    const outgoing: Array<{
+      entityId: string;
+      label: string;
+      fullName: string;
+      wireColor: string;
+      busLabel: string;
+    }> = [];
+
+    if (!entityConnections) return { incoming, outgoing };
+
+    const seenIn = new Set<string>();
+    for (const item of entityConnections.incoming) {
+      if (seenIn.has(item.remoteEntityId)) continue;
+      seenIn.add(item.remoteEntityId);
+      const wireFam = resolveWireStyleFamily(item.bus, theme);
+      incoming.push({
+        entityId: item.remoteEntityId,
+        label: item.remoteEntity.shortLabel || item.remoteEntity.name,
+        fullName: item.remoteEntity.name,
+        wireColor: wireFam.color,
+        busLabel: item.bus.interconnectType ?? item.bus.label,
+      });
+    }
+
+    const seenOut = new Set<string>();
+    for (const item of entityConnections.outgoing) {
+      if (seenOut.has(item.remoteEntityId)) continue;
+      seenOut.add(item.remoteEntityId);
+      const wireFam = resolveWireStyleFamily(item.bus, theme);
+      outgoing.push({
+        entityId: item.remoteEntityId,
+        label: item.remoteEntity.shortLabel || item.remoteEntity.name,
+        fullName: item.remoteEntity.name,
+        wireColor: wireFam.color,
+        busLabel: item.bus.interconnectType ?? item.bus.label,
+      });
+    }
+
+    return { incoming, outgoing };
+  }, [entityConnections, theme]);
+
+  // Key Fields / Registers / Bitfields for selectedEntity
+  const selectedEntityFieldRows = useMemo(() => {
+    if (!selectedEntity) return [] as StructuredFieldRow[];
+    return extractStructuredFieldRows(
+      selectedEntity.specOverlays,
+      selectedEntity.defaultStateVisual,
+    );
+  }, [selectedEntity]);
+
+  // Key Fields / Protocol table rows for selectedBus
+  const selectedBusFieldRows = useMemo(() => {
+    if (!selectedBus) return [] as StructuredFieldRow[];
+    return extractStructuredFieldRows(selectedBus.specOverlays);
+  }, [selectedBus]);
+
+  const selectedBusFallbackKvRows = useMemo(() => {
+    if (!selectedBus) return [] as Array<{ label: string; value: string }>;
+    const rows: Array<{ label: string; value: string }> = [];
+    const medMeta = getInterconnectMediumMeta(selectedBus.medium);
+    rows.push({
+      label: 'Medium',
+      value: medMeta ? medMeta.label : PLANE_META[selectedBus.plane].label,
+    });
+    if (selectedBus.bandwidth) {
+      rows.push({ label: 'Bandwidth', value: selectedBus.bandwidth });
+    }
+    if (selectedBus.lanesOrWidth) {
+      rows.push({ label: 'Width / Lanes', value: selectedBus.lanesOrWidth });
+    }
+    selectedBus.protocolLayers.forEach((layer, idx) => {
+      const layerNum = selectedBus.protocolLayers.length - idx;
+      rows.push({ label: `Layer L${layerNum}`, value: layer });
+    });
+    return rows;
+  }, [selectedBus]);
+
+  // Active Flow Step focus entity, endpoints + fallback specs
+  const currentStepFocusEntity = useMemo(
+    () => (currentStep ? entityById.get(currentStep.focusEntityId) ?? null : null),
+    [currentStep, entityById],
+  );
+
+  const currentStepFallbackSpecs = useMemo(() => {
+    if (!currentStep) return [] as SpecCatalogEntry[];
+    const specIds = specCatalog.specIdsByEntityId.get(currentStep.focusEntityId) ?? [];
+    return specIds
+      .map((sid) => specCatalog.byId.get(sid))
+      .filter((s): s is SpecCatalogEntry => Boolean(s));
+  }, [currentStep, specCatalog]);
+
+  const currentStepEndpoints = useMemo(() => {
+    if (!currentStep) return [] as BusLink[];
+    const out: BusLink[] = [];
+    for (const lid of currentStep.activeLinkIds) {
+      const bus = busById.get(lid);
+      if (bus) out.push(bus);
+    }
+    return out;
+  }, [currentStep, busById]);
+
   // Spec Lens tab derived data
   const activeSpecEntry = useMemo(
     () => (effectiveSpecLensId ? specCatalog.byId.get(effectiveSpecLensId) ?? null : null),
@@ -1124,6 +1589,20 @@ export function InspectorDrawer({
       ),
     [visualTargetEntity, activeFlow, stepIndex, paramValues, activeTriggerPath],
   );
+
+  const currentStepFieldRows = useMemo(() => {
+    if (!currentStep) return [] as StructuredFieldRow[];
+    const stepOverlays =
+      currentStep.specOverlays.length > 0
+        ? currentStep.specOverlays
+        : (currentStepFocusEntity?.specOverlays ?? []);
+    return extractStructuredFieldRows(
+      stepOverlays,
+      resolvedVisual.visual?.kind === 'BitfieldStrip'
+        ? resolvedVisual.visual
+        : currentStepFocusEntity?.defaultStateVisual,
+    );
+  }, [currentStep, currentStepFocusEntity, resolvedVisual.visual]);
 
   // Auto-group specOverlays dynamically by unique specName according to effectiveMode.
   const groupedSpecTabs = useMemo(() => {
@@ -1850,58 +2329,230 @@ export function InspectorDrawer({
                 />
               ))}
 
-            {/* Step Narrative Mode — Concise Clamped Step Explanation + Collapsed Details */}
+            {/* Step Narrative Mode — Scannable Engineering Card (Role · Endpoints · Fields · Spec Ref) */}
             {effectiveMode === 'step' && activeFlow && currentStep && (
               <div className="space-y-2.5">
-                <section className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/70">
-                  <div className="flex flex-wrap items-center justify-between gap-1.5">
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        data-inspector-step-badge="true"
-                        className="inline-flex items-center gap-1 rounded-full bg-blue-600 px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-white"
+                <section
+                  data-inspector-card="step-summary"
+                  className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/75 p-3 dark:border-slate-800 dark:bg-slate-900/75"
+                >
+                  {/* 1. Header + 1-Line Role */}
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          data-inspector-step-badge="true"
+                          className="inline-flex items-center gap-1 rounded-full bg-blue-600 px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-white"
+                        >
+                          {stepNumbering.isOnPath
+                            ? `STEP ${stepNumbering.displayNumber}/${stepNumbering.totalSteps}`
+                            : `OFF-PATH · ${stepNumbering.totalSteps}`}
+                        </span>
+                        <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                          {activeFlow.domain}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleInspectEntity(currentStep.focusEntityId)}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-cyan-500/40 bg-cyan-500/10 px-2 py-0.5 text-[10.5px] font-medium text-cyan-800 hover:bg-cyan-500/20 dark:text-cyan-300"
                       >
-                        {stepNumbering.isOnPath
-                          ? `STEP ${stepNumbering.displayNumber}/${stepNumbering.totalSteps}`
-                          : `OFF-PATH · ${stepNumbering.totalSteps}`}
-                      </span>
-                      <span className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
-                        {activeFlow.domain}
-                      </span>
+                        <Layers className="h-3 w-3" />
+                        <span>
+                          {currentStepFocusEntity?.shortLabel ?? currentStep.focusEntityId}
+                        </span>
+                      </button>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => handleInspectEntity(currentStep.focusEntityId)}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-cyan-500/40 bg-cyan-500/10 px-2 py-0.5 text-[10.5px] font-medium text-cyan-800 hover:bg-cyan-500/20 dark:text-cyan-300"
-                    >
-                      <Layers className="h-3 w-3" />
-                      <span>
-                        {entityById.get(currentStep.focusEntityId)?.shortLabel ??
-                          currentStep.focusEntityId}
-                      </span>
-                    </button>
+                    <h2 className="break-words font-display text-[13.5px] font-bold leading-snug text-slate-900 dark:text-slate-50">
+                      <SpecRichText
+                        text={currentStep.title}
+                        contextEntityId={currentStep.focusEntityId}
+                      />
+                    </h2>
+
+                    <RoleSentenceBlock
+                      text={currentStep.explanation}
+                      contextEntityId={currentStep.focusEntityId}
+                      resetKey={currentStep.id}
+                      expandLabel="Full step details ▾"
+                      collapseLabel="Hide details ▴"
+                    />
                   </div>
 
-                  <h2 className="font-display text-sm font-semibold leading-snug text-slate-900 dark:text-slate-100">
-                    <SpecRichText
-                      text={currentStep.title}
-                      contextEntityId={currentStep.focusEntityId}
-                    />
-                  </h2>
+                  {/* 2. Endpoints (From → To) */}
+                  {(currentStepEndpoints.length > 0 || currentStep.activeEntityIds.length > 0) && (
+                    <div
+                      data-inspector-io-strip="true"
+                      className="space-y-1.5 border-t border-slate-200/80 pt-2 dark:border-slate-800"
+                    >
+                      <div className="font-mono text-[9px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                        {currentStepEndpoints.length > 0 ? 'Active Hops (From → To)' : 'Active Blocks'}
+                      </div>
+                      {currentStepEndpoints.length > 0 ? (
+                        <div className="space-y-1">
+                          {currentStepEndpoints.slice(0, 3).map((bus) => {
+                            const fromEnt = entityById.get(bus.fromEntityId);
+                            const toEnt = entityById.get(bus.toEntityId);
+                            const wireFam = resolveWireStyleFamily(bus, theme);
+                            return (
+                              <div
+                                key={bus.id}
+                                className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 py-1 text-[10.5px] dark:border-slate-800 dark:bg-slate-950/65"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => handleFollowPeer(bus.fromEntityId)}
+                                  title={fromEnt?.name ?? bus.fromEntityId}
+                                  className="inline-flex min-w-0 cursor-pointer items-center gap-1 text-left font-medium text-slate-800 hover:text-blue-700 hover:underline dark:text-slate-200 dark:hover:text-sky-300"
+                                >
+                                  <span
+                                    aria-hidden="true"
+                                    className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                    style={{ backgroundColor: fromEnt?.zoneColor ?? wireFam.color }}
+                                  />
+                                  <span className="truncate">
+                                    {fromEnt?.shortLabel ?? bus.fromEntityId}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleInspectBus(bus.id)}
+                                  title={`Inspect link: ${bus.interconnectType ?? bus.label}`}
+                                  className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded px-1 py-0.2 font-mono text-[9px] font-semibold transition hover:bg-slate-100 dark:hover:bg-slate-800"
+                                  style={{ color: wireFam.color }}
+                                >
+                                  <ArrowRight className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleFollowPeer(bus.toEntityId)}
+                                  title={toEnt?.name ?? bus.toEntityId}
+                                  className="inline-flex min-w-0 cursor-pointer items-center justify-end gap-1 text-right font-medium text-slate-800 hover:text-blue-700 hover:underline dark:text-slate-200 dark:hover:text-sky-300"
+                                >
+                                  <span className="truncate">
+                                    {toEnt?.shortLabel ?? bus.toEntityId}
+                                  </span>
+                                  <span
+                                    aria-hidden="true"
+                                    className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                    style={{ backgroundColor: toEnt?.zoneColor ?? wireFam.color }}
+                                  />
+                                </button>
+                              </div>
+                            );
+                          })}
+                          {currentStepEndpoints.length > 3 && (
+                            <div className="font-mono text-[9.5px] text-slate-400 dark:text-slate-500">
+                              +{currentStepEndpoints.length - 3} more active link
+                              {currentStepEndpoints.length - 3 === 1 ? '' : 's'} below
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap gap-1">
+                          {currentStep.activeEntityIds.slice(0, 6).map((eid) => {
+                            const ent = entityById.get(eid);
+                            if (!ent) return null;
+                            return (
+                              <button
+                                key={eid}
+                                type="button"
+                                onClick={() => handleFollowPeer(eid)}
+                                className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-md border border-slate-200/90 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-700 transition hover:border-blue-400 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-blue-500 dark:hover:text-sky-300"
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                  style={{ backgroundColor: ent.zoneColor }}
+                                />
+                                <span className="truncate">{ent.shortLabel || ent.name}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
-                  <ClampedSpecText
-                    text={currentStep.explanation}
-                    contextEntityId={currentStep.focusEntityId}
-                    lines={3}
-                    threshold={145}
-                    resetKey={currentStep.id}
-                  />
+                  {/* Interactive Flow Parameters (when flow defines parameters) */}
+                  {activeFlow.parameters.length > 0 && (
+                    <div className="space-y-1.5 border-t border-slate-200/80 pt-2 dark:border-slate-800">
+                      <div className="flex items-center gap-1 font-mono text-[9px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                        <SlidersHorizontal className="h-2.5 w-2.5" />
+                        <span>Parameters</span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {activeFlow.parameters.map((param) => {
+                          const currentVal =
+                            paramValues[param.id] !== undefined
+                              ? paramValues[param.id]
+                              : param.defaultValue;
+                          if (param.type === 'boolean') {
+                            const boolVal = Boolean(currentVal);
+                            return (
+                              <div
+                                key={param.id}
+                                className="flex items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-white px-2 py-1 dark:border-slate-800 dark:bg-slate-950/60"
+                              >
+                                <span className="truncate text-[10.5px] font-medium text-slate-700 dark:text-slate-200">
+                                  {param.label}
+                                </span>
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={boolVal}
+                                  onClick={() => onParamChange(param.id, !boolVal)}
+                                  className={`shrink-0 cursor-pointer rounded-md border px-2 py-0.5 font-mono text-[9.5px] font-semibold transition ${
+                                    boolVal
+                                      ? 'border-blue-500/50 bg-blue-600 text-white'
+                                      : 'border-slate-200 bg-slate-100 text-slate-600 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                  }`}
+                                >
+                                  {boolVal ? 'ON' : 'OFF'}
+                                </button>
+                              </div>
+                            );
+                          }
+                          return (
+                            <div key={param.id} className="space-y-1">
+                              <div className="font-mono text-[9.5px] font-medium text-slate-500 dark:text-slate-400">
+                                {param.label}
+                              </div>
+                              <div className="flex flex-wrap gap-1">
+                                {(param.options ?? []).map((opt) => {
+                                  const isSelected = String(currentVal) === opt.value;
+                                  return (
+                                    <button
+                                      key={opt.value}
+                                      type="button"
+                                      aria-pressed={isSelected}
+                                      title={opt.description}
+                                      onClick={() => onParamChange(param.id, opt.value)}
+                                      className={`cursor-pointer rounded-md border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold transition ${
+                                        isSelected
+                                          ? 'border-blue-500 bg-blue-600 text-white'
+                                          : 'border-slate-200 bg-white text-slate-600 hover:border-blue-400 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                                      }`}
+                                    >
+                                      {opt.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
-                  {/* Conditional Branches (compact, actionable right below explanation) */}
+                  {/* Conditional Branches (compact, actionable right in card) */}
                   {currentStep.branches.length > 0 && (
                     <div className="space-y-1 border-t border-slate-200/80 pt-2 dark:border-slate-800">
-                      <div className="flex items-center gap-1 text-[9.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                        <GitBranch className="h-3 w-3" />
+                      <div className="flex items-center gap-1 font-mono text-[9px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                        <GitBranch className="h-2.5 w-2.5" />
                         <span>Branches</span>
                       </div>
                       <div className="flex flex-wrap gap-1">
@@ -1919,6 +2570,31 @@ export function InspectorDrawer({
                       </div>
                     </div>
                   )}
+
+                  {/* 3. Key Fields / Protocol Table */}
+                  <KeyFieldsTable
+                    rows={currentStepFieldRows}
+                    fallbackKvRows={currentStepFocusEntity?.specs}
+                    fallbackTitle="Focus Block Specs"
+                    contextEntityId={currentStep.focusEntityId}
+                    resetKey={currentStep.id}
+                  />
+
+                  {/* 4. Spec Ref Footer */}
+                  <SpecRefFooter
+                    overlays={
+                      currentStep.specOverlays.length > 0
+                        ? currentStep.specOverlays
+                        : (currentStepFocusEntity?.specOverlays ?? [])
+                    }
+                    fallbackSpecs={currentStepFallbackSpecs}
+                    specCatalog={specCatalog}
+                    activeSpecLensId={effectiveSpecLensId}
+                    sourceCitation={currentStep.sourceCitation}
+                    onSelectSpecLens={(specId, openTab) =>
+                      handleSelectSpecLens(specId, openTab)
+                    }
+                  />
                 </section>
 
                 {/* Collapsed by default: Step Links & Location */}
@@ -1926,7 +2602,7 @@ export function InspectorDrawer({
                   stepFocusLocation ||
                   currentStep.sourceCitation) && (
                   <CollapsibleSection
-                    title="Links"
+                    title="Links & Location"
                     summaryBadge={`${currentStep.activeLinkIds.length}`}
                     icon={<Cable className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />}
                     defaultOpen={false}
@@ -2064,55 +2740,183 @@ export function InspectorDrawer({
               </div>
             )}
 
-            {/* Entity Detail Mode — Calm Header + Collapsed Accordions */}
+            {/* Entity Detail Mode — 4 Scannable Micro-Blocks + Collapsed Deep Accordions */}
             {effectiveMode === 'entity' && selectedEntity && (
               <div className="space-y-2.5">
-                {/* Always Visible Top Card: Title + Level/Plane Pill + Drill In + 2-Line Clamped Summary */}
-                <section className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/70">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className="h-2.5 w-2.5 shrink-0 rounded-sm"
-                          style={{ backgroundColor: selectedEntity.zoneColor }}
-                        />
-                        <h2 className="font-display text-sm font-semibold leading-snug text-slate-900 dark:text-slate-100">
-                          {selectedEntity.name}
-                        </h2>
+                {/* Primary Engineering Card (4 Scannable Micro-Blocks) */}
+                <section
+                  data-inspector-card="entity-summary"
+                  className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/75 p-3 dark:border-slate-800 dark:bg-slate-900/75"
+                >
+                  {/* 1. Header + 1-Line Role */}
+                  <div className="space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start gap-1.5">
+                          <span
+                            aria-hidden="true"
+                            className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-sm"
+                            style={{ backgroundColor: selectedEntity.zoneColor }}
+                          />
+                          <h2 className="break-words font-display text-[13.5px] font-bold leading-snug text-slate-900 dark:text-slate-50">
+                            {selectedEntity.name}
+                          </h2>
+                        </div>
+
+                        {selectedEntityLocation && (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                            <span
+                              data-inspector-plane-kind={selectedEntityLocation.planeBadge}
+                              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-bold ${PLANE_KIND_BADGE_STYLE[selectedEntityLocation.planeBadge]}`}
+                            >
+                              <span>{selectedEntityLocation.planeBadge}</span>
+                              <span className="opacity-60">·</span>
+                              <span className="font-semibold">
+                                L{selectedEntityLocation.level} {selectedEntityLocation.planeLabel}
+                              </span>
+                            </span>
+                          </div>
+                        )}
                       </div>
 
-                      {selectedEntityLocation && (
-                        <div className="mt-1 flex flex-wrap items-center gap-1">
-                          <span
-                            data-inspector-plane-kind={selectedEntityLocation.planeBadge}
-                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-semibold ${PLANE_KIND_BADGE_STYLE[selectedEntityLocation.planeBadge]}`}
-                          >
-                            <span>L{selectedEntityLocation.level}</span>
-                            <span>·</span>
-                            <span>{selectedEntityLocation.planeLabel}</span>
-                          </span>
-                        </div>
+                      {childEntities.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => onDrillDown(selectedEntity.id)}
+                          title={`Inspect ${selectedEntity.shortLabel || selectedEntity.name} in 3D Isometric`}
+                          className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-blue-600 px-2 py-1 text-[11px] font-medium text-white shadow-sm transition-colors hover:bg-blue-700"
+                        >
+                          <ZoomIn className="h-3 w-3" />
+                          <span>Drill In</span>
+                        </button>
                       )}
                     </div>
 
-                    {childEntities.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => onDrillDown(selectedEntity.id)}
-                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-blue-600 px-2 py-1 text-[11px] font-medium text-white shadow-sm transition-colors hover:bg-blue-700"
-                      >
-                        <ZoomIn className="h-3 w-3" />
-                        <span>Drill In</span>
-                      </button>
+                    <RoleSentenceBlock
+                      text={selectedEntity.summary}
+                      contextEntityId={selectedEntity.id}
+                      resetKey={selectedEntity.id}
+                    />
+                  </div>
+
+                  {/* 2. In → Out Strip */}
+                  <div
+                    data-inspector-io-strip="true"
+                    className="space-y-1.5 border-t border-slate-200/80 pt-2 dark:border-slate-800"
+                  >
+                    <div className="flex items-center justify-between gap-1 font-mono text-[9px] font-bold uppercase tracking-wider">
+                      <span className="text-cyan-700 dark:text-cyan-300">
+                        In ({selectedEntityIoPeers.incoming.length})
+                      </span>
+                      <span className="flex min-w-0 items-center gap-1 text-slate-500 dark:text-slate-400">
+                        <ArrowRight className="h-2.5 w-2.5 shrink-0 opacity-70" />
+                        <span className="max-w-[125px] truncate rounded bg-slate-200/80 px-1.5 py-0.2 text-[9px] font-bold normal-case text-slate-800 dark:bg-slate-800 dark:text-slate-100">
+                          {selectedEntity.shortLabel || selectedEntity.name}
+                        </span>
+                        <ArrowRight className="h-2.5 w-2.5 shrink-0 opacity-70" />
+                      </span>
+                      <span className="text-orange-700 dark:text-orange-300">
+                        Out ({selectedEntityIoPeers.outgoing.length})
+                      </span>
+                    </div>
+
+                    {selectedEntityIoPeers.incoming.length === 0 &&
+                    selectedEntityIoPeers.outgoing.length === 0 ? (
+                      <div className="rounded-lg border border-dashed border-slate-200 bg-white/60 px-2 py-1.5 text-center font-mono text-[10px] text-slate-400 dark:border-slate-800 dark:bg-slate-950/40 dark:text-slate-500">
+                        No external boundary buses
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {/* In Peers (top 4) */}
+                        <div className="space-y-1 rounded-lg border border-slate-200/80 bg-white/90 p-1.5 dark:border-slate-800 dark:bg-slate-950/55">
+                          {selectedEntityIoPeers.incoming.length === 0 ? (
+                            <span className="block px-1 py-0.5 font-mono text-[9.5px] text-slate-400 dark:text-slate-500">
+                              None
+                            </span>
+                          ) : (
+                            <div className="flex flex-wrap gap-1">
+                              {selectedEntityIoPeers.incoming.slice(0, 4).map((peer) => (
+                                <button
+                                  key={`in-${peer.entityId}`}
+                                  type="button"
+                                  data-io-strip-peer={peer.entityId}
+                                  onClick={() => handleFollowPeer(peer.entityId)}
+                                  title={`In from ${peer.fullName} via ${peer.busLabel}`}
+                                  className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-md border border-slate-200/90 bg-slate-50/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 transition hover:border-cyan-500/70 hover:bg-cyan-50/70 hover:text-cyan-900 dark:border-slate-700/80 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-cyan-400/60 dark:hover:bg-cyan-950/40 dark:hover:text-cyan-200"
+                                >
+                                  <span
+                                    aria-hidden="true"
+                                    className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                    style={{ backgroundColor: peer.wireColor }}
+                                  />
+                                  <span className="truncate">{peer.label}</span>
+                                </button>
+                              ))}
+                              {selectedEntityIoPeers.incoming.length > 4 && (
+                                <span className="self-center px-0.5 font-mono text-[9px] text-slate-400 dark:text-slate-500">
+                                  +{selectedEntityIoPeers.incoming.length - 4} more
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Out Peers (top 4) */}
+                        <div className="space-y-1 rounded-lg border border-slate-200/80 bg-white/90 p-1.5 dark:border-slate-800 dark:bg-slate-950/55">
+                          {selectedEntityIoPeers.outgoing.length === 0 ? (
+                            <span className="block px-1 py-0.5 font-mono text-[9.5px] text-slate-400 dark:text-slate-500">
+                              None
+                            </span>
+                          ) : (
+                            <div className="flex flex-wrap gap-1">
+                              {selectedEntityIoPeers.outgoing.slice(0, 4).map((peer) => (
+                                <button
+                                  key={`out-${peer.entityId}`}
+                                  type="button"
+                                  data-io-strip-peer={peer.entityId}
+                                  onClick={() => handleFollowPeer(peer.entityId)}
+                                  title={`Out to ${peer.fullName} via ${peer.busLabel}`}
+                                  className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-md border border-slate-200/90 bg-slate-50/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 transition hover:border-orange-500/70 hover:bg-orange-50/70 hover:text-orange-900 dark:border-slate-700/80 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-orange-400/60 dark:hover:bg-orange-950/40 dark:hover:text-orange-200"
+                                >
+                                  <span
+                                    aria-hidden="true"
+                                    className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                    style={{ backgroundColor: peer.wireColor }}
+                                  />
+                                  <span className="truncate">{peer.label}</span>
+                                </button>
+                              ))}
+                              {selectedEntityIoPeers.outgoing.length > 4 && (
+                                <span className="self-center px-0.5 font-mono text-[9px] text-slate-400 dark:text-slate-500">
+                                  +{selectedEntityIoPeers.outgoing.length - 4} more
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
                     )}
                   </div>
 
-                  <ClampedSpecText
-                    text={selectedEntity.summary}
+                  {/* 3. Key Fields / Registers / Status Codes Table */}
+                  <KeyFieldsTable
+                    rows={selectedEntityFieldRows}
+                    fallbackKvRows={selectedEntity.specs}
+                    fallbackTitle="Key Specifications"
                     contextEntityId={selectedEntity.id}
-                    lines={2}
-                    threshold={110}
                     resetKey={selectedEntity.id}
+                  />
+
+                  {/* 4. Spec Ref Footer */}
+                  <SpecRefFooter
+                    overlays={selectedEntity.specOverlays}
+                    fallbackSpecs={selectedEntitySpecs}
+                    specCatalog={specCatalog}
+                    activeSpecLensId={effectiveSpecLensId}
+                    sourceCitation={selectedEntity.sourceCitation}
+                    onSelectSpecLens={(specId, openTab) =>
+                      handleSelectSpecLens(specId, openTab)
+                    }
                   />
                 </section>
 
@@ -2478,12 +3282,12 @@ export function InspectorDrawer({
                   </CollapsibleSection>
                 )}
 
-                {/* 2. Collapsed by default: Details & Specs */}
+                {/* 2. Collapsed by default: Deep Engineering Notes */}
                 {((selectedEntity.specs && selectedEntity.specs.length > 0) ||
                   selectedEntity.deepDetails ||
                   selectedEntity.sourceCitation) && (
                   <CollapsibleSection
-                    title="Details & Specs"
+                    title="Deep Engineering Notes"
                     summaryBadge={
                       selectedEntity.specs && selectedEntity.specs.length > 0
                         ? `${selectedEntity.specs.length} ${selectedEntity.specs.length === 1 ? 'spec' : 'specs'}`
@@ -2564,12 +3368,10 @@ export function InspectorDrawer({
                   </CollapsibleSection>
                 )}
 
-                {/* 3. Collapsed by default: Connections */}
+                {/* 3. Collapsed by default: All Connections (N) */}
                 <CollapsibleSection
-                  title="Connections"
-                  summaryBadge={`${entityConnections?.all.length ?? 0} ${
-                    (entityConnections?.all.length ?? 0) === 1 ? 'link' : 'links'
-                  }`}
+                  title={`All Connections (${entityConnections?.all.length ?? 0})`}
+                  summaryBadge={`${entityConnections?.incoming.length ?? 0} in · ${entityConnections?.outgoing.length ?? 0} out`}
                   icon={<Cable className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />}
                   defaultOpen={false}
                   resetKey={selectedEntity.id}
@@ -2974,80 +3776,123 @@ export function InspectorDrawer({
                   </section>
                 )}
 
-                <section className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/70">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <h2 className="font-display text-sm font-semibold leading-snug text-slate-900 dark:text-slate-100">
-                        {selectedBus.interconnectType ?? selectedBus.label}
-                      </h2>
-                      {selectedBus.interconnectType &&
-                        selectedBus.label !== selectedBus.interconnectType && (
-                          <p className="mt-0.5 truncate text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                            {selectedBus.label}
-                          </p>
-                        )}
+                <section
+                  data-inspector-card="bus-summary"
+                  className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/75 p-3 dark:border-slate-800 dark:bg-slate-900/75"
+                >
+                  {/* 1. Header + 1-Line Role */}
+                  <div className="space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <h2 className="break-words font-display text-[13.5px] font-bold leading-snug text-slate-900 dark:text-slate-50">
+                          {selectedBus.interconnectType ?? selectedBus.label}
+                        </h2>
+                        {selectedBus.interconnectType &&
+                          selectedBus.label !== selectedBus.interconnectType && (
+                            <p className="mt-0.5 break-words text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                              {selectedBus.label}
+                            </p>
+                          )}
+                      </div>
+
+                      <span
+                        className="shrink-0 rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-semibold"
+                        title={PLANE_META[selectedBus.plane].description}
+                        style={{
+                          borderColor: planeTint(selectedBus.plane, 45),
+                          backgroundColor: planeTint(selectedBus.plane, 10),
+                          color: planeColor(selectedBus.plane),
+                        }}
+                      >
+                        {PLANE_META[selectedBus.plane].label}
+                      </span>
                     </div>
 
-                    <span
-                      className="shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold"
-                      title={PLANE_META[selectedBus.plane].description}
-                      style={{
-                        borderColor: planeTint(selectedBus.plane, 45),
-                        backgroundColor: planeTint(selectedBus.plane, 10),
-                        color: planeColor(selectedBus.plane),
-                      }}
-                    >
-                      {PLANE_META[selectedBus.plane].label}
-                    </span>
+                    <RoleSentenceBlock
+                      text={selectedBus.summary}
+                      resetKey={selectedBus.id}
+                    />
                   </div>
 
-                  {/* From -> To Clickable Endpoint Jump Buttons */}
-                  <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5">
-                    {[
-                      { role: 'From', id: selectedBus.fromEntityId },
-                      { role: 'To', id: selectedBus.toEntityId },
-                    ].map((ep, idx) => {
-                      const ent = entityById.get(ep.id);
-                      const epLoc = getEntityLocation(graphIndex, ep.id);
-                      return (
-                        <Fragment key={`${ep.role}:${ep.id}`}>
-                          <button
-                            type="button"
-                            onClick={() => handleFollowPeer(ep.id)}
-                            title={epLoc ? `Go to ${epLoc.fullBreadcrumb}` : undefined}
-                            className="flex min-w-0 cursor-pointer flex-col gap-0.5 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-left transition-colors hover:border-blue-400 hover:bg-blue-50/40 dark:border-slate-700 dark:bg-slate-900 dark:hover:border-blue-500"
-                          >
-                            <span className="font-mono text-[8.5px] font-semibold uppercase tracking-wider text-slate-400">
-                              {ep.role} {epLoc ? `· L${epLoc.level}` : ''}
-                            </span>
-                            <span className="flex min-w-0 items-center gap-1">
-                              {ent && (
-                                <span
-                                  className="h-2 w-2 shrink-0 rounded-sm"
-                                  style={{ backgroundColor: ent.zoneColor }}
-                                />
-                              )}
-                              <span className="truncate font-display text-[11.5px] font-semibold text-blue-700 dark:text-blue-400">
-                                {ent?.shortLabel ?? ent?.name ?? ep.id}
+                  {/* 2. Endpoints (From → To) */}
+                  <div
+                    data-inspector-io-strip="true"
+                    className="space-y-1.5 border-t border-slate-200/80 pt-2 dark:border-slate-800"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                        Endpoints (From → To)
+                      </span>
+                      {(selectedBus.bandwidth || selectedBus.lanesOrWidth) && (
+                        <span className="truncate font-mono text-[9.5px] font-semibold tabular-nums text-blue-700 dark:text-sky-300">
+                          {[selectedBus.bandwidth, selectedBus.lanesOrWidth]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5">
+                      {[
+                        { role: 'From', id: selectedBus.fromEntityId },
+                        { role: 'To', id: selectedBus.toEntityId },
+                      ].map((ep, idx) => {
+                        const ent = entityById.get(ep.id);
+                        const epLoc = getEntityLocation(graphIndex, ep.id);
+                        return (
+                          <Fragment key={`${ep.role}:${ep.id}`}>
+                            <button
+                              type="button"
+                              data-io-strip-peer={ep.id}
+                              onClick={() => handleFollowPeer(ep.id)}
+                              title={epLoc ? `Go to ${epLoc.fullBreadcrumb}` : undefined}
+                              className="flex min-w-0 cursor-pointer flex-col gap-0.5 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-left transition-colors hover:border-blue-400 hover:bg-blue-50/40 dark:border-slate-700 dark:bg-slate-900 dark:hover:border-blue-500"
+                            >
+                              <span className="font-mono text-[8.5px] font-semibold uppercase tracking-wider text-slate-400">
+                                {ep.role} {epLoc ? `· L${epLoc.level}` : ''}
                               </span>
-                            </span>
-                          </button>
-                          {idx === 0 && (
-                            <ArrowRight
-                              className="h-3.5 w-3.5 shrink-0"
-                              style={{ color: planeColor(selectedBus.plane) }}
-                            />
-                          )}
-                        </Fragment>
-                      );
-                    })}
+                              <span className="flex min-w-0 items-center gap-1">
+                                {ent && (
+                                  <span
+                                    className="h-2 w-2 shrink-0 rounded-sm"
+                                    style={{ backgroundColor: ent.zoneColor }}
+                                  />
+                                )}
+                                <span className="truncate font-display text-[11.5px] font-semibold text-blue-700 dark:text-blue-400">
+                                  {ent?.shortLabel ?? ent?.name ?? ep.id}
+                                </span>
+                              </span>
+                            </button>
+                            {idx === 0 && (
+                              <ArrowRight
+                                className="h-3.5 w-3.5 shrink-0"
+                                style={{ color: planeColor(selectedBus.plane) }}
+                              />
+                            )}
+                          </Fragment>
+                        );
+                      })}
+                    </div>
                   </div>
 
-                  <ClampedSpecText
-                    text={selectedBus.summary}
-                    lines={2}
-                    threshold={110}
+                  {/* 3. Key Fields / Protocol Table */}
+                  <KeyFieldsTable
+                    rows={selectedBusFieldRows}
+                    fallbackKvRows={selectedBusFallbackKvRows}
+                    fallbackTitle="Protocol & Link Specs"
                     resetKey={selectedBus.id}
+                  />
+
+                  {/* 4. Spec Ref Footer */}
+                  <SpecRefFooter
+                    overlays={selectedBus.specOverlays}
+                    fallbackSpecs={selectedBusSpecs}
+                    specCatalog={specCatalog}
+                    activeSpecLensId={effectiveSpecLensId}
+                    sourceCitation={selectedBus.sourceCitation}
+                    onSelectSpecLens={(specId, openTab) =>
+                      handleSelectSpecLens(specId, openTab)
+                    }
                   />
                 </section>
 

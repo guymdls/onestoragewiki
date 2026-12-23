@@ -25,6 +25,7 @@ import {
   type AutoAdjustedNotice,
   type StackSelection,
 } from '../lib/stackConfigurator';
+import { resolvePipelineStageIdForEntity } from '../lib/pipelineModel';
 import {
   loadAtlasRegistry,
   validateAtlasDataset,
@@ -42,7 +43,7 @@ import {
 } from '../schema/atlas';
 
 export type PlaybackSpeed = 0.5 | 1 | 2;
-export type ViewMode = 'iso' | 'micro';
+export type ViewMode = 'pipeline' | 'iso' | 'micro';
 export type FlowViewMode = 'path' | 'map';
 export type CadViewPreset = 'isometric' | 'top-down' | 'side-stack';
 export type InspectorTab = 'io' | 'spec' | 'matrix';
@@ -146,6 +147,7 @@ function getFirstStackLayerId(
 }
 
 export interface NavSnapshot {
+  viewMode: ViewMode;
   zoomEntityId: string | null;
   layoutMode: IsoLayoutMode;
   selectedEntityId: string | null;
@@ -156,6 +158,7 @@ export interface NavSnapshot {
 const MAX_NAV_HISTORY = 30;
 
 const INITIAL_NAV_SNAPSHOT: NavSnapshot = {
+  viewMode: 'pipeline',
   zoomEntityId: null,
   layoutMode: 'auto',
   selectedEntityId: null,
@@ -165,6 +168,7 @@ const INITIAL_NAV_SNAPSHOT: NavSnapshot = {
 
 function navSnapshotsEqual(a: NavSnapshot, b: NavSnapshot): boolean {
   return (
+    a.viewMode === b.viewMode &&
     a.zoomEntityId === b.zoomEntityId &&
     a.layoutMode === b.layoutMode &&
     a.selectedEntityId === b.selectedEntityId &&
@@ -176,6 +180,7 @@ function navSnapshotsEqual(a: NavSnapshot, b: NavSnapshot): boolean {
 function pushNavSnapshot(
   state: Pick<
     AtlasState,
+    | 'viewMode'
     | 'zoomEntityId'
     | 'layoutMode'
     | 'selectedEntityId'
@@ -187,6 +192,7 @@ function pushNavSnapshot(
   nextSnap: NavSnapshot,
 ): { navHistory: NavSnapshot[]; navHistoryIndex: number } {
   const currentSnap: NavSnapshot = state.navHistory[state.navHistoryIndex] ?? {
+    viewMode: state.viewMode,
     zoomEntityId: state.zoomEntityId,
     layoutMode: state.layoutMode,
     selectedEntityId: state.selectedEntityId,
@@ -252,6 +258,7 @@ export interface AtlasState {
   activePlanes: PlaneId[];
   viewMode: ViewMode;
   theme: ThemeMode;
+  expandedPipelineStageIds: string[];
 
   explodeFactor: number;
   showSpecLayers: boolean;
@@ -332,6 +339,11 @@ export interface AtlasState {
   setViewMode: (mode: ViewMode) => void;
   toggleTheme: () => void;
   setTheme: (theme: ThemeMode) => void;
+
+  togglePipelineStage: (stageId: string) => void;
+  expandAllPipelineStages: (stageIds: string[]) => void;
+  collapseAllPipelineStages: () => void;
+  openStageInIso: (entityId: string) => void;
 
   setExplodeFactor: (factor: number) => void;
   toggleExplode: () => void;
@@ -1059,8 +1071,9 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   preFlowView: null,
 
   activePlanes: [...PlaneIdValues],
-  viewMode: 'iso',
+  viewMode: 'pipeline',
   theme: initialTheme,
+  expandedPipelineStageIds: [],
 
   explodeFactor: 0.35,
   showSpecLayers: true,
@@ -1103,6 +1116,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       const nextFlowViewMode: FlowViewMode =
         state.activeFlowId !== null ? 'map' : state.flowViewMode;
       const nextSnap: NavSnapshot = {
+        viewMode: state.viewMode,
         zoomEntityId: entityId,
         layoutMode: nextLayoutMode,
         selectedEntityId: state.selectedEntityId,
@@ -1123,6 +1137,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       const nextFlowViewMode: FlowViewMode =
         state.activeFlowId !== null ? 'map' : state.flowViewMode;
       const nextSnap: NavSnapshot = {
+        viewMode: state.viewMode,
         zoomEntityId: state.zoomEntityId,
         layoutMode: mode,
         selectedEntityId: state.selectedEntityId,
@@ -1152,6 +1167,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         const nextFlowViewMode: FlowViewMode =
           state.activeFlowId !== null ? 'map' : state.flowViewMode;
         const nextSnap: NavSnapshot = {
+          viewMode: state.viewMode,
           zoomEntityId: null,
           layoutMode: 'macro',
           selectedEntityId: highlightTopId,
@@ -1176,6 +1192,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
           const nextFlowViewMode: FlowViewMode =
             state.activeFlowId !== null ? 'map' : state.flowViewMode;
           const nextSnap: NavSnapshot = {
+            viewMode: state.viewMode,
             zoomEntityId: null,
             layoutMode: 'overview',
             selectedEntityId: state.selectedEntityId,
@@ -1200,6 +1217,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
           const nextFlowViewMode: FlowViewMode =
             state.activeFlowId !== null ? 'map' : state.flowViewMode;
           const nextSnap: NavSnapshot = {
+            viewMode: state.viewMode,
             zoomEntityId: topDomainId,
             layoutMode: 'overview',
             selectedEntityId: zoomEntityId,
@@ -1222,6 +1240,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         const nextFlowViewMode: FlowViewMode =
           state.activeFlowId !== null ? 'map' : state.flowViewMode;
         const nextSnap: NavSnapshot = {
+          viewMode: state.viewMode,
           zoomEntityId: state.zoomEntityId,
           layoutMode: 'overview',
           selectedEntityId: state.selectedEntityId,
@@ -1243,6 +1262,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       const nextFlowViewMode: FlowViewMode =
         state.activeFlowId !== null ? 'map' : state.flowViewMode;
       const nextSnap: NavSnapshot = {
+        viewMode: state.viewMode,
         zoomEntityId: state.zoomEntityId,
         layoutMode: 'detailed',
         selectedEntityId: state.selectedEntityId,
@@ -1272,6 +1292,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       const nextFlowViewMode: FlowViewMode =
         state.activeFlowId !== null ? 'map' : state.flowViewMode;
       const nextSnap: NavSnapshot = {
+        viewMode: 'iso',
         zoomEntityId: nextView.zoomEntityId,
         layoutMode: nextView.layoutMode,
         selectedEntityId: entityId,
@@ -1307,6 +1328,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
           const nextFlowViewMode: FlowViewMode =
             state.activeFlowId !== null ? 'map' : state.flowViewMode;
           const nextSnap: NavSnapshot = {
+            viewMode: state.viewMode,
             zoomEntityId: null,
             layoutMode: 'overview',
             selectedEntityId: state.selectedEntityId,
@@ -1325,6 +1347,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
           const nextFlowViewMode: FlowViewMode =
             state.activeFlowId !== null ? 'map' : state.flowViewMode;
           const nextSnap: NavSnapshot = {
+            viewMode: state.viewMode,
             zoomEntityId: null,
             layoutMode: 'auto',
             selectedEntityId: state.selectedEntityId,
@@ -1347,6 +1370,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       const nextFlowViewMode: FlowViewMode =
         state.activeFlowId !== null ? 'map' : state.flowViewMode;
       const nextSnap: NavSnapshot = {
+        viewMode: state.viewMode,
         zoomEntityId: nextZoomId,
         layoutMode: 'auto',
         selectedEntityId: zoomEntityId,
@@ -1369,6 +1393,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
     set((state) => {
       if (entityId === null) {
         const nextSnap: NavSnapshot = {
+          viewMode: state.viewMode,
           zoomEntityId: state.zoomEntityId,
           layoutMode: state.layoutMode,
           selectedEntityId: null,
@@ -1382,6 +1407,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       }
       const keepMatrix = state.inspectorTab === 'matrix';
       const nextSnap: NavSnapshot = {
+        viewMode: state.viewMode,
         zoomEntityId: state.zoomEntityId,
         layoutMode: state.layoutMode,
         selectedEntityId: entityId,
@@ -1402,6 +1428,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
     set((state) => {
       if (busId === null) {
         const nextSnap: NavSnapshot = {
+          viewMode: state.viewMode,
           zoomEntityId: state.zoomEntityId,
           layoutMode: state.layoutMode,
           selectedEntityId: state.selectedEntityId,
@@ -1415,6 +1442,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       }
       const keepMatrix = state.inspectorTab === 'matrix';
       const nextSnap: NavSnapshot = {
+        viewMode: state.viewMode,
         zoomEntityId: state.zoomEntityId,
         layoutMode: state.layoutMode,
         selectedEntityId: null,
@@ -1432,7 +1460,77 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
     }),
 
   selectFromSearch: (kind, id, suggestedZoomId) => {
-    const { entities, buses, zoomEntityId, layoutMode } = get();
+    const { entities, buses, zoomEntityId, layoutMode, viewMode } = get();
+    if (viewMode === 'pipeline') {
+      if (kind === 'entity') {
+        if (!entities.some((e) => e.id === id)) return;
+        const containingStageId = resolvePipelineStageIdForEntity(entities, id);
+        set((state) => {
+          const keepMatrix = state.inspectorTab === 'matrix';
+          const shouldExpandStage =
+            containingStageId !== null &&
+            containingStageId !== id &&
+            !state.expandedPipelineStageIds.includes(containingStageId);
+          const nextExpanded = shouldExpandStage
+            ? [...state.expandedPipelineStageIds, containingStageId]
+            : state.expandedPipelineStageIds;
+          const nextFlowViewMode: FlowViewMode =
+            state.activeFlowId !== null ? 'map' : state.flowViewMode;
+          const nextSnap: NavSnapshot = {
+            viewMode: 'pipeline',
+            zoomEntityId: state.zoomEntityId,
+            layoutMode: state.layoutMode,
+            selectedEntityId: id,
+            selectedBusId: null,
+            flowViewMode: nextFlowViewMode,
+          };
+          return {
+            viewMode: 'pipeline',
+            flowViewMode: nextFlowViewMode,
+            expandedPipelineStageIds: nextExpanded,
+            selectedEntityId: id,
+            selectedBusId: null,
+            inspectorOpen: true,
+            flowAutoFramePaused: state.activeFlowId !== null ? true : state.flowAutoFramePaused,
+            activeSpecLensId: keepMatrix ? state.activeSpecLensId : null,
+            inspectorTab: keepMatrix ? 'matrix' : 'io',
+            zoomToFocusNonce: state.zoomToFocusNonce + 1,
+            ...pushNavSnapshot(state, nextSnap),
+          };
+        });
+        return;
+      }
+
+      const bus = buses.find((b) => b.id === id);
+      if (!bus) return;
+      set((state) => {
+        const keepMatrix = state.inspectorTab === 'matrix';
+        const nextFlowViewMode: FlowViewMode =
+          state.activeFlowId !== null ? 'map' : state.flowViewMode;
+        const nextSnap: NavSnapshot = {
+          viewMode: 'pipeline',
+          zoomEntityId: state.zoomEntityId,
+          layoutMode: state.layoutMode,
+          selectedEntityId: null,
+          selectedBusId: id,
+          flowViewMode: nextFlowViewMode,
+        };
+        return {
+          viewMode: 'pipeline',
+          flowViewMode: nextFlowViewMode,
+          selectedBusId: id,
+          selectedEntityId: null,
+          inspectorOpen: true,
+          flowAutoFramePaused: state.activeFlowId !== null ? true : state.flowAutoFramePaused,
+          activeSpecLensId: keepMatrix ? state.activeSpecLensId : null,
+          inspectorTab: keepMatrix ? 'matrix' : 'io',
+          zoomToFocusNonce: state.zoomToFocusNonce + 1,
+          ...pushNavSnapshot(state, nextSnap),
+        };
+      });
+      return;
+    }
+
     if (kind === 'entity') {
       const nextView = resolveBestMapViewForEntity(entities, zoomEntityId, layoutMode, id, true);
       set((state) => {
@@ -1440,6 +1538,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         const nextFlowViewMode: FlowViewMode =
           state.activeFlowId !== null ? 'map' : state.flowViewMode;
         const nextSnap: NavSnapshot = {
+          viewMode: 'iso',
           zoomEntityId: nextView.zoomEntityId,
           layoutMode: nextView.layoutMode,
           selectedEntityId: id,
@@ -1495,6 +1594,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       const nextFlowViewMode: FlowViewMode =
         state.activeFlowId !== null ? 'map' : state.flowViewMode;
       const nextSnap: NavSnapshot = {
+        viewMode: 'iso',
         zoomEntityId: targetZoom,
         layoutMode: nextLayoutMode,
         selectedEntityId: null,
@@ -1527,6 +1627,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       const hasSelection =
         target.selectedEntityId !== null || target.selectedBusId !== null;
       return {
+        viewMode: target.viewMode,
         zoomEntityId: target.zoomEntityId,
         layoutMode: target.layoutMode,
         selectedEntityId: target.selectedEntityId,
@@ -1554,6 +1655,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       const hasSelection =
         target.selectedEntityId !== null || target.selectedBusId !== null;
       return {
+        viewMode: target.viewMode,
         zoomEntityId: target.zoomEntityId,
         layoutMode: target.layoutMode,
         selectedEntityId: target.selectedEntityId,
@@ -1643,6 +1745,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
 
     set((state) => {
       const nextSnap: NavSnapshot = {
+        viewMode: state.viewMode,
         zoomEntityId: state.zoomEntityId,
         layoutMode: state.layoutMode,
         selectedEntityId: focusId,
@@ -1675,6 +1778,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       const nextZoom = restore ? restore.zoomEntityId : state.zoomEntityId;
       const nextLayout = restore ? restore.layoutMode : state.layoutMode;
       const nextSnap: NavSnapshot = {
+        viewMode: state.viewMode,
         zoomEntityId: nextZoom,
         layoutMode: nextLayout,
         selectedEntityId: null,
@@ -1918,7 +2022,10 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
     if (mode === 'map' && flow && step && autoFocusEnabled) {
       const nextView = resolveStepFocusView(entities, buses, step, zoomEntityId, layoutMode);
       set((state) => {
+        const nextViewMode: ViewMode =
+          state.viewMode === 'micro' ? 'pipeline' : state.viewMode;
         const nextSnap: NavSnapshot = {
+          viewMode: nextViewMode,
           zoomEntityId: nextView.zoomEntityId,
           layoutMode: nextView.layoutMode,
           selectedEntityId: state.selectedEntityId,
@@ -1926,7 +2033,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
           flowViewMode: 'map',
         };
         return {
-          viewMode: 'iso',
+          viewMode: nextViewMode,
           flowViewMode: 'map',
           zoomEntityId: nextView.zoomEntityId,
           layoutMode: nextView.layoutMode,
@@ -1939,7 +2046,10 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
     }
 
     set((state) => {
+      const nextViewMode: ViewMode =
+        state.viewMode === 'micro' ? 'pipeline' : state.viewMode;
       const nextSnap: NavSnapshot = {
+        viewMode: nextViewMode,
         zoomEntityId: state.zoomEntityId,
         layoutMode: state.layoutMode,
         selectedEntityId: state.selectedEntityId,
@@ -1947,7 +2057,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         flowViewMode: mode,
       };
       return {
-        viewMode: 'iso',
+        viewMode: nextViewMode,
         flowViewMode: mode,
         flowAutoFramePaused: false,
         recenterFlowNonce: state.recenterFlowNonce + 1,
@@ -2009,6 +2119,49 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
 
   setViewMode: (mode) => set({ viewMode: mode }),
 
+  togglePipelineStage: (stageId) =>
+    set((state) => {
+      const exists = state.expandedPipelineStageIds.includes(stageId);
+      return {
+        expandedPipelineStageIds: exists
+          ? state.expandedPipelineStageIds.filter((id) => id !== stageId)
+          : [...state.expandedPipelineStageIds, stageId],
+      };
+    }),
+
+  expandAllPipelineStages: (stageIds) =>
+    set({
+      expandedPipelineStageIds: Array.from(new Set(stageIds)),
+    }),
+
+  collapseAllPipelineStages: () =>
+    set({
+      expandedPipelineStageIds: [],
+    }),
+
+  openStageInIso: (entityId) =>
+    set((state) => {
+      const nextFlowViewMode: FlowViewMode =
+        state.activeFlowId !== null ? 'map' : state.flowViewMode;
+      const nextSnap: NavSnapshot = {
+        viewMode: 'iso',
+        zoomEntityId: entityId,
+        layoutMode: 'auto',
+        selectedEntityId: state.selectedEntityId,
+        selectedBusId: null,
+        flowViewMode: nextFlowViewMode,
+      };
+      return {
+        viewMode: 'iso',
+        zoomEntityId: entityId,
+        layoutMode: 'auto',
+        selectedBusId: null,
+        flowViewMode: nextFlowViewMode,
+        flowAutoFramePaused: state.activeFlowId !== null ? true : state.flowAutoFramePaused,
+        ...pushNavSnapshot(state, nextSnap),
+      };
+    }),
+
   toggleTheme: () =>
     set((state) => {
       const next: ThemeMode = state.theme === 'light' ? 'dark' : 'light';
@@ -2039,7 +2192,9 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   setCadViewPreset: (preset) => set({ cadViewPreset: preset }),
   resetCadView: () =>
     set((state) => {
+      const nextViewMode: ViewMode = state.viewMode;
       const nextSnap: NavSnapshot = {
+        viewMode: nextViewMode,
         zoomEntityId: null,
         layoutMode: 'auto',
         selectedEntityId: null,
@@ -2049,7 +2204,8 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       return {
         zoomEntityId: null,
         layoutMode: 'auto',
-        viewMode: 'iso',
+        viewMode: nextViewMode,
+        expandedPipelineStageIds: [],
         flowViewMode: 'path',
         selectedEntityId: null,
         selectedBusId: null,
@@ -2124,6 +2280,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   clearTraceAndLens: () =>
     set((state) => {
       const nextSnap: NavSnapshot = {
+        viewMode: state.viewMode,
         zoomEntityId: state.zoomEntityId,
         layoutMode: state.layoutMode,
         selectedEntityId: null,
@@ -2161,7 +2318,10 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
     set((state) => {
       const nextDisplayMode: StackDisplayMode =
         displayMode ?? state.stackDisplayMode ?? 'hide-bypassed';
+      const nextViewMode: ViewMode =
+        state.viewMode === 'micro' ? 'micro' : 'pipeline';
       const nextSnap: NavSnapshot = {
+        viewMode: nextViewMode,
         zoomEntityId: null,
         layoutMode: 'auto',
         selectedEntityId: null,
@@ -2176,7 +2336,8 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         stackDisplayMode: nextDisplayMode,
         zoomEntityId: null,
         layoutMode: 'auto',
-        viewMode: 'iso',
+        viewMode: nextViewMode,
+        expandedPipelineStageIds: [],
         selectedEntityId: null,
         selectedBusId: null,
         inspectorOpen: state.activeFlowId !== null ? state.inspectorOpen : false,

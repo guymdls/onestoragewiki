@@ -5,13 +5,14 @@
  * Hash format (all keys optional, order-insensitive):
  *   #stack=v1.<code>&sm=dim|hide&zoom=<entityId>&sel=<entityId>&bus=<busId>
  *    &spec=<specId>&flow=<flowId>&cmp=<flowId>&trig=<triggerPath>&step=<index>
- *    &view=iso|micro&theme=light|dark
+ *    &view=pipeline|iso|micro&theme=light|dark
  *
  * Every ID is validated against the loaded registry; unknown values are
  * silently ignored so stale or hand-edited links degrade gracefully.
  * Domain-agnostic: no IDs are hardcoded here.
  */
 import type { IsoLayoutMode } from '../layout/elkIsoLayout';
+import { resolvePipelineStageIdForEntity } from './pipelineModel';
 import { buildSpecCatalog } from './specTrace';
 import {
   decodeStackSelection,
@@ -93,7 +94,7 @@ export function hasDeepLinkInHash(hash: string): boolean {
 }
 
 function isViewMode(value: unknown): value is ViewMode {
-  return value === 'iso' || value === 'micro';
+  return value === 'pipeline' || value === 'iso' || value === 'micro';
 }
 
 function isFlowViewMode(value: unknown): value is FlowViewMode {
@@ -145,7 +146,6 @@ export function parseHash(hash: string): UrlState {
 
   const view = str(KEYS.view);
   if (isFlowViewMode(view)) {
-    out.viewMode = 'iso';
     out.flowViewMode = view;
   } else if (isViewMode(view)) {
     out.viewMode = view;
@@ -200,7 +200,7 @@ export function serializeState(state: SerializableSlice): string {
     if (state.triggerPath) params.set(KEYS.trig, state.triggerPath);
     params.set(KEYS.step, String(state.stepIndex));
   }
-  if (state.viewMode !== 'iso') {
+  if (state.viewMode !== 'pipeline') {
     params.set(KEYS.view, state.viewMode);
   } else if (state.activeFlowId) {
     params.set(KEYS.view, state.flowViewMode);
@@ -255,6 +255,7 @@ export function applyUrlState(url: UrlState): void {
           stackBuilderCollapsed: false,
           stackAutoAdjustedNotices: [],
           stackPreview: null,
+          expandedPipelineStageIds: [],
         });
       } else {
         // Legacy or unrecognized stack token: stay on default hide-bypassed mode and keep setup gate open
@@ -370,8 +371,22 @@ export function applyUrlState(url: UrlState): void {
     patch.activeSpecLensId = null;
   }
 
-  const view: ViewMode = url.viewMode ?? 'iso';
+  const hasValidZoom =
+    url.zoomEntityId !== undefined && entityIds.has(url.zoomEntityId ?? '');
+  const hasIsoDeepLink = hasValidZoom || url.layoutMode !== undefined;
+  const view: ViewMode = url.viewMode ?? (hasIsoDeepLink ? 'iso' : 'pipeline');
   if (current.viewMode !== view) patch.viewMode = view;
+
+  if (view === 'pipeline' && selValid && url.selectedEntityId) {
+    const stageId = resolvePipelineStageIdForEntity(entities, url.selectedEntityId);
+    if (
+      stageId &&
+      stageId !== url.selectedEntityId &&
+      !current.expandedPipelineStageIds.includes(stageId)
+    ) {
+      patch.expandedPipelineStageIds = [...current.expandedPipelineStageIds, stageId];
+    }
+  }
 
   if (Object.keys(patch).length > 0) store.setState(patch);
 }

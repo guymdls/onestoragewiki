@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react
 import { AlertTriangle } from 'lucide-react';
 import { FlowPathCanvas } from './components/flow';
 import { IsoCanvas } from './components/iso';
+import { StackPipelineCanvas } from './components/pipeline';
 import {
   FlowPickerModal,
   GlobalSearchModal,
@@ -90,6 +91,9 @@ export function App() {
   const activePlanes = useAtlasStore((s) => s.activePlanes);
   const viewMode = useAtlasStore((s) => s.viewMode);
   const theme = useAtlasStore((s) => s.theme);
+  const expandedPipelineStageIds = useAtlasStore(
+    (s) => s.expandedPipelineStageIds,
+  );
 
   const explodeFactor = useAtlasStore((s) => s.explodeFactor);
   const showSpecLayers = useAtlasStore((s) => s.showSpecLayers);
@@ -136,6 +140,15 @@ export function App() {
   const goBack = useAtlasStore((s) => s.goBack);
   const goForward = useAtlasStore((s) => s.goForward);
   const setShowLegend = useAtlasStore((s) => s.setShowLegend);
+  const toggleLegend = useAtlasStore((s) => s.toggleLegend);
+  const togglePipelineStage = useAtlasStore((s) => s.togglePipelineStage);
+  const expandAllPipelineStages = useAtlasStore(
+    (s) => s.expandAllPipelineStages,
+  );
+  const collapseAllPipelineStages = useAtlasStore(
+    (s) => s.collapseAllPipelineStages,
+  );
+  const openStageInIso = useAtlasStore((s) => s.openStageInIso);
 
   const selectFlow = useAtlasStore((s) => s.selectFlow);
   const exitFlow = useAtlasStore((s) => s.exitFlow);
@@ -274,12 +287,20 @@ export function App() {
 
   const handleToggleSpecBar = useCallback(() => {
     const state = useAtlasStore.getState();
-    if (state.viewMode !== 'iso') {
-      state.setViewMode('iso');
+    if (state.viewMode === 'micro') {
+      state.setViewMode('pipeline');
       state.setShowSpecBar(true);
     } else {
       state.toggleSpecBar();
     }
+  }, []);
+
+  const handlePipelineBadgeClick = useCallback(() => {
+    const state = useAtlasStore.getState();
+    if (state.activeFlowId) {
+      state.exitFlow();
+    }
+    state.triggerFitAll();
   }, []);
 
   const handleToggleInspector = useCallback(() => {
@@ -320,9 +341,42 @@ export function App() {
 
   const handleGlossaryNavigateToEntity = useCallback(
     (entityId: string) => {
+      const state = useAtlasStore.getState();
+      if (state.viewMode === 'pipeline') {
+        if (state.activeFlowId && state.flowViewMode === 'path') {
+          state.setFlowViewMode('map');
+        }
+        state.selectFromSearch('entity', entityId, null);
+        return;
+      }
       locateEntityOnCanvas(entityId);
     },
     [locateEntityOnCanvas],
+  );
+
+  const handleShowEntityInMap = useCallback(
+    (entityId: string) => {
+      const state = useAtlasStore.getState();
+      if (state.viewMode === 'pipeline') {
+        state.setFlowViewMode('map');
+        state.selectFromSearch('entity', entityId, null);
+        return;
+      }
+      showEntityInMap(entityId);
+    },
+    [showEntityInMap],
+  );
+
+  const handleInspectorDrillDown = useCallback(
+    (entityId: string) => {
+      const state = useAtlasStore.getState();
+      if (state.viewMode === 'pipeline') {
+        state.openStageInIso(entityId);
+        return;
+      }
+      setZoomEntityId(entityId);
+    },
+    [setZoomEntityId],
   );
 
   const activeFlow = useMemo(
@@ -363,6 +417,13 @@ export function App() {
 
   const handleFollowPeerEntity = useCallback((entityId: string) => {
     const state = useAtlasStore.getState();
+    if (state.viewMode === 'pipeline') {
+      if (state.activeFlowId && state.flowViewMode === 'path') {
+        state.setFlowViewMode('map');
+      }
+      state.selectFromSearch('entity', entityId, null);
+      return;
+    }
     if (state.activeFlowId && state.flowViewMode === 'path') {
       state.locateEntityOnCanvas(entityId);
       return;
@@ -497,9 +558,9 @@ export function App() {
         return;
       }
 
-      // 3D Iso canvas navigation & legend shortcuts (F, 0, L)
-      if (state.viewMode === 'iso') {
-        if (e.key === 'f' || e.key === 'F') {
+      // Canvas navigation & legend shortcuts (0, L in Pipeline & Iso; F in Iso)
+      if (state.viewMode === 'iso' || state.viewMode === 'pipeline') {
+        if (state.viewMode === 'iso' && (e.key === 'f' || e.key === 'F')) {
           e.preventDefault();
           state.triggerZoomToSelection();
           return;
@@ -558,6 +619,7 @@ export function App() {
           flows={flows}
           zoomEntityId={zoomEntityId}
           onZoomChange={setZoomEntityId}
+          onPipelineBadgeClick={handlePipelineBadgeClick}
           activeFlowId={activeFlowId}
           compareFlowId={compareFlowId}
           compareEnabled={compareEnabled}
@@ -582,6 +644,10 @@ export function App() {
           stackBuilderOpen={stackBuilderOpen}
           hasStackConflicts={stackAutoAdjustedNotices.length > 0}
           onOpenStackBuilder={handleToggleStackBuilder}
+          stackDisplayMode={stackDisplayMode}
+          onSetStackDisplayMode={setStackDisplayMode}
+          showLegend={showLegend}
+          onToggleLegend={toggleLegend}
           showSpecBar={showSpecBar}
           activeSpecLensId={activeSpecLensId}
           onToggleSpecBar={handleToggleSpecBar}
@@ -589,8 +655,8 @@ export function App() {
           onToggleInspector={handleToggleInspector}
         />
 
-        {/* Spec Lens Bar (hidden by default; shown when toggled via TopBar "Specs" or active spec deep-link) */}
-        {viewMode === 'iso' &&
+        {/* Spec Lens Bar (hidden by default; shown when toggled via View menu or active spec deep-link) */}
+        {(viewMode === 'pipeline' || viewMode === 'iso') &&
           showSpecBar &&
           !stackSetupGateOpen &&
           !(activeFlow && flowViewMode === 'path') && (
@@ -639,7 +705,21 @@ export function App() {
                   backgroundSize: '24px 24px',
                 }}
               />
-            ) : viewMode === 'iso' && activeFlow && flowViewMode === 'path' ? (
+            ) : viewMode === 'micro' ? (
+              <Suspense fallback={<ViewLoading label="Loading micro view…" />}>
+                <MicroWorkspace
+                  entities={entities}
+                  selectedEntityId={selectedEntityId}
+                  activeFlow={activeFlow}
+                  stepIndex={stepIndex}
+                  activeTriggerPath={triggerPath}
+                  paramValues={paramValues}
+                  onParamChange={setParamValue}
+                  onSelectEntity={selectEntity}
+                  onSwitchToIso={() => setViewMode('iso')}
+                />
+              </Suspense>
+            ) : activeFlow && flowViewMode === 'path' ? (
               <FlowPathCanvas
                 entities={entities}
                 buses={buses}
@@ -661,11 +741,42 @@ export function App() {
                 onSetShowLegend={setShowLegend}
                 onSelectEntity={selectEntity}
                 onSelectLink={selectBus}
-                onShowInMap={showEntityInMap}
+                onShowInMap={handleShowEntityInMap}
                 onManualPanPause={handleManualPanPause}
                 onResetCadView={resetCadView}
               />
-            ) : viewMode === 'iso' ? (
+            ) : viewMode === 'pipeline' ? (
+              <StackPipelineCanvas
+                dataset={glossaryDataset}
+                stackProfile={resolvedStack}
+                stackDisplayMode={stackDisplayMode}
+                stackConfigurator={stackConfigurator}
+                stackPreview={stackPreview}
+                expandedStageIds={expandedPipelineStageIds}
+                activePlanes={activePlanes}
+                selectedEntityId={selectedEntityId}
+                selectedLinkId={selectedBusId}
+                activeFlow={activeFlow}
+                activeStep={currentStep}
+                mutatedEntityIds={mutatedEntityIds}
+                activeSpecLensId={activeSpecLensId}
+                specCatalog={specCatalog}
+                showLegend={showLegend}
+                livePacketsActive={livePacketsActive}
+                theme={theme}
+                leftPanelWidth={leftPanelWidth}
+                fitAllNonce={fitAllNonce}
+                onToggleStage={togglePipelineStage}
+                onExpandAllStages={expandAllPipelineStages}
+                onCollapseAllStages={collapseAllPipelineStages}
+                onSelectEntity={selectEntity}
+                onSelectLink={selectBus}
+                onOpenStageInIso={openStageInIso}
+                onOpenStackBuilder={openBuilder}
+                onSetShowLegend={setShowLegend}
+                onResetView={resetCadView}
+              />
+            ) : (
               <IsoCanvas
                 entities={entities}
                 buses={buses}
@@ -743,20 +854,6 @@ export function App() {
                 onSetStackDisplayMode={setStackDisplayMode}
                 onOpenSetupGate={openSetupGate}
               />
-            ) : (
-              <Suspense fallback={<ViewLoading label="Loading micro view…" />}>
-                <MicroWorkspace
-                  entities={entities}
-                  selectedEntityId={selectedEntityId}
-                  activeFlow={activeFlow}
-                  stepIndex={stepIndex}
-                  activeTriggerPath={triggerPath}
-                  paramValues={paramValues}
-                  onParamChange={setParamValue}
-                  onSelectEntity={selectEntity}
-                  onSwitchToIso={() => setViewMode('iso')}
-                />
-              </Suspense>
             )}
 
             {/* Left-Docked Live Setup Editor Panel (0px when closed; Mobile Full-Screen Sheet) */}
@@ -803,7 +900,7 @@ export function App() {
               onParamChange={setParamValue}
               onSelectEntity={selectEntity}
               onSelectBus={selectBus}
-              onDrillDown={setZoomEntityId}
+              onDrillDown={handleInspectorDrillDown}
               onJumpToStep={jumpToStep}
               onStartFlow={selectFlow}
               onOpenMicroView={() => setViewMode('micro')}
