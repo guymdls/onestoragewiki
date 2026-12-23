@@ -16,11 +16,14 @@ import {
 } from '../lib/theme';
 import {
   applyStackSelectionChange,
-  findMatchingPresetId,
-  getDefaultStackSelection,
+  clearStackLayer,
+  decodeStackSelection,
+  encodeStackSelection,
+  normalizeStackSelection,
   reconcileAndSelectOption,
   resolveActiveStackProfile,
   type AutoAdjustedNotice,
+  type StackSelection,
 } from '../lib/stackConfigurator';
 import {
   loadAtlasRegistry,
@@ -44,11 +47,29 @@ export type FlowViewMode = 'path' | 'map';
 export type CadViewPreset = 'isometric' | 'top-down' | 'side-stack';
 export type InspectorTab = 'io' | 'spec' | 'matrix';
 export type FlowContextMode = 'focus' | 'full';
+export type StackMode = 'atlas' | 'custom';
+export type CustomStackDisplayMode = 'dim-bypassed' | 'hide-bypassed';
+
+export interface StackPreviewTarget {
+  layerId: string;
+  optionId: string;
+}
+
+export interface SavedStack {
+  id: string;
+  name: string;
+  selection: StackSelection;
+  displayMode: CustomStackDisplayMode;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export type { ThemeMode };
 export type { StackDisplayMode } from '../schema/atlas';
-export type { AutoAdjustedNotice } from '../lib/stackConfigurator';
+export type { AutoAdjustedNotice, StackSelection } from '../lib/stackConfigurator';
 
 export const SETUP_DISMISSED_STORAGE_KEY = 'onestoragewiki:setupDismissed';
+export const SAVED_STACKS_STORAGE_KEY = 'onestoragewiki:savedStacks';
 
 function readSetupDismissed(): boolean {
   if (typeof window === 'undefined') return false;
@@ -66,6 +87,71 @@ function persistSetupDismissed(): void {
   } catch {
     // Ignore storage quota or private-mode restrictions
   }
+}
+
+function readSavedStacks(): SavedStack[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(SAVED_STACKS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const out: SavedStack[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      if (typeof rec.id !== 'string' || !rec.id.trim()) continue;
+      if (typeof rec.name !== 'string' || !rec.name.trim()) continue;
+      const selRaw = rec.selection;
+      const selection: StackSelection = {};
+      if (selRaw && typeof selRaw === 'object' && !Array.isArray(selRaw)) {
+        for (const [k, v] of Object.entries(selRaw as Record<string, unknown>)) {
+          if (typeof v === 'string' && v.trim()) {
+            selection[k] = v;
+          }
+        }
+      }
+      const displayMode: CustomStackDisplayMode =
+        rec.displayMode === 'hide-bypassed' ? 'hide-bypassed' : 'dim-bypassed';
+      const now = Date.now();
+      const createdAt =
+        typeof rec.createdAt === 'number' && Number.isFinite(rec.createdAt)
+          ? rec.createdAt
+          : now;
+      const updatedAt =
+        typeof rec.updatedAt === 'number' && Number.isFinite(rec.updatedAt)
+          ? rec.updatedAt
+          : createdAt;
+      out.push({
+        id: rec.id,
+        name: rec.name.trim(),
+        selection,
+        displayMode,
+        createdAt,
+        updatedAt,
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function persistSavedStacks(stacks: SavedStack[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(SAVED_STACKS_STORAGE_KEY, JSON.stringify(stacks));
+  } catch {
+    // Ignore storage quota or private-mode restrictions
+  }
+}
+
+function getFirstStackLayerId(
+  config: StackConfiguratorDefinition | null,
+): string | null {
+  if (!config || config.layers.length === 0) return null;
+  const sorted = [...config.layers].sort((a, b) => a.order - b.order);
+  return sorted[0]?.id ?? null;
 }
 
 export interface NavSnapshot {
@@ -198,12 +284,18 @@ export interface AtlasState {
   autoFocusEnabled: boolean;
 
   stackConfigurator: StackConfiguratorDefinition | null;
+  stackMode: StackMode;
   stackDisplayMode: StackDisplayMode;
-  stackSelection: Record<string, string>;
-  activeStackPresetId: string | null;
+  lastCustomDisplayMode: CustomStackDisplayMode;
+  stackSelection: StackSelection;
   stackAutoAdjustedNotices: AutoAdjustedNotice[];
-  stackModalOpen: boolean;
+  stackBuilderOpen: boolean;
+  stackBuilderCollapsed: boolean;
+  stackBuilderLayerId: string | null;
+  stackWelcomeOpen: boolean;
   hasSeenSetupPicker: boolean;
+  stackPreview: StackPreviewTarget | null;
+  savedStacks: SavedStack[];
 
   setZoomEntityId: (
     entityId: string | null,
@@ -276,17 +368,27 @@ export interface AtlasState {
   setInspectorOpen: (open: boolean) => void;
   setAutoFocusEnabled: (enabled: boolean) => void;
 
-  openStackModal: () => void;
-  closeStackModal: (markSeen?: boolean) => void;
-  applyStackPreset: (presetId: string, displayMode?: StackDisplayMode) => void;
-  previewStackPreset: (presetId: string) => void;
-  selectStackLayerOption: (
+  openBuilder: (layerId?: string) => void;
+  closeBuilder: () => void;
+  setBuilderCollapsed: (collapsed: boolean) => void;
+  setBuilderLayerId: (layerId: string) => void;
+  openWelcome: () => void;
+  dismissWelcome: () => void;
+  selectOption: (
     layerId: string,
     optionId: string,
     reconcile?: boolean,
   ) => void;
+  clearLayer: (layerId: string) => void;
+  clearAll: () => void;
+  dismissAutoAdjustedNotices: () => void;
+  setPreview: (preview: StackPreviewTarget | null) => void;
   setStackDisplayMode: (mode: StackDisplayMode) => void;
-  resetToShowAll: () => void;
+  saveStack: (name: string) => SavedStack | null;
+  loadSavedStack: (id: string) => void;
+  renameSavedStack: (id: string, name: string) => void;
+  deleteSavedStack: (id: string) => void;
+  goFullAtlas: () => void;
 }
 
 export function getDefaultParamValues(
@@ -930,13 +1032,9 @@ applyDocumentTheme(initialTheme);
 
 const initialStackConfigurator: StackConfiguratorDefinition | null =
   initialDataset.stackConfigurator ?? null;
-const initialStackSelection: Record<string, string> = initialStackConfigurator
-  ? getDefaultStackSelection(initialStackConfigurator)
-  : {};
-const initialActiveStackPresetId: string | null = initialStackConfigurator
-  ? findMatchingPresetId(initialStackConfigurator, initialStackSelection)
-  : null;
 const initialHasSeenSetupPicker = readSetupDismissed();
+const initialSavedStacks = readSavedStacks();
+const initialStackBuilderLayerId = getFirstStackLayerId(initialStackConfigurator);
 
 export const useAtlasStore = create<AtlasState>((set, get) => ({
   entities: initialDataset.entities,
@@ -995,12 +1093,18 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   autoFocusEnabled: true,
 
   stackConfigurator: initialStackConfigurator,
+  stackMode: 'atlas',
   stackDisplayMode: 'all',
-  stackSelection: initialStackSelection,
-  activeStackPresetId: initialActiveStackPresetId,
+  lastCustomDisplayMode: 'dim-bypassed',
+  stackSelection: {},
   stackAutoAdjustedNotices: [],
-  stackModalOpen: false,
+  stackBuilderOpen: false,
+  stackBuilderCollapsed: false,
+  stackBuilderLayerId: initialStackBuilderLayerId,
+  stackWelcomeOpen: false,
   hasSeenSetupPicker: initialHasSeenSetupPicker,
+  stackPreview: null,
+  savedStacks: initialSavedStacks,
 
   setZoomEntityId: (entityId, options) =>
     set((state) => {
@@ -1501,6 +1605,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       activeFlowId,
       preFlowView,
       stackConfigurator,
+      stackMode,
       stackDisplayMode,
       stackSelection,
     } = get();
@@ -1508,12 +1613,16 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
     if (!flow) return;
 
     const seededParams = getDefaultParamValues(flow);
-    if (stackDisplayMode !== 'all' && stackConfigurator) {
+    if (
+      stackMode === 'custom' &&
+      stackConfigurator &&
+      Object.keys(stackSelection).length > 0
+    ) {
       const resolvedStack = resolveActiveStackProfile(
         { entities, buses, flows, stackConfigurator },
         stackConfigurator,
         stackSelection,
-        stackDisplayMode,
+        stackDisplayMode === 'all' ? 'dim-bypassed' : stackDisplayMode,
       );
       const overrides = resolvedStack.flowParamOverrides[flow.id];
       if (overrides) {
@@ -2034,79 +2143,219 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   setInspectorOpen: (open) => set({ inspectorOpen: open }),
   setAutoFocusEnabled: (enabled) => set({ autoFocusEnabled: enabled }),
 
-  openStackModal: () =>
+  openBuilder: (layerId) => {
+    persistSetupDismissed();
+    set((state) => {
+      const config = state.stackConfigurator;
+      const validLayerId =
+        layerId && config?.layers.some((l) => l.id === layerId)
+          ? layerId
+          : state.stackBuilderLayerId &&
+              config?.layers.some((l) => l.id === state.stackBuilderLayerId)
+            ? state.stackBuilderLayerId
+            : getFirstStackLayerId(config);
+      const hasDecidedLayers = Object.keys(state.stackSelection).length > 0;
+      const resumeCustom = state.stackMode === 'atlas' && hasDecidedLayers;
+      return {
+        stackBuilderOpen: true,
+        stackBuilderCollapsed: false,
+        stackBuilderLayerId: validLayerId,
+        stackWelcomeOpen: false,
+        hasSeenSetupPicker: true,
+        searchOpen: false,
+        flowPickerOpen: false,
+        comparePickerOpen: false,
+        ...(resumeCustom
+          ? {
+              stackMode: 'custom' as const,
+              stackDisplayMode: state.lastCustomDisplayMode,
+            }
+          : {}),
+      };
+    });
+  },
+
+  closeBuilder: () =>
     set({
-      stackModalOpen: true,
+      stackBuilderOpen: false,
+      stackBuilderCollapsed: false,
+      stackPreview: null,
+    }),
+
+  setBuilderCollapsed: (collapsed) =>
+    set((state) => ({
+      stackBuilderCollapsed: collapsed,
+      stackPreview: collapsed ? null : state.stackPreview,
+    })),
+
+  setBuilderLayerId: (layerId) =>
+    set((state) => {
+      if (
+        state.stackConfigurator &&
+        !state.stackConfigurator.layers.some((l) => l.id === layerId)
+      ) {
+        return state;
+      }
+      return {
+        stackBuilderLayerId: layerId,
+        stackPreview: null,
+      };
+    }),
+
+  openWelcome: () =>
+    set({
+      stackWelcomeOpen: true,
       searchOpen: false,
       flowPickerOpen: false,
       comparePickerOpen: false,
     }),
 
-  closeStackModal: (markSeen = true) => {
-    if (markSeen) {
-      persistSetupDismissed();
-    }
-    set((state) => ({
-      stackModalOpen: false,
-      hasSeenSetupPicker: markSeen ? true : state.hasSeenSetupPicker,
-    }));
-  },
-
-  applyStackPreset: (presetId, displayMode) => {
-    const { stackConfigurator } = get();
-    if (!stackConfigurator) return;
-    const preset = stackConfigurator.presets.find((p) => p.id === presetId);
-    if (!preset) return;
-    const nextMode: StackDisplayMode = displayMode ?? preset.defaultDisplayMode;
+  dismissWelcome: () => {
     persistSetupDismissed();
     set({
-      stackSelection: { ...preset.selection },
-      activeStackPresetId: preset.id,
-      stackDisplayMode: nextMode,
-      stackAutoAdjustedNotices: [],
-      stackModalOpen: false,
+      stackWelcomeOpen: false,
       hasSeenSetupPicker: true,
     });
   },
 
-  previewStackPreset: (presetId) => {
-    const { stackConfigurator } = get();
-    if (!stackConfigurator) return;
-    const preset = stackConfigurator.presets.find((p) => p.id === presetId);
-    if (!preset) return;
-    set({
-      stackSelection: { ...preset.selection },
-      activeStackPresetId: preset.id,
-      stackAutoAdjustedNotices: [],
-    });
-  },
-
-  selectStackLayerOption: (layerId, optionId, reconcile = false) => {
-    const { stackConfigurator, stackSelection } = get();
+  selectOption: (layerId, optionId, reconcile = false) => {
+    const { stackConfigurator, stackSelection, lastCustomDisplayMode } = get();
     if (!stackConfigurator) return;
     const result = reconcile
-      ? reconcileAndSelectOption(stackConfigurator, stackSelection, layerId, optionId)
-      : applyStackSelectionChange(stackConfigurator, stackSelection, layerId, optionId);
-    set({
-      stackSelection: result.selection,
-      activeStackPresetId: result.matchedPresetId,
-      stackAutoAdjustedNotices: result.autoAdjusted,
-    });
-  },
-
-  setStackDisplayMode: (mode) => {
+      ? reconcileAndSelectOption(
+          stackConfigurator,
+          stackSelection,
+          layerId,
+          optionId,
+        )
+      : applyStackSelectionChange(
+          stackConfigurator,
+          stackSelection,
+          layerId,
+          optionId,
+        );
     persistSetupDismissed();
     set({
-      stackDisplayMode: mode,
+      stackSelection: result.selection,
+      stackAutoAdjustedNotices: result.autoAdjusted,
+      stackMode: 'custom',
+      stackDisplayMode: lastCustomDisplayMode,
+      stackPreview: null,
       hasSeenSetupPicker: true,
     });
   },
 
-  resetToShowAll: () => {
+  clearLayer: (layerId) => {
+    const { stackConfigurator, stackSelection } = get();
+    if (!stackConfigurator) return;
+    const nextSelection = clearStackLayer(
+      stackConfigurator,
+      stackSelection,
+      layerId,
+    );
+    set({
+      stackSelection: nextSelection,
+      stackAutoAdjustedNotices: [],
+      stackPreview: null,
+    });
+  },
+
+  clearAll: () =>
+    set({
+      stackSelection: {},
+      stackAutoAdjustedNotices: [],
+      stackPreview: null,
+    }),
+
+  dismissAutoAdjustedNotices: () => set({ stackAutoAdjustedNotices: [] }),
+
+  setPreview: (preview) => set({ stackPreview: preview }),
+
+  setStackDisplayMode: (mode) => {
+    if (mode === 'all') {
+      get().goFullAtlas();
+      return;
+    }
     persistSetupDismissed();
     set({
+      stackMode: 'custom',
+      stackDisplayMode: mode,
+      lastCustomDisplayMode: mode,
+      hasSeenSetupPicker: true,
+    });
+  },
+
+  saveStack: (name) => {
+    const { stackConfigurator, stackSelection, lastCustomDisplayMode, savedStacks } =
+      get();
+    const cleanedSelection = stackConfigurator
+      ? normalizeStackSelection(stackConfigurator, stackSelection)
+      : { ...stackSelection };
+    const trimmed = name.trim() || `Custom Stack ${savedStacks.length + 1}`;
+    const now = Date.now();
+    const entry: SavedStack = {
+      id: `stk-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      name: trimmed,
+      selection: cleanedSelection,
+      displayMode: lastCustomDisplayMode,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const next = [entry, ...savedStacks];
+    persistSavedStacks(next);
+    set({ savedStacks: next });
+    return entry;
+  },
+
+  loadSavedStack: (id) => {
+    const { savedStacks, stackConfigurator } = get();
+    const found = savedStacks.find((s) => s.id === id);
+    if (!found) return;
+    const safeSelection = stackConfigurator
+      ? decodeStackSelection(
+          stackConfigurator,
+          encodeStackSelection(stackConfigurator, found.selection),
+        )
+      : { ...found.selection };
+    persistSetupDismissed();
+    set({
+      stackSelection: safeSelection,
+      stackMode: 'custom',
+      stackDisplayMode: found.displayMode,
+      lastCustomDisplayMode: found.displayMode,
+      stackAutoAdjustedNotices: [],
+      stackPreview: null,
+      hasSeenSetupPicker: true,
+    });
+  },
+
+  renameSavedStack: (id, name) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const { savedStacks } = get();
+    const next = savedStacks.map((s) =>
+      s.id === id ? { ...s, name: trimmed, updatedAt: Date.now() } : s,
+    );
+    persistSavedStacks(next);
+    set({ savedStacks: next });
+  },
+
+  deleteSavedStack: (id) => {
+    const { savedStacks } = get();
+    const next = savedStacks.filter((s) => s.id !== id);
+    persistSavedStacks(next);
+    set({ savedStacks: next });
+  },
+
+  goFullAtlas: () => {
+    persistSetupDismissed();
+    set({
+      stackMode: 'atlas',
       stackDisplayMode: 'all',
-      stackModalOpen: false,
+      stackBuilderOpen: false,
+      stackBuilderCollapsed: false,
+      stackWelcomeOpen: false,
+      stackPreview: null,
       hasSeenSetupPicker: true,
     });
   },

@@ -12,8 +12,13 @@
  */
 import type { IsoLayoutMode } from '../layout/elkIsoLayout';
 import {
+  decodeStackSelection,
+  encodeStackSelection,
+} from './stackConfigurator';
+import {
   useAtlasStore,
   type AtlasState,
+  type CustomStackDisplayMode,
   type FlowViewMode,
   type StackDisplayMode,
   type ViewMode,
@@ -168,8 +173,10 @@ type SerializableSlice = Pick<
   | 'viewMode'
   | 'flowViewMode'
   | 'theme'
+  | 'stackConfigurator'
+  | 'stackMode'
   | 'stackDisplayMode'
-  | 'activeStackPresetId'
+  | 'stackSelection'
 >;
 
 export function serializeState(state: SerializableSlice): string {
@@ -193,9 +200,13 @@ export function serializeState(state: SerializableSlice): string {
   } else if (state.activeFlowId) {
     params.set(KEYS.view, state.flowViewMode);
   }
-  if (state.stackDisplayMode !== 'all') {
-    params.set(KEYS.stack, state.activeStackPresetId ?? 'custom');
-    params.set(KEYS.sm, state.stackDisplayMode === 'hide-bypassed' ? 'hide' : 'dim');
+  if (state.stackMode === 'custom' && state.stackConfigurator) {
+    const code = encodeStackSelection(state.stackConfigurator, state.stackSelection);
+    params.set(KEYS.stack, code);
+    params.set(
+      KEYS.sm,
+      state.stackDisplayMode === 'hide-bypassed' ? 'hide' : 'dim',
+    );
   }
   params.set(KEYS.theme, state.theme);
   return params.toString();
@@ -218,29 +229,39 @@ export function applyUrlState(url: UrlState): void {
   const stackConfig = store.getState().stackConfigurator;
   if (stackConfig) {
     if (url.stack !== undefined) {
-      const matchedPreset = stackConfig.presets.find((p) => p.id === url.stack);
-      if (matchedPreset) {
-        const nextMode: StackDisplayMode =
-          url.stackDisplayMode ?? matchedPreset.defaultDisplayMode;
+      const trimmedStack = url.stack.trim();
+      const decoded = decodeStackSelection(stackConfig, trimmedStack);
+      const emptyEncoded = encodeStackSelection(stackConfig, {});
+      const isValidV1Token =
+        trimmedStack.startsWith('v1.') &&
+        (Object.keys(decoded).length > 0 || trimmedStack === emptyEncoded);
+      if (isValidV1Token) {
+        const nextMode: CustomStackDisplayMode =
+          url.stackDisplayMode === 'hide-bypassed' ? 'hide-bypassed' : 'dim-bypassed';
         store.setState({
-          stackSelection: { ...matchedPreset.selection },
-          activeStackPresetId: matchedPreset.id,
+          stackMode: 'custom',
+          stackSelection: decoded,
           stackDisplayMode: nextMode,
+          lastCustomDisplayMode: nextMode,
           stackAutoAdjustedNotices: [],
+          stackPreview: null,
         });
-      } else if (url.stack === 'custom') {
-        const nextMode: StackDisplayMode =
-          url.stackDisplayMode && url.stackDisplayMode !== 'all'
-            ? url.stackDisplayMode
-            : 'dim-bypassed';
+      } else {
+        // Legacy or unrecognized stack token: degrade gracefully to Full Atlas
         store.setState({
-          stackDisplayMode: nextMode,
+          stackMode: 'atlas',
+          stackDisplayMode: 'all',
+          stackSelection: {},
+          stackAutoAdjustedNotices: [],
+          stackPreview: null,
         });
       }
-    } else if (url.stackDisplayMode !== undefined) {
-      store.setState({ stackDisplayMode: url.stackDisplayMode });
-    } else if (store.getState().stackDisplayMode !== 'all') {
-      store.setState({ stackDisplayMode: 'all' });
+    } else if (store.getState().stackMode !== 'atlas') {
+      store.setState({
+        stackMode: 'atlas',
+        stackDisplayMode: 'all',
+        stackPreview: null,
+      });
     }
   }
 

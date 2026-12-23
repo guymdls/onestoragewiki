@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, PanelRightOpen } from 'lucide-react';
 import { FlowPathCanvas } from './components/flow';
 import { IsoCanvas } from './components/iso';
@@ -7,11 +7,12 @@ import {
   GlobalSearchModal,
   InspectorDrawer,
   SpecLensBar,
+  StackBuilderPanel,
+  StackWelcome,
   StepScrubber,
   TopBar,
 } from './components/shell';
 import { SpecGlossaryProvider } from './components/shell/SpecGlossaryContext';
-import { StackSetupModal } from './components/shell/StackSetupModal';
 import { APP_NAME, HOME_HREF, HOME_LABEL } from './config/app';
 import {
   buildSpecCatalog,
@@ -21,14 +22,15 @@ import {
   resolveActiveStackProfile,
   type ResolvedStackProfile,
 } from './lib/stackConfigurator';
-import { hasDeepLinkInHash } from './lib/urlState';
+import { hasDeepLinkInHash, serializeState } from './lib/urlState';
 import { loadAtlasRegistry } from './registry/loader';
-import type { AtlasDataset, StackPresetDisplayMode } from './schema/atlas';
+import type { AtlasDataset, StackDisplayMode } from './schema/atlas';
 import {
   computeCompareHighlight,
   getMutatedEntityIdsForStep,
   getVisibleStepIndices,
   useAtlasStore,
+  type CustomStackDisplayMode,
 } from './store/atlasStore';
 
 // Heavy secondary view: loaded on demand the first time the user opens it.
@@ -109,14 +111,19 @@ export function App() {
   const inspectorOpen = useAtlasStore((s) => s.inspectorOpen);
 
   const stackConfigurator = useAtlasStore((s) => s.stackConfigurator);
+  const stackMode = useAtlasStore((s) => s.stackMode);
   const stackDisplayMode = useAtlasStore((s) => s.stackDisplayMode);
+  const lastCustomDisplayMode = useAtlasStore((s) => s.lastCustomDisplayMode);
   const stackSelection = useAtlasStore((s) => s.stackSelection);
-  const activeStackPresetId = useAtlasStore((s) => s.activeStackPresetId);
   const stackAutoAdjustedNotices = useAtlasStore(
     (s) => s.stackAutoAdjustedNotices,
   );
-  const stackModalOpen = useAtlasStore((s) => s.stackModalOpen);
-  const hasSeenSetupPicker = useAtlasStore((s) => s.hasSeenSetupPicker);
+  const stackBuilderOpen = useAtlasStore((s) => s.stackBuilderOpen);
+  const stackBuilderCollapsed = useAtlasStore((s) => s.stackBuilderCollapsed);
+  const stackBuilderLayerId = useAtlasStore((s) => s.stackBuilderLayerId);
+  const stackWelcomeOpen = useAtlasStore((s) => s.stackWelcomeOpen);
+  const stackPreview = useAtlasStore((s) => s.stackPreview);
+  const savedStacks = useAtlasStore((s) => s.savedStacks);
 
   const setZoomEntityId = useAtlasStore((s) => s.setZoomEntityId);
   const setLayoutMode = useAtlasStore((s) => s.setLayoutMode);
@@ -177,13 +184,38 @@ export function App() {
   const setComparePickerOpen = useAtlasStore((s) => s.setComparePickerOpen);
   const setInspectorOpen = useAtlasStore((s) => s.setInspectorOpen);
 
-  const openStackModal = useAtlasStore((s) => s.openStackModal);
-  const closeStackModal = useAtlasStore((s) => s.closeStackModal);
-  const applyStackPreset = useAtlasStore((s) => s.applyStackPreset);
-  const previewStackPreset = useAtlasStore((s) => s.previewStackPreset);
-  const selectStackLayerOption = useAtlasStore((s) => s.selectStackLayerOption);
+  const openBuilder = useAtlasStore((s) => s.openBuilder);
+  const closeBuilder = useAtlasStore((s) => s.closeBuilder);
+  const setBuilderCollapsed = useAtlasStore((s) => s.setBuilderCollapsed);
+  const setBuilderLayerId = useAtlasStore((s) => s.setBuilderLayerId);
+  const selectOption = useAtlasStore((s) => s.selectOption);
+  const clearLayer = useAtlasStore((s) => s.clearLayer);
+  const clearAll = useAtlasStore((s) => s.clearAll);
+  const dismissAutoAdjustedNotices = useAtlasStore(
+    (s) => s.dismissAutoAdjustedNotices,
+  );
+  const setPreview = useAtlasStore((s) => s.setPreview);
   const setStackDisplayMode = useAtlasStore((s) => s.setStackDisplayMode);
-  const resetToShowAll = useAtlasStore((s) => s.resetToShowAll);
+  const saveStack = useAtlasStore((s) => s.saveStack);
+  const loadSavedStack = useAtlasStore((s) => s.loadSavedStack);
+  const renameSavedStack = useAtlasStore((s) => s.renameSavedStack);
+  const deleteSavedStack = useAtlasStore((s) => s.deleteSavedStack);
+  const goFullAtlas = useAtlasStore((s) => s.goFullAtlas);
+
+  const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(min-width: 768px)').matches
+      : true,
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 768px)');
+    const onChange = (e: MediaQueryListEvent) => setIsDesktopViewport(e.matches);
+    setIsDesktopViewport(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   const canGoBack = navHistoryIndex > 0;
   const canGoForward = navHistoryIndex < navHistory.length - 1;
@@ -209,35 +241,74 @@ export function App() {
     [entities, buses, flows, registryGlossary, stackConfigurator],
   );
 
+  const effectiveStackDisplayMode: StackDisplayMode =
+    stackMode === 'atlas'
+      ? 'all'
+      : stackDisplayMode === 'all'
+        ? lastCustomDisplayMode
+        : stackDisplayMode;
+
   const resolvedStack = useMemo<ResolvedStackProfile | null>(() => {
     if (!stackConfigurator) return null;
     return resolveActiveStackProfile(
       glossaryDataset,
       stackConfigurator,
       stackSelection,
-      stackDisplayMode,
+      effectiveStackDisplayMode,
     );
-  }, [glossaryDataset, stackConfigurator, stackSelection, stackDisplayMode]);
+  }, [
+    glossaryDataset,
+    stackConfigurator,
+    stackSelection,
+    effectiveStackDisplayMode,
+  ]);
 
-  const activeStackLabel = useMemo<string | null>(() => {
-    if (stackDisplayMode === 'all') return null;
-    return resolvedStack?.matchedPreset?.shortName ?? 'Custom';
-  }, [stackDisplayMode, resolvedStack]);
+  const leftPanelWidth =
+    stackConfigurator && stackBuilderOpen && isDesktopViewport
+      ? stackBuilderCollapsed
+        ? 48
+        : 400
+      : 0;
 
-  const handleCloseStackModal = useCallback(() => {
-    closeStackModal(true);
-  }, [closeStackModal]);
+  const firstStackLayerId = useMemo(() => {
+    if (!stackConfigurator || stackConfigurator.layers.length === 0) return undefined;
+    return [...stackConfigurator.layers].sort((a, b) => a.order - b.order)[0]?.id;
+  }, [stackConfigurator]);
 
-  const handleApplyCustomStack = useCallback(
-    (mode: StackPresetDisplayMode) => {
-      setStackDisplayMode(mode);
-      closeStackModal(true);
+  const handleToggleStackBuilder = useCallback(() => {
+    const state = useAtlasStore.getState();
+    if (state.stackBuilderOpen && !state.stackBuilderCollapsed) {
+      state.closeBuilder();
+    } else {
+      state.openBuilder();
+    }
+  }, []);
+
+  const handleWelcomeBuildCustom = useCallback(() => {
+    openBuilder(firstStackLayerId);
+  }, [openBuilder, firstStackLayerId]);
+
+  const buildShareUrl = useCallback(
+    (stackCode: string, mode: CustomStackDisplayMode) => {
+      const state = useAtlasStore.getState();
+      const params = new URLSearchParams(
+        serializeState({
+          ...state,
+          stackMode: 'custom',
+          stackDisplayMode: mode,
+        }),
+      );
+      params.set('stack', stackCode);
+      params.set('sm', mode === 'hide-bypassed' ? 'hide' : 'dim');
+      if (typeof window === 'undefined') return `#${params.toString()}`;
+      const { origin, pathname, search } = window.location;
+      return `${origin}${pathname}${search}#${params.toString()}`;
     },
-    [setStackDisplayMode, closeStackModal],
+    [],
   );
 
-  // First-visit behavior: ask new users to pick a storage stack or explore the full atlas
-  // unless they arrived via a shared deep link or previously dismissed the picker.
+  // First-visit behavior: show lightweight welcome card (Full Atlas vs Build My Own Stack)
+  // unless visitor arrived via a shared deep link or previously dismissed it.
   useEffect(() => {
     const state = useAtlasStore.getState();
     if (!state.stackConfigurator) return;
@@ -245,7 +316,7 @@ export function App() {
     if (typeof window !== 'undefined' && hasDeepLinkInHash(window.location.hash)) {
       return;
     }
-    state.openStackModal();
+    state.openWelcome();
   }, []);
 
   const handleGlossaryNavigateToEntity = useCallback(
@@ -340,8 +411,8 @@ export function App() {
 
       if (e.key === 'Escape') {
         const state = useAtlasStore.getState();
-        if (state.stackModalOpen) {
-          state.closeStackModal(true);
+        if (state.stackWelcomeOpen) {
+          state.dismissWelcome();
           return;
         }
         if (state.searchOpen) {
@@ -354,6 +425,10 @@ export function App() {
         }
         if (state.flowPickerOpen) {
           state.setFlowPickerOpen(false);
+          return;
+        }
+        if (state.stackBuilderOpen) {
+          state.closeBuilder();
           return;
         }
         if (state.activeFlowId) {
@@ -380,7 +455,7 @@ export function App() {
 
       const state = useAtlasStore.getState();
       if (
-        state.stackModalOpen ||
+        state.stackWelcomeOpen ||
         state.searchOpen ||
         state.flowPickerOpen ||
         state.comparePickerOpen
@@ -492,9 +567,13 @@ export function App() {
         onGoBack={goBack}
         onGoForward={goForward}
         hasStackConfigurator={Boolean(stackConfigurator)}
-        stackDisplayMode={stackDisplayMode}
-        activeStackLabel={activeStackLabel}
-        onOpenStackModal={openStackModal}
+        stackMode={stackMode}
+        stackDecidedCount={resolvedStack?.decidedCount ?? 0}
+        stackTotalLayers={
+          resolvedStack?.totalLayers ?? stackConfigurator?.layers.length ?? 0
+        }
+        stackBuilderOpen={stackBuilderOpen && !stackBuilderCollapsed}
+        onOpenStackBuilder={handleToggleStackBuilder}
       />
 
       {/* Spec Lens Bar & I/O Trace Legend (below TopBar in 3D Map view; hidden in Flow Path View for clean swimlane canvas) */}
@@ -624,11 +703,15 @@ export function App() {
               onTriggerZoomToSelection={triggerZoomToSelection}
               onSetActiveSpecLensId={setActiveSpecLensId}
               onClearTraceAndLens={clearTraceAndLens}
+              stackConfigurator={stackConfigurator}
+              stackMode={stackMode}
               stackProfile={resolvedStack}
-              stackDisplayMode={stackDisplayMode}
-              onOpenStackModal={openStackModal}
+              stackDisplayMode={effectiveStackDisplayMode}
+              stackPreview={stackPreview}
+              leftPanelWidth={leftPanelWidth}
+              onOpenStackBuilder={openBuilder}
               onSetStackDisplayMode={setStackDisplayMode}
-              onResetToShowAll={resetToShowAll}
+              onGoFullAtlas={goFullAtlas}
             />
           ) : (
             <Suspense fallback={<ViewLoading label="Loading micro view…" />}>
@@ -644,6 +727,39 @@ export function App() {
                 onSwitchToIso={() => setViewMode('iso')}
               />
             </Suspense>
+          )}
+
+          {/* Left-Docked Live Custom Stack Builder Panel (Mobile Full-Screen Sheet) */}
+          {stackConfigurator && resolvedStack && (
+            <StackBuilderPanel
+              isOpen={stackBuilderOpen}
+              isCollapsed={stackBuilderCollapsed}
+              config={stackConfigurator}
+              dataset={glossaryDataset}
+              stackMode={stackMode}
+              displayMode={effectiveStackDisplayMode}
+              preferredCustomDisplayMode={lastCustomDisplayMode}
+              selection={stackSelection}
+              profile={resolvedStack}
+              activeLayerId={stackBuilderLayerId}
+              autoAdjustedNotices={stackAutoAdjustedNotices}
+              savedStacks={savedStacks}
+              onClose={closeBuilder}
+              onToggleCollapse={setBuilderCollapsed}
+              onSelectLayer={setBuilderLayerId}
+              onSelectOption={selectOption}
+              onClearLayer={clearLayer}
+              onClearAll={clearAll}
+              onDismissNotices={dismissAutoAdjustedNotices}
+              onSetPreview={setPreview}
+              onSetDisplayMode={setStackDisplayMode}
+              onSaveStack={saveStack}
+              onLoadSavedStack={loadSavedStack}
+              onRenameSavedStack={renameSavedStack}
+              onDeleteSavedStack={deleteSavedStack}
+              onGoFullAtlas={goFullAtlas}
+              buildShareUrl={buildShareUrl}
+            />
           )}
 
           {!inspectorOpen && (
@@ -692,11 +808,13 @@ export function App() {
             onHoverSpecLens={setHoverSpecLensId}
             onHoverMatrixEntity={setHoverMatrixEntityId}
             onFollowPeerEntity={handleFollowPeerEntity}
+            stackConfigurator={stackConfigurator}
+            stackMode={stackMode}
             stackProfile={resolvedStack}
-            stackDisplayMode={stackDisplayMode}
-            onOpenStackModal={openStackModal}
+            stackDisplayMode={effectiveStackDisplayMode}
+            onOpenStackBuilder={openBuilder}
             onSetStackDisplayMode={setStackDisplayMode}
-            onResetToShowAll={resetToShowAll}
+            onGoFullAtlas={goFullAtlas}
           />
         )}
       </div>
@@ -760,11 +878,10 @@ export function App() {
         activeFlowId={activeFlowId}
         mode="primary"
         recommendedFlowIds={
-          stackDisplayMode !== 'all'
+          stackMode === 'custom' && (resolvedStack?.decidedCount ?? 0) >= 1
             ? resolvedStack?.recommendedFlowIds
             : undefined
         }
-        activeStackLabel={activeStackLabel}
         onSelectFlow={(flowId) => selectFlow(flowId)}
       />
 
@@ -780,23 +897,17 @@ export function App() {
         onSelectFlow={(flowId) => setCompareFlowId(flowId)}
       />
 
-      {/* Storage Stack Configurator Modal */}
+      {/* First-Visit Welcome Choice Card (Full Atlas vs Build My Own Stack) */}
       {stackConfigurator && (
-        <StackSetupModal
-          isOpen={stackModalOpen}
-          config={stackConfigurator}
-          dataset={glossaryDataset}
-          selection={stackSelection}
-          displayMode={stackDisplayMode}
-          activePresetId={activeStackPresetId}
-          autoAdjustedNotices={stackAutoAdjustedNotices}
-          isFirstVisit={!hasSeenSetupPicker}
-          onClose={handleCloseStackModal}
-          onApplyPreset={applyStackPreset}
-          onPreviewPreset={previewStackPreset}
-          onSelectLayerOption={selectStackLayerOption}
-          onApplyCustomStack={handleApplyCustomStack}
-          onShowAll={resetToShowAll}
+        <StackWelcome
+          isOpen={stackWelcomeOpen}
+          appTitle={APP_NAME}
+          entityCount={entities.length}
+          busCount={buses.length}
+          flowCount={flows.length}
+          layerCount={stackConfigurator.layers.length}
+          onExploreFullAtlas={goFullAtlas}
+          onBuildCustomStack={handleWelcomeBuildCustom}
         />
       )}
       </div>

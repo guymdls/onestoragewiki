@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyStackSelectionChange,
-  findMatchingPresetId,
-  getDefaultStackSelection,
+  clearStackLayer,
+  decodeStackSelection,
+  encodeStackSelection,
   getOptionAvailability,
+  getOptionImpact,
+  getOptionRequirements,
   matchesConstraintClause,
+  normalizeStackSelection,
   reconcileAndSelectOption,
   resolveActiveStackProfile,
+  type StackSelection,
 } from '../src/lib/stackConfigurator';
 import { loadAtlasRegistry } from '../src/registry/loader';
 import type { AtlasDataset, StackConfiguratorDefinition } from '../src/schema/atlas';
@@ -27,7 +32,9 @@ function makeSyntheticFixture(): {
         shortTitle: 'Engine',
         layerGroup: 'host-sw',
         summary: 'Selects host submission driver path.',
-        defaultOptionId: 'eng-kernel',
+        question: 'How does the application submit I/O?',
+        whyItMatters:
+          'The submission engine decides whether requests cross kernel syscalls or bypass directly to device queues. It governs peak IOPS, latency, and OS feature compatibility.',
         options: [
           {
             id: 'eng-kernel',
@@ -78,7 +85,8 @@ function makeSyntheticFixture(): {
             },
             activatesEntityIds: ['host-userspace-pmd'],
             bypassesEntityIds: ['host-vfs', 'host-kernel-drv'],
-            bypassReason: 'User-space polled driver talks straight to controller MMIO, bypassing VFS and kernel driver.',
+            bypassReason:
+              'User-space polled driver talks straight to controller MMIO, bypassing VFS and kernel driver.',
             activatesBusIds: ['bus-pmd-ctrl'],
             bypassesBusIds: ['bus-app-vfs', 'bus-drv-ctrl', 'bus-ctrl-irq'],
             recommendedFlowIds: ['flow-b'],
@@ -112,7 +120,8 @@ function makeSyntheticFixture(): {
             },
             activatesEntityIds: ['guest-vf-drv'],
             bypassesEntityIds: ['host-vfs', 'host-kernel-drv'],
-            bypassReason: 'Guest VF driver submits directly to hardware VF queues, bypassing host VFS and kernel driver.',
+            bypassReason:
+              'Guest VF driver submits directly to hardware VF queues, bypassing host VFS and kernel driver.',
             activatesBusIds: ['bus-vf-ctrl'],
             recommendedFlowIds: ['flow-b'],
             disabledWhen: [
@@ -133,7 +142,9 @@ function makeSyntheticFixture(): {
         shortTitle: 'Environment',
         layerGroup: 'host-sw',
         summary: 'Selects host tenancy and isolation boundary.',
-        defaultOptionId: 'env-bare',
+        question: 'How is the host shared across tenants?',
+        whyItMatters:
+          'Tenancy defines the isolation boundary between workloads and hardware functions. It gates which drivers and virtualization components participate in the I/O path.',
         options: [
           {
             id: 'env-bare',
@@ -153,7 +164,8 @@ function makeSyntheticFixture(): {
             },
             activatesEntityIds: ['host-app'],
             bypassesEntityIds: ['virt-subsystem'],
-            bypassReason: 'Bare-metal deployment runs directly on host hardware without a virtualization layer.',
+            bypassReason:
+              'Bare-metal deployment runs directly on host hardware without a virtualization layer.',
             sourceCitation: 'Synthetic Spec 1.0, Section 1.1',
           },
           {
@@ -184,7 +196,9 @@ function makeSyntheticFixture(): {
         shortTitle: 'Buffering',
         layerGroup: 'host-sw',
         summary: 'Selects OS page cache vs pinned zero-copy buffers.',
-        defaultOptionId: 'buf-page-cache',
+        question: 'How are I/O data buffers managed in memory?',
+        whyItMatters:
+          'Buffer management controls whether payloads copy through kernel DRAM or stream zero-copy via pinned DMA pools. It directly affects cache behavior and latency jitter.',
         options: [
           {
             id: 'buf-page-cache',
@@ -206,7 +220,8 @@ function makeSyntheticFixture(): {
             disabledWhen: [
               {
                 when: { 'layer-compute': ['eng-userspace'] },
-                reason: 'OS Page Cache is unavailable when using a user-space kernel-bypass driver.',
+                reason:
+                  'OS Page Cache is unavailable when using a user-space kernel-bypass driver.',
                 reconcileTo: { 'layer-compute': 'eng-kernel' },
               },
               {
@@ -272,7 +287,9 @@ function makeSyntheticFixture(): {
         shortTitle: 'Media',
         layerGroup: 'ssd-media',
         summary: 'Selects media placement and power-loss protection.',
-        defaultOptionId: 'media-standard',
+        question: 'What SSD media placement and PLP hardware back this stack?',
+        whyItMatters:
+          'Media placement determines whether the SSD FTL runs device-side garbage collection or delegates sequential zones to the host. Power-loss capacitors protect volatile write buffers during sudden outages.',
         options: [
           {
             id: 'media-standard',
@@ -312,6 +329,7 @@ function makeSyntheticFixture(): {
             activatesEntityIds: ['ctrl-zns'],
             bypassesEntityIds: ['ctrl-plp'],
             bypassReason: 'This simplified media tier omits hardware PLP capacitors.',
+            recommendedFlowIds: ['flow-a'],
             flowParamOverrides: {
               'flow-a': { polling: true },
             },
@@ -325,42 +343,6 @@ function makeSyntheticFixture(): {
             sourceCitation: 'Synthetic Spec 1.0, Section 4.2',
           },
         ],
-      },
-    ],
-    presets: [
-      {
-        id: 'preset-standard',
-        name: 'Standard OS Server',
-        shortName: 'Standard OS',
-        badge: 'Baseline',
-        tagline: 'Classic kernel buffered path.',
-        workloadSummary: 'General-purpose server workloads.',
-        highlights: ['Full OS compatibility'],
-        selection: {
-          'layer-env': 'env-bare',
-          'layer-compute': 'eng-kernel',
-          'layer-cache': 'buf-page-cache',
-          'layer-media': 'media-standard',
-        },
-        recommendedFlowIds: ['flow-a'],
-        defaultDisplayMode: 'dim-bypassed',
-      },
-      {
-        id: 'preset-userspace-zoned',
-        name: 'User-Space Zoned Ultra',
-        shortName: 'User-Space ZNS',
-        badge: 'Peak IOPS',
-        tagline: 'Kernel bypass + pinned DMA + zoned placement.',
-        workloadSummary: 'Ultra-low latency storage nodes.',
-        highlights: ['Zero syscalls', 'WAF ~1.0x'],
-        selection: {
-          'layer-env': 'env-bare',
-          'layer-compute': 'eng-userspace',
-          'layer-cache': 'buf-pinned',
-          'layer-media': 'media-zoned',
-        },
-        recommendedFlowIds: ['flow-b', 'flow-a'],
-        defaultDisplayMode: 'hide-bypassed',
       },
     ],
   };
@@ -499,65 +481,68 @@ function makeSyntheticFixture(): {
 }
 
 describe('stackConfigurator pure engine', () => {
-  it('builds default stack selection in layer order and matches presets accurately', () => {
+  it('normalizes partial selections without forcing defaults and supports clearing a layer', () => {
     const { config } = makeSyntheticFixture();
-    const defaults = getDefaultStackSelection(config);
 
-    expect(Object.keys(defaults)).toEqual([
-      'layer-env',
-      'layer-compute',
-      'layer-cache',
-      'layer-media',
-    ]);
-    expect(defaults).toEqual({
+    expect(normalizeStackSelection(config, {})).toEqual({});
+
+    const partial = normalizeStackSelection(config, {
+      'layer-media': 'media-zoned',
       'layer-env': 'env-bare',
-      'layer-compute': 'eng-kernel',
-      'layer-cache': 'buf-page-cache',
-      'layer-media': 'media-standard',
+      'unknown-layer': 'foo',
+      'layer-compute': 'non-existent-option',
+    });
+    expect(Object.keys(partial)).toEqual(['layer-env', 'layer-media']);
+    expect(partial).toEqual({
+      'layer-env': 'env-bare',
+      'layer-media': 'media-zoned',
     });
 
-    expect(findMatchingPresetId(config, defaults)).toBe('preset-standard');
-    expect(
-      findMatchingPresetId(config, { ...defaults, 'layer-cache': 'buf-pinned' }),
-    ).toBeNull();
+    const cleared = clearStackLayer(config, partial, 'layer-env');
+    expect(cleared).toEqual({ 'layer-media': 'media-zoned' });
+    expect(clearStackLayer(config, cleared, 'layer-env')).toEqual(cleared);
   });
 
-  it('evaluates matchesConstraintClause with AND semantics across referenced layers', () => {
-    const selection = { a: '1', b: '2', c: '3' };
+  it('evaluates matchesConstraintClause with AND semantics and treats undecided layers as non-matching', () => {
+    const selection: StackSelection = { a: '1', b: '2' };
     expect(matchesConstraintClause(selection, { a: ['1', '9'] })).toBe(true);
     expect(matchesConstraintClause(selection, { a: ['1'], b: ['2'] })).toBe(true);
     expect(matchesConstraintClause(selection, { a: ['1'], b: ['9'] })).toBe(false);
-    expect(matchesConstraintClause(selection, { missing: ['1'] })).toBe(false);
+    // Undecided layer c never triggers a match
+    expect(matchesConstraintClause(selection, { a: ['1'], c: ['3'] })).toBe(false);
+    expect(matchesConstraintClause({}, { a: ['1'] })).toBe(false);
     expect(matchesConstraintClause(selection, {})).toBe(false);
   });
 
-  it('computes option availability, merges multi-rule reconcile patches, and resolves transitive patches', () => {
+  it('handles partial-selection availability, multi-rule reconcile patches, and transitive reconcile patches', () => {
     const { config } = makeSyntheticFixture();
-    const defaults = getDefaultStackSelection(config);
 
-    // Enabled option
-    expect(getOptionAvailability(config, defaults, 'layer-compute', 'eng-userspace')).toEqual({
-      enabled: true,
-      reasons: [],
-      primaryReason: null,
-    });
+    // When all layers are undecided, EVERY option is enabled
+    for (const layer of config.layers) {
+      for (const opt of layer.options) {
+        expect(getOptionAvailability(config, {}, layer.id, opt.id)).toEqual({
+          enabled: true,
+          reasons: [],
+          primaryReason: null,
+        });
+      }
+    }
 
-    // Directly disabled option (single rule)
-    const guestVfAvail = getOptionAvailability(config, defaults, 'layer-compute', 'eng-guest-vf');
+    // With only layer-env decided, layer-compute.eng-guest-vf is disabled
+    const envOnly: StackSelection = { 'layer-env': 'env-bare' };
+    const guestVfAvail = getOptionAvailability(config, envOnly, 'layer-compute', 'eng-guest-vf');
     expect(guestVfAvail.enabled).toBe(false);
     expect(guestVfAvail.primaryReason).toContain('VM direct-VF');
     expect(guestVfAvail.reconcilePatch).toEqual({ 'layer-env': 'env-direct-vf' });
 
     // Multi-rule disabled option (both user-space engine AND zoned media disable page-cache)
-    const userspaceZonedSel = {
-      'layer-env': 'env-bare',
+    const partialConflict: StackSelection = {
       'layer-compute': 'eng-userspace',
-      'layer-cache': 'buf-pinned',
       'layer-media': 'media-zoned',
     };
     const pageCacheAvail = getOptionAvailability(
       config,
-      userspaceZonedSel,
+      partialConflict,
       'layer-cache',
       'buf-page-cache',
     );
@@ -568,17 +553,12 @@ describe('stackConfigurator pure engine', () => {
       'layer-media': 'media-standard',
     });
 
-    // Transitive reconcile check:
-    // Suppose we are in env-direct-vf + eng-guest-vf + buf-pinned + media-zoned,
-    // and we want eng-userspace? Wait: test transitive chain:
-    // env-direct-vf -> eng-kernel disabled (reconcileTo env-bare)
-    // Now add a synthetic 3-layer transitive test!
+    // Transitive reconcile check across 3 layers
     const transitiveCfg: StackConfiguratorDefinition = {
       ...config,
-      presets: [],
       layers: [
         config.layers[1], // layer-env (order 1)
-        config.layers[0], // layer-compute (order 2): eng-userspace disabled when env-direct-vf -> reconcileTo env-bare
+        config.layers[0], // layer-compute (order 2)
         {
           id: 'layer-downstream',
           order: 3,
@@ -586,7 +566,9 @@ describe('stackConfigurator pure engine', () => {
           shortTitle: 'Down',
           layerGroup: 'host-hw',
           summary: 'Depends on eng-userspace',
-          defaultOptionId: 'down-a',
+          question: 'Which downstream acceleration mode?',
+          whyItMatters:
+            'Downstream acceleration relies on direct user-space queues. It illustrates transitive compatibility patches.',
           options: [
             {
               id: 'down-a',
@@ -626,7 +608,7 @@ describe('stackConfigurator pure engine', () => {
       ],
     };
 
-    const vfSel = {
+    const vfSel: StackSelection = {
       'layer-env': 'env-direct-vf',
       'layer-compute': 'eng-guest-vf',
       'layer-downstream': 'down-a',
@@ -638,7 +620,6 @@ describe('stackConfigurator pure engine', () => {
       'down-needs-userspace',
     );
     expect(transitiveAvail.enabled).toBe(false);
-    // Transitive resolution automatically pulls in layer-env: env-bare so eng-userspace is valid!
     expect(transitiveAvail.reconcilePatch).toEqual({
       'layer-compute': 'eng-userspace',
       'layer-env': 'env-bare',
@@ -655,59 +636,92 @@ describe('stackConfigurator pure engine', () => {
       'layer-compute': 'eng-userspace',
       'layer-downstream': 'down-needs-userspace',
     });
-    expect(reconciled.autoAdjusted.map((n) => n.layerId)).toEqual(['layer-env', 'layer-compute']);
+    expect(reconciled.autoAdjusted.map((n) => ({ id: n.layerId, action: n.action }))).toEqual([
+      { id: 'layer-env', action: 'switched' },
+      { id: 'layer-compute', action: 'switched' },
+    ]);
   });
 
-  it('auto-adjusts downstream layers to fixed-point on applyStackSelectionChange', () => {
+  it('clears conflicting downstream decided layers back to undecided on applyStackSelectionChange', () => {
     const { config } = makeSyntheticFixture();
-    const defaults = getDefaultStackSelection(config);
+    const initial: StackSelection = {
+      'layer-env': 'env-bare',
+      'layer-compute': 'eng-kernel',
+      'layer-cache': 'buf-page-cache',
+      'layer-media': 'media-standard',
+    };
 
-    // Switching compute engine to user-space disables page-cache -> auto-adjusts cache to buf-pinned!
-    const res = applyStackSelectionChange(config, defaults, 'layer-compute', 'eng-userspace');
+    // Switching compute engine to user-space disables page-cache -> CLEARS layer-cache to undecided (does NOT silently pick buf-pinned!)
+    const res = applyStackSelectionChange(config, initial, 'layer-compute', 'eng-userspace');
     expect(res.selection).toEqual({
       'layer-env': 'env-bare',
       'layer-compute': 'eng-userspace',
-      'layer-cache': 'buf-pinned',
       'layer-media': 'media-standard',
     });
+    expect(res.selection['layer-cache']).toBeUndefined();
     expect(res.autoAdjusted).toHaveLength(1);
     expect(res.autoAdjusted[0]).toMatchObject({
       layerId: 'layer-cache',
+      layerTitle: 'Buffer & Caching Mode',
       fromOptionId: 'buf-page-cache',
-      toOptionId: 'buf-pinned',
+      fromLabel: 'Buffered Page Cache',
+      action: 'cleared',
     });
-    expect(res.matchedPresetId).toBeNull();
+    expect(res.autoAdjusted[0].toOptionId).toBeUndefined();
+    expect(res.autoAdjusted[0].toLabel).toBeUndefined();
 
-    // Selecting media-zoned next completes preset-userspace-zoned
-    const res2 = applyStackSelectionChange(config, res.selection, 'layer-media', 'media-zoned');
-    expect(res2.matchedPresetId).toBe('preset-userspace-zoned');
-    expect(res2.autoAdjusted).toEqual([]);
-
-    // Switching layer-env to env-direct-vf disables eng-userspace -> auto-adjusts to eng-guest-vf
-    const res3 = applyStackSelectionChange(config, defaults, 'layer-env', 'env-direct-vf');
-    expect(res3.selection['layer-env']).toBe('env-direct-vf');
-    expect(res3.selection['layer-compute']).toBe('eng-guest-vf');
-    expect(res3.autoAdjusted.some((n) => n.layerId === 'layer-compute')).toBe(true);
+    // Switching layer-env to env-direct-vf disables eng-kernel -> CLEARS layer-compute to undecided
+    const res2 = applyStackSelectionChange(config, initial, 'layer-env', 'env-direct-vf');
+    expect(res2.selection).toEqual({
+      'layer-env': 'env-direct-vf',
+      'layer-cache': 'buf-page-cache',
+      'layer-media': 'media-standard',
+    });
+    expect(res2.autoAdjusted).toHaveLength(1);
+    expect(res2.autoAdjusted[0]).toMatchObject({
+      layerId: 'layer-compute',
+      fromOptionId: 'eng-kernel',
+      action: 'cleared',
+    });
   });
 
-  it('refuses to corrupt selection when applyStackSelectionChange targets a disabled option, and reconciles cleanly via reconcileAndSelectOption', () => {
+  it('keeps selection unchanged when targeting a disabled option directly and reconciles cleanly via reconcileAndSelectOption', () => {
     const { config } = makeSyntheticFixture();
-    const defaults = getDefaultStackSelection(config);
+    const standardSel: StackSelection = {
+      'layer-env': 'env-bare',
+      'layer-compute': 'eng-kernel',
+      'layer-cache': 'buf-page-cache',
+      'layer-media': 'media-standard',
+    };
 
     // Direct selection of disabled eng-guest-vf under env-bare is a safe no-op
-    const blocked = applyStackSelectionChange(config, defaults, 'layer-compute', 'eng-guest-vf');
-    expect(blocked.selection).toEqual(defaults);
+    const blocked = applyStackSelectionChange(config, standardSel, 'layer-compute', 'eng-guest-vf');
+    expect(blocked.selection).toEqual(standardSel);
     expect(blocked.autoAdjusted).toEqual([]);
 
     // 1-click reconcile switches env-bare -> env-direct-vf and selects eng-guest-vf
-    const reconciled = reconcileAndSelectOption(config, defaults, 'layer-compute', 'eng-guest-vf');
-    expect(reconciled.selection['layer-env']).toBe('env-direct-vf');
-    expect(reconciled.selection['layer-compute']).toBe('eng-guest-vf');
+    const reconciled = reconcileAndSelectOption(config, standardSel, 'layer-compute', 'eng-guest-vf');
+    expect(reconciled.selection).toEqual({
+      'layer-env': 'env-direct-vf',
+      'layer-compute': 'eng-guest-vf',
+      'layer-cache': 'buf-page-cache',
+      'layer-media': 'media-standard',
+    });
     expect(reconciled.autoAdjusted).toHaveLength(1);
-    expect(reconciled.autoAdjusted[0].layerId).toBe('layer-env');
+    expect(reconciled.autoAdjusted[0]).toMatchObject({
+      layerId: 'layer-env',
+      fromOptionId: 'env-bare',
+      toOptionId: 'env-direct-vf',
+      action: 'switched',
+    });
 
-    // Multi-rule reconcile: from preset-userspace-zoned, switch compatible to buf-page-cache
-    const userspaceZonedSel = config.presets[1].selection;
+    // Multi-rule reconcile: switch compatible to buf-page-cache from userspace + zoned
+    const userspaceZonedSel: StackSelection = {
+      'layer-env': 'env-bare',
+      'layer-compute': 'eng-userspace',
+      'layer-cache': 'buf-pinned',
+      'layer-media': 'media-zoned',
+    };
     const multiReconcile = reconcileAndSelectOption(
       config,
       userspaceZonedSel,
@@ -720,50 +734,108 @@ describe('stackConfigurator pure engine', () => {
       'layer-cache': 'buf-page-cache',
       'layer-media': 'media-standard',
     });
-    expect(multiReconcile.matchedPresetId).toBe('preset-standard');
-    expect(multiReconcile.autoAdjusted.map((n) => n.layerId)).toEqual([
-      'layer-compute',
-      'layer-media',
+    expect(multiReconcile.autoAdjusted.map((n) => ({ id: n.layerId, action: n.action }))).toEqual([
+      { id: 'layer-compute', action: 'switched' },
+      { id: 'layer-media', action: 'switched' },
     ]);
 
     // Disabled option with NO reconcileTo safely leaves selection unchanged
     const noReconcile = reconcileAndSelectOption(
       config,
-      defaults,
+      standardSel,
       'layer-cache',
       'buf-locked-no-reconcile',
     );
-    expect(noReconcile.selection).toEqual(defaults);
+    expect(noReconcile.selection).toEqual(standardSel);
     expect(noReconcile.autoAdjusted).toEqual([]);
   });
 
-  it('resolves active/bypassed entities, ancestor containers, descendant propagation, excluded domains, buses, scorecard, and flow overrides', () => {
+  it('keeps undecided layers neutral/visible in resolveActiveStackProfile and returns null scorecard when none decided', () => {
     const { dataset, config } = makeSyntheticFixture();
 
-    // 1. Show All mode: 100% entities and buses active, 0 bypassed
-    const allProfile = resolveActiveStackProfile(
+    // 0/4 decided in dim-bypassed mode: undecided layers' entities stay neutral/visible; only excludedEntityIds (and unmentioned siblings) bypassed
+    const emptyProfile = resolveActiveStackProfile(dataset, config, {}, 'dim-bypassed');
+    expect(emptyProfile.decidedCount).toBe(0);
+    expect(emptyProfile.totalLayers).toBe(4);
+    expect(emptyProfile.undecidedLayerIds).toEqual([
+      'layer-env',
+      'layer-compute',
+      'layer-cache',
+      'layer-media',
+    ]);
+    expect(emptyProfile.scorecard).toBeNull();
+    expect(emptyProfile.recommendedFlowIds).toEqual([]);
+    // All layer options' entities stay neutral/active
+    expect(emptyProfile.activeEntityIds.has('host-app')).toBe(true);
+    expect(emptyProfile.activeEntityIds.has('virt-subsystem')).toBe(true);
+    expect(emptyProfile.activeEntityIds.has('host-vfs')).toBe(true);
+    expect(emptyProfile.activeEntityIds.has('host-userspace-pmd')).toBe(true);
+    expect(emptyProfile.activeEntityIds.has('host-page-cache')).toBe(true);
+    expect(emptyProfile.activeEntityIds.has('host-pinned-pool')).toBe(true);
+    expect(emptyProfile.activeEntityIds.has('ctrl-plp')).toBe(true);
+    expect(emptyProfile.activeEntityIds.has('ctrl-zns')).toBe(true);
+    // Excluded domain is bypassed
+    expect(emptyProfile.bypassedEntityIds.has('alt-domain')).toBe(true);
+    expect(emptyProfile.bypassedEntityIds.has('alt-child-0')).toBe(true);
+
+    // 1/4 decided: layer-env = env-bare -> bypasses virt-subsystem + subtree, while undecided layers' entities stay active!
+    const oneLayerProfile = resolveActiveStackProfile(
       dataset,
       config,
-      config.presets[1].selection,
-      'all',
+      { 'layer-env': 'env-bare' },
+      'dim-bypassed',
     );
+    expect(oneLayerProfile.decidedCount).toBe(1);
+    expect(oneLayerProfile.undecidedLayerIds).toEqual([
+      'layer-compute',
+      'layer-cache',
+      'layer-media',
+    ]);
+    // Scorecard equals layer-env.env-bare metrics alone
+    expect(oneLayerProfile.scorecard).toEqual({
+      latency: 5,
+      iops: 5,
+      cpuEfficiency: 5,
+      isolation: 2,
+      wafEndurance: 4,
+    });
+    // Explicitly bypassed by env-bare + attributed to layer-env
+    expect(oneLayerProfile.bypassedEntityIds.has('virt-subsystem')).toBe(true);
+    expect(oneLayerProfile.bypassedEntityIds.has('guest-vf-drv')).toBe(true);
+    expect(oneLayerProfile.bypassedEntityIds.has('guest-nested-child')).toBe(true);
+    expect(oneLayerProfile.bypassLayerIdByEntityId['virt-subsystem']).toBe('layer-env');
+    expect(oneLayerProfile.bypassLayerIdByEntityId['guest-vf-drv']).toBe('layer-env');
+    // Undecided layers (compute, cache, media) stay neutral/visible!
+    expect(oneLayerProfile.activeEntityIds.has('host-vfs')).toBe(true);
+    expect(oneLayerProfile.activeEntityIds.has('host-userspace-pmd')).toBe(true);
+    expect(oneLayerProfile.activeEntityIds.has('host-page-cache')).toBe(true);
+    expect(oneLayerProfile.activeEntityIds.has('host-pinned-pool')).toBe(true);
+    expect(oneLayerProfile.activeEntityIds.has('ctrl-plp')).toBe(true);
+    expect(oneLayerProfile.activeEntityIds.has('ctrl-zns')).toBe(true);
+  });
+
+  it('resolves full-stack active/bypassed entities, ancestor containers, descendant propagation, excluded domains, buses, scorecard, and flow overrides', () => {
+    const { dataset, config } = makeSyntheticFixture();
+    const userspaceZonedSel: StackSelection = {
+      'layer-env': 'env-bare',
+      'layer-compute': 'eng-userspace',
+      'layer-cache': 'buf-pinned',
+      'layer-media': 'media-zoned',
+    };
+
+    // 1. Full Atlas ('all') mode: 100% entities and buses active, 0 bypassed
+    const allProfile = resolveActiveStackProfile(dataset, config, userspaceZonedSel, 'all');
     expect(allProfile.activeEntityCount).toBe(dataset.entities.length);
     expect(allProfile.bypassedEntityCount).toBe(0);
     expect(allProfile.activeBusCount).toBe(dataset.buses.length);
     expect(allProfile.bypassedBusCount).toBe(0);
     expect(allProfile.activeEntityIds.has('alt-domain')).toBe(true);
     expect(allProfile.activeEntityIds.has('alt-child-0')).toBe(true);
-    expect(allProfile.matchedPreset?.id).toBe('preset-userspace-zoned');
+    expect(allProfile.decidedCount).toBe(4);
+    expect(allProfile.undecidedLayerIds).toEqual([]);
 
-    // 2. Dim-bypassed mode on preset-userspace-zoned
-    const profile = resolveActiveStackProfile(
-      dataset,
-      config,
-      config.presets[1].selection,
-      'dim-bypassed',
-    );
-
-    // Exact partition invariants
+    // 2. Dim-bypassed mode on full 4-layer stack
+    const profile = resolveActiveStackProfile(dataset, config, userspaceZonedSel, 'dim-bypassed');
     expect(profile.activeEntityCount + profile.bypassedEntityCount).toBe(dataset.entities.length);
     expect(profile.activeBusCount + profile.bypassedBusCount).toBe(dataset.buses.length);
     for (const id of profile.activeEntityIds) {
@@ -788,51 +860,29 @@ describe('stackConfigurator pure engine', () => {
     expect(profile.activeEntityIds.has('host-root')).toBe(true);
     expect(profile.bypassedEntityIds.has('host-unmentioned-sibling')).toBe(true);
 
-    // Explicitly bypassed entities + their children carry exact custom bypassReason
+    // Explicitly bypassed entities + their children carry custom bypassReason & layer attribution
     expect(profile.bypassedEntityIds.has('host-vfs')).toBe(true);
     expect(profile.bypassedEntityIds.has('host-kernel-drv')).toBe(true);
     expect(profile.bypassedEntityIds.has('host-page-cache')).toBe(true);
     expect(profile.bypassReasonByEntityId['host-vfs']).toContain('bypassing VFS');
-    expect(profile.bypassedEntityIds.has('virt-subsystem')).toBe(true);
-    expect(profile.bypassedEntityIds.has('guest-vf-drv')).toBe(true);
-    expect(profile.bypassedEntityIds.has('guest-nested-child')).toBe(true);
-    expect(profile.bypassedEntityIds.has('ctrl-plp')).toBe(true);
-    expect(profile.bypassReasonByEntityId['ctrl-plp']).toContain('PLP');
+    expect(profile.bypassLayerIdByEntityId['host-vfs']).toBe('layer-compute');
+    expect(profile.bypassLayerIdByEntityId['ctrl-plp']).toBe('layer-media');
 
-    // Active path nodes
-    expect(profile.activeEntityIds.has('host-userspace-pmd')).toBe(true);
-    expect(profile.activeEntityIds.has('host-pinned-pool')).toBe(true);
-    expect(profile.activeEntityIds.has('ctrl-zns')).toBe(true);
-
-    // Excluded domain + subtree cleanly bypassed
+    // Excluded domain + subtree cleanly bypassed (no layer attribution)
     expect(profile.bypassedEntityIds.has('alt-domain')).toBe(true);
     expect(profile.bypassedEntityIds.has('alt-child-0')).toBe(true);
-    expect(profile.bypassReasonByEntityId['alt-domain']).toContain('Show All');
+    expect(profile.bypassLayerIdByEntityId['alt-domain']).toBeUndefined();
 
     // Bus routing: active endpoints + bypassesBusIds strict override
     expect(profile.activeBusIds.has('bus-pmd-ctrl')).toBe(true);
     expect(profile.activeBusIds.has('bus-ctrl-media')).toBe(true);
-    // bus-ctrl-irq connects two active entities (ctrl-core -> host-cpu) BUT is in bypassesBusIds!
     expect(profile.bypassedBusIds.has('bus-ctrl-irq')).toBe(true);
     expect(profile.bypassedBusIds.has('bus-app-vfs')).toBe(true);
     expect(profile.bypassedBusIds.has('bus-drv-ctrl')).toBe(true);
     expect(profile.bypassedBusIds.has('bus-vf-ctrl')).toBe(true);
     expect(profile.bypassedBusIds.has('bus-alt-link')).toBe(true);
 
-    // Every active bus has both endpoints active (safe for hide-bypassed graph pruning)
-    const busById = new Map(dataset.buses.map((b) => [b.id, b]));
-    for (const busId of profile.activeBusIds) {
-      const bus = busById.get(busId)!;
-      expect(profile.activeEntityIds.has(bus.fromEntityId)).toBe(true);
-      expect(profile.activeEntityIds.has(bus.toEntityId)).toBe(true);
-    }
-
-    // Scorecard averages across 4 selected options:
-    // latency: (5+5+5+4)/4 = 4.75 -> 4.8
-    // iops: (5+5+5+5)/4 = 5.0
-    // cpuEfficiency: (5+2+4+4)/4 = 3.75 -> 3.8
-    // isolation: (2+3+4+4)/4 = 3.25 -> 3.3
-    // wafEndurance: (4+4+4+5)/4 = 4.25 -> 4.3
+    // Scorecard averages across 4 selected options
     expect(profile.scorecard).toEqual({
       latency: 4.8,
       iops: 5,
@@ -841,30 +891,212 @@ describe('stackConfigurator pure engine', () => {
       wafEndurance: 4.3,
     });
 
-    // Recommended flows prioritize matchedPreset order and deduplicate
+    // Per-option recommended flows deduplicated in layer order
     expect(profile.recommendedFlowIds).toEqual(['flow-b', 'flow-a']);
 
     // Flow parameter overrides merge cleanly across layers in order
     expect(profile.flowParamOverrides).toEqual({
       'flow-a': { mode: 'fast', polling: true },
     });
+  });
 
-    // Selected options sorted by layer.order (1..4)
-    expect(profile.selectedOptions.map((s) => s.layer.id)).toEqual([
-      'layer-env',
+  it('computes accurate option impact diffs including added/bypassed entities, buses, newly disabled options, and cleared decisions', () => {
+    const { dataset, config } = makeSyntheticFixture();
+
+    // 1. From empty selection {}, hovering env-bare bypasses virt-subsystem subtree & disables eng-guest-vf + buf-locked-no-reconcile
+    const impactFromEmpty = getOptionImpact(dataset, config, {}, 'layer-env', 'env-bare');
+    expect(impactFromEmpty.addsEntityIds).toEqual([]);
+    expect(impactFromEmpty.bypassesEntityIds).toEqual(
+      expect.arrayContaining(['virt-subsystem', 'guest-vf-drv', 'guest-nested-child']),
+    );
+    expect(impactFromEmpty.bypassesBusIds).toContain('bus-vf-ctrl');
+    expect(impactFromEmpty.disablesOptions.map((d) => `${d.layerId}.${d.optionId}`)).toEqual(
+      expect.arrayContaining(['layer-compute.eng-guest-vf', 'layer-cache.buf-locked-no-reconcile']),
+    );
+    expect(impactFromEmpty.clearsDecided).toEqual([]);
+
+    // 2. From kernel + page-cache, hovering eng-userspace adds host-userspace-pmd, bypasses host-vfs/host-kernel-drv,
+    //    bypasses bus-ctrl-irq, and CLEARS decided layer-cache (buf-page-cache)
+    const kernelSel: StackSelection = {
+      'layer-env': 'env-bare',
+      'layer-compute': 'eng-kernel',
+      'layer-cache': 'buf-page-cache',
+    };
+    const userspaceImpact = getOptionImpact(
+      dataset,
+      config,
+      kernelSel,
       'layer-compute',
-      'layer-cache',
-      'layer-media',
+      'eng-userspace',
+    );
+    expect(userspaceImpact.addsEntityIds).toContain('host-userspace-pmd');
+    expect(userspaceImpact.addsEntityIds).toContain('host-pinned-pool'); // layer-cache cleared -> pinned pool becomes neutral/visible again
+    expect(userspaceImpact.bypassesEntityIds).toEqual(
+      expect.arrayContaining(['host-vfs', 'host-page-cache', 'host-kernel-drv']),
+    );
+    expect(userspaceImpact.addsBusIds).toContain('bus-pmd-ctrl');
+    expect(userspaceImpact.bypassesBusIds).toEqual(
+      expect.arrayContaining(['bus-app-vfs', 'bus-drv-ctrl', 'bus-ctrl-irq']),
+    );
+    expect(userspaceImpact.disablesOptions.map((d) => `${d.layerId}.${d.optionId}`)).toContain(
+      'layer-cache.buf-page-cache',
+    );
+    expect(userspaceImpact.clearsDecided).toEqual([
+      expect.objectContaining({
+        layerId: 'layer-cache',
+        layerTitle: 'Buffer & Caching Mode',
+        optionId: 'buf-page-cache',
+        label: 'Buffered Page Cache',
+      }),
     ]);
+
+    // 3. Hovering already-selected option returns an empty diff
+    const sameImpact = getOptionImpact(dataset, config, kernelSel, 'layer-compute', 'eng-kernel');
+    expect(sameImpact).toEqual({
+      addsEntityIds: [],
+      bypassesEntityIds: [],
+      addsBusIds: [],
+      bypassesBusIds: [],
+      disablesOptions: [],
+      clearsDecided: [],
+    });
+
+    // 4. Hovering disabled option WITH reconcileTo previews reconciled diff
+    //    (buf-page-cache stays selected here so host-vfs remains promoted as host-page-cache's parent,
+    //     while host-app and host-kernel-drv are bypassed)
+    const disabledImpact = getOptionImpact(
+      dataset,
+      config,
+      kernelSel,
+      'layer-compute',
+      'eng-guest-vf',
+    );
+    expect(disabledImpact.addsEntityIds).toEqual(
+      expect.arrayContaining(['virt-subsystem', 'guest-vf-drv']),
+    );
+    expect(disabledImpact.bypassesEntityIds).toEqual(
+      expect.arrayContaining(['host-app', 'host-kernel-drv']),
+    );
+
+    // When buf-pinned is selected instead, reconciling to eng-guest-vf bypasses host-vfs too
+    const pinnedKernelSel: StackSelection = {
+      'layer-env': 'env-bare',
+      'layer-compute': 'eng-kernel',
+      'layer-cache': 'buf-pinned',
+    };
+    const disabledPinnedImpact = getOptionImpact(
+      dataset,
+      config,
+      pinnedKernelSel,
+      'layer-compute',
+      'eng-guest-vf',
+    );
+    expect(disabledPinnedImpact.bypassesEntityIds).toEqual(
+      expect.arrayContaining(['host-app', 'host-vfs', 'host-kernel-drv']),
+    );
+
+    // 5. Hovering disabled option WITHOUT reconcileTo returns empty diff
+    const lockedImpact = getOptionImpact(
+      dataset,
+      config,
+      kernelSel,
+      'layer-cache',
+      'buf-locked-no-reconcile',
+    );
+    expect(lockedImpact.addsEntityIds).toEqual([]);
+    expect(lockedImpact.bypassesEntityIds).toEqual([]);
+  });
+
+  it('derives human-readable option requirements with blocking/allowed labels and active status', () => {
+    const { config } = makeSyntheticFixture();
+
+    // Option with no disabledWhen returns []
+    expect(getOptionRequirements(config, 'layer-env', 'env-bare')).toEqual([]);
+
+    // Static requirements (3 args)
+    const staticReqs = getOptionRequirements(config, 'layer-cache', 'buf-page-cache');
+    expect(staticReqs).toHaveLength(2);
+    expect(staticReqs[0]).toMatchObject({
+      layerId: 'layer-compute',
+      layerTitle: 'Execution Engine',
+      layerShortTitle: 'Engine',
+      blockingOptionIds: ['eng-userspace'],
+      blockingLabels: ['User-Space Polled Driver'],
+      blockingShortLabels: ['User-Space'],
+      allowedOptionIds: ['eng-kernel', 'eng-guest-vf'],
+      currentlyBlocked: false,
+      reconcileTo: { 'layer-compute': 'eng-kernel' },
+    });
+    expect(staticReqs[1]).toMatchObject({
+      layerId: 'layer-media',
+      layerTitle: 'Media Placement & PLP',
+      blockingOptionIds: ['media-zoned'],
+      blockingLabels: ['Zoned Placement (No PLP)'],
+      allowedOptionIds: ['media-standard'],
+      currentlyBlocked: false,
+    });
+
+    // With selection (4th arg), marks ONLY currently blocking rules as currentlyBlocked: true
+    const activeReqs = getOptionRequirements(config, 'layer-cache', 'buf-page-cache', {
+      'layer-compute': 'eng-userspace',
+    });
+    expect(activeReqs[0].currentlyBlocked).toBe(true);
+    expect(activeReqs[1].currentlyBlocked).toBe(false);
+  });
+
+  it('round-trips empty, partial, and full selections through shareable codec and handles invalid/conflicting tokens gracefully', () => {
+    const { config } = makeSyntheticFixture();
+
+    // Empty selection
+    const emptyCode = encodeStackSelection(config, {});
+    expect(emptyCode).toBe('v1.----');
+    expect(decodeStackSelection(config, emptyCode)).toEqual({});
+
+    // Partial selection
+    const partialSel: StackSelection = {
+      'layer-env': 'env-bare',
+      'layer-cache': 'buf-pinned',
+    };
+    const partialCode = encodeStackSelection(config, partialSel);
+    expect(partialCode).toBe('v1.0-1-');
+    expect(partialCode).toMatch(/^v1\.[0-9a-z-]+$/);
+    expect(decodeStackSelection(config, partialCode)).toEqual(partialSel);
+
+    // Full valid selection
+    const fullSel: StackSelection = {
+      'layer-env': 'env-bare',
+      'layer-compute': 'eng-userspace',
+      'layer-cache': 'buf-pinned',
+      'layer-media': 'media-zoned',
+    };
+    const fullCode = encodeStackSelection(config, fullSel);
+    expect(fullCode).toBe('v1.0111');
+    expect(decodeStackSelection(config, fullCode)).toEqual(fullSel);
+
+    // Unknown version / empty / garbage input returns {}
+    expect(decodeStackSelection(config, '')).toEqual({});
+    expect(decodeStackSelection(config, 'v2.0000')).toEqual({});
+    expect(decodeStackSelection(config, 'not-valid')).toEqual({});
+    expect(decodeStackSelection(config, 'v1.???9')).toEqual({});
+
+    // Truncated / extra characters ignored gracefully
+    expect(decodeStackSelection(config, 'v1.01')).toEqual({
+      'layer-env': 'env-bare',
+      'layer-compute': 'eng-userspace',
+    });
+    expect(decodeStackSelection(config, 'v1.0111zzzz')).toEqual(fullSel);
+
+    // Hand-edited conflicting code (env-bare + eng-guest-vf): drops conflicting later layer cleanly
+    const conflictDecoded = decodeStackSelection(config, 'v1.021-');
+    expect(conflictDecoded).toEqual({
+      'layer-env': 'env-bare',
+      'layer-cache': 'buf-pinned',
+    });
   });
 
   it('excludes recommended flows whose effective steps focus explicitly bypassed or excluded entities while preserving active parameter variants', () => {
     const { dataset, config } = makeSyntheticFixture();
 
-    // Add 3 flows:
-    // 1. flow-bypassed-vfs: unconditionally focuses host-vfs (explicitly bypassed by eng-userspace)
-    // 2. flow-excluded-alt: unconditionally focuses alt-child-0 (descendant of excludedEntityIds alt-domain)
-    // 3. flow-param-dual: focuses host-vfs when mode==='standard', focuses host-userspace-pmd when mode==='fast'
     const extendedDataset: AtlasDataset = {
       ...dataset,
       flows: [
@@ -1006,7 +1238,12 @@ describe('stackConfigurator pure engine', () => {
       }),
     };
 
-    const userspaceZonedSel = extendedConfig.presets[1].selection;
+    const userspaceZonedSel: StackSelection = {
+      'layer-env': 'env-bare',
+      'layer-compute': 'eng-userspace',
+      'layer-cache': 'buf-pinned',
+      'layer-media': 'media-zoned',
+    };
 
     const dimProfile = resolveActiveStackProfile(
       extendedDataset,
@@ -1014,15 +1251,12 @@ describe('stackConfigurator pure engine', () => {
       userspaceZonedSel,
       'dim-bypassed',
     );
-    // Explicitly bypassed VFS flow and excluded alt-domain flow are filtered out
     expect(dimProfile.recommendedFlowIds).not.toContain('flow-bypassed-vfs');
     expect(dimProfile.recommendedFlowIds).not.toContain('flow-excluded-alt');
-    // Dual-mode flow STAYS recommended because flowParamOverrides activates the non-bypassed 'fast' branch
     expect(dimProfile.recommendedFlowIds).toContain('flow-param-dual');
     expect(dimProfile.recommendedFlowIds).toContain('flow-b');
     expect(dimProfile.recommendedFlowIds).toContain('flow-a');
 
-    // In 'all' mode, Show All does not apply bypass filtering
     const allProfile = resolveActiveStackProfile(
       extendedDataset,
       extendedConfig,
@@ -1034,13 +1268,61 @@ describe('stackConfigurator pure engine', () => {
   });
 });
 
-describe('live stackConfigurator registry integration (when present on disk)', () => {
-  it('verifies defaults, presets, graph invariants, and 1-click reconciliation across all live options', () => {
+describe('live stackConfigurator registry integration', () => {
+  /** Backtracking solver to prove an option is reachable inside a complete valid 9-layer stack. */
+  function findCompleteValidSelection(
+    config: StackConfiguratorDefinition,
+    seed: StackSelection,
+  ): StackSelection | null {
+    const layers = [...config.layers].sort((a, b) => a.order - b.order);
+
+    const isConsistent = (sel: StackSelection): boolean =>
+      Object.entries(sel).every(
+        ([lid, oid]) => getOptionAvailability(config, sel, lid, oid).enabled,
+      );
+
+    if (!isConsistent(seed)) return null;
+
+    const remaining = layers.filter((l) => !(l.id in seed));
+    const solve = (idx: number, current: StackSelection): StackSelection | null => {
+      if (idx >= remaining.length) return current;
+      const layer = remaining[idx];
+      for (const opt of layer.options) {
+        if (!getOptionAvailability(config, current, layer.id, opt.id).enabled) continue;
+        const next: StackSelection = { ...current, [layer.id]: opt.id };
+        if (!isConsistent(next)) continue;
+        const found = solve(idx + 1, next);
+        if (found) return found;
+      }
+      return null;
+    };
+
+    return solve(0, { ...seed });
+  }
+
+  it('verifies layer order, copy, reachability, graph invariants, partial semantics, reconcile patches, and codec round-trips across all live options', () => {
     const dataset = loadAtlasRegistry();
     const config = dataset.stackConfigurator;
-    if (!config) {
-      // Configurator data modules not yet mounted on disk; nothing to assert yet.
-      return;
+    expect(config).toBeDefined();
+    if (!config) return;
+
+    // 1. Exact top-down 9-layer order, non-empty question/whyItMatters, no presets field
+    expect(config.layers.map((l) => l.id)).toEqual([
+      'tenancy',
+      'io-engine',
+      'buffer-mode',
+      'memory-iommu',
+      'completion',
+      'pcie-security',
+      'nvme-descriptors',
+      'command-set',
+      'ssd-media',
+    ]);
+    expect('presets' in config).toBe(false);
+    for (const layer of config.layers) {
+      expect(layer.question.trim().length).toBeGreaterThan(10);
+      expect(layer.whyItMatters.trim().length).toBeGreaterThan(20);
+      expect('defaultOptionId' in layer).toBe(false);
     }
 
     const entityById = new Map(dataset.entities.map((e) => [e.id, e]));
@@ -1073,57 +1355,39 @@ describe('live stackConfigurator registry integration (when present on disk)', (
       return out;
     };
 
-    // 1. Default selection has zero constraint violations
-    const defaults = getDefaultStackSelection(config);
-    for (const layer of config.layers) {
-      const avail = getOptionAvailability(config, defaults, layer.id, defaults[layer.id]);
-      expect(avail.enabled, `Default ${layer.id}.${defaults[layer.id]} failed: ${avail.primaryReason}`).toBe(true);
-    }
-
-    // 2. Every preset matches findMatchingPresetId, has zero violations, and satisfies graph invariants
-    for (const preset of config.presets) {
-      expect(findMatchingPresetId(config, preset.selection)).toBe(preset.id);
-
-      for (const layer of config.layers) {
-        const optId = preset.selection[layer.id];
-        const avail = getOptionAvailability(config, preset.selection, layer.id, optId);
-        expect(
-          avail.enabled,
-          `Preset "${preset.id}" has disabled option ${layer.id}.${optId}: ${avail.primaryReason}`,
-        ).toBe(true);
-      }
-
-      const profile = resolveActiveStackProfile(dataset, config, preset.selection, 'hide-bypassed');
+    const assertGraphInvariants = (label: string, sel: StackSelection) => {
+      const profile = resolveActiveStackProfile(dataset, config, sel, 'hide-bypassed');
       expect(profile.activeEntityCount + profile.bypassedEntityCount).toBe(dataset.entities.length);
       expect(profile.activeBusCount + profile.bypassedBusCount).toBe(dataset.buses.length);
       expect(profile.activeEntityCount).toBeGreaterThan(0);
-      expect(profile.bypassedEntityCount).toBeGreaterThan(0);
 
       // Zero orphan active nodes
       for (const entityId of profile.activeEntityIds) {
         const parentId = entityById.get(entityId)?.parentId;
         if (parentId !== null && parentId !== undefined) {
-          expect(profile.activeEntityIds.has(parentId)).toBe(true);
+          expect(profile.activeEntityIds.has(parentId), `${label}: orphan ${entityId}`).toBe(true);
         }
       }
 
       // Zero dangling active buses
       for (const busId of profile.activeBusIds) {
         const bus = busById.get(busId)!;
-        expect(profile.activeEntityIds.has(bus.fromEntityId)).toBe(true);
-        expect(profile.activeEntityIds.has(bus.toEntityId)).toBe(true);
+        expect(profile.activeEntityIds.has(bus.fromEntityId), `${label}: bus ${busId} from`).toBe(
+          true,
+        );
+        expect(profile.activeEntityIds.has(bus.toEntityId), `${label}: bus ${busId} to`).toBe(true);
       }
 
-      // Excluded entities are bypassed in filtered mode and visible in Show All mode
+      // Excluded entities bypassed in filtered mode, active in Full Atlas mode
       for (const excludedId of config.excludedEntityIds ?? []) {
         expect(profile.bypassedEntityIds.has(excludedId)).toBe(true);
       }
-      const allProfile = resolveActiveStackProfile(dataset, config, preset.selection, 'all');
+      const allProfile = resolveActiveStackProfile(dataset, config, sel, 'all');
       for (const excludedId of config.excludedEntityIds ?? []) {
         expect(allProfile.activeEntityIds.has(excludedId)).toBe(true);
       }
 
-      // 3. Zero recommended flows may have an effective step focusing an explicitly bypassed or excluded entity
+      // Zero recommended flows focus explicitly bypassed or excluded entities
       const explicitlyBypassedSet = new Set<string>();
       for (const { option } of profile.selectedOptions) {
         for (const rootId of option.bypassesEntityIds ?? []) {
@@ -1142,13 +1406,6 @@ describe('live stackConfigurator registry integration (when present on disk)', (
         }
       }
 
-      expect(profile.recommendedFlowIds.length).toBeGreaterThan(0);
-      for (const curatedFlowId of preset.recommendedFlowIds) {
-        expect(
-          profile.recommendedFlowIds,
-          `Preset "${preset.id}" curated flow "${curatedFlowId}" was unexpectedly filtered out`,
-        ).toContain(curatedFlowId);
-      }
       for (const recFlowId of profile.recommendedFlowIds) {
         const flow = flowById.get(recFlowId)!;
         const overrides = profile.flowParamOverrides[recFlowId];
@@ -1165,28 +1422,142 @@ describe('live stackConfigurator registry integration (when present on disk)', (
         for (const step of stepsToCheck) {
           expect(
             explicitlyBypassedSet.has(step.focusEntityId),
-            `Preset "${preset.id}" recommended flow "${recFlowId}" step "${step.id}" focuses explicitly bypassed entity "${step.focusEntityId}"`,
+            `${label}: recommended flow "${recFlowId}" step "${step.id}" focuses explicitly bypassed entity "${step.focusEntityId}"`,
           ).toBe(false);
         }
       }
+    };
 
-      // 4. Every disabled option with reconcilePatch cleanly reconciles to a valid zero-violation stack
+    // 2. Empty (0/9) and partial (4/9 SPDK) stacks satisfy undecided semantics + invariants + codec
+    const emptyProfile = resolveActiveStackProfile(dataset, config, {}, 'dim-bypassed');
+    expect(emptyProfile.decidedCount).toBe(0);
+    expect(emptyProfile.totalLayers).toBe(9);
+    expect(emptyProfile.scorecard).toBeNull();
+    // Only excluded domain (hbf-cube-device subtree) is bypassed when nothing is decided
+    const excludedSubtree = new Set(
+      (config.excludedEntityIds ?? []).flatMap((id) => collectSubtreeIds(id)),
+    );
+    expect(emptyProfile.bypassedEntityCount).toBe(excludedSubtree.size);
+    assertGraphInvariants('empty-0-of-9', {});
+
+    const partialSpdk: StackSelection = {
+      tenancy: 'bare-metal',
+      'io-engine': 'spdk-pmd',
+      'buffer-mode': 'pinned-zero-copy',
+      completion: 'phase-tag-poll',
+    };
+    const partialProfile = resolveActiveStackProfile(dataset, config, partialSpdk, 'dim-bypassed');
+    expect(partialProfile.decidedCount).toBe(4);
+    expect(partialProfile.undecidedLayerIds).toEqual([
+      'memory-iommu',
+      'pcie-security',
+      'nvme-descriptors',
+      'command-set',
+      'ssd-media',
+    ]);
+    expect(partialProfile.scorecard).not.toBeNull();
+    // Undecided command-set and ssd-media entities remain visible
+    expect(partialProfile.activeEntityIds.has('nvme-fdp-subsystem')).toBe(true);
+    expect(partialProfile.activeEntityIds.has('ocp-dssd-platform')).toBe(true);
+    // Explicitly bypassed by SPDK + Bare Metal
+    expect(partialProfile.bypassedEntityIds.has('host-vfs-page-cache')).toBe(true);
+    expect(partialProfile.bypassedEntityIds.has('host-blk-mq')).toBe(true);
+    expect(partialProfile.bypassedEntityIds.has('virt-kvm-hypervisor')).toBe(true);
+    assertGraphInvariants('partial-spdk-4-of-9', partialSpdk);
+    expect(decodeStackSelection(config, encodeStackSelection(config, partialSpdk))).toEqual(
+      partialSpdk,
+    );
+
+    // 3. Every option in every layer is reachable in a complete 9-layer valid stack,
+    //    satisfies graph invariants, and round-trips through the shareable codec
+    const seenCompleteStacks = new Map<string, StackSelection>();
+    for (const layer of config.layers) {
+      for (const opt of layer.options) {
+        const complete = findCompleteValidSelection(config, { [layer.id]: opt.id });
+        expect(
+          complete,
+          `Live option "${layer.id}.${opt.id}" is unreachable (no valid complete 9-layer stack enables it)`,
+        ).not.toBeNull();
+        if (!complete) continue;
+
+        const code = encodeStackSelection(config, complete);
+        expect(decodeStackSelection(config, code)).toEqual(complete);
+        if (!seenCompleteStacks.has(code)) {
+          seenCompleteStacks.set(code, complete);
+          assertGraphInvariants(`complete-${layer.id}.${opt.id}`, complete);
+        }
+
+        // Verify requirements view works cleanly for every option
+        const reqs = getOptionRequirements(config, layer.id, opt.id, complete);
+        expect(reqs.every((r) => !r.currentlyBlocked)).toBe(true);
+        for (const req of reqs) {
+          expect(req.blockingLabels.length).toBeGreaterThan(0);
+          expect(req.allowedLabels.length).toBeGreaterThan(0);
+        }
+      }
+    }
+
+    // 4. Every disabledWhen rule's reconcile patch works both on minimal triggers AND from complete stacks
+    for (const layer of config.layers) {
+      for (const opt of layer.options) {
+        for (const rule of opt.disabledWhen ?? []) {
+          const triggerSel: StackSelection = {};
+          for (const [refLayerId, refOptionIds] of Object.entries(rule.when)) {
+            triggerSel[refLayerId] = refOptionIds[0];
+          }
+          const avail = getOptionAvailability(config, triggerSel, layer.id, opt.id);
+          expect(
+            avail.enabled,
+            `Rule on ${layer.id}.${opt.id} did not disable option under trigger ${JSON.stringify(triggerSel)}`,
+          ).toBe(false);
+          expect(
+            avail.reconcilePatch,
+            `Rule on ${layer.id}.${opt.id} missing working reconcilePatch under trigger ${JSON.stringify(triggerSel)}`,
+          ).toBeDefined();
+
+          const reconciled = reconcileAndSelectOption(config, triggerSel, layer.id, opt.id);
+          expect(
+            reconciled.selection[layer.id],
+            `Reconcile from trigger -> ${layer.id}.${opt.id} did not select target`,
+          ).toBe(opt.id);
+          for (const [checkLayerId, checkOptId] of Object.entries(reconciled.selection)) {
+            const checkAvail = getOptionAvailability(
+              config,
+              reconciled.selection,
+              checkLayerId,
+              checkOptId,
+            );
+            expect(
+              checkAvail.enabled,
+              `Post-reconcile trigger -> ${layer.id}.${opt.id} left ${checkLayerId}.${checkOptId} disabled: ${checkAvail.primaryReason}`,
+            ).toBe(true);
+          }
+        }
+      }
+    }
+
+    // Also test reconcile from every distinct complete stack against every disabled option
+    for (const [stackCode, completeSel] of seenCompleteStacks.entries()) {
       for (const layer of config.layers) {
         for (const opt of layer.options) {
-          const avail = getOptionAvailability(config, preset.selection, layer.id, opt.id);
-          if (!avail.enabled && avail.reconcilePatch) {
-            const next = reconcileAndSelectOption(config, preset.selection, layer.id, opt.id);
+          const avail = getOptionAvailability(config, completeSel, layer.id, opt.id);
+          if (!avail.enabled) {
             expect(
-              next.selection[layer.id],
-              `Reconcile from preset "${preset.id}" -> ${layer.id}.${opt.id} did not select target option`,
-            ).toBe(opt.id);
-
-            for (const checkLayer of config.layers) {
-              const checkOpt = next.selection[checkLayer.id];
-              const checkAvail = getOptionAvailability(config, next.selection, checkLayer.id, checkOpt);
+              avail.reconcilePatch,
+              `Complete stack ${stackCode} -> disabled ${layer.id}.${opt.id} has no working reconcilePatch`,
+            ).toBeDefined();
+            const reconciled = reconcileAndSelectOption(config, completeSel, layer.id, opt.id);
+            expect(reconciled.selection[layer.id]).toBe(opt.id);
+            for (const [checkLayerId, checkOptId] of Object.entries(reconciled.selection)) {
+              const checkAvail = getOptionAvailability(
+                config,
+                reconciled.selection,
+                checkLayerId,
+                checkOptId,
+              );
               expect(
                 checkAvail.enabled,
-                `Post-reconcile from "${preset.id}" -> ${layer.id}.${opt.id} left ${checkLayer.id}.${checkOpt} disabled: ${checkAvail.primaryReason}`,
+                `Post-reconcile from ${stackCode} -> ${layer.id}.${opt.id} left ${checkLayerId}.${checkOptId} disabled: ${checkAvail.primaryReason}`,
               ).toBe(true);
             }
           }

@@ -202,10 +202,8 @@ export interface FlowPickerModalProps {
   activeFlowId: string | null;
   compareFlowId?: string | null;
   mode?: 'primary' | 'compare';
-  /** Flow IDs recommended for the currently active stack configuration. */
+  /** Flow IDs recommended for the currently active custom stack (only passed when custom with ≥1 decided layer). */
   recommendedFlowIds?: string[];
-  /** Display label of the currently active stack (when stack filter is enabled). */
-  activeStackLabel?: string | null;
   onSelectFlow: (flowId: string | null) => void;
 }
 
@@ -218,7 +216,6 @@ export function FlowPickerModal({
   compareFlowId,
   mode = 'primary',
   recommendedFlowIds,
-  activeStackLabel = null,
   onSelectFlow,
 }: FlowPickerModalProps) {
   const [filterText, setFilterText] = useState('');
@@ -399,7 +396,7 @@ export function FlowPickerModal({
             <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
               <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/35 bg-indigo-100/90 px-2 py-0.5 font-mono text-[9.5px] font-semibold text-indigo-800 dark:border-indigo-400/35 dark:bg-indigo-500/20 dark:text-indigo-200">
                 <Sparkles className="h-2.5 w-2.5" />
-                <span>Recommended for your Stack</span>
+                <span>Recommended for your stack</span>
               </span>
               <span className="font-mono text-[9.5px] text-slate-400 dark:text-slate-500">
                 {formatDomainTitle(flow.domain)}
@@ -639,10 +636,7 @@ export function FlowPickerModal({
                   <div className="flex items-center justify-between border-b border-indigo-200/80 pb-1 dark:border-indigo-900/70">
                     <span className="inline-flex items-center gap-1.5 font-display text-xs font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
                       <Sparkles className="h-3.5 w-3.5" />
-                      <span>
-                        Recommended for your Stack
-                        {activeStackLabel ? ` · ${activeStackLabel}` : ''}
-                      </span>
+                      <span>Recommended for your stack</span>
                     </span>
                     <span className="font-mono text-[11px] tabular-nums text-indigo-600 dark:text-indigo-300">
                       {recommendedFlows.length}{' '}

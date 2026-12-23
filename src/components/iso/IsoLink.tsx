@@ -2,7 +2,7 @@ import React from 'react';
 import { computeStackFloorLiftY, type IsoLayoutEdge } from '../../layout/elkIsoLayout';
 import { DIRECTION_COLORS, type PortDirection } from '../../lib/specTrace';
 import type { BusLink, InterconnectMedium, PlaneId } from '../../schema/atlas';
-import type { CompareRole, StackVisualState } from './IsoBlock';
+import type { CompareRole, StackPreviewState, StackVisualState } from './IsoBlock';
 import {
   CANVAS_PALETTE,
   COMPARE_THEME,
@@ -60,6 +60,8 @@ export interface IsoLinkProps {
   calmRestingOpacity?: number;
   /** Dynamic Stack Configurator wire state (`active` keeps 7-family + packets; `bypassed` drops to 0.08 hairline, packets off). */
   stackLinkState?: StackVisualState;
+  /** Live hover preview overlay when hovering an option in the Stack Builder (`add` = green pulse +, `bypass` = amber dashed -). */
+  stackPreviewState?: StackPreviewState;
   renderPart?: 'both' | 'path' | 'label';
   /** Current camera scale; drives level-of-detail for labels and stroke widths. */
   zoomScale?: number;
@@ -608,6 +610,7 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
   traceFocusEnd = null,
   calmRestingOpacity,
   stackLinkState = 'none',
+  stackPreviewState = 'none',
   renderPart = 'both',
   zoomScale = 1,
   explodeFactor = 0,
@@ -632,13 +635,18 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
       : null;
   const isTraceLit = Boolean(traceColor);
 
-  // Hide cross-plane holographic links cleanly when SW & Spec Glass is toggled OFF (unless active/selected/lit by lens or trace)
+  const isPreviewAdd = stackPreviewState === 'add';
+  const isPreviewBypass = stackPreviewState === 'bypass';
+  const hasStackPreview = isPreviewAdd || isPreviewBypass;
+
+  // Hide cross-plane holographic links cleanly when SW & Spec Glass is toggled OFF (unless active/selected/lit by lens or trace or stack preview)
   if (
     isCrossPlane &&
     !showSpecLayers &&
     !isActive &&
     !isSelected &&
     !isTraceLit &&
+    !hasStackPreview &&
     flowLinkRole !== 'prev-ghost' &&
     flowLinkRole !== 'next-preview'
   ) {
@@ -821,33 +829,37 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
     }
   };
 
-  const groupOpacity = isStackBypassed
-    ? isHovered || isSelected
-      ? 0.72
-      : 0.08
-    : isHovered
-      ? 1
-      : isFlowHairline
-        ? 0.17
-        : isFlowPrevGhost
-          ? 0.34
-          : isFlowNextPreview
-            ? 0.5
-            : traceDimmed
-              ? 0.14
-              : isCrossPlane
-                ? isHighlighted
-                  ? 1
-                  : isDimmed
-                    ? 0.14
-                    : 0.34
-                : isDimmed
-                  ? isTierTrunk
-                    ? 0.16
-                    : 0.32
-                  : !isHighlighted && calmRestingOpacity !== undefined
-                    ? calmRestingOpacity
-                    : 1;
+  const groupOpacity = isPreviewAdd
+    ? 1
+    : isPreviewBypass
+      ? 0.96
+      : isStackBypassed
+        ? isHovered || isSelected
+          ? 0.72
+          : 0.08
+        : isHovered
+          ? 1
+          : isFlowHairline
+            ? 0.17
+            : isFlowPrevGhost
+              ? 0.34
+              : isFlowNextPreview
+                ? 0.5
+                : traceDimmed
+                  ? 0.14
+                  : isCrossPlane
+                    ? isHighlighted
+                      ? 1
+                      : isDimmed
+                        ? 0.14
+                        : 0.34
+                    : isDimmed
+                      ? isTierTrunk
+                        ? 0.16
+                        : 0.32
+                      : !isHighlighted && calmRestingOpacity !== undefined
+                        ? calmRestingOpacity
+                        : 1;
 
   const crossPlaneRestingStroke = 1.25 * Math.min(1.25, screenComp);
   const crossPlaneStrokeWidth = isHovered
@@ -872,6 +884,7 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
       data-edge-active={isActive ? 'true' : undefined}
       data-flow-link-role={flowLinkRole !== 'none' ? flowLinkRole : undefined}
       data-stack-link-state={stackLinkState !== 'none' ? stackLinkState : undefined}
+      data-stack-preview={hasStackPreview ? stackPreviewState : undefined}
       data-trace-direction={traceDirection ?? undefined}
       data-trace-port={tracePortNumber != null ? tracePortNumber : undefined}
       style={{
@@ -900,7 +913,7 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
             strokeLinejoin="round"
           />
 
-          {isStackBypassed ? (
+          {isStackBypassed && !hasStackPreview ? (
             /* Ultra-faint hairline for stack-bypassed wires (packet animations strictly stopped!) */
             <path
               d={effectiveSvgPath}
@@ -1191,6 +1204,56 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
           )}
             </>
           )}
+          {/* Live Stack Builder hover preview wire overlay (green pulsing add / amber dashed bypass) */}
+          {isPreviewAdd && (
+            <g pointerEvents="none" data-iso-ui="stack-preview-wire" data-stack-preview-kind="add">
+              <path
+                d={effectiveSvgPath}
+                fill="none"
+                stroke={isDark ? '#34D399' : '#10B981'}
+                strokeWidth={Math.min(13, Math.max(7.2, baseWidth * 2.1 + 3.2))}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                opacity={0.32}
+                className="iso-preview-add-pulse"
+              />
+              <path
+                d={effectiveSvgPath}
+                fill="none"
+                stroke={isDark ? '#34D399' : '#059669'}
+                strokeWidth={Math.max(2.6, baseWidth * 1.15)}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="iso-preview-add-pulse"
+                style={{
+                  filter: `drop-shadow(0 0 6px ${hexToRgba(isDark ? '#34D399' : '#10B981', 0.65)})`,
+                }}
+              />
+            </g>
+          )}
+          {isPreviewBypass && (
+            <g pointerEvents="none" data-iso-ui="stack-preview-wire" data-stack-preview-kind="bypass">
+              <path
+                d={effectiveSvgPath}
+                fill="none"
+                stroke={isDark ? '#0F172A' : '#FFFFFF'}
+                strokeWidth={Math.max(3.8, baseWidth * 1.45)}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                opacity={0.65}
+              />
+              <path
+                d={effectiveSvgPath}
+                fill="none"
+                stroke={isDark ? '#FBBF24' : '#D97706'}
+                strokeWidth={Math.max(2.4, baseWidth * 1.1)}
+                strokeDasharray={`${(6 * screenComp).toFixed(1)} ${(4 * screenComp).toFixed(1)}`}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                opacity={0.96}
+              />
+            </g>
+          )}
         </>
       )}
 
@@ -1207,14 +1270,24 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
             rx={pillHeight * 0.5}
             fill={isDark ? 'rgba(15, 23, 42, 0.96)' : '#FFFFFF'}
             stroke={
-              isActive || isSelected || isHovered
-                ? strokeColor
-                : isDark
-                  ? '#334155'
-                  : '#CBD5E1'
+              isPreviewAdd
+                ? isDark
+                  ? '#34D399'
+                  : '#059669'
+                : isPreviewBypass
+                  ? isDark
+                    ? '#FBBF24'
+                    : '#D97706'
+                  : isActive || isSelected || isHovered
+                    ? strokeColor
+                    : isDark
+                      ? '#334155'
+                      : '#CBD5E1'
             }
-            strokeWidth={isActive ? 1.8 : isHighlighted ? 1.4 : 1.05}
-            strokeDasharray={isCrossPlane && !isActive ? '4 2' : undefined}
+            strokeWidth={hasStackPreview ? 1.8 : isActive ? 1.8 : isHighlighted ? 1.4 : 1.05}
+            strokeDasharray={
+              isPreviewBypass ? '4 2.5' : isPreviewAdd ? undefined : isCrossPlane && !isActive ? '4 2' : undefined
+            }
             style={{
               filter: isDark
                 ? 'drop-shadow(0 2px 6px rgba(2, 6, 23, 0.6))'
@@ -1259,6 +1332,63 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
               </text>
             </g>
           )}
+          {hasStackPreview && (
+            <g
+              data-iso-ui="stack-preview-tag"
+              data-stack-preview-kind={stackPreviewState}
+              transform={`translate(${(pillWidth - 1).toFixed(1)}, -1)`}
+              pointerEvents="none"
+            >
+              <circle
+                cx={0}
+                cy={0}
+                r={6.8}
+                fill={isPreviewAdd ? '#059669' : '#D97706'}
+                stroke={isDark ? '#0F172A' : '#FFFFFF'}
+                strokeWidth={1.3}
+              />
+              <text
+                x={0}
+                y={3.3}
+                textAnchor="middle"
+                fill="#FFFFFF"
+                fontSize={10}
+                fontWeight={900}
+                fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+              >
+                {isPreviewAdd ? '+' : '−'}
+              </text>
+            </g>
+          )}
+        </g>
+      )}
+      {/* Compact standalone + / − tag on previewed buses whose full label pill is hidden */}
+      {showLabel && !showText && hasStackPreview && (
+        <g
+          data-iso-ui="stack-preview-tag"
+          data-stack-preview-kind={stackPreviewState}
+          transform={`${getCadCounterTransform(effectiveLabelAnchor.x, effectiveLabelAnchor.y, cadViewPreset)} scale(${labelFactor.toFixed(3)})`}
+          pointerEvents="none"
+        >
+          <circle
+            cx={0}
+            cy={0}
+            r={7}
+            fill={isPreviewAdd ? '#059669' : '#D97706'}
+            stroke={isDark ? '#0F172A' : '#FFFFFF'}
+            strokeWidth={1.35}
+          />
+          <text
+            x={0}
+            y={3.4}
+            textAnchor="middle"
+            fill="#FFFFFF"
+            fontSize={10.5}
+            fontWeight={900}
+            fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+          >
+            {isPreviewAdd ? '+' : '−'}
+          </text>
         </g>
       )}
       {/* Numbered Circular Port Badge (`①..⑨`) anchored right where the traced wire meets the focused block */}

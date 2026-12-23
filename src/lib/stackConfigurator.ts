@@ -9,16 +9,21 @@ import type {
   StackLayerDefinition,
   StackMetricScores,
   StackOption,
-  StackPreset,
 } from '../schema/atlas';
 
-export type { StackDisplayMode } from '../schema/atlas';
+export type { StackDisplayMode, StackMetricScores } from '../schema/atlas';
+
+/**
+ * Partial stack selection mapping `layerId -> optionId`.
+ * A missing `layerId` key means that layer is *undecided*.
+ */
+export type StackSelection = Record<string, string>;
 
 export interface OptionAvailability {
   enabled: boolean;
   reasons: string[];
   primaryReason: string | null;
-  reconcilePatch?: Record<string, string>;
+  reconcilePatch?: StackSelection;
 }
 
 export interface AutoAdjustedNotice {
@@ -26,15 +31,15 @@ export interface AutoAdjustedNotice {
   layerTitle: string;
   fromOptionId: string;
   fromLabel: string;
-  toOptionId: string;
-  toLabel: string;
+  toOptionId?: string;
+  toLabel?: string;
   reason: string;
+  action: 'cleared' | 'switched';
 }
 
 export interface StackSelectionChangeResult {
-  selection: Record<string, string>;
+  selection: StackSelection;
   autoAdjusted: AutoAdjustedNotice[];
-  matchedPresetId: string | null;
 }
 
 export interface SelectedStackLayerOption {
@@ -44,24 +49,73 @@ export interface SelectedStackLayerOption {
 
 export interface ResolvedStackProfile {
   displayMode: StackDisplayMode;
-  selection: Record<string, string>;
+  selection: StackSelection;
   activeEntityIds: Set<string>;
   bypassedEntityIds: Set<string>;
   bypassReasonByEntityId: Record<string, string>;
+  /** Maps bypassed entityId -> decided layerId responsible for the bypass (when attributable to a layer). */
+  bypassLayerIdByEntityId: Record<string, string>;
   activeBusIds: Set<string>;
   bypassedBusIds: Set<string>;
-  matchedPreset: StackPreset | null;
-  scorecard: StackMetricScores;
+  /** Average metric scores across decided layers only; null when 0 layers are decided. */
+  scorecard: StackMetricScores | null;
   recommendedFlowIds: string[];
   flowParamOverrides: Record<string, Record<string, string | boolean>>;
   selectedOptions: SelectedStackLayerOption[];
+  undecidedLayerIds: string[];
+  decidedCount: number;
+  totalLayers: number;
   activeEntityCount: number;
   bypassedEntityCount: number;
   activeBusCount: number;
   bypassedBusCount: number;
 }
 
-const MAX_RECONCILE_PASSES = 4;
+export interface DisabledOptionImpact {
+  layerId: string;
+  layerTitle: string;
+  optionId: string;
+  label: string;
+  reason: string;
+}
+
+export interface ClearedDecidedImpact {
+  layerId: string;
+  layerTitle: string;
+  optionId: string;
+  label: string;
+  reason: string;
+}
+
+export interface OptionImpact {
+  addsEntityIds: string[];
+  bypassesEntityIds: string[];
+  addsBusIds: string[];
+  bypassesBusIds: string[];
+  disablesOptions: DisabledOptionImpact[];
+  clearsDecided: ClearedDecidedImpact[];
+}
+
+export interface OptionRequirement {
+  layerId: string;
+  layerTitle: string;
+  layerShortTitle: string;
+  blockingOptionIds: string[];
+  blockingLabels: string[];
+  blockingShortLabels: string[];
+  allowedOptionIds: string[];
+  allowedLabels: string[];
+  allowedShortLabels: string[];
+  reason: string;
+  /** True when `selection` was provided and this constraint currently blocks the option. */
+  currentlyBlocked: boolean;
+  /** Static reconcile hint declared on this constraint rule, if any. */
+  reconcileTo?: StackSelection;
+}
+
+const MAX_RECONCILE_PASSES = 6;
+const CODEC_VERSION_PREFIX = 'v1.';
+const CODEC_UNDECIDED_CHAR = '-';
 
 function getSortedLayers(config: StackConfiguratorDefinition): StackLayerDefinition[] {
   return [...config.layers].sort((a, b) => a.order - b.order);
@@ -88,40 +142,33 @@ function buildLayerIndex(config: StackConfiguratorDefinition): {
   return { sortedLayers, layerById, optionByLayerAndId };
 }
 
-function normalizeSelection(
+/**
+ * Strips unknown layer IDs or invalid option IDs while preserving partial/undecided layers.
+ * Output keys follow ascending `layer.order`.
+ */
+export function normalizeStackSelection(
   config: StackConfiguratorDefinition,
-  selection: Record<string, string>,
-): Record<string, string> {
+  selection: StackSelection,
+): StackSelection {
   const { sortedLayers, optionByLayerAndId } = buildLayerIndex(config);
-  const normalized: Record<string, string> = {};
+  const normalized: StackSelection = {};
 
   for (const layer of sortedLayers) {
-    const optMap = optionByLayerAndId.get(layer.id);
     const candidate = selection[layer.id];
-    if (candidate && optMap?.has(candidate)) {
+    if (candidate !== undefined && optionByLayerAndId.get(layer.id)?.has(candidate)) {
       normalized[layer.id] = candidate;
-    } else if (optMap?.has(layer.defaultOptionId)) {
-      normalized[layer.id] = layer.defaultOptionId;
-    } else if (layer.options.length > 0) {
-      normalized[layer.id] = layer.options[0].id;
     }
   }
 
   return normalized;
 }
 
-export function getDefaultStackSelection(
-  config: StackConfiguratorDefinition,
-): Record<string, string> {
-  const selection: Record<string, string> = {};
-  for (const layer of getSortedLayers(config)) {
-    selection[layer.id] = layer.defaultOptionId;
-  }
-  return selection;
-}
-
+/**
+ * Evaluates a `disabledWhen` constraint clause against a (possibly partial) selection.
+ * Returns true ONLY when every layer referenced by `clause` is decided AND matches one of its listed option IDs.
+ */
 export function matchesConstraintClause(
-  selection: Record<string, string>,
+  selection: StackSelection,
   clause: StackConstraintClause,
 ): boolean {
   const entries = Object.entries(clause);
@@ -134,7 +181,7 @@ export function matchesConstraintClause(
 
 function computeDirectAvailability(
   config: StackConfiguratorDefinition,
-  selection: Record<string, string>,
+  selection: StackSelection,
   layerId: string,
   optionId: string,
 ): OptionAvailability {
@@ -154,7 +201,7 @@ function computeDirectAvailability(
   const rules = option.disabledWhen ?? [];
   const reasons: string[] = [];
   const seenReasons = new Set<string>();
-  const mergedPatch: Record<string, string> = {};
+  const mergedPatch: StackSelection = {};
   let hasPatch = false;
 
   for (const rule of rules) {
@@ -170,6 +217,8 @@ function computeDirectAvailability(
         if (
           patchLayerId !== layerId &&
           mergedPatch[patchLayerId] === undefined &&
+          selection[patchLayerId] !== undefined &&
+          selection[patchLayerId] !== patchOptionId &&
           optionByLayerAndId.get(patchLayerId)?.has(patchOptionId)
         ) {
           mergedPatch[patchLayerId] = patchOptionId;
@@ -197,19 +246,19 @@ function computeDirectAvailability(
 
 export function getOptionAvailability(
   config: StackConfiguratorDefinition,
-  selection: Record<string, string>,
+  selection: StackSelection,
   layerId: string,
   optionId: string,
 ): OptionAvailability {
-  const normalized = normalizeSelection(config, selection);
+  const normalized = normalizeStackSelection(config, selection);
   const direct = computeDirectAvailability(config, normalized, layerId, optionId);
   if (direct.enabled || !direct.reconcilePatch) {
     return direct;
   }
 
   // Resolve transitive reconcile patches if any patched layer option is itself disabled
-  const resolvedPatch: Record<string, string> = { ...direct.reconcilePatch };
-  const simulated: Record<string, string> = { ...normalized, ...resolvedPatch };
+  const resolvedPatch: StackSelection = { ...direct.reconcilePatch };
+  const simulated: StackSelection = { ...normalized, ...resolvedPatch };
   const visited = new Set<string>([`${layerId}:${optionId}`]);
 
   for (let pass = 0; pass < MAX_RECONCILE_PASSES; pass += 1) {
@@ -232,7 +281,7 @@ export function getOptionAvailability(
       }
     }
 
-    // Also check if target option now triggers a secondary rule after applying partial patches
+    // Re-check whether target option triggers a secondary rule after applying partial patches
     const recheck = computeDirectAvailability(config, simulated, layerId, optionId);
     if (!recheck.enabled && recheck.reconcilePatch) {
       for (const [depLayerId, depOptionId] of Object.entries(recheck.reconcilePatch)) {
@@ -247,31 +296,29 @@ export function getOptionAvailability(
     if (!added) break;
   }
 
+  // Only expose reconcilePatch if applying it genuinely enables the target option
+  const finalTargetCheck = computeDirectAvailability(config, simulated, layerId, optionId);
+  if (!finalTargetCheck.enabled) {
+    return {
+      enabled: false,
+      reasons: direct.reasons,
+      primaryReason: direct.primaryReason,
+    };
+  }
+
   return {
     ...direct,
     reconcilePatch: resolvedPatch,
   };
 }
 
-export function findMatchingPresetId(
+/**
+ * Fixed-point conflict clearing: any non-pinned decided layer whose current choice is now
+ * disabled is cleared back to *undecided* (never silently swapped to a different option).
+ */
+function runFixedPointClearConflicts(
   config: StackConfiguratorDefinition,
-  selection: Record<string, string>,
-): string | null {
-  const normalized = normalizeSelection(config, selection);
-  for (const preset of config.presets) {
-    const matchesAllLayers = config.layers.every(
-      (layer) => preset.selection[layer.id] === normalized[layer.id],
-    );
-    if (matchesAllLayers) {
-      return preset.id;
-    }
-  }
-  return null;
-}
-
-function runFixedPointAutoAdjust(
-  config: StackConfiguratorDefinition,
-  working: Record<string, string>,
+  working: StackSelection,
   pinnedLayerIds: Set<string>,
   reasonsByLayer: Map<string, string>,
 ): void {
@@ -284,23 +331,19 @@ function runFixedPointAutoAdjust(
       if (pinnedLayerIds.has(layer.id)) continue;
 
       const currentOptId = working[layer.id];
+      if (currentOptId === undefined) continue;
+
       const avail = computeDirectAvailability(config, working, layer.id, currentOptId);
       if (avail.enabled) continue;
 
-      const firstEnabled = layer.options.find(
-        (candidate) => computeDirectAvailability(config, working, layer.id, candidate.id).enabled,
-      );
-
-      if (firstEnabled && firstEnabled.id !== currentOptId) {
-        working[layer.id] = firstEnabled.id;
-        if (!reasonsByLayer.has(layer.id)) {
-          reasonsByLayer.set(
-            layer.id,
-            avail.primaryReason ?? `Adjusted ${layer.shortTitle} for stack compatibility`,
-          );
-        }
-        changed = true;
+      delete working[layer.id];
+      if (!reasonsByLayer.has(layer.id)) {
+        reasonsByLayer.set(
+          layer.id,
+          avail.primaryReason ?? `Cleared ${layer.shortTitle} due to incompatibility`,
+        );
       }
+      changed = true;
     }
 
     if (!changed) break;
@@ -309,8 +352,8 @@ function runFixedPointAutoAdjust(
 
 function buildAutoAdjustedNotices(
   config: StackConfiguratorDefinition,
-  before: Record<string, string>,
-  after: Record<string, string>,
+  before: StackSelection,
+  after: StackSelection,
   targetLayerId: string,
   reasonsByLayer: Map<string, string>,
 ): AutoAdjustedNotice[] {
@@ -321,42 +364,74 @@ function buildAutoAdjustedNotices(
     if (layer.id === targetLayerId) continue;
     const fromOptionId = before[layer.id];
     const toOptionId = after[layer.id];
-    if (!fromOptionId || !toOptionId || fromOptionId === toOptionId) continue;
+    if (fromOptionId === undefined || fromOptionId === toOptionId) continue;
 
     const optMap = optionByLayerAndId.get(layer.id);
     const fromOpt = optMap?.get(fromOptionId);
-    const toOpt = optMap?.get(toOptionId);
 
-    notices.push({
-      layerId: layer.id,
-      layerTitle: layer.title,
-      fromOptionId,
-      fromLabel: fromOpt?.label ?? fromOptionId,
-      toOptionId,
-      toLabel: toOpt?.label ?? toOptionId,
-      reason:
-        reasonsByLayer.get(layer.id) ??
-        `Switched ${layer.shortTitle} to stay compatible with your selection`,
-    });
+    if (toOptionId === undefined) {
+      notices.push({
+        layerId: layer.id,
+        layerTitle: layer.title,
+        fromOptionId,
+        fromLabel: fromOpt?.label ?? fromOptionId,
+        reason:
+          reasonsByLayer.get(layer.id) ??
+          `Cleared ${layer.shortTitle} because it conflicts with your new choice`,
+        action: 'cleared',
+      });
+    } else {
+      const toOpt = optMap?.get(toOptionId);
+      notices.push({
+        layerId: layer.id,
+        layerTitle: layer.title,
+        fromOptionId,
+        fromLabel: fromOpt?.label ?? fromOptionId,
+        toOptionId,
+        toLabel: toOpt?.label ?? toOptionId,
+        reason:
+          reasonsByLayer.get(layer.id) ??
+          `Switched ${layer.shortTitle} to stay compatible with your selection`,
+        action: 'switched',
+      });
+    }
   }
 
   return notices;
 }
 
+/**
+ * Removes a single layer's decision, returning it to *undecided*.
+ * Because fewer decided layers can never newly trigger a `disabledWhen` clause,
+ * clearing a layer never introduces conflicts.
+ */
+export function clearStackLayer(
+  config: StackConfiguratorDefinition,
+  selection: StackSelection,
+  layerId: string,
+): StackSelection {
+  const normalized = normalizeStackSelection(config, selection);
+  if (!(layerId in normalized)) {
+    return normalized;
+  }
+  const next = { ...normalized };
+  delete next[layerId];
+  return next;
+}
+
 export function applyStackSelectionChange(
   config: StackConfiguratorDefinition,
-  selection: Record<string, string>,
+  selection: StackSelection,
   layerId: string,
   optionId: string,
 ): StackSelectionChangeResult {
-  const baseSelection = normalizeSelection(config, selection);
+  const baseSelection = normalizeStackSelection(config, selection);
   const { optionByLayerAndId } = buildLayerIndex(config);
 
   if (!optionByLayerAndId.get(layerId)?.has(optionId)) {
     return {
       selection: baseSelection,
       autoAdjusted: [],
-      matchedPresetId: findMatchingPresetId(config, baseSelection),
     };
   }
 
@@ -365,21 +440,20 @@ export function applyStackSelectionChange(
     return {
       selection: baseSelection,
       autoAdjusted: [],
-      matchedPresetId: findMatchingPresetId(config, baseSelection),
     };
   }
 
-  const working: Record<string, string> = {
+  const working: StackSelection = {
     ...baseSelection,
     [layerId]: optionId,
   };
   const reasonsByLayer = new Map<string, string>();
   const pinnedLayerIds = new Set<string>([layerId]);
 
-  runFixedPointAutoAdjust(config, working, pinnedLayerIds, reasonsByLayer);
+  runFixedPointClearConflicts(config, working, pinnedLayerIds, reasonsByLayer);
 
   return {
-    selection: working,
+    selection: normalizeStackSelection(config, working),
     autoAdjusted: buildAutoAdjustedNotices(
       config,
       baseSelection,
@@ -387,24 +461,22 @@ export function applyStackSelectionChange(
       layerId,
       reasonsByLayer,
     ),
-    matchedPresetId: findMatchingPresetId(config, working),
   };
 }
 
 export function reconcileAndSelectOption(
   config: StackConfiguratorDefinition,
-  selection: Record<string, string>,
+  selection: StackSelection,
   layerId: string,
   optionId: string,
 ): StackSelectionChangeResult {
-  const baseSelection = normalizeSelection(config, selection);
+  const baseSelection = normalizeStackSelection(config, selection);
   const { optionByLayerAndId } = buildLayerIndex(config);
 
   if (!optionByLayerAndId.get(layerId)?.has(optionId)) {
     return {
       selection: baseSelection,
       autoAdjusted: [],
-      matchedPresetId: findMatchingPresetId(config, baseSelection),
     };
   }
 
@@ -417,56 +489,54 @@ export function reconcileAndSelectOption(
     return {
       selection: baseSelection,
       autoAdjusted: [],
-      matchedPresetId: findMatchingPresetId(config, baseSelection),
     };
   }
 
-  const working: Record<string, string> = { ...baseSelection };
+  const working: StackSelection = { ...baseSelection };
   const reasonsByLayer = new Map<string, string>();
   const pinnedLayerIds = new Set<string>([layerId]);
 
   for (const [patchLayerId, patchOptionId] of Object.entries(availability.reconcilePatch)) {
     if (patchLayerId === layerId) continue;
     if (!optionByLayerAndId.get(patchLayerId)?.has(patchOptionId)) continue;
-    if (working[patchLayerId] !== patchOptionId) {
+    if (working[patchLayerId] !== undefined && working[patchLayerId] !== patchOptionId) {
       working[patchLayerId] = patchOptionId;
       reasonsByLayer.set(
         patchLayerId,
         availability.primaryReason ?? 'Switched to satisfy compatibility requirement',
       );
+      pinnedLayerIds.add(patchLayerId);
     }
-    pinnedLayerIds.add(patchLayerId);
   }
 
   working[layerId] = optionId;
 
-  // Fixed-point auto-adjustment for all non-pinned layers
-  runFixedPointAutoAdjust(config, working, pinnedLayerIds, reasonsByLayer);
+  // Clear any non-pinned decided layers that now conflict
+  runFixedPointClearConflicts(config, working, pinnedLayerIds, reasonsByLayer);
 
-  // If any patched layer (other than target layerId) is still disabled, allow fixed-point pass over it too
+  // If any patched layer itself still conflicts with another decided choice, clear it too
   const targetOnlyPin = new Set<string>([layerId]);
-  runFixedPointAutoAdjust(config, working, targetOnlyPin, reasonsByLayer);
+  runFixedPointClearConflicts(config, working, targetOnlyPin, reasonsByLayer);
 
-  // Verify the target option is now genuinely enabled; if not, do not corrupt selection
+  // Verify the target option is genuinely enabled; if not, leave selection untouched
   const finalCheck = computeDirectAvailability(config, working, layerId, optionId);
   if (!finalCheck.enabled) {
     return {
       selection: baseSelection,
       autoAdjusted: [],
-      matchedPresetId: findMatchingPresetId(config, baseSelection),
     };
   }
 
+  const finalSelection = normalizeStackSelection(config, working);
   return {
-    selection: working,
+    selection: finalSelection,
     autoAdjusted: buildAutoAdjustedNotices(
       config,
       baseSelection,
-      working,
+      finalSelection,
       layerId,
       reasonsByLayer,
     ),
-    matchedPresetId: findMatchingPresetId(config, working),
   };
 }
 
@@ -496,15 +566,9 @@ function collectSubtree(
   return result;
 }
 
-function computeScorecard(selectedOptions: SelectedStackLayerOption[]): StackMetricScores {
+function computeScorecard(selectedOptions: SelectedStackLayerOption[]): StackMetricScores | null {
   if (selectedOptions.length === 0) {
-    return {
-      latency: 3,
-      iops: 3,
-      cpuEfficiency: 3,
-      isolation: 3,
-      wafEndurance: 3,
-    };
+    return null;
   }
 
   let latency = 0;
@@ -567,26 +631,27 @@ function isFlowCompatibleWithExplicitBypasses(
 export function resolveActiveStackProfile(
   dataset: AtlasDataset,
   config: StackConfiguratorDefinition,
-  selection: Record<string, string>,
+  selection: StackSelection,
   displayMode: StackDisplayMode,
 ): ResolvedStackProfile {
-  const normalizedSelection = normalizeSelection(config, selection);
+  const normalizedSelection = normalizeStackSelection(config, selection);
   const { sortedLayers, optionByLayerAndId } = buildLayerIndex(config);
 
   const selectedOptions: SelectedStackLayerOption[] = [];
+  const undecidedLayers: StackLayerDefinition[] = [];
   for (const layer of sortedLayers) {
     const optId = normalizedSelection[layer.id];
-    const opt = optionByLayerAndId.get(layer.id)?.get(optId);
+    const opt = optId !== undefined ? optionByLayerAndId.get(layer.id)?.get(optId) : undefined;
     if (opt) {
       selectedOptions.push({ layer, option: opt });
+    } else {
+      undecidedLayers.push(layer);
     }
   }
 
-  const matchedPresetId = findMatchingPresetId(config, normalizedSelection);
-  const matchedPreset = matchedPresetId
-    ? config.presets.find((p) => p.id === matchedPresetId) ?? null
-    : null;
-
+  const undecidedLayerIds = undecidedLayers.map((l) => l.id);
+  const decidedCount = selectedOptions.length;
+  const totalLayers = sortedLayers.length;
   const scorecard = computeScorecard(selectedOptions);
 
   const flowById = new Map<string, Flow>(dataset.flows.map((f) => [f.id, f]));
@@ -612,11 +677,6 @@ export function resolveActiveStackProfile(
     }
   };
 
-  if (matchedPreset) {
-    for (const flowId of matchedPreset.recommendedFlowIds) {
-      addCandidateFlowId(flowId);
-    }
-  }
   for (const { option } of selectedOptions) {
     for (const flowId of option.recommendedFlowIds ?? []) {
       addCandidateFlowId(flowId);
@@ -635,13 +695,16 @@ export function resolveActiveStackProfile(
       activeEntityIds,
       bypassedEntityIds,
       bypassReasonByEntityId: {},
+      bypassLayerIdByEntityId: {},
       activeBusIds,
       bypassedBusIds,
-      matchedPreset,
       scorecard,
       recommendedFlowIds: candidateFlowIds,
       flowParamOverrides,
       selectedOptions,
+      undecidedLayerIds,
+      decidedCount,
+      totalLayers,
       activeEntityCount: activeEntityIds.size,
       bypassedEntityCount: 0,
       activeBusCount: activeBusIds.size,
@@ -668,6 +731,7 @@ export function resolveActiveStackProfile(
   );
   const selectedActivated = new Set<string>();
   const explicitBypassRootReason = new Map<string, string>();
+  const explicitBypassRootLayer = new Map<string, string>();
 
   for (const { layer, option } of selectedOptions) {
     for (const id of option.activatesEntityIds) {
@@ -680,23 +744,42 @@ export function resolveActiveStackProfile(
     for (const id of option.bypassesEntityIds ?? []) {
       if (entityById.has(id) && !explicitBypassRootReason.has(id)) {
         explicitBypassRootReason.set(id, bypassReason);
+        explicitBypassRootLayer.set(id, layer.id);
+      }
+    }
+  }
+
+  // Undecided layers neither activate nor bypass anything specific:
+  // their options' entities stay neutral/visible unless explicitly ruled out by a decided layer.
+  const undecidedActivated = new Set<string>();
+  for (const layer of undecidedLayers) {
+    for (const opt of layer.options) {
+      for (const id of opt.activatesEntityIds) {
+        if (entityById.has(id)) {
+          undecidedActivated.add(id);
+        }
       }
     }
   }
 
   // Expand explicit bypass roots down their subtrees
   const explicitBypassSubtreeReason = new Map<string, string>();
+  const explicitBypassSubtreeLayer = new Map<string, string>();
   for (const [rootId, reason] of explicitBypassRootReason.entries()) {
+    const rootLayerId = explicitBypassRootLayer.get(rootId);
     for (const descId of collectSubtree(rootId, childrenById, entityById)) {
       if (!explicitBypassSubtreeReason.has(descId)) {
         explicitBypassSubtreeReason.set(descId, reason);
+        if (rootLayerId) {
+          explicitBypassSubtreeLayer.set(descId, rootLayerId);
+        }
       }
     }
   }
 
   // Expand excludedEntityIds down their subtrees
   const excludedSubtreeReason = new Map<string, string>();
-  const excludedReason = 'Outside this stack configuration (visible in Show All mode)';
+  const excludedReason = 'Outside this stack configuration (visible in Full Atlas mode)';
   for (const excludedId of config.excludedEntityIds ?? []) {
     for (const descId of collectSubtree(excludedId, childrenById, entityById)) {
       if (!excludedSubtreeReason.has(descId)) {
@@ -705,15 +788,23 @@ export function resolveActiveStackProfile(
     }
   }
 
-  // Identify entities activated ONLY by unselected options of each layer
+  // Identify entities ruled out because they belong ONLY to unselected options of decided layers
+  // (and are neither in base/selected activations nor still reachable via any undecided layer).
   const unselectedOnlyRootReason = new Map<string, string>();
+  const unselectedOnlyRootLayer = new Map<string, string>();
   for (const { layer, option: selectedOpt } of selectedOptions) {
     const alternativesByEntity = new Map<string, Set<string>>();
     for (const otherOpt of layer.options) {
       if (otherOpt.id === selectedOpt.id) continue;
       for (const id of otherOpt.activatesEntityIds) {
         if (!entityById.has(id)) continue;
-        if (selectedActivated.has(id) || baseActivated.has(id)) continue;
+        if (
+          selectedActivated.has(id) ||
+          baseActivated.has(id) ||
+          undecidedActivated.has(id)
+        ) {
+          continue;
+        }
         const set = alternativesByEntity.get(id) ?? new Set<string>();
         set.add(otherOpt.shortLabel);
         alternativesByEntity.set(id, set);
@@ -727,18 +818,30 @@ export function resolveActiveStackProfile(
         id,
         `Not used with ${layer.shortTitle}: ${selectedOpt.shortLabel} (used by ${altList})`,
       );
+      unselectedOnlyRootLayer.set(id, layer.id);
     }
   }
 
   const unselectedOnlySubtreeReason = new Map<string, string>();
+  const unselectedOnlySubtreeLayer = new Map<string, string>();
   for (const [rootId, reason] of unselectedOnlyRootReason.entries()) {
+    const rootLayerId = unselectedOnlyRootLayer.get(rootId);
     const stack: string[] = [rootId];
     const visited = new Set<string>([rootId]);
     while (stack.length > 0) {
       const current = stack.pop()!;
-      if (selectedActivated.has(current) || baseActivated.has(current)) continue;
+      if (
+        selectedActivated.has(current) ||
+        baseActivated.has(current) ||
+        undecidedActivated.has(current)
+      ) {
+        continue;
+      }
       if (!unselectedOnlySubtreeReason.has(current)) {
         unselectedOnlySubtreeReason.set(current, reason);
+        if (rootLayerId) {
+          unselectedOnlySubtreeLayer.set(current, rootLayerId);
+        }
       }
       for (const childId of childrenById.get(current) ?? []) {
         if (!visited.has(childId) && entityById.has(childId)) {
@@ -758,6 +861,15 @@ export function resolveActiveStackProfile(
   }
   for (const id of selectedActivated) {
     if (!explicitBypassRootReason.has(id)) {
+      seedActive.add(id);
+    }
+  }
+  for (const id of undecidedActivated) {
+    if (
+      !explicitBypassSubtreeReason.has(id) &&
+      !excludedSubtreeReason.has(id) &&
+      !unselectedOnlySubtreeReason.has(id)
+    ) {
       seedActive.add(id);
     }
   }
@@ -798,21 +910,37 @@ export function resolveActiveStackProfile(
     }
   }
 
-  // Partition all non-active entities into bypassedEntityIds with clear reasons
+  // Partition all non-active entities into bypassedEntityIds with clear reasons and layer attribution
   const bypassedEntityIds = new Set<string>();
   const bypassReasonByEntityId: Record<string, string> = {};
+  const bypassLayerIdByEntityId: Record<string, string> = {};
   const defaultBypassReason = 'Not on the active path for the current stack configuration';
 
   for (const entity of dataset.entities) {
     if (activeEntityIds.has(entity.id)) continue;
     bypassedEntityIds.add(entity.id);
-    bypassReasonByEntityId[entity.id] =
-      explicitBypassRootReason.get(entity.id) ??
-      explicitBypassSubtreeReason.get(entity.id) ??
-      excludedSubtreeReason.get(entity.id) ??
-      unselectedOnlyRootReason.get(entity.id) ??
-      unselectedOnlySubtreeReason.get(entity.id) ??
-      defaultBypassReason;
+
+    if (explicitBypassRootReason.has(entity.id)) {
+      bypassReasonByEntityId[entity.id] = explicitBypassRootReason.get(entity.id)!;
+      const lid = explicitBypassRootLayer.get(entity.id);
+      if (lid) bypassLayerIdByEntityId[entity.id] = lid;
+    } else if (explicitBypassSubtreeReason.has(entity.id)) {
+      bypassReasonByEntityId[entity.id] = explicitBypassSubtreeReason.get(entity.id)!;
+      const lid = explicitBypassSubtreeLayer.get(entity.id);
+      if (lid) bypassLayerIdByEntityId[entity.id] = lid;
+    } else if (excludedSubtreeReason.has(entity.id)) {
+      bypassReasonByEntityId[entity.id] = excludedSubtreeReason.get(entity.id)!;
+    } else if (unselectedOnlyRootReason.has(entity.id)) {
+      bypassReasonByEntityId[entity.id] = unselectedOnlyRootReason.get(entity.id)!;
+      const lid = unselectedOnlyRootLayer.get(entity.id);
+      if (lid) bypassLayerIdByEntityId[entity.id] = lid;
+    } else if (unselectedOnlySubtreeReason.has(entity.id)) {
+      bypassReasonByEntityId[entity.id] = unselectedOnlySubtreeReason.get(entity.id)!;
+      const lid = unselectedOnlySubtreeLayer.get(entity.id);
+      if (lid) bypassLayerIdByEntityId[entity.id] = lid;
+    } else {
+      bypassReasonByEntityId[entity.id] = defaultBypassReason;
+    }
   }
 
   // Exclude recommended flows whose effective steps focus explicitly bypassed or excluded entities
@@ -852,12 +980,25 @@ export function resolveActiveStackProfile(
     }
   }
 
+  const undecidedActivatedBuses = new Set<string>();
+  for (const layer of undecidedLayers) {
+    for (const opt of layer.options) {
+      for (const busId of opt.activatesBusIds ?? []) {
+        undecidedActivatedBuses.add(busId);
+      }
+    }
+  }
+
   const unselectedOnlyBuses = new Set<string>();
   for (const { layer, option: selectedOpt } of selectedOptions) {
     for (const otherOpt of layer.options) {
       if (otherOpt.id === selectedOpt.id) continue;
       for (const busId of otherOpt.activatesBusIds ?? []) {
-        if (!selectedActivatedBuses.has(busId) && !baseBuses.has(busId)) {
+        if (
+          !selectedActivatedBuses.has(busId) &&
+          !baseBuses.has(busId) &&
+          !undecidedActivatedBuses.has(busId)
+        ) {
           unselectedOnlyBuses.add(busId);
         }
       }
@@ -886,16 +1027,281 @@ export function resolveActiveStackProfile(
     activeEntityIds,
     bypassedEntityIds,
     bypassReasonByEntityId,
+    bypassLayerIdByEntityId,
     activeBusIds,
     bypassedBusIds,
-    matchedPreset,
     scorecard,
     recommendedFlowIds,
     flowParamOverrides,
     selectedOptions,
+    undecidedLayerIds,
+    decidedCount,
+    totalLayers,
     activeEntityCount: activeEntityIds.size,
     bypassedEntityCount: bypassedEntityIds.size,
     activeBusCount: activeBusIds.size,
     bypassedBusCount: bypassedBusIds.size,
   };
+}
+
+/**
+ * Computes the exact delta choosing `(layerId, optionId)` would cause relative to `selection`.
+ * Used for live hover previews on the canvas and "Choosing this will…" hints in the builder.
+ */
+export function getOptionImpact(
+  dataset: AtlasDataset,
+  config: StackConfiguratorDefinition,
+  selection: StackSelection,
+  layerId: string,
+  optionId: string,
+): OptionImpact {
+  const emptyImpact: OptionImpact = {
+    addsEntityIds: [],
+    bypassesEntityIds: [],
+    addsBusIds: [],
+    bypassesBusIds: [],
+    disablesOptions: [],
+    clearsDecided: [],
+  };
+
+  const { sortedLayers, optionByLayerAndId } = buildLayerIndex(config);
+  if (!optionByLayerAndId.get(layerId)?.has(optionId)) {
+    return emptyImpact;
+  }
+
+  const normalized = normalizeStackSelection(config, selection);
+  if (normalized[layerId] === optionId) {
+    return emptyImpact;
+  }
+
+  const directAvail = computeDirectAvailability(config, normalized, layerId, optionId);
+  const simulated = directAvail.enabled
+    ? applyStackSelectionChange(config, normalized, layerId, optionId)
+    : reconcileAndSelectOption(config, normalized, layerId, optionId);
+
+  if (simulated.selection[layerId] !== optionId) {
+    return emptyImpact;
+  }
+
+  const before = resolveActiveStackProfile(dataset, config, normalized, 'dim-bypassed');
+  const after = resolveActiveStackProfile(dataset, config, simulated.selection, 'dim-bypassed');
+
+  const addsEntityIds: string[] = [];
+  const bypassesEntityIds: string[] = [];
+  for (const entity of dataset.entities) {
+    const wasActive = before.activeEntityIds.has(entity.id);
+    const isActive = after.activeEntityIds.has(entity.id);
+    if (!wasActive && isActive) {
+      addsEntityIds.push(entity.id);
+    } else if (wasActive && !isActive) {
+      bypassesEntityIds.push(entity.id);
+    }
+  }
+
+  const addsBusIds: string[] = [];
+  const bypassesBusIds: string[] = [];
+  for (const bus of dataset.buses) {
+    const wasActive = before.activeBusIds.has(bus.id);
+    const isActive = after.activeBusIds.has(bus.id);
+    if (!wasActive && isActive) {
+      addsBusIds.push(bus.id);
+    } else if (wasActive && !isActive) {
+      bypassesBusIds.push(bus.id);
+    }
+  }
+
+  const disablesOptions: DisabledOptionImpact[] = [];
+  for (const otherLayer of sortedLayers) {
+    if (otherLayer.id === layerId) continue;
+    for (const opt of otherLayer.options) {
+      const beforeAvail = computeDirectAvailability(config, normalized, otherLayer.id, opt.id);
+      if (!beforeAvail.enabled) continue;
+      const afterAvail = computeDirectAvailability(
+        config,
+        simulated.selection,
+        otherLayer.id,
+        opt.id,
+      );
+      if (!afterAvail.enabled) {
+        disablesOptions.push({
+          layerId: otherLayer.id,
+          layerTitle: otherLayer.title,
+          optionId: opt.id,
+          label: opt.label,
+          reason: afterAvail.primaryReason ?? '',
+        });
+      }
+    }
+  }
+
+  const clearsDecided: ClearedDecidedImpact[] = simulated.autoAdjusted
+    .filter((notice) => notice.action === 'cleared')
+    .map((notice) => ({
+      layerId: notice.layerId,
+      layerTitle: notice.layerTitle,
+      optionId: notice.fromOptionId,
+      label: notice.fromLabel,
+      reason: notice.reason,
+    }));
+
+  return {
+    addsEntityIds,
+    bypassesEntityIds,
+    addsBusIds,
+    bypassesBusIds,
+    disablesOptions,
+    clearsDecided,
+  };
+}
+
+/**
+ * Derives human-readable compatibility requirements from `option.disabledWhen` rules.
+ * When `selection` is provided, sets `currentlyBlocked` on rules matching the current selection.
+ */
+export function getOptionRequirements(
+  config: StackConfiguratorDefinition,
+  layerId: string,
+  optionId: string,
+  selection?: StackSelection,
+): OptionRequirement[] {
+  const { layerById, optionByLayerAndId } = buildLayerIndex(config);
+  const option = optionByLayerAndId.get(layerId)?.get(optionId);
+  if (!option || !option.disabledWhen || option.disabledWhen.length === 0) {
+    return [];
+  }
+
+  const normalized = selection ? normalizeStackSelection(config, selection) : undefined;
+
+  // Collect all option IDs unconditionally blocked on each referenced layer across single-layer rules
+  // so `allowedOptionIds` accurately reflects the true compatible alternatives for that layer.
+  const allSingleRuleBlockedByLayer = new Map<string, Set<string>>();
+  for (const rule of option.disabledWhen) {
+    const clauseEntries = Object.entries(rule.when);
+    if (clauseEntries.length !== 1) continue;
+    const [refLayerId, refOptionIds] = clauseEntries[0];
+    const blockedSet = allSingleRuleBlockedByLayer.get(refLayerId) ?? new Set<string>();
+    for (const id of refOptionIds) {
+      blockedSet.add(id);
+    }
+    allSingleRuleBlockedByLayer.set(refLayerId, blockedSet);
+  }
+
+  const requirements: OptionRequirement[] = [];
+  for (const rule of option.disabledWhen) {
+    const isBlockedNow = normalized ? matchesConstraintClause(normalized, rule.when) : false;
+
+    for (const [refLayerId, refOptionIds] of Object.entries(rule.when)) {
+      const refLayer = layerById.get(refLayerId);
+      const refOptMap = optionByLayerAndId.get(refLayerId);
+      if (!refLayer || !refOptMap) continue;
+
+      const validBlockingIds = refOptionIds.filter((id) => refOptMap.has(id));
+      if (validBlockingIds.length === 0) continue;
+
+      const blockingLabels = validBlockingIds.map((id) => refOptMap.get(id)!.label);
+      const blockingShortLabels = validBlockingIds.map((id) => refOptMap.get(id)!.shortLabel);
+
+      const blockedUnion = new Set<string>([
+        ...validBlockingIds,
+        ...(allSingleRuleBlockedByLayer.get(refLayerId) ?? []),
+      ]);
+      const allowedOptions = refLayer.options.filter((opt) => !blockedUnion.has(opt.id));
+
+      requirements.push({
+        layerId: refLayer.id,
+        layerTitle: refLayer.title,
+        layerShortTitle: refLayer.shortTitle,
+        blockingOptionIds: validBlockingIds,
+        blockingLabels,
+        blockingShortLabels,
+        allowedOptionIds: allowedOptions.map((opt) => opt.id),
+        allowedLabels: allowedOptions.map((opt) => opt.label),
+        allowedShortLabels: allowedOptions.map((opt) => opt.shortLabel),
+        reason: rule.reason,
+        currentlyBlocked: isBlockedNow,
+        ...(rule.reconcileTo ? { reconcileTo: { ...rule.reconcileTo } } : {}),
+      });
+    }
+  }
+
+  return requirements;
+}
+
+/**
+ * Encodes a (possibly partial) `StackSelection` into a compact, stable, URL-safe token:
+ * `v1.<per-layer base36 option index or '-' for undecided>` ordered by `layer.order`.
+ */
+export function encodeStackSelection(
+  config: StackConfiguratorDefinition,
+  selection: StackSelection,
+): string {
+  const normalized = normalizeStackSelection(config, selection);
+  const sortedLayers = getSortedLayers(config);
+  const chars: string[] = [];
+
+  for (const layer of sortedLayers) {
+    const optId = normalized[layer.id];
+    if (optId === undefined) {
+      chars.push(CODEC_UNDECIDED_CHAR);
+      continue;
+    }
+    const idx = layer.options.findIndex((opt) => opt.id === optId);
+    if (idx < 0 || idx >= 36) {
+      chars.push(CODEC_UNDECIDED_CHAR);
+    } else {
+      chars.push(idx.toString(36));
+    }
+  }
+
+  return `${CODEC_VERSION_PREFIX}${chars.join('')}`;
+}
+
+/**
+ * Decodes a shareable stack token produced by `encodeStackSelection`.
+ * Ignores unknown versions, invalid characters, out-of-range indices, and conflicting entries gracefully,
+ * always returning a valid zero-conflict `StackSelection`.
+ */
+export function decodeStackSelection(
+  config: StackConfiguratorDefinition,
+  code: string,
+): StackSelection {
+  if (typeof code !== 'string') return {};
+  const trimmed = code.trim();
+  if (!trimmed.startsWith(CODEC_VERSION_PREFIX)) {
+    return {};
+  }
+
+  const payload = trimmed.slice(CODEC_VERSION_PREFIX.length);
+  const sortedLayers = getSortedLayers(config);
+  const accepted: StackSelection = {};
+
+  const count = Math.min(payload.length, sortedLayers.length);
+  for (let i = 0; i < count; i += 1) {
+    const ch = payload[i];
+    if (ch === CODEC_UNDECIDED_CHAR || ch === '_') continue;
+    if (!/^[0-9a-zA-Z]$/.test(ch)) continue;
+
+    const optIdx = Number.parseInt(ch.toLowerCase(), 36);
+    const layer = sortedLayers[i];
+    if (Number.isNaN(optIdx) || optIdx < 0 || optIdx >= layer.options.length) {
+      continue;
+    }
+
+    const candidateOptId = layer.options[optIdx].id;
+    // Enforce zero-conflict consistency across accepted layers in order
+    if (!computeDirectAvailability(config, accepted, layer.id, candidateOptId).enabled) {
+      continue;
+    }
+
+    const tentative: StackSelection = { ...accepted, [layer.id]: candidateOptId };
+    const breaksEarlier = Object.entries(accepted).some(
+      ([earlierLayerId, earlierOptId]) =>
+        !computeDirectAvailability(config, tentative, earlierLayerId, earlierOptId).enabled,
+    );
+    if (!breaksEarlier) {
+      accepted[layer.id] = candidateOptId;
+    }
+  }
+
+  return accepted;
 }

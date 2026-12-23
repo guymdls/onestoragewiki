@@ -17,7 +17,7 @@ import {
   SlidersHorizontal,
   Sun,
 } from 'lucide-react';
-import { Entity, Flow, PlaneId, StackDisplayMode } from '../../schema/atlas';
+import { Entity, Flow, PlaneId } from '../../schema/atlas';
 import { buildEntityHierarchy } from './interconnectMeta';
 import { PlaneLegendList, WireAndTraceLegend } from './PlaneLegend';
 import { ShortcutHelpPopover } from './ShortcutHelp';
@@ -54,11 +54,13 @@ export interface TopBarProps {
   canGoForward?: boolean;
   onGoBack?: () => void;
   onGoForward?: () => void;
-  /** Optional Stack Configurator pill next to Flows. */
+  /** Optional Stack Builder pill next to Flows. */
   hasStackConfigurator?: boolean;
-  stackDisplayMode?: StackDisplayMode;
-  activeStackLabel?: string | null;
-  onOpenStackModal?: () => void;
+  stackMode?: 'atlas' | 'custom';
+  stackDecidedCount?: number;
+  stackTotalLayers?: number;
+  stackBuilderOpen?: boolean;
+  onOpenStackBuilder?: () => void;
 }
 
 /** Compact right-aligned Visual Legend icon + popover, matching ShortcutHelpPopover. */
@@ -139,9 +141,11 @@ export function TopBar({
   onGoBack,
   onGoForward,
   hasStackConfigurator = false,
-  stackDisplayMode = 'all',
-  activeStackLabel = null,
-  onOpenStackModal,
+  stackMode = 'atlas',
+  stackDecidedCount = 0,
+  stackTotalLayers = 0,
+  stackBuilderOpen = false,
+  onOpenStackBuilder,
 }: TopBarProps) {
   const domainMenu = usePopover<HTMLDivElement>();
   const backEnabled = Boolean(canGoBack && onGoBack);
@@ -504,34 +508,32 @@ export function TopBar({
             </kbd>
           </button>
 
-          {/* Storage Stack Configurator Pill */}
-          {hasStackConfigurator && onOpenStackModal && (
+          {/* Storage Stack Builder Pill */}
+          {hasStackConfigurator && onOpenStackBuilder && (
             <button
               type="button"
-              onClick={onOpenStackModal}
+              onClick={onOpenStackBuilder}
+              aria-expanded={stackBuilderOpen}
               data-topbar-stack-button="true"
+              data-topbar-stack-mode={stackMode}
               title={
-                stackDisplayMode !== 'all'
-                  ? `Active stack: ${activeStackLabel ?? 'Custom'} (${
-                      stackDisplayMode === 'hide-bypassed'
-                        ? 'Hide Bypassed'
-                        : 'Dim Bypassed'
-                    }) — click to configure`
-                  : 'Configure Storage Stack (Presets & Layer Builder)'
+                stackMode === 'custom'
+                  ? `Custom Stack (${stackDecidedCount}/${stackTotalLayers} layers decided) — click to open Stack Builder`
+                  : 'Full Atlas — click to build a Custom Stack'
               }
               className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 py-1 text-xs font-medium transition-colors ${
-                stackDisplayMode !== 'all'
+                stackMode === 'custom' || stackBuilderOpen
                   ? 'border-indigo-500/50 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-400/50 dark:bg-indigo-950/50 dark:text-indigo-200 dark:hover:bg-indigo-950/80'
                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#0F172A] dark:text-slate-200 dark:hover:bg-slate-800'
               }`}
             >
               <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
-              <span className="max-w-[92px] truncate sm:max-w-[125px] xl:max-w-[155px]">
+              <span className="max-w-[110px] truncate sm:max-w-[148px] xl:max-w-[175px]">
                 <span className="hidden sm:inline">Stack: </span>
                 <span>
-                  {stackDisplayMode !== 'all'
-                    ? activeStackLabel || 'Custom'
-                    : 'All'}
+                  {stackMode === 'custom'
+                    ? `Custom (${stackDecidedCount}/${stackTotalLayers})`
+                    : 'Full Atlas'}
                 </span>
               </span>
             </button>

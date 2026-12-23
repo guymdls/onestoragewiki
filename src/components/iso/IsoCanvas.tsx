@@ -25,12 +25,26 @@ import {
   type SpecCatalog,
   type TraceHighlightState,
 } from '../../lib/specTrace';
-import type { ResolvedStackProfile, StackDisplayMode } from '../../lib/stackConfigurator';
-import type { BusLink, Entity, Flow, FlowStep, PlaneId } from '../../schema/atlas';
+import {
+  getOptionImpact,
+  type OptionImpact,
+  type ResolvedStackProfile,
+  type StackDisplayMode,
+} from '../../lib/stackConfigurator';
+import type {
+  AtlasDataset,
+  BusLink,
+  Entity,
+  Flow,
+  FlowStep,
+  PlaneId,
+  StackConfiguratorDefinition,
+} from '../../schema/atlas';
 import {
   IsoBlock,
   resolveEntityVisualKind,
   type CompareRole,
+  type StackPreviewState,
   type StackVisualState,
 } from './IsoBlock';
 import { IsoCadControls } from './IsoCadControls';
@@ -172,10 +186,18 @@ export interface IsoCanvasProps {
   onStartFlow?: (flowId: string) => void;
   onLocateEntity?: (entityId: string) => void;
   /** Live Dynamic Stack Configurator props (100% domain-agnostic; Flow Step Focus takes priority during flows). */
+  stackConfigurator?: StackConfiguratorDefinition | null;
+  stackMode?: 'atlas' | 'custom';
   stackProfile?: ResolvedStackProfile | null;
   stackDisplayMode?: StackDisplayMode;
+  /** Option currently hovered/focused in the Stack Builder for zero-relayout live canvas preview. */
+  stackPreview?: { layerId: string; optionId: string } | null;
+  /** Desktop pixel width of the left-docked Stack Builder panel (`0` when closed or on mobile sheet). */
+  leftPanelWidth?: number;
+  onOpenStackBuilder?: (layerId?: string) => void;
   onOpenStackModal?: () => void;
   onSetStackDisplayMode?: (mode: StackDisplayMode) => void;
+  onGoFullAtlas?: () => void;
   onResetToShowAll?: () => void;
   className?: string;
 }
@@ -502,10 +524,16 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   onResetCadView,
   onStartFlow,
   onLocateEntity,
+  stackConfigurator = null,
+  stackMode,
   stackProfile = null,
   stackDisplayMode,
+  stackPreview = null,
+  leftPanelWidth = 0,
+  onOpenStackBuilder,
   onOpenStackModal,
   onSetStackDisplayMode,
+  onGoFullAtlas,
   onResetToShowAll,
   className = '',
 }) => {
@@ -591,27 +619,43 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
 
   const activeLegendOpen = showLegendProp ?? localLegendOpen;
 
-  // Auto-collapse CAD Studio & Legend cards whenever a guided flow starts so left PCBs stay unobstructed
-  const prevHasFlowRef = useRef<boolean>(Boolean(activeFlow));
+  // Builder-aware desktop left offset (`0` on mobile sheet or when builder is closed)
+  const isDesktopViewport =
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : viewport.width >= 768;
+  const effectiveLeftPanelWidth =
+    isDesktopViewport && leftPanelWidth > 0
+      ? Math.min(leftPanelWidth, Math.max(0, viewport.width - 220))
+      : 0;
+  const effectiveLeftPanelWidthRef = useRef<number>(effectiveLeftPanelWidth);
+  effectiveLeftPanelWidthRef.current = effectiveLeftPanelWidth;
+  const visibleCanvasWidth = Math.max(200, viewport.width - effectiveLeftPanelWidth);
+  const isBuilderSqueezingLeftRail =
+    effectiveLeftPanelWidth > 0 && visibleCanvasWidth < 720;
+
+  // Auto-collapse CAD Studio & Legend cards whenever a guided flow starts OR left-docked builder narrows canvas
+  const prevCollapseReasonRef = useRef<boolean>(Boolean(activeFlow) || isBuilderSqueezingLeftRail);
   useEffect(() => {
-    const hasFlow = Boolean(activeFlow);
-    if (hasFlow !== prevHasFlowRef.current) {
-      prevHasFlowRef.current = hasFlow;
-      if (hasFlow) {
+    const shouldAutoCollapse = Boolean(activeFlow) || isBuilderSqueezingLeftRail;
+    if (shouldAutoCollapse !== prevCollapseReasonRef.current) {
+      prevCollapseReasonRef.current = shouldAutoCollapse;
+      if (shouldAutoCollapse) {
         setCadControlsOpen(false);
         applyLegendOpen(false, false);
       } else {
         if (!userToggledCadControlsRef.current) {
-          setCadControlsOpen(viewport.width >= 720);
+          setCadControlsOpen(visibleCanvasWidth >= 720);
         }
         if (!userToggledLegendRef.current) {
           const winW = typeof window !== 'undefined' ? window.innerWidth : viewport.width;
           const winH = typeof window !== 'undefined' ? window.innerHeight : viewport.height;
-          applyLegendOpen(winW >= 1024 && winH >= 760 && viewport.height >= 640, false);
+          applyLegendOpen(
+            winW >= 1024 && winH >= 760 && viewport.height >= 640 && visibleCanvasWidth >= 720,
+            false,
+          );
         }
       }
     }
-  }, [activeFlow, viewport.width, viewport.height, applyLegendOpen]);
+  }, [activeFlow, isBuilderSqueezingLeftRail, visibleCanvasWidth, viewport.width, viewport.height, applyLegendOpen]);
 
   const activeExplodeFactor = explodeFactorProp ?? localExplode;
   const activeShowSpecLayers = showSpecLayersProp ?? localShowSpecLayers;
@@ -687,11 +731,73 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   // Dynamic Stack Configurator mode resolution (Flow Step Focus / Compare always takes priority!)
   const effectiveStackDisplayMode: StackDisplayMode =
     stackDisplayMode ?? stackProfile?.displayMode ?? 'all';
+  const effectiveStackMode: 'atlas' | 'custom' =
+    stackMode ?? (effectiveStackDisplayMode === 'all' ? 'atlas' : 'custom');
   const isStackModeActive = Boolean(
-    stackProfile && effectiveStackDisplayMode !== 'all' && !activeFlow && !compareHighlight,
+    stackProfile &&
+      effectiveStackMode === 'custom' &&
+      effectiveStackDisplayMode !== 'all' &&
+      !activeFlow &&
+      !compareHighlight,
   );
+  const hasDecidedStackLayers = Boolean(stackProfile && stackProfile.decidedCount > 0);
   const isStackDimMode = isStackModeActive && effectiveStackDisplayMode === 'dim-bypassed';
   const isStackHideMode = isStackModeActive && effectiveStackDisplayMode === 'hide-bypassed';
+
+  // Live hover preview overlay (pure visual delta via getOptionImpact — zero ELK re-layout!)
+  const impactDataset = useMemo<AtlasDataset>(
+    () => ({ entities, buses, flows }),
+    [entities, buses, flows],
+  );
+  const previewImpact = useMemo<OptionImpact | null>(() => {
+    if (!stackPreview || !stackConfigurator || activeFlow || compareHighlight) {
+      return null;
+    }
+    const baseSelection = stackProfile?.selection ?? {};
+    return getOptionImpact(
+      impactDataset,
+      stackConfigurator,
+      baseSelection,
+      stackPreview.layerId,
+      stackPreview.optionId,
+    );
+  }, [
+    stackPreview,
+    stackConfigurator,
+    activeFlow,
+    compareHighlight,
+    impactDataset,
+    stackProfile?.selection,
+  ]);
+
+  const {
+    previewAddEntityIds,
+    previewBypassEntityIds,
+    previewAddBusIds,
+    previewBypassBusIds,
+  } = useMemo(() => {
+    if (!previewImpact) {
+      return {
+        previewAddEntityIds: new Set<string>(),
+        previewBypassEntityIds: new Set<string>(),
+        previewAddBusIds: new Set<string>(),
+        previewBypassBusIds: new Set<string>(),
+      };
+    }
+    return {
+      previewAddEntityIds: new Set<string>(previewImpact.addsEntityIds),
+      previewBypassEntityIds: new Set<string>(previewImpact.bypassesEntityIds),
+      previewAddBusIds: new Set<string>(previewImpact.addsBusIds),
+      previewBypassBusIds: new Set<string>(previewImpact.bypassesBusIds),
+    };
+  }, [previewImpact]);
+  const hasPreviewImpact = Boolean(
+    previewImpact &&
+      (previewAddEntityIds.size > 0 ||
+        previewBypassEntityIds.size > 0 ||
+        previewAddBusIds.size > 0 ||
+        previewBypassBusIds.size > 0),
+  );
 
   // In Hide mode, pass pruned active entities & buses (preserving ancestors and stepping up if zoomEntityId is bypassed)
   const { layoutEntities, layoutBuses, effectiveZoomEntityId } = useMemo(() => {
@@ -917,13 +1023,19 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
             ? { width: rect.width, height: rect.height }
             : prev,
         );
+        const availRectW = Math.max(200, rect.width - effectiveLeftPanelWidthRef.current);
         if (!userToggledCadControlsRef.current && !hasActiveFlowRef.current) {
-          setCadControlsOpen(rect.width >= 720);
+          setCadControlsOpen(availRectW >= 720);
         }
         if (!userToggledLegendRef.current) {
           const winW = typeof window !== 'undefined' ? window.innerWidth : rect.width;
           const winH = typeof window !== 'undefined' ? window.innerHeight : rect.height;
-          const shouldOpen = !hasActiveFlowRef.current && winW >= 1024 && winH >= 760 && rect.height >= 640;
+          const shouldOpen =
+            !hasActiveFlowRef.current &&
+            winW >= 1024 &&
+            winH >= 760 &&
+            rect.height >= 640 &&
+            availRectW >= 720;
           applyLegendOpenRef.current(shouldOpen, false);
         }
       }
@@ -972,8 +1084,9 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   useEffect(() => () => cancelAnimation(), [cancelAnimation]);
 
   const getSafeViewportCenter = useCallback(() => {
-    const reserveLeftCadCard = (cadControlsOpen || activeLegendOpen) && viewport.width >= 720;
-    const leftPad = reserveLeftCadCard ? 236 : 20;
+    const effAvailW = Math.max(200, viewport.width - effectiveLeftPanelWidth);
+    const reserveLeftCadCard = (cadControlsOpen || activeLegendOpen) && effAvailW >= 560;
+    const leftPad = effectiveLeftPanelWidth + (reserveLeftCadCard ? 236 : 20);
     const rightPad = 24;
     const topPad = hasSecondTopHudRow ? 98 : 48;
     const bottomPad = viewport.width >= 720 ? 76 : 64;
@@ -985,7 +1098,14 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       screenCenterX: leftPad + availW * 0.5,
       screenCenterY: topPad + availH * 0.5,
     };
-  }, [cadControlsOpen, activeLegendOpen, hasSecondTopHudRow, viewport.width, viewport.height]);
+  }, [
+    effectiveLeftPanelWidth,
+    cadControlsOpen,
+    activeLegendOpen,
+    hasSecondTopHudRow,
+    viewport.width,
+    viewport.height,
+  ]);
 
   const computeFitCamera = useCallback(
     (bounds: IsoLayoutResult['bounds']): CameraState => {
@@ -1150,18 +1270,28 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     setCamera(computeFitCamera(projectedBounds));
   }, [projectedBounds, computeFitCamera, cancelAnimation]);
 
-  // Smoothly re-frame camera when Inspector drawer or Left Rail (CAD Studio / Legend) toggles width significantly
+  // Smoothly re-frame camera when Inspector drawer, Left Rail (CAD Studio / Legend), or docked Stack Builder toggles
   const hasLeftRailOpen = cadControlsOpen || activeLegendOpen;
-  const prevPanelLayoutRef = useRef<{ width: number; railOpen: boolean }>({
+  const prevPanelLayoutRef = useRef<{
+    width: number;
+    railOpen: boolean;
+    leftPanelWidth: number;
+  }>({
     width: viewport.width,
     railOpen: hasLeftRailOpen,
+    leftPanelWidth: effectiveLeftPanelWidth,
   });
   useEffect(() => {
     const prev = prevPanelLayoutRef.current;
     const widthChanged = Math.abs(prev.width - viewport.width) > 90;
     const railToggled = prev.railOpen !== hasLeftRailOpen;
-    if (!widthChanged && !railToggled) return;
-    prevPanelLayoutRef.current = { width: viewport.width, railOpen: hasLeftRailOpen };
+    const leftPanelChanged = Math.abs(prev.leftPanelWidth - effectiveLeftPanelWidth) > 10;
+    if (!widthChanged && !railToggled && !leftPanelChanged) return;
+    prevPanelLayoutRef.current = {
+      width: viewport.width,
+      railOpen: hasLeftRailOpen,
+      leftPanelWidth: effectiveLeftPanelWidth,
+    };
     if (!projectedBounds) return;
     if (hasActiveFlowRef.current) {
       if (!flowAutoFramePausedRef.current && layout) {
@@ -1172,10 +1302,18 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       }
       return;
     }
-    if (!userAdjustedCameraRef.current) return;
+    if (!userAdjustedCameraRef.current && !leftPanelChanged) return;
     userAdjustedCameraRef.current = false;
     animateCameraTo(computeFitCamera(projectedBounds), 240);
-  }, [viewport.width, hasLeftRailOpen, projectedBounds, layout, computeFitCamera, animateCameraTo]);
+  }, [
+    viewport.width,
+    hasLeftRailOpen,
+    effectiveLeftPanelWidth,
+    projectedBounds,
+    layout,
+    computeFitCamera,
+    animateCameraTo,
+  ]);
 
   // Resolve effective active/focus/mutated state (props override activeStep)
   const resolvedFocusId =
@@ -3121,11 +3259,19 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       const isFlowHairline =
         flowRole === 'inactive' &&
         (flowSpotlightWireMode === 'focus-hairline' || flowSpotlightWireMode === 'focus-hidden');
+      const isPreviewEdge =
+        !isTrunk &&
+        hasPreviewImpact &&
+        !hasActiveFlowStep &&
+        !hasCompareMode &&
+        edge.busIds.some((bid) => previewAddBusIds.has(bid) || previewBypassBusIds.has(bid));
       const isStackBypassedEdge =
+        !isPreviewEdge &&
         isStackModeActive &&
         stackProfile !== null &&
         !hasActiveFlowStep &&
         !hasCompareMode &&
+        (hasDecidedStackLayers || stackProfile.bypassedBusCount > 0) &&
         (isTrunk
           ? true
           : !edge.busIds.some((bid) => stackProfile.activeBusIds.has(bid)));
@@ -3310,7 +3456,11 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     activeLinkSet,
     theme,
     isStackModeActive,
+    hasDecidedStackLayers,
     stackProfile,
+    hasPreviewImpact,
+    previewAddBusIds,
+    previewBypassBusIds,
   ]);
 
   // Build ordered hops (1 -> 2 -> 3...) along activeLinkIds in step order for numbered hop badges,
@@ -3752,18 +3902,22 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     }
 
     const topHudY = hasFlowHelperRow ? 98 : 54;
+    const hudLeftOrigin = effectiveLeftPanelWidth;
     const hudObstacles: ScreenRect[] = [
+      ...(hudLeftOrigin > 0
+        ? [{ minX: 0, minY: 0, maxX: hudLeftOrigin, maxY: viewport.height }]
+        : []),
       // Top IsoLevelBar (+ optional Flow Map helper row)
-      { minX: 0, minY: 0, maxX: viewport.width, maxY: topHudY },
+      { minX: hudLeftOrigin, minY: 0, maxX: viewport.width, maxY: topHudY },
       // Left HUD rail (expanded or collapsed buttons)
       cadControlsOpen || activeLegendOpen
-        ? { minX: 0, minY: topHudY - 2, maxX: 238, maxY: viewport.height - 44 }
-        : { minX: 6, minY: topHudY - 2, maxX: 162, maxY: topHudY + 82 },
+        ? { minX: hudLeftOrigin, minY: topHudY - 2, maxX: hudLeftOrigin + 238, maxY: viewport.height - 44 }
+        : { minX: hudLeftOrigin + 6, minY: topHudY - 2, maxX: hudLeftOrigin + 162, maxY: topHudY + 82 },
       // Bottom-center CAD View Preset Bar
       {
-        minX: Math.max(0, viewport.width * 0.5 - 245),
+        minX: Math.max(hudLeftOrigin, hudLeftOrigin + (viewport.width - hudLeftOrigin) * 0.5 - 245),
         minY: viewport.height - 64,
-        maxX: Math.min(viewport.width, viewport.width * 0.5 + 245),
+        maxX: Math.min(viewport.width, hudLeftOrigin + (viewport.width - hudLeftOrigin) * 0.5 + 245),
         maxY: viewport.height,
       },
       // Bottom-right Camera Controls
@@ -3776,9 +3930,9 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     ];
 
     const safeBounds: ScreenRect = {
-      minX: 12,
+      minX: hudLeftOrigin + 12,
       minY: topHudY + 4,
-      maxX: Math.max(250, viewport.width - 12),
+      maxX: Math.max(hudLeftOrigin + 250, viewport.width - 12),
       maxY: Math.max(150, viewport.height - 68),
     };
 
@@ -3835,6 +3989,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     orderedFlowHops,
     viewport.width,
     viewport.height,
+    effectiveLeftPanelWidth,
     cadControlsOpen,
     activeLegendOpen,
     hasFlowHelperRow,
@@ -4142,10 +4297,12 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         viewport.height + 2000,
       ),
     );
-    // Hard bottom / right / left viewport edges
+    // Hard bottom / right / left viewport edges (respecting left-docked Stack Builder panel)
     stubObstacles.push(screenRectToProj(-2000, viewport.height - 10, viewport.width + 2000, viewport.height + 2000));
     stubObstacles.push(screenRectToProj(viewport.width - 12, -2000, viewport.width + 2000, viewport.height + 2000));
-    stubObstacles.push(screenRectToProj(-2000, -2000, 12, viewport.height + 2000));
+    stubObstacles.push(
+      screenRectToProj(-2000, -2000, effectiveLeftPanelWidth + 12, viewport.height + 2000),
+    );
 
     const leftList: GroupedStub[] = [];
     const rightList: GroupedStub[] = [];
@@ -4312,6 +4469,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     camera.scale,
     viewport.width,
     viewport.height,
+    effectiveLeftPanelWidth,
     graphIndex,
     hasSecondTopHudRow,
     lodScale,
@@ -4418,10 +4576,23 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
           continue;
         }
 
-        // In Stack Configurator mode (Dim or Hide), reveal the exact active stack routes
-        // on layered-tier boards (plus faint bypassed intra/inter-tier ghosts in Dim mode)
-        // so routing clearly reflects the chosen stack (e.g. SPDK -> VFIO -> PCIe)!
-        if (isStackModeActive && stackProfile) {
+        // During live Stack Builder hover preview, reveal affected individual edges so +/− bus overlays show cleanly
+        if (
+          hasPreviewImpact &&
+          e.busIds.some((bid) => previewAddBusIds.has(bid) || previewBypassBusIds.has(bid))
+        ) {
+          revealedIndividual.push(e);
+          continue;
+        }
+
+        // In Stack Configurator mode (Dim or Hide) once at least 1 layer is decided (or any bus bypassed),
+        // reveal the exact active stack routes on layered-tier boards (plus faint bypassed ghosts in Dim mode)
+        // so routing clearly reflects the chosen stack; when 0 layers are decided, render like Full Atlas.
+        if (
+          isStackModeActive &&
+          stackProfile &&
+          (hasDecidedStackLayers || stackProfile.bypassedBusCount > 0)
+        ) {
           const hasActiveBus = e.busIds.some((bid) => stackProfile.activeBusIds.has(bid));
           if (hasActiveBus || isStackDimMode || isDirectEdgeHoverOrSel) {
             revealedIndividual.push(e);
@@ -4489,8 +4660,12 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     prevStepVisibleFocusId,
     visibleFocusId,
     isStackModeActive,
+    hasDecidedStackLayers,
     isStackDimMode,
     stackProfile,
+    hasPreviewImpact,
+    previewAddBusIds,
+    previewBypassBusIds,
   ]);
 
   const studioBgColor = theme === 'light' ? '#F4F6F9' : palette.background;
@@ -4534,12 +4709,22 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     const nodeStackState: StackVisualState = isStackModeActive
       ? isStackBypassedNode
         ? 'bypassed'
-        : 'active'
+        : hasDecidedStackLayers
+          ? 'active'
+          : 'none'
       : 'none';
     const nodeBypassReason =
       isStackBypassedNode && stackProfile
         ? (stackProfile.bypassReasonByEntityId[block.entity.id] ?? null)
         : null;
+    const nodePreviewState: StackPreviewState =
+      !hasActiveFlowStep && !hasCompareMode && hasPreviewImpact
+        ? previewAddEntityIds.has(block.entity.id)
+          ? 'add'
+          : previewBypassEntityIds.has(block.entity.id)
+            ? 'bypass'
+            : 'none'
+        : 'none';
 
     const blockEl = (
       <IsoBlock
@@ -4562,6 +4747,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         isTraceFocus={isTraceFocus}
         stackState={nodeStackState}
         stackBypassReason={nodeBypassReason}
+        stackPreviewState={nodePreviewState}
         renderPart={renderPart}
         zoomScale={lodScale}
         explodeFactor={effectiveExplodeFactor}
@@ -4655,12 +4841,22 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     const zoneStackState: StackVisualState = isStackModeActive
       ? isStackBypassedZone
         ? 'bypassed'
-        : 'active'
+        : hasDecidedStackLayers
+          ? 'active'
+          : 'none'
       : 'none';
     const zoneBypassReason =
       isStackBypassedZone && stackProfile
         ? (stackProfile.bypassReasonByEntityId[zone.entity.id] ?? null)
         : null;
+    const zonePreviewState: StackPreviewState =
+      !hasActiveFlowStep && !hasCompareMode && hasPreviewImpact
+        ? previewAddEntityIds.has(zone.entity.id)
+          ? 'add'
+          : previewBypassEntityIds.has(zone.entity.id)
+            ? 'bypass'
+            : 'none'
+        : 'none';
 
     const zoneEl = (
       <IsoZone
@@ -4683,6 +4879,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         isTraceFocus={isTraceFocus}
         stackState={zoneStackState}
         stackBypassReason={zoneBypassReason}
+        stackPreviewState={zonePreviewState}
         renderPart={renderPart}
         zoomScale={lodScale}
         explodeFactor={effectiveExplodeFactor}
@@ -4819,7 +5016,13 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     // Resolve active vs. bypassed routing in Stack Configurator mode (Flow / Compare takes full priority)
     let stackLinkState: StackVisualState = 'none';
     let stackActiveBusOverride: BusLink | null = null;
-    if (isStackModeActive && stackProfile && !hasActiveFlowStep && !hasCompareMode) {
+    if (
+      isStackModeActive &&
+      stackProfile &&
+      !hasActiveFlowStep &&
+      !hasCompareMode &&
+      (hasDecidedStackLayers || stackProfile.bypassedBusCount > 0)
+    ) {
       if (isTrunk && hasRevealedIndividualEdges && !rawState.isHovered && bundlePopover?.edgeId !== edge.id) {
         // Yield trunks to faint hairlines whenever individual stack routes are revealed on layered boards
         stackLinkState = 'bypassed';
@@ -4836,10 +5039,38 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       }
     }
 
+    // Live Stack Builder hover preview overlay for buses (pure overlay, Flow / Compare takes priority)
+    let edgePreviewState: StackPreviewState = 'none';
+    let previewBusOverride: BusLink | null = null;
+    if (!isTrunk && hasPreviewImpact && !hasActiveFlowStep && !hasCompareMode) {
+      const addedBus = edge.buses.find((b) => previewAddBusIds.has(b.id)) ?? null;
+      if (addedBus) {
+        edgePreviewState = 'add';
+        if (!previewAddBusIds.has(edge.bus.id)) {
+          previewBusOverride = addedBus;
+        }
+      } else {
+        const bypassedBus = edge.buses.find((b) => previewBypassBusIds.has(b.id)) ?? null;
+        if (bypassedBus) {
+          const allRemainingBypassed =
+            !stackProfile ||
+            edge.busIds.every(
+              (bid) => previewBypassBusIds.has(bid) || stackProfile.bypassedBusIds.has(bid),
+            );
+          if (allRemainingBypassed || edge.busIds.length === 1) {
+            edgePreviewState = 'bypass';
+            if (!previewBypassBusIds.has(edge.bus.id)) {
+              previewBusOverride = bypassedBus;
+            }
+          }
+        }
+      }
+    }
+
     const activeBusOverride =
       state.flowLinkRole === 'active'
         ? (edge.buses.find((b) => activeLinkSet.has(b.id)) ?? null)
-        : stackActiveBusOverride;
+        : previewBusOverride ?? stackActiveBusOverride;
 
     const overriddenLabelAnchor = decollidedEdgeLabels.anchorByEdgeId.get(edge.id);
     const resolvedEdge = overriddenLabelAnchor
@@ -4868,14 +5099,21 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         traceDimmed={traceDimmed}
         portAnchorPoint={portAnchorPoint}
         traceFocusEnd={traceFocusEnd}
-        calmRestingOpacity={stackLinkState === 'active' ? undefined : calmRestingOpacity}
+        calmRestingOpacity={
+          stackLinkState === 'active' || edgePreviewState !== 'none'
+            ? undefined
+            : calmRestingOpacity
+        }
         stackLinkState={stackLinkState}
+        stackPreviewState={edgePreviewState}
         renderPart={renderPart}
         zoomScale={lodScale}
         explodeFactor={effectiveExplodeFactor}
         showSpecLayers={edgeShowSpecLayers}
         showCalloutLabels={activeShowCalloutLabels}
-        livePacketsActive={stackLinkState === 'bypassed' ? false : edgeLivePackets}
+        livePacketsActive={
+          stackLinkState === 'bypassed' || edgePreviewState === 'bypass' ? false : edgeLivePackets
+        }
         cadViewPreset={activeViewPreset}
         onSelect={handleSelectLink}
         onEdgeClick={handleEdgeClick}
@@ -4925,6 +5163,10 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
             0%, 100% { stroke-opacity: 0.42; }
             50% { stroke-opacity: 0.14; }
           }
+          @keyframes isoPreviewAddPulse {
+            0%, 100% { stroke-opacity: 1; }
+            50% { stroke-opacity: 0.42; }
+          }
           .iso-packet-pulse {
             animation: isoPacketPulse 0.85s linear infinite;
           }
@@ -4939,6 +5181,9 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
           }
           .iso-focus-ring-pulse {
             animation: isoFocusRingPulse 1.8s ease-in-out infinite;
+          }
+          .iso-preview-add-pulse {
+            animation: isoPreviewAddPulse 1.15s ease-in-out infinite;
           }
         `}</style>
 
@@ -5677,7 +5922,10 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       )}
 
       {/* Top HUD Bar: L1/L2/L3 Switcher + Quick-Jump / Sibling Switcher + Flow Map Helpers / Stack Status Strip */}
-      <div className="pointer-events-none absolute top-3 left-3 right-3 z-20 flex items-start sm:right-16">
+      <div
+        className="pointer-events-none absolute top-3 right-3 z-20 flex items-start transition-[left] duration-200 sm:right-16"
+        style={{ left: effectiveLeftPanelWidth + 12 }}
+      >
         <IsoLevelBar
           entities={layoutEntities}
           buses={layoutBuses}
@@ -5694,10 +5942,14 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
           stepSpanItems={stepSpanItems}
           showStepSpansChip={showStepSpansChip}
           showReturnToStep={showReturnToStep}
+          stackMode={effectiveStackMode}
           stackProfile={stackProfile}
           stackDisplayMode={effectiveStackDisplayMode}
+          leftPanelWidth={effectiveLeftPanelWidth}
+          onOpenStackBuilder={onOpenStackBuilder}
           onOpenStackModal={onOpenStackModal}
           onSetStackDisplayMode={onSetStackDisplayMode}
+          onGoFullAtlas={onGoFullAtlas}
           onResetToShowAll={onResetToShowAll}
           theme={theme}
           onSelectLevel={handleSelectLevel}
@@ -5715,11 +5967,12 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       {/* Left HUD Rail: CAD Studio Controls + Collapsible Visual Legend + Compare Legend */}
       <div
         data-iso-ui="left-rail"
-        className={`pointer-events-none absolute left-3 z-20 flex flex-col items-start gap-1.5 overflow-y-auto pr-0.5 transition-[top] duration-150 ${
+        className={`pointer-events-none absolute z-20 flex flex-col items-start gap-1.5 overflow-y-auto pr-0.5 transition-[top,left] duration-200 ${
           hasSecondTopHudRow
             ? 'top-[96px] max-h-[calc(100%-152px)]'
             : 'top-[52px] max-h-[calc(100%-108px)]'
         }`}
+        style={{ left: effectiveLeftPanelWidth + 12 }}
       >
         <IsoCadControls
           theme={theme}
@@ -5839,8 +6092,16 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       {!isDragging && (hoveredNode || hoveredReadoutBus) && (
         <div
           data-iso-ui="hover-readout-pill"
-          className="pointer-events-none absolute bottom-[62px] left-1/2 z-20 inline-flex max-w-[calc(100%-32px)] -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border px-3 py-1 text-[11px] shadow-lg backdrop-blur-md"
+          className="pointer-events-none absolute bottom-[62px] z-20 inline-flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border px-3 py-1 text-[11px] shadow-lg backdrop-blur-md transition-[left] duration-200"
           style={{
+            left:
+              effectiveLeftPanelWidth > 0
+                ? `${Math.round(effectiveLeftPanelWidth + visibleCanvasWidth * 0.5)}px`
+                : '50%',
+            maxWidth:
+              effectiveLeftPanelWidth > 0
+                ? `${Math.max(200, visibleCanvasWidth - 24)}px`
+                : 'calc(100% - 32px)',
             backgroundColor:
               theme === 'dark' ? 'rgba(15, 23, 42, 0.94)' : 'rgba(255, 255, 255, 0.96)',
             borderColor: theme === 'dark' ? 'rgba(51, 65, 85, 0.85)' : '#E2E8F0',
@@ -5986,235 +6247,280 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       )}
 
       {/* Bottom-Center CAD View Preset Bar (Isometric 3D | Top-Down PCB | Up Level | Focus | Reset View) */}
-      <div
-        data-iso-ui="cad-view-presets"
-        className="pointer-events-auto absolute bottom-3 left-1/2 z-20 flex max-w-[calc(100%-16px)] -translate-x-1/2 items-center gap-0.5 rounded-2xl border p-1 shadow-[0_10px_28px_-8px_rgba(15,23,42,0.2)] backdrop-blur-md sm:bottom-3.5 sm:gap-1 sm:p-1.5"
-        style={{
-          backgroundColor:
-            theme === 'dark' ? 'rgba(15, 23, 42, 0.94)' : 'rgba(255, 255, 255, 0.96)',
-          borderColor: theme === 'dark' ? 'rgba(51, 65, 85, 0.85)' : '#E2E8F0',
-          color: palette.text,
-        }}
-        onPointerDown={(e) => e.stopPropagation()}
-        onDoubleClick={(e) => e.stopPropagation()}
-      >
-        {(
-          [
-            { id: 'isometric', label: 'Isometric 3D', shortLabel: 'Iso', title: 'Isometric 3D' },
-            { id: 'top-down', label: 'Top-Down PCB', shortLabel: 'Top', title: 'Top-Down PCB' },
-          ] as const
-        ).map((preset) => {
-          const isActive =
-            preset.id === 'isometric'
-              ? activeViewPreset !== 'top-down'
-              : activeViewPreset === 'top-down';
-          return (
-            <button
-              key={preset.id}
-              type="button"
-              aria-pressed={isActive}
-              title={preset.title}
-              onClick={() => handleSelectViewPreset(preset.id)}
-              className={`whitespace-nowrap rounded-xl px-2.5 py-1 text-[11px] font-semibold transition-all sm:px-3 sm:py-1.5 sm:text-xs ${
-                isActive
-                  ? 'bg-[#0284C7] text-white shadow-sm'
-                  : theme === 'dark'
+      {(() => {
+        const useCompactBottomPresetLabels =
+          effectiveLeftPanelWidth > 0 && visibleCanvasWidth < 788;
+        const bottomStripWidth = visibleCanvasWidth - 196;
+        const liftCameraControlsForPresetBar =
+          effectiveLeftPanelWidth > 0 && bottomStripWidth < 320;
+        const presetBarLeftStyle =
+          effectiveLeftPanelWidth === 0
+            ? '50%'
+            : visibleCanvasWidth >= 788
+              ? `${Math.round(effectiveLeftPanelWidth + visibleCanvasWidth * 0.5)}px`
+              : liftCameraControlsForPresetBar
+                ? `${Math.round(effectiveLeftPanelWidth + visibleCanvasWidth * 0.5)}px`
+                : `${Math.round(effectiveLeftPanelWidth + 12 + bottomStripWidth * 0.5)}px`;
+        return (
+          <>
+            <div
+              data-iso-ui="cad-view-presets"
+              className="pointer-events-auto absolute bottom-3 z-20 flex -translate-x-1/2 items-center gap-0.5 rounded-2xl border p-1 shadow-[0_10px_28px_-8px_rgba(15,23,42,0.2)] backdrop-blur-md transition-[left] duration-200 sm:bottom-3.5 sm:gap-1 sm:p-1.5"
+              style={{
+                left: presetBarLeftStyle,
+                maxWidth:
+                  effectiveLeftPanelWidth > 0
+                    ? `${Math.max(220, visibleCanvasWidth - 16)}px`
+                    : 'calc(100% - 16px)',
+                backgroundColor:
+                  theme === 'dark' ? 'rgba(15, 23, 42, 0.94)' : 'rgba(255, 255, 255, 0.96)',
+                borderColor: theme === 'dark' ? 'rgba(51, 65, 85, 0.85)' : '#E2E8F0',
+                color: palette.text,
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+            >
+              {(
+                [
+                  { id: 'isometric', label: 'Isometric 3D', compactLabel: 'Iso 3D', shortLabel: 'Iso', title: 'Isometric 3D' },
+                  { id: 'top-down', label: 'Top-Down PCB', compactLabel: 'Top PCB', shortLabel: 'Top', title: 'Top-Down PCB' },
+                ] as const
+              ).map((preset) => {
+                const isActive =
+                  preset.id === 'isometric'
+                    ? activeViewPreset !== 'top-down'
+                    : activeViewPreset === 'top-down';
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    aria-pressed={isActive}
+                    title={preset.title}
+                    onClick={() => handleSelectViewPreset(preset.id)}
+                    className={`whitespace-nowrap rounded-xl px-2 py-1 text-[11px] font-semibold transition-all sm:py-1.5 sm:text-xs ${
+                      useCompactBottomPresetLabels ? 'sm:px-2' : 'sm:px-3'
+                    } ${
+                      isActive
+                        ? 'bg-[#0284C7] text-white shadow-sm'
+                        : theme === 'dark'
+                          ? 'text-slate-300 hover:bg-white/10 hover:text-white'
+                          : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'
+                    }`}
+                  >
+                    <span className="sm:hidden">{preset.shortLabel}</span>
+                    <span className="hidden sm:inline">
+                      {useCompactBottomPresetLabels ? preset.compactLabel : preset.label}
+                    </span>
+                  </button>
+                );
+              })}
+
+              {zoomEntityId !== null && onZoomOut && (
+                <button
+                  type="button"
+                  title="Up Level (Backspace)"
+                  onClick={onZoomOut}
+                  className={`whitespace-nowrap rounded-xl px-2 py-1 text-[11px] font-semibold transition-all sm:py-1.5 sm:text-xs ${
+                    useCompactBottomPresetLabels ? 'sm:px-2' : 'sm:px-3'
+                  } ${
+                    theme === 'dark'
+                      ? 'text-sky-300 hover:bg-white/10 hover:text-white'
+                      : 'text-[#0284C7] hover:bg-sky-500/10'
+                  }`}
+                >
+                  <span className="sm:hidden">Up</span>
+                  <span className="hidden sm:inline">
+                    {useCompactBottomPresetLabels ? 'Up' : 'Up Level'}
+                  </span>
+                </button>
+              )}
+
+              <div
+                className="mx-0.5 h-4 w-px shrink-0"
+                style={{ backgroundColor: theme === 'dark' ? '#334155' : '#E2E8F0' }}
+              />
+
+              <button
+                type="button"
+                data-iso-ui="zoom-to-selection"
+                title="Focus Selection (F)"
+                onClick={() => handleZoomToSelection(true)}
+                className={`inline-flex items-center gap-1 whitespace-nowrap rounded-xl px-2 py-1 text-[11px] font-semibold transition-all sm:py-1.5 sm:text-xs ${
+                  useCompactBottomPresetLabels ? 'sm:px-2' : 'sm:px-3'
+                } ${
+                  hasZoomSelectionTarget
+                    ? theme === 'dark'
+                      ? 'bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/40 hover:bg-sky-500/30 hover:text-white'
+                      : 'bg-sky-50 text-[#0284C7] ring-1 ring-sky-300/70 hover:bg-sky-100'
+                    : theme === 'dark'
+                      ? 'text-slate-300 hover:bg-white/10 hover:text-white'
+                      : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'
+                }`}
+              >
+                <Crosshair size={13} className="shrink-0" />
+                <span className="sm:hidden">Focus</span>
+                <span className="hidden sm:inline">Focus</span>
+              </button>
+
+              <button
+                type="button"
+                data-iso-ui="reset-view"
+                title="Reset View (R)"
+                onClick={handleResetCamera}
+                className={`whitespace-nowrap rounded-xl px-2 py-1 text-[11px] font-semibold transition-all sm:py-1.5 sm:text-xs ${
+                  useCompactBottomPresetLabels ? 'sm:px-2' : 'sm:px-3'
+                } ${
+                  theme === 'dark'
                     ? 'text-slate-300 hover:bg-white/10 hover:text-white'
                     : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'
-              }`}
+                }`}
+              >
+                <span className="sm:hidden">Reset</span>
+                <span className="hidden sm:inline">Reset View</span>
+              </button>
+            </div>
+
+            {/* Subtle Bottom-Left Z-Stack Material Legend Chip (only when IsoLegend is collapsed) */}
+            {!isLayouting &&
+              !activeLegendOpen &&
+              zoomEntityId === null &&
+              effectiveMode === 'macro' &&
+              hasFloatingGlassPlanes &&
+              visibleCanvasWidth >= 1020 &&
+              !(!cadControlsOpen && isMinimapVisible) && (
+                <div
+                  data-iso-ui="zstack-floor-legend"
+                  className="pointer-events-auto absolute bottom-4 z-10 flex items-center gap-2.5 rounded-xl border px-2.5 py-1.5 text-[10px] font-medium shadow-sm backdrop-blur-md transition-[left] duration-200"
+                  style={{
+                    left: effectiveLeftPanelWidth + 16,
+                    backgroundColor:
+                      theme === 'dark' ? 'rgba(15, 23, 42, 0.9)' : 'rgba(255, 255, 255, 0.94)',
+                    borderColor: theme === 'dark' ? 'rgba(51, 65, 85, 0.8)' : '#E2E8F0',
+                    color: palette.mutedText,
+                  }}
+                  onPointerDown={(e) => e.stopPropagation()}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      aria-hidden
+                      className="inline-block h-2.5 w-2.5 rounded-[3px] border"
+                      style={{
+                        backgroundColor: theme === 'dark' ? '#1E3A2F' : '#D1FAE5',
+                        borderColor: theme === 'dark' ? '#34D399' : '#059669',
+                      }}
+                    />
+                    <span style={{ color: palette.text }}>Physical PCB</span>
+                    <span className="font-mono text-[9px] opacity-75">Z=0</span>
+                  </span>
+                  <span aria-hidden className="h-3 w-px opacity-25" style={{ backgroundColor: palette.text }} />
+                  <button
+                    type="button"
+                    title="Toggle SW & Spec Glass planes"
+                    onClick={() =>
+                      onShowSpecLayersChange
+                        ? onShowSpecLayersChange(!activeShowSpecLayers)
+                        : setLocalShowSpecLayers(!activeShowSpecLayers)
+                    }
+                    className="inline-flex cursor-pointer items-center gap-1.5 transition-opacity hover:opacity-100"
+                    style={{ opacity: activeShowSpecLayers ? 1 : 0.5 }}
+                  >
+                    <span
+                      aria-hidden
+                      className="inline-block h-2.5 w-2.5 rounded-[3px] border border-dashed"
+                      style={{
+                        backgroundColor: activeShowSpecLayers
+                          ? theme === 'dark'
+                            ? 'rgba(56, 189, 248, 0.24)'
+                            : 'rgba(14, 165, 233, 0.18)'
+                          : 'transparent',
+                        borderColor: '#0284C7',
+                      }}
+                    />
+                    <span style={{ color: palette.text }}>SW &amp; Spec Glass</span>
+                    <span className="font-mono text-[9px] opacity-75">Z+1/Z+2</span>
+                  </button>
+                </div>
+              )}
+
+            {/* Corner minimap (shown automatically when zoomed in on wide desktop when Left Rail is collapsed) */}
+            {!isLayouting &&
+              !cadControlsOpen &&
+              !activeLegendOpen &&
+              isMinimapVisible &&
+              visibleCanvasWidth >= 720 &&
+              layout &&
+              (layout.zones.length > 0 || layout.blocks.length > 0) && (
+                <div
+                  className="pointer-events-none absolute inset-y-0 right-0 z-10 transition-[left] duration-200"
+                  style={{ left: effectiveLeftPanelWidth }}
+                >
+                  <IsoMinimap
+                    layout={layout}
+                    camera={camera}
+                    viewport={viewport}
+                    theme={theme}
+                    selectedEntityId={selectedEntityId}
+                    activeEntityIds={visibleActiveEntitySet}
+                    onNavigate={handleMinimapNavigate}
+                  />
+                </div>
+              )}
+
+            {/* Camera zoom toolbar (hidden on narrow mobile where pinch/preset bar takes center stage) */}
+            <div
+              data-iso-ui="camera-controls"
+              className="hidden items-center gap-1 rounded-xl border p-1 shadow-lg backdrop-blur-md transition-[bottom] duration-200 md:absolute md:right-4 md:z-10 md:flex"
+              style={{
+                bottom: liftCameraControlsForPresetBar ? 62 : 16,
+                backgroundColor: palette.pillBg,
+                borderColor: palette.surfaceBorder,
+                color: palette.text,
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
             >
-              <span className="sm:hidden">{preset.shortLabel}</span>
-              <span className="hidden sm:inline">{preset.label}</span>
-            </button>
-          );
-        })}
-
-        {zoomEntityId !== null && onZoomOut && (
-          <button
-            type="button"
-            title="Up Level (Backspace)"
-            onClick={onZoomOut}
-            className={`whitespace-nowrap rounded-xl px-2.5 py-1 text-[11px] font-semibold transition-all sm:px-3 sm:py-1.5 sm:text-xs ${
-              theme === 'dark'
-                ? 'text-sky-300 hover:bg-white/10 hover:text-white'
-                : 'text-[#0284C7] hover:bg-sky-500/10'
-            }`}
-          >
-            <span className="sm:hidden">Up</span>
-            <span className="hidden sm:inline">Up Level</span>
-          </button>
-        )}
-
-        <div
-          className="mx-0.5 h-4 w-px shrink-0"
-          style={{ backgroundColor: theme === 'dark' ? '#334155' : '#E2E8F0' }}
-        />
-
-        <button
-          type="button"
-          data-iso-ui="zoom-to-selection"
-          title="Focus Selection (F)"
-          onClick={() => handleZoomToSelection(true)}
-          className={`inline-flex items-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-1 text-[11px] font-semibold transition-all sm:px-3 sm:py-1.5 sm:text-xs ${
-            hasZoomSelectionTarget
-              ? theme === 'dark'
-                ? 'bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/40 hover:bg-sky-500/30 hover:text-white'
-                : 'bg-sky-50 text-[#0284C7] ring-1 ring-sky-300/70 hover:bg-sky-100'
-              : theme === 'dark'
-                ? 'text-slate-300 hover:bg-white/10 hover:text-white'
-                : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'
-          }`}
-        >
-          <Crosshair size={13} className="shrink-0" />
-          <span className="sm:hidden">Focus</span>
-          <span className="hidden sm:inline">Focus</span>
-        </button>
-
-        <button
-          type="button"
-          data-iso-ui="reset-view"
-          title="Reset View (R)"
-          onClick={handleResetCamera}
-          className={`whitespace-nowrap rounded-xl px-2.5 py-1 text-[11px] font-semibold transition-all sm:px-3 sm:py-1.5 sm:text-xs ${
-            theme === 'dark'
-              ? 'text-slate-300 hover:bg-white/10 hover:text-white'
-              : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'
-          }`}
-        >
-          <span className="sm:hidden">Reset</span>
-          <span className="hidden sm:inline">Reset View</span>
-        </button>
-      </div>
-
-      {/* Subtle Bottom-Left Z-Stack Material Legend Chip (only when IsoLegend is collapsed) */}
-      {!isLayouting &&
-        !activeLegendOpen &&
-        zoomEntityId === null &&
-        effectiveMode === 'macro' &&
-        hasFloatingGlassPlanes &&
-        viewport.width >= 1220 &&
-        !(!cadControlsOpen && isMinimapVisible) && (
-          <div
-            data-iso-ui="zstack-floor-legend"
-            className="pointer-events-auto absolute bottom-4 left-4 z-10 flex items-center gap-2.5 rounded-xl border px-2.5 py-1.5 text-[10px] font-medium shadow-sm backdrop-blur-md"
-            style={{
-              backgroundColor:
-                theme === 'dark' ? 'rgba(15, 23, 42, 0.9)' : 'rgba(255, 255, 255, 0.94)',
-              borderColor: theme === 'dark' ? 'rgba(51, 65, 85, 0.8)' : '#E2E8F0',
-              color: palette.mutedText,
-            }}
-            onPointerDown={(e) => e.stopPropagation()}
-          >
-            <span className="inline-flex items-center gap-1.5">
-              <span
-                aria-hidden
-                className="inline-block h-2.5 w-2.5 rounded-[3px] border"
-                style={{
-                  backgroundColor: theme === 'dark' ? '#1E3A2F' : '#D1FAE5',
-                  borderColor: theme === 'dark' ? '#34D399' : '#059669',
-                }}
+              <button
+                type="button"
+                title="Zoom out"
+                onClick={() => handleZoomBy(0.8)}
+                className="rounded-lg p-1.5 transition hover:bg-black/5 dark:hover:bg-white/10"
+              >
+                <Minus size={15} />
+              </button>
+              <span className="min-w-[44px] text-center font-mono text-[11px] font-medium tabular-nums">
+                {zoomPercent}%
+              </span>
+              <button
+                type="button"
+                title="Zoom in"
+                onClick={() => handleZoomBy(1.25)}
+                className="rounded-lg p-1.5 transition hover:bg-black/5 dark:hover:bg-white/10"
+              >
+                <Plus size={15} />
+              </button>
+              <div
+                className="mx-0.5 h-4 w-px"
+                style={{ backgroundColor: palette.surfaceBorder }}
               />
-              <span style={{ color: palette.text }}>Physical PCB</span>
-              <span className="font-mono text-[9px] opacity-75">Z=0</span>
-            </span>
-            <span aria-hidden className="h-3 w-px opacity-25" style={{ backgroundColor: palette.text }} />
-            <button
-              type="button"
-              title="Toggle SW & Spec Glass planes"
-              onClick={() =>
-                onShowSpecLayersChange
-                  ? onShowSpecLayersChange(!activeShowSpecLayers)
-                  : setLocalShowSpecLayers(!activeShowSpecLayers)
-              }
-              className="inline-flex cursor-pointer items-center gap-1.5 transition-opacity hover:opacity-100"
-              style={{ opacity: activeShowSpecLayers ? 1 : 0.5 }}
-            >
-              <span
-                aria-hidden
-                className="inline-block h-2.5 w-2.5 rounded-[3px] border border-dashed"
-                style={{
-                  backgroundColor: activeShowSpecLayers
-                    ? theme === 'dark'
-                      ? 'rgba(56, 189, 248, 0.24)'
-                      : 'rgba(14, 165, 233, 0.18)'
-                    : 'transparent',
-                  borderColor: '#0284C7',
-                }}
-              />
-              <span style={{ color: palette.text }}>SW &amp; Spec Glass</span>
-              <span className="font-mono text-[9px] opacity-75">Z+1/Z+2</span>
-            </button>
-          </div>
-        )}
-
-      {/* Corner minimap (shown automatically when zoomed in on wide desktop when Left Rail is collapsed) */}
-      {!isLayouting &&
-        !cadControlsOpen &&
-        !activeLegendOpen &&
-        isMinimapVisible &&
-        layout &&
-        (layout.zones.length > 0 || layout.blocks.length > 0) && (
-          <IsoMinimap
-            layout={layout}
-            camera={camera}
-            viewport={viewport}
-            theme={theme}
-            selectedEntityId={selectedEntityId}
-            activeEntityIds={visibleActiveEntitySet}
-            onNavigate={handleMinimapNavigate}
-          />
-        )}
-
-      {/* Camera zoom toolbar (hidden on narrow mobile where pinch/preset bar takes center stage) */}
-      <div
-        data-iso-ui="camera-controls"
-        className="hidden items-center gap-1 rounded-xl border p-1 shadow-lg backdrop-blur-md md:absolute md:bottom-4 md:right-4 md:z-10 md:flex"
-        style={{
-          backgroundColor: palette.pillBg,
-          borderColor: palette.surfaceBorder,
-          color: palette.text,
-        }}
-        onPointerDown={(e) => e.stopPropagation()}
-      >
-        <button
-          type="button"
-          title="Zoom out"
-          onClick={() => handleZoomBy(0.8)}
-          className="rounded-lg p-1.5 transition hover:bg-black/5 dark:hover:bg-white/10"
-        >
-          <Minus size={15} />
-        </button>
-        <span className="min-w-[44px] text-center font-mono text-[11px] font-medium tabular-nums">
-          {zoomPercent}%
-        </span>
-        <button
-          type="button"
-          title="Zoom in"
-          onClick={() => handleZoomBy(1.25)}
-          className="rounded-lg p-1.5 transition hover:bg-black/5 dark:hover:bg-white/10"
-        >
-          <Plus size={15} />
-        </button>
-        <div
-          className="mx-0.5 h-4 w-px"
-          style={{ backgroundColor: palette.surfaceBorder }}
-        />
-        <button
-          type="button"
-          title="Fit All (0)"
-          onClick={handleFitToView}
-          className="rounded-lg p-1.5 transition hover:bg-black/5 dark:hover:bg-white/10"
-        >
-          <Maximize2 size={15} />
-        </button>
-      </div>
+              <button
+                type="button"
+                title="Fit All (0)"
+                onClick={handleFitToView}
+                className="rounded-lg p-1.5 transition hover:bg-black/5 dark:hover:bg-white/10"
+              >
+                <Maximize2 size={15} />
+              </button>
+            </div>
+          </>
+        );
+      })()}
 
       {/* Layout computing / empty state overlay */}
       {isLayouting && (
         <div
           data-iso-ui="loading"
-          className="pointer-events-none absolute bottom-4 left-4 rounded-lg border px-2.5 py-1 font-mono text-[11px] shadow-sm backdrop-blur-sm"
+          className="pointer-events-none absolute bottom-4 rounded-lg border px-2.5 py-1 font-mono text-[11px] shadow-sm backdrop-blur-sm transition-[left] duration-200"
           style={{
+            left: effectiveLeftPanelWidth + 16,
             backgroundColor: palette.pillBg,
             borderColor: palette.surfaceBorder,
             color: palette.mutedText,

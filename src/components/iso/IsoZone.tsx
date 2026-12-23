@@ -5,7 +5,7 @@ import {
   resolveStackBandKind,
   type IsoLayoutNode,
 } from '../../layout/elkIsoLayout';
-import type { CompareRole, StackVisualState } from './IsoBlock';
+import type { CompareRole, StackPreviewState, StackVisualState } from './IsoBlock';
 import { IsoHardwareSculpture } from './IsoHardwareSculpture';
 import {
   COMPARE_THEME,
@@ -48,6 +48,8 @@ export interface IsoZoneProps {
   /** Dynamic Stack Configurator visual state (`active` vs `bypassed` in Dim mode). */
   stackState?: StackVisualState;
   stackBypassReason?: string | null;
+  /** Live hover preview overlay when hovering an option in the Stack Builder (`add` = green pulse +, `bypass` = amber dashed -). */
+  stackPreviewState?: StackPreviewState;
   renderPart?: 'both' | 'mat' | 'pill';
   /** Current camera scale; keeps zone title pills legible >= 11px on screen. */
   zoomScale?: number;
@@ -85,6 +87,7 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
   isTraceFocus = false,
   stackState = 'none',
   stackBypassReason = null,
+  stackPreviewState = 'none',
   renderPart = 'both',
   zoomScale = 1,
   explodeFactor = 0,
@@ -357,38 +360,50 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
   const pillHeight = isStackBand ? 22 : 20.5;
 
   const isStackBypassed = stackState === 'bypassed';
+  const isPreviewAdd = stackPreviewState === 'add';
+  const isPreviewBypass = stackPreviewState === 'bypass';
+  const hasStackPreview = isPreviewAdd || isPreviewBypass;
   const showMat = renderPart === 'both' || renderPart === 'mat';
   const showPill =
     (renderPart === 'both' || renderPart === 'pill') &&
-    (showCalloutLabels || isHighlighted);
+    (showCalloutLabels || isHighlighted || hasStackPreview);
   const showCollapsedChrome = zoomScale >= LOD_SUBTITLE_MIN_SCALE;
-  const matOpacity = isStackBypassed
-    ? isSelected
-      ? 0.48
-      : isHovered
-        ? 0.42
-        : 0.18
-    : traceDimmed
-      ? 0.24
-      : isDimmed
-        ? 0.62
-        : 1;
-  const pillOpacity = isStackBypassed
-    ? isSelected
-      ? 0.86
-      : isHovered
-        ? 0.94
-        : 0.24
-    : traceDimmed
-      ? 0.34
-      : isDimmed
-        ? 0.62
-        : 1;
-  const matFilter = isStackBypassed
-    ? isHovered || isSelected
-      ? 'saturate(0.38)'
-      : 'saturate(0.14)'
-    : undefined;
+  const matOpacity = isPreviewAdd
+    ? 0.88
+    : isPreviewBypass
+      ? isStackBypassed
+        ? 0.34
+        : 0.78
+      : isStackBypassed
+        ? isSelected
+          ? 0.48
+          : isHovered
+            ? 0.42
+            : 0.18
+        : traceDimmed
+          ? 0.24
+          : isDimmed
+            ? 0.62
+            : 1;
+  const pillOpacity = hasStackPreview
+    ? 1
+    : isStackBypassed
+      ? isSelected
+        ? 0.86
+        : isHovered
+          ? 0.94
+          : 0.24
+      : traceDimmed
+        ? 0.34
+        : isDimmed
+          ? 0.62
+          : 1;
+  const matFilter =
+    isStackBypassed && !isPreviewAdd
+      ? isHovered || isSelected
+        ? 'saturate(0.38)'
+        : 'saturate(0.14)'
+      : undefined;
 
   return (
     <g
@@ -396,6 +411,7 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
       data-zone-pill-id={showPill ? entity.id : undefined}
       data-pcb-kind={pcb.kind}
       data-stack-state={stackState !== 'none' ? stackState : undefined}
+      data-stack-preview={hasStackPreview ? stackPreviewState : undefined}
       data-stack-band={bandMat ? bandMat.kind : undefined}
       data-stack-band-index={
         bandMat && typeof node.stackBandIndex === 'number' ? node.stackBandIndex : undefined
@@ -720,7 +736,7 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
       )}
 
       {/* Soft dashed perimeter silhouette hint on bypassed zones/floors */}
-      {showMat && isStackBypassed && (
+      {showMat && isStackBypassed && !hasStackPreview && (
         <path
           data-iso-ui="bypassed-perimeter"
           d={topPath}
@@ -735,6 +751,60 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
           strokeDasharray="5 3.5"
           strokeLinejoin="round"
           opacity={isHovered || isSelected ? 0.9 : 0.36}
+          pointerEvents="none"
+        />
+      )}
+
+      {/* Live Stack Builder hover preview overlay on zones/floors */}
+      {showMat && isPreviewAdd && (
+        <g
+          data-iso-ui="stack-preview-outline"
+          data-stack-preview-kind="add"
+          transform={
+            Math.abs(totalMatTranslateY) > 0.05
+              ? `translate(0, ${totalMatTranslateY.toFixed(1)})`
+              : undefined
+          }
+          pointerEvents="none"
+        >
+          <path
+            d={topPath}
+            fill={isDark ? 'rgba(52, 211, 153, 0.08)' : 'rgba(16, 185, 129, 0.07)'}
+            stroke={isDark ? '#34D399' : '#10B981'}
+            strokeWidth={5.4}
+            strokeLinejoin="round"
+            opacity={0.26}
+            className="iso-preview-add-pulse"
+          />
+          <path
+            d={topPath}
+            fill="none"
+            stroke={isDark ? '#34D399' : '#059669'}
+            strokeWidth={2.5}
+            strokeLinejoin="round"
+            className="iso-preview-add-pulse"
+            style={{
+              filter: `drop-shadow(0 0 8px ${hexToRgba(isDark ? '#34D399' : '#10B981', 0.62)})`,
+            }}
+          />
+        </g>
+      )}
+      {showMat && isPreviewBypass && (
+        <path
+          data-iso-ui="stack-preview-outline"
+          data-stack-preview-kind="bypass"
+          d={topPath}
+          transform={
+            Math.abs(totalMatTranslateY) > 0.05
+              ? `translate(0, ${totalMatTranslateY.toFixed(1)})`
+              : undefined
+          }
+          fill={isDark ? 'rgba(251, 191, 36, 0.07)' : 'rgba(245, 158, 11, 0.06)'}
+          stroke={isDark ? '#FBBF24' : '#D97706'}
+          strokeWidth={2.35}
+          strokeDasharray="6 3.5"
+          strokeLinejoin="round"
+          opacity={0.95}
           pointerEvents="none"
         />
       )}
@@ -786,18 +856,36 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
                     : '#FFFFFF'
               }
               stroke={
-                isStackBypassed && (isHovered || isSelected)
-                  ? '#F59E0B'
-                  : lensGlowColor
-                    ? lensGlowColor
-                    : isFocused
+                isPreviewAdd
+                  ? isDark
+                    ? '#34D399'
+                    : '#059669'
+                  : isPreviewBypass
+                    ? isDark
                       ? '#FBBF24'
-                      : isSelected || isHovered
-                        ? bandMat.accent
-                        : hexToRgba(bandMat.accent, isDark ? 0.65 : 0.48)
+                      : '#D97706'
+                    : isStackBypassed && (isHovered || isSelected)
+                      ? '#F59E0B'
+                      : lensGlowColor
+                        ? lensGlowColor
+                        : isFocused
+                          ? '#FBBF24'
+                          : isSelected || isHovered
+                            ? bandMat.accent
+                            : hexToRgba(bandMat.accent, isDark ? 0.65 : 0.48)
               }
-              strokeWidth={lensGlowColor || isHovered || isSelected || isFocused ? 2.0 : 1.35}
-              strokeDasharray={isStackBypassed ? '4 2.5' : undefined}
+              strokeWidth={
+                hasStackPreview || lensGlowColor || isHovered || isSelected || isFocused ? 2.0 : 1.35
+              }
+              strokeDasharray={
+                isPreviewBypass
+                  ? '4 2.5'
+                  : isPreviewAdd
+                    ? undefined
+                    : isStackBypassed
+                      ? '4 2.5'
+                      : undefined
+              }
               style={{
                 filter: isDark
                   ? 'drop-shadow(0 4px 10px rgba(2, 6, 23, 0.68))'
@@ -868,7 +956,7 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
                 <ZoomIn size={12} color={bandMat.accent} strokeWidth={2.4} />
               </g>
             )}
-            {isStackBypassed && (isHovered || isSelected) && (
+            {isStackBypassed && !hasStackPreview && (isHovered || isSelected) && (
               <g
                 data-iso-ui="bypassed-badge"
                 transform={`translate(${(floorCardW * 0.5 - 29).toFixed(1)}, -15.5)`}
@@ -896,6 +984,34 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
                   fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
                 >
                   BYPASSED
+                </text>
+              </g>
+            )}
+            {hasStackPreview && (
+              <g
+                data-iso-ui="stack-preview-tag"
+                data-stack-preview-kind={stackPreviewState}
+                transform={`translate(${(floorCardW - 2).toFixed(1)}, -2)`}
+                pointerEvents="none"
+              >
+                <circle
+                  cx={0}
+                  cy={0}
+                  r={7.5}
+                  fill={isPreviewAdd ? '#059669' : '#D97706'}
+                  stroke={isDark ? '#0F172A' : '#FFFFFF'}
+                  strokeWidth={1.4}
+                />
+                <text
+                  x={0}
+                  y={3.6}
+                  textAnchor="middle"
+                  fill="#FFFFFF"
+                  fontSize={11}
+                  fontWeight={900}
+                  fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                >
+                  {isPreviewAdd ? '+' : '−'}
                 </text>
               </g>
             )}
@@ -956,22 +1072,38 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
                   : '#FFFFFF'
             }
             stroke={
-              isStackBypassed && (isHovered || isSelected)
-                ? '#F59E0B'
-                : lensGlowColor
-                  ? lensGlowColor
-                  : isFocused
+              isPreviewAdd
+                ? isDark
+                  ? '#34D399'
+                  : '#059669'
+                : isPreviewBypass
+                  ? isDark
                     ? '#FBBF24'
-                    : isSelected || isHovered
-                      ? baseColor
-                      : isDark
-                        ? '#334155'
-                        : '#CBD5E1'
+                    : '#D97706'
+                  : isStackBypassed && (isHovered || isSelected)
+                    ? '#F59E0B'
+                    : lensGlowColor
+                      ? lensGlowColor
+                      : isFocused
+                        ? '#FBBF24'
+                        : isSelected || isHovered
+                          ? baseColor
+                          : isDark
+                            ? '#334155'
+                            : '#CBD5E1'
             }
             strokeWidth={
-              lensGlowColor || isHovered || isSelected || isFocused ? 1.8 : 1.1
+              hasStackPreview || lensGlowColor || isHovered || isSelected || isFocused ? 1.9 : 1.1
             }
-            strokeDasharray={isStackBypassed ? '3.5 2.5' : undefined}
+            strokeDasharray={
+              isPreviewBypass
+                ? '4 2.5'
+                : isPreviewAdd
+                  ? undefined
+                  : isStackBypassed
+                    ? '3.5 2.5'
+                    : undefined
+            }
             style={{
               filter: lensGlowColor
                 ? `drop-shadow(0 3px 9px ${hexToRgba(lensGlowColor, 0.38)})`
@@ -1131,7 +1263,7 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
             </g>
           )}
           {/* Crisp amber BYPASSED badge when hovering or selecting a bypassed zone */}
-          {isStackBypassed && (isHovered || isSelected) && (
+          {isStackBypassed && !hasStackPreview && (isHovered || isSelected) && (
             <g
               data-iso-ui="bypassed-badge"
               transform={`translate(${(totalPillWidth * 0.5 - 29).toFixed(1)}, -15.5)`}
@@ -1159,6 +1291,34 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
                 fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
               >
                 BYPASSED
+              </text>
+            </g>
+          )}
+          {hasStackPreview && (
+            <g
+              data-iso-ui="stack-preview-tag"
+              data-stack-preview-kind={stackPreviewState}
+              transform={`translate(${(totalPillWidth - 2).toFixed(1)}, -2)`}
+              pointerEvents="none"
+            >
+              <circle
+                cx={0}
+                cy={0}
+                r={7.5}
+                fill={isPreviewAdd ? '#059669' : '#D97706'}
+                stroke={isDark ? '#0F172A' : '#FFFFFF'}
+                strokeWidth={1.4}
+              />
+              <text
+                x={0}
+                y={3.6}
+                textAnchor="middle"
+                fill="#FFFFFF"
+                fontSize={11}
+                fontWeight={900}
+                fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+              >
+                {isPreviewAdd ? '+' : '−'}
               </text>
             </g>
           )}

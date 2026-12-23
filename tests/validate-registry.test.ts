@@ -579,7 +579,7 @@ describe('validateAtlasDataset', () => {
     expect(validateAtlasDataset(familyWildcardDataset)).toEqual({ ok: true, errors: [] });
   });
 
-  it('accepts valid stackConfigurator definitions and rejects duplicate IDs, dangling refs, unknown keys, and preset constraint violations', () => {
+  it('accepts valid stackConfigurator definitions and rejects duplicate IDs, dangling refs, missing copy, and unknown keys', () => {
     const makeValidStackConfigurator = (): StackConfiguratorDefinition => ({
       baseActiveEntityIds: ['nvme-controller'],
       baseActiveBusIds: ['bus-sq-fetch'],
@@ -592,7 +592,9 @@ describe('validateAtlasDataset', () => {
           shortTitle: 'I/O Path',
           layerGroup: 'host-sw',
           summary: 'Controls how commands are submitted to queues.',
-          defaultOptionId: 'opt-standard',
+          question: 'How does the host submit NVMe commands?',
+          whyItMatters:
+            'The submission path determines whether I/O traverses standard queues or direct placement directives. It shapes latency, CPU overhead, and write amplification.',
           options: [
             {
               id: 'opt-standard',
@@ -652,7 +654,9 @@ describe('validateAtlasDataset', () => {
           shortTitle: 'Mapping',
           layerGroup: 'ssd-media',
           summary: 'Selects FTL mapping granularity.',
-          defaultOptionId: 'map-default',
+          question: 'How should the SSD map logical blocks to flash pages?',
+          whyItMatters:
+            'FTL mapping granularity balances controller DRAM footprint against random-write agility. Pairing it with placement hints lowers write amplification.',
           options: [
             {
               id: 'map-default',
@@ -702,23 +706,6 @@ describe('validateAtlasDataset', () => {
           ],
         },
       ],
-      presets: [
-        {
-          id: 'preset-baseline',
-          name: 'Baseline Stack',
-          shortName: 'Baseline',
-          badge: 'Standard',
-          tagline: 'Standard queue + default L2P.',
-          workloadSummary: 'Balanced baseline workload.',
-          highlights: ['Full compatibility'],
-          selection: {
-            'layer-io-path': 'opt-standard',
-            'layer-mapping': 'map-default',
-          },
-          recommendedFlowIds: ['flow-nvme-write'],
-          defaultDisplayMode: 'dim-bypassed',
-        },
-      ],
     });
 
     // Valid dataset passes
@@ -726,13 +713,19 @@ describe('validateAtlasDataset', () => {
     validDs.stackConfigurator = makeValidStackConfigurator();
     expect(validateAtlasDataset(validDs)).toEqual({ ok: true, errors: [] });
 
-    // Strict schema rejects unknown keys
+    // Strict schema rejects unknown keys (including legacy `presets`)
     const extraKeyDs = makeValidDataset();
     extraKeyDs.stackConfigurator = {
       ...makeValidStackConfigurator(),
-      unexpectedKey: true,
+      presets: [],
     } as unknown as StackConfiguratorDefinition;
     expect(validateAtlasDataset(extraKeyDs).ok).toBe(false);
+
+    // Missing question or whyItMatters rejected
+    const missingCopyDs = makeValidDataset();
+    missingCopyDs.stackConfigurator = makeValidStackConfigurator();
+    missingCopyDs.stackConfigurator.layers[0].question = '   ';
+    expect(validateAtlasDataset(missingCopyDs).ok).toBe(false);
 
     // Invalid metric score out of 1..5 rejected
     const badMetricDs = makeValidDataset();
@@ -740,19 +733,17 @@ describe('validateAtlasDataset', () => {
     badMetricDs.stackConfigurator.layers[0].options[0].metrics.latency = 6;
     expect(validateAtlasDataset(badMetricDs).ok).toBe(false);
 
-    // Duplicate layer ID, duplicate option ID, duplicate preset ID rejected
+    // Duplicate layer ID and duplicate option ID rejected
     const dupDs = makeValidDataset();
     dupDs.stackConfigurator = makeValidStackConfigurator();
     dupDs.stackConfigurator.layers.push({ ...dupDs.stackConfigurator.layers[0] });
     dupDs.stackConfigurator.layers[0].options.push({
       ...dupDs.stackConfigurator.layers[0].options[0],
     });
-    dupDs.stackConfigurator.presets.push({ ...dupDs.stackConfigurator.presets[0] });
     const dupRes = validateAtlasDataset(dupDs);
     expect(dupRes.ok).toBe(false);
     expect(dupRes.errors.some((e) => e.includes('Duplicate stackConfigurator layer ID'))).toBe(true);
     expect(dupRes.errors.some((e) => e.includes('Duplicate stackConfigurator option ID'))).toBe(true);
-    expect(dupRes.errors.some((e) => e.includes('Duplicate stackConfigurator preset ID'))).toBe(true);
 
     // Dangling entity/bus/flow/constraint/reconcile/param references rejected
     const danglingDs = makeValidDataset();
@@ -793,31 +784,12 @@ describe('validateAtlasDataset', () => {
       true,
     );
 
-    // Preset violating a disabledWhen constraint is rejected
-    const violatedPresetDs = makeValidDataset();
-    violatedPresetDs.stackConfigurator = makeValidStackConfigurator();
-    violatedPresetDs.stackConfigurator.presets[0].selection['layer-mapping'] = 'map-direct-only';
-    const violatedPresetRes = validateAtlasDataset(violatedPresetDs);
-    expect(violatedPresetRes.ok).toBe(false);
-    expect(violatedPresetRes.errors.some((e) => e.includes('violates constraint'))).toBe(true);
-
-    // Default selection violating a disabledWhen constraint is rejected
-    const violatedDefaultDs = makeValidDataset();
-    violatedDefaultDs.stackConfigurator = makeValidStackConfigurator();
-    violatedDefaultDs.stackConfigurator.layers[1].defaultOptionId = 'map-direct-only';
-    const violatedDefaultRes = validateAtlasDataset(violatedDefaultDs);
-    expect(violatedDefaultRes.ok).toBe(false);
-    expect(violatedDefaultRes.errors.some((e) => e.includes('Default stack selection violates'))).toBe(
-      true,
-    );
-
     // mergeStackConfiguratorModules merges multiple modules, sorts layers by order, and deduplicates IDs
     const cfg = makeValidStackConfigurator();
     expect(mergeStackConfiguratorModules({})).toBeUndefined();
     const merged = mergeStackConfiguratorModules({
       './configurator/b.ts': {
         layers: [cfg.layers[1]],
-        presets: cfg.presets,
         baseActiveEntityIds: ['nvme-controller'],
         baseActiveBusIds: ['bus-sq-fetch'],
         excludedEntityIds: ['nand-die-0'],
@@ -832,7 +804,6 @@ describe('validateAtlasDataset', () => {
     expect(merged?.layers.map((l) => l.order)).toEqual([1, 2]);
     expect(merged?.baseActiveEntityIds).toEqual(['nvme-controller', 'nvme-sq-1']);
     expect(merged?.excludedEntityIds).toEqual(['nand-die-0']);
-    expect(merged?.presets).toHaveLength(1);
   });
 });
 
@@ -908,7 +879,7 @@ describe('live registry and manifest on disk', () => {
     }
   });
 
-  it('validates live stackConfigurator ordering, citations, and references when present on disk', () => {
+  it('validates live stackConfigurator ordering, copy, citations, and references when present on disk', () => {
     const liveDataset = loadAtlasRegistry();
     const cfg = liveDataset.stackConfigurator;
     if (!cfg) return;
@@ -917,6 +888,8 @@ describe('live registry and manifest on disk', () => {
     expect(orders).toEqual([...orders].sort((a, b) => a - b));
 
     for (const layer of cfg.layers) {
+      expect(layer.question.trim().length).toBeGreaterThan(0);
+      expect(layer.whyItMatters.trim().length).toBeGreaterThan(0);
       for (const opt of layer.options) {
         expect(opt.sourceCitation.trim().length).toBeGreaterThan(0);
       }

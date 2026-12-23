@@ -1,9 +1,9 @@
-import type { StackLayerDefinition, StackPreset } from '../../schema/atlas';
+import type { StackLayerDefinition } from '../../schema/atlas';
 
 /**
  * Root domains outside the PCIe NVMe storage stack configurator focus.
- * They cleanly dim or hide when any PCIe NVMe preset/custom stack is active,
- * while remaining 100% visible in "Show All" mode.
+ * They cleanly dim or hide when a custom PCIe NVMe stack is active,
+ * while remaining 100% visible in Full Atlas mode.
  */
 export const excludedEntityIds: string[] = ['hbf-cube-device'];
 
@@ -152,7 +152,9 @@ export const layers: StackLayerDefinition[] = [
     layerGroup: 'interconnect',
     summary:
       'Choose how PCIe 6.0 lanes connect the Host Root Complex to the EDSFF NVMe drive—direct endpoint link, PCIe Switch ACS peer-to-peer DMA, or confidential SR-IOV + IDE + SPDM/DICE attestation.',
-    defaultOptionId: 'pcie-standard-x4',
+    question: 'How does PCIe 6.0 connect and protect the link to the NVMe drive?',
+    whyItMatters:
+      'The PCIe transport layer determines whether the drive attaches directly to a Root Port, routes peer-to-peer DMA across a switch with ACS, or enforces multi-tenant SR-IOV VFs with IDE AES-GCM link encryption and SPDM/DICE attestation. Each capability adds specific hardware blocks and latency trade-offs between direct-link speed, GPU P2P bandwidth, and zero-trust security.',
     options: [
       {
         id: 'pcie-standard-x4',
@@ -453,7 +455,9 @@ export const layers: StackLayerDefinition[] = [
     layerGroup: 'nvme-protocol',
     summary:
       'Select how NVMe 64-byte Submission Queue Entries (SQEs) describe host/GPU memory buffers (PRP vs. SGL) and where submission queues or doorbells live (Host DRAM, Controller Memory Buffer, or Shadow Doorbells).',
-    defaultOptionId: 'prp-host-dram',
+    question: 'How should NVMe commands reference buffers and ring submission doorbells?',
+    whyItMatters:
+      'Choosing PRP page lists, SGL scatter-gather descriptors, Controller Memory Buffer (CMB) SQ push, or virtualized Shadow Doorbells changes how 64-byte SQEs and scatter-gather buffers cross PCIe. Picking the right pairing eliminates extra PCIe read round-trips on bare metal or avoids costly hypervisor MMIO VM-exits inside cloud VMs.',
     options: [
       {
         id: 'prp-host-dram',
@@ -704,7 +708,9 @@ export const layers: StackLayerDefinition[] = [
     layerGroup: 'nvme-protocol',
     summary:
       'Define how host writes map onto 3D NAND erase blocks: classic random-overwrite NVM (CSI 00h), Flexible Data Placement (FDP), host-managed Zoned Namespaces (ZNS, CSI 02h), or native Key-Value (KV, CSI 01h).',
-    defaultOptionId: 'nvm-standard',
+    question: 'How should host writes map onto 3D NAND erase blocks?',
+    whyItMatters:
+      'The NVMe Command Set decides whether the SSD FTL manages random LBA overwrites alone, accepts host Flexible Data Placement (FDP) hints, enforces sequential ZNS zones, or stores variable-length Key-Value objects directly. Giving the drive lifetime or sequentiality awareness cuts Write Amplification toward 1.0x and prevents Garbage Collection tail-latency spikes.',
     options: [
       {
         id: 'nvm-standard',
@@ -971,7 +977,9 @@ export const layers: StackLayerDefinition[] = [
     layerGroup: 'ssd-media',
     summary:
       'Select the physical SSD class, DRAM/L2P Indirection Unit (IU) granularity, hardware Power Loss Protection (PLP) hold-up array, OCP Datacenter telemetry suite, and 3D NAND cell type (TLC vs. QLC).',
-    defaultOptionId: 'ocp-enterprise-tlc-plp',
+    question: 'What class of NVMe SSD controller, power-loss protection, and 3D NAND backs this stack?',
+    whyItMatters:
+      'Controller DRAM sizing, Indirection Unit (IU) granularity, hardware Power Loss Protection (PLP) capacitors, and TLC vs. QLC cell density govern real-world durability, random-read latency, and $/TB. Enterprise OCP Datacenter drives also unlock hardware telemetry logs (C0h/C1h/C3h) and out-of-band BMC NVMe-MI health monitoring that client DRAM-less HMB drives omit.',
     options: [
       {
         id: 'ocp-enterprise-tlc-plp',
@@ -1269,205 +1277,5 @@ export const layers: StackLayerDefinition[] = [
           'NVM Express Base Specification, Revision 2.4, Section 5.2.30.2.3 Host Memory Buffer (Feature 0Dh) Figures 545–553 & Section 8.2.4 (pp. 513–515, 740); NVM Command Set Specification, Revision 1.3, Volatile Write Cache / FUA Figures 54 & 71 (pp. 49, 54)',
       },
     ],
-  },
-];
-
-export const presets: StackPreset[] = [
-  {
-    id: 'standard-os-server',
-    name: 'Standard OS / Client NVMe',
-    shortName: 'Standard OS',
-    badge: 'Baseline / Client',
-    tagline: 'Classic POSIX VFS + Page Cache + MSI-X onto a DRAM-less HMB NVMe SSD.',
-    workloadSummary:
-      'Everyday workstation, developer host, or general-purpose Linux server using standard buffered POSIX file I/O, 4 KiB strict IOMMU protection, PRP queues, and a cost-optimized client DRAM-less HMB SSD without OCP PLP.',
-    highlights: [
-      'Full Linux VFS Page Cache + blk-mq + nvme.ko + MSI-X interrupt completion path',
-      '4 KiB base pages with strict IOMMU DMA isolation and universal PRP (PSDT=00b) pointers',
-      'Client DRAM-less HMB (Feature 0Dh) SSD—clearly dims OCP DSSD telemetry & PLP capacitors vs. enterprise presets',
-    ],
-    selection: {
-      tenancy: 'bare-metal',
-      'io-engine': 'posix-sync',
-      'buffer-mode': 'page-cache',
-      'memory-iommu': '4k-iommu-strict',
-      completion: 'msix-irq',
-      'pcie-security': 'pcie-standard-x4',
-      'nvme-descriptors': 'prp-host-dram',
-      'command-set': 'nvm-standard',
-      'ssd-media': 'client-dramless-hmb-noplp',
-    },
-    recommendedFlowIds: [
-      'flow-baremetal-app-nvme',
-      'flow-nvme-io-sq-cq-doorbell',
-      'flow-iommu-dma-translation',
-      'flow-ssd-gc-wear-level-refresh',
-    ],
-    defaultDisplayMode: 'dim-bypassed',
-  },
-  {
-    id: 'linux-highperf-db-fdp',
-    name: 'High-Perf Linux DB / AI Cache (FDP)',
-    shortName: 'Linux DB + FDP',
-    badge: 'Low-WAF DB',
-    tagline:
-      'io_uring_cmd /dev/ngXnY passthrough + pinned zero-copy + SGL + FDP on OCP Enterprise TLC.',
-    workloadSummary:
-      'Production LSM database (RocksDB / CacheLib) or AI feature store staying inside Linux while bypassing VFS and blk-mq via io_uring_cmd, tagging writes with FDP Placement IDs for WAF ≈ 1.0x on PLP-protected OCP TLC.',
-    highlights: [
-      'io_uring_cmd (/dev/ngXnY) skips VFS & blk-mq directly to nvme.ko with pre-registered zero-copy buffers',
-      '2 MiB huge pages + iommu=pt + hybrid IOPOLL slash syscall, IOTLB, and IRQ latency without burning 100% CPU',
-      'FDP (PID → RUH → RU) + SGL + OCP Enterprise TLC + PLP deliver WAF ≈ 1.0x and instant Flush/FUA durability',
-    ],
-    selection: {
-      tenancy: 'bare-metal',
-      'io-engine': 'io-uring-cmd',
-      'buffer-mode': 'pinned-zero-copy',
-      'memory-iommu': '2m-huge-iommu-pt',
-      completion: 'hybrid-iopoll',
-      'pcie-security': 'pcie-standard-x4',
-      'nvme-descriptors': 'sgl-host-dram',
-      'command-set': 'nvm-fdp',
-      'ssd-media': 'ocp-enterprise-tlc-plp',
-    },
-    recommendedFlowIds: [
-      'flow-fdp-placement-write-ruh',
-      'flow-ftl-l2p-write-amplification',
-      'flow-ocp-latency-monitor',
-      'flow-ocp-plp-thermal-fw',
-    ],
-    defaultDisplayMode: 'dim-bypassed',
-  },
-  {
-    id: 'peak-iops-spdk',
-    name: 'Peak-IOPS Bare-Metal SPDK',
-    shortName: 'Peak-IOPS SPDK',
-    badge: 'Kernel Bypass',
-    tagline:
-      'Full Ring-3 SPDK polled-mode bypass via VFIO + CMB SQ Push + CQE Phase-Tag busy poll + FDP.',
-    workloadSummary:
-      'Ultra-low-latency storage appliance or HFT/AI serving node squeezing maximum single-core IOPS by bypassing the entire OS storage kernel, pushing SQEs straight into controller CMB BARs, and busy-polling CQE Phase Tags.',
-    highlights: [
-      'SPDK user-space driver binds via VFIO + 2 MiB hugepages, completely bypassing VFS, blk-mq, nvme.ko, and MSI-X IRQs',
-      'CMB SQ Push writes 64B SQEs directly to SSD BAR memory via posted MWr, skipping a PCIe MRd round-trip',
-      'CQE Phase-Tag (P) busy polling + FDP + OCP Enterprise TLC hit single-digit microsecond software overhead',
-    ],
-    selection: {
-      tenancy: 'bare-metal',
-      'io-engine': 'spdk-pmd',
-      'buffer-mode': 'pinned-zero-copy',
-      'memory-iommu': '2m-huge-vfio-iommu',
-      completion: 'phase-tag-poll',
-      'pcie-security': 'pcie-standard-x4',
-      'nvme-descriptors': 'cmb-sq-push',
-      'command-set': 'nvm-fdp',
-      'ssd-media': 'ocp-enterprise-tlc-plp',
-    },
-    recommendedFlowIds: [
-      'flow-baremetal-app-nvme',
-      'flow-nvme-pcie-cmb-shadow-db',
-      'flow-fdp-placement-write-ruh',
-      'flow-pcie6-flit-tlp-acknak',
-    ],
-    defaultDisplayMode: 'dim-bypassed',
-  },
-  {
-    id: 'confidential-cloud-vm',
-    name: 'Multi-Tenant Confidential Cloud VM',
-    shortName: 'Cloud SR-IOV VM',
-    badge: 'Zero-Trust VM',
-    tagline:
-      'Direct NVMe SR-IOV VF + Guest native driver + IOMMU Stage-2 ATS + Posted IRQ + IDE & SPDM.',
-    workloadSummary:
-      'Public cloud confidential compute VM achieving near-bare-metal storage speed with strict hardware isolation: dedicated SR-IOV Secondary Controller VF, Stage-2 IOMMU/ATS translation, Shadow Doorbell EventIdx, Posted MSI-X, and PCIe IDE + SPDM/DICE attestation.',
-    highlights: [
-      'Zero-VMM hot path: guest native nvme.ko drives VF BAR0 directly, bypassing QEMU/vhost software emulation',
-      'PCIe 6.0 SR-IOV + IDE AES-GCM link encryption + DICE/SPDM 1.4 attestation protect multi-tenant data in flight and firmware integrity',
-      'Shadow Doorbell + EventIdx + APICv/AVIC Posted VF MSI-X eliminate VM-exit traps on submission and completion',
-    ],
-    selection: {
-      tenancy: 'vm-sriov-vf',
-      'io-engine': 'guest-native-vf',
-      'buffer-mode': 'o-direct',
-      'memory-iommu': '2m-guest-stage2-ats',
-      completion: 'posted-vf-msix',
-      'pcie-security': 'pcie-sriov-ide-spdm',
-      'nvme-descriptors': 'shadow-doorbell-vf',
-      'command-set': 'nvm-standard',
-      'ssd-media': 'ocp-enterprise-tlc-plp',
-    },
-    recommendedFlowIds: [
-      'flow-vm-nvme-sriov-vf-io',
-      'flow-pcie-sriov-vf-assignment',
-      'flow-nvme-virt-mgmt-provision',
-      'flow-spdm-secure-boot-lockdown',
-    ],
-    defaultDisplayMode: 'dim-bypassed',
-  },
-  {
-    id: 'gpu-direct-ai-training',
-    name: 'GPU-Direct AI Training / Checkpointing',
-    shortName: 'GPU-Direct AI',
-    badge: 'AI / HBM3e P2P',
-    tagline:
-      'cuFile GPUDirect Storage + PCIe 6.0 Switch ACS Direct P2P + SGL + FDP straight into GPU HBM3e.',
-    workloadSummary:
-      'Large-scale LLM training & checkpointing cluster streaming multi-hundred-GB/s tensors directly between OCP NVMe drives and GPU BAR1 HBM3e across a PCIe 6.0 switch without bouncing through CPU DDR5 or OS Page Cache.',
-    highlights: [
-      'cuFile / GPUDirect Storage + pinned GPU BAR1 VRAM skip VFS Page Cache and Host DDR5 bounce copies',
-      'PCIe 6.0 Switch + ACS Direct Translated P2P (AT=10b) + 256 KiB SGL bursts stream directly NVMe ↔ HBM3e',
-      'FDP separates checkpoint snapshots from dataset streams for sustained peak write bandwidth on OCP Enterprise TLC',
-    ],
-    selection: {
-      tenancy: 'gpu-gds-p2p',
-      'io-engine': 'cufile-gds',
-      'buffer-mode': 'pinned-zero-copy',
-      'memory-iommu': '2m-huge-vfio-iommu',
-      completion: 'hybrid-iopoll',
-      'pcie-security': 'pcie-p2p-switch-acs',
-      'nvme-descriptors': 'sgl-host-dram',
-      'command-set': 'nvm-fdp',
-      'ssd-media': 'ocp-enterprise-tlc-plp',
-    },
-    recommendedFlowIds: [
-      'flow-gpudirect-p2p-nvme-read',
-      'flow-gpu-tenancy-models',
-      'flow-fdp-placement-write-ruh',
-      'flow-ocp-telemetry-pull',
-    ],
-    defaultDisplayMode: 'dim-bypassed',
-  },
-  {
-    id: 'hyperscale-zns-qlc',
-    name: 'Hyperscale Archival ZNS QLC',
-    shortName: 'ZNS QLC Archive',
-    badge: 'High-Density QLC',
-    tagline:
-      'Containerized io_uring + O_DIRECT + ZNS sequential zones on 16 KiB IU High-Density 3D QLC.',
-    workloadSummary:
-      'Cloud object store, warm AI dataset tier, or log-structured archival service running in cgroup v2 containers using sequential ZNS (CSI 02h) Zone Append to unlock ultra-dense 16 KiB IU QLC SSDs with zero device-side block GC.',
-    highlights: [
-      'OS Containers + Linux cgroup v2 (io.max / io.weight) enforce fair multi-pod QoS over shared host io_uring + O_DIRECT',
-      'ZNS (CSI 02h) sequential writes eliminate device Garbage Collection and align cleanly to 16 KiB QLC Indirection Units',
-      'High-Density 3D QLC + hardware PLP + OCP telemetry deliver maximum TB/rack and lowest $/TB at datacenter reliability',
-    ],
-    selection: {
-      tenancy: 'container-cgroup',
-      'io-engine': 'io-uring',
-      'buffer-mode': 'o-direct',
-      'memory-iommu': '2m-huge-iommu-pt',
-      completion: 'hybrid-iopoll',
-      'pcie-security': 'pcie-standard-x4',
-      'nvme-descriptors': 'prp-host-dram',
-      'command-set': 'zns-zones',
-      'ssd-media': 'high-density-qlc-16k-iu',
-    },
-    recommendedFlowIds: [
-      'flow-zns-kv-namespace-ops',
-      'flow-ftl-l2p-write-amplification',
-      'flow-nand-read-ldpc-recovery',
-      'flow-ocp-plp-thermal-fw',
-    ],
-    defaultDisplayMode: 'dim-bypassed',
   },
 ];

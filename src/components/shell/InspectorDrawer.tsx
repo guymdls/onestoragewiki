@@ -48,13 +48,19 @@ import {
   type SpecCatalog,
   type SpecCatalogEntry,
 } from '../../lib/specTrace';
-import type { ResolvedStackProfile, StackDisplayMode } from '../../lib/stackConfigurator';
+import type {
+  ResolvedStackProfile,
+  StackDisplayMode,
+  StackMetricScores,
+} from '../../lib/stackConfigurator';
 import {
   BusLink,
   Entity,
   Flow,
   RequirementLevel,
   SpecOverlay,
+  type StackConfiguratorDefinition,
+  type StackLayerDefinition,
   type StackLayerGroup,
 } from '../../schema/atlas';
 import {
@@ -115,11 +121,15 @@ export interface InspectorDrawerProps {
   onHoverMatrixEntity?: (entityId: string | null) => void;
   /** Selects a peer block and triggers zoom-to-selection on the 3D canvas. */
   onFollowPeerEntity?: (entityId: string) => void;
-  /** Live Dynamic Stack Configurator profile & controls (domain-agnostic). */
+  /** Live Dynamic Stack Configurator config, mode, profile & controls (domain-agnostic). */
+  stackConfigurator?: StackConfiguratorDefinition | null;
+  stackMode?: 'atlas' | 'custom';
   stackProfile?: ResolvedStackProfile | null;
   stackDisplayMode?: StackDisplayMode;
+  onOpenStackBuilder?: (layerId?: string) => void;
   onOpenStackModal?: () => void;
   onSetStackDisplayMode?: (mode: StackDisplayMode) => void;
+  onGoFullAtlas?: () => void;
   onResetToShowAll?: () => void;
 }
 
@@ -158,7 +168,7 @@ const STACK_LAYER_GROUP_DOT: Record<StackLayerGroup, string> = {
 };
 
 const STACK_SCORECARD_BARS: Array<{
-  key: keyof ResolvedStackProfile['scorecard'];
+  key: keyof StackMetricScores;
   label: string;
   color: string;
 }> = [
@@ -342,10 +352,14 @@ export function InspectorDrawer({
   onHoverSpecLens,
   onHoverMatrixEntity,
   onFollowPeerEntity,
+  stackConfigurator = null,
+  stackMode,
   stackProfile = null,
   stackDisplayMode,
+  onOpenStackBuilder,
   onOpenStackModal,
   onSetStackDisplayMode,
+  onGoFullAtlas,
   onResetToShowAll,
 }: InspectorDrawerProps) {
   const [contextMode, setContextMode] = useState<'step' | 'entity'>('step');
@@ -369,31 +383,85 @@ export function InspectorDrawer({
 
   const effectiveStackDisplayMode: StackDisplayMode =
     stackDisplayMode ?? stackProfile?.displayMode ?? 'all';
+  const effectiveStackMode: 'atlas' | 'custom' =
+    stackMode ?? (effectiveStackDisplayMode === 'all' ? 'atlas' : 'custom');
   const isStackFilteringActive = Boolean(
-    stackProfile && effectiveStackDisplayMode !== 'all' && !activeFlow,
+    stackProfile &&
+      effectiveStackMode === 'custom' &&
+      effectiveStackDisplayMode !== 'all' &&
+      !activeFlow,
   );
   const isStackDimMode = isStackFilteringActive && effectiveStackDisplayMode === 'dim-bypassed';
   const isStackHideMode = isStackFilteringActive && effectiveStackDisplayMode === 'hide-bypassed';
 
-  const handleShowAll = useCallback(() => {
-    if (onResetToShowAll) {
+  const hasStackBuilderOpener = Boolean(onOpenStackBuilder || onOpenStackModal);
+  const handleOpenStackBuilder = useCallback(
+    (layerId?: string) => {
+      if (onOpenStackBuilder) {
+        onOpenStackBuilder(layerId);
+      } else {
+        onOpenStackModal?.();
+      }
+    },
+    [onOpenStackBuilder, onOpenStackModal],
+  );
+
+  const handleGoFullAtlas = useCallback(() => {
+    if (onGoFullAtlas) {
+      onGoFullAtlas();
+    } else if (onResetToShowAll) {
       onResetToShowAll();
     } else {
       onSetStackDisplayMode?.('all');
     }
-  }, [onResetToShowAll, onSetStackDisplayMode]);
+  }, [onGoFullAtlas, onResetToShowAll, onSetStackDisplayMode]);
+
+  // All stack layers sorted top-down (for Overview 9-layer summary + bypass attribution titles)
+  const orderedStackLayers = useMemo<StackLayerDefinition[]>(() => {
+    if (stackConfigurator?.layers && stackConfigurator.layers.length > 0) {
+      return [...stackConfigurator.layers].sort((a, b) => a.order - b.order);
+    }
+    if (stackProfile?.selectedOptions && stackProfile.selectedOptions.length > 0) {
+      return [...stackProfile.selectedOptions]
+        .map((s) => s.layer)
+        .sort((a, b) => a.order - b.order);
+    }
+    return [];
+  }, [stackConfigurator, stackProfile]);
+
+  const stackLayerById = useMemo(
+    () => new Map<string, StackLayerDefinition>(orderedStackLayers.map((l) => [l.id, l])),
+    [orderedStackLayers],
+  );
+
+  const selectedOptionByLayerId = useMemo(() => {
+    const map = new Map<string, (typeof stackProfile extends null ? never : NonNullable<typeof stackProfile>['selectedOptions'][number]['option'])>();
+    if (stackProfile) {
+      for (const { layer, option } of stackProfile.selectedOptions) {
+        map.set(layer.id, option);
+      }
+    }
+    return map;
+  }, [stackProfile]);
 
   const specCatalog = useMemo(
     () => specCatalogProp ?? buildSpecCatalog(entities, buses),
     [specCatalogProp, entities, buses],
   );
 
-  // Reset scroll offset whenever selection, active flow, active tab, or active lens changes.
+  // Reset scroll offset whenever selection, active flow, active tab, active lens, or stack mode changes.
   useEffect(() => {
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = 0;
     }
-  }, [selectedEntityId, selectedBusId, activeFlow?.id, effectiveTab, effectiveSpecLensId]);
+  }, [
+    selectedEntityId,
+    selectedBusId,
+    activeFlow?.id,
+    effectiveTab,
+    effectiveSpecLensId,
+    effectiveStackMode,
+  ]);
 
   // Reset collapsible disclosures when target changes.
   useEffect(() => {
@@ -681,6 +749,12 @@ export function InspectorDrawer({
     );
   }, [isStackFilteringActive, stackProfile, selectedEntity]);
 
+  const selectedEntityBypassLayerId = useMemo<string | undefined>(() => {
+    if (!isStackFilteringActive || !stackProfile || !selectedEntity) return undefined;
+    if (!stackProfile.bypassedEntityIds.has(selectedEntity.id)) return undefined;
+    return stackProfile.bypassLayerIdByEntityId[selectedEntity.id];
+  }, [isStackFilteringActive, stackProfile, selectedEntity]);
+
   const selectedBusBypassReason = useMemo(() => {
     if (!isStackFilteringActive || !stackProfile || !selectedBus) return null;
     if (!stackProfile.bypassedBusIds.has(selectedBus.id)) return null;
@@ -689,6 +763,29 @@ export function InspectorDrawer({
       stackProfile.bypassReasonByEntityId[selectedBus.toEntityId] ??
       'This interconnect is not traversed by the currently selected storage stack.'
     );
+  }, [isStackFilteringActive, stackProfile, selectedBus]);
+
+  const selectedBusBypassLayerId = useMemo<string | undefined>(() => {
+    if (!isStackFilteringActive || !stackProfile || !selectedBus) return undefined;
+    if (!stackProfile.bypassedBusIds.has(selectedBus.id)) return undefined;
+    for (const { layer, option } of stackProfile.selectedOptions) {
+      if (option.bypassesBusIds?.includes(selectedBus.id)) {
+        return layer.id;
+      }
+    }
+    const endpointLayer =
+      stackProfile.bypassLayerIdByEntityId[selectedBus.fromEntityId] ??
+      stackProfile.bypassLayerIdByEntityId[selectedBus.toEntityId];
+    if (endpointLayer) return endpointLayer;
+    for (const { layer, option: selectedOpt } of stackProfile.selectedOptions) {
+      for (const otherOpt of layer.options) {
+        if (otherOpt.id === selectedOpt.id) continue;
+        if (otherOpt.activatesBusIds?.includes(selectedBus.id)) {
+          return layer.id;
+        }
+      }
+    }
+    return undefined;
   }, [isStackFilteringActive, stackProfile, selectedBus]);
 
   // Directional I/O ports for selectedEntity matching 3D canvas port numbers 1-to-1
@@ -1229,20 +1326,12 @@ export function InspectorDrawer({
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 font-mono text-[9.5px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300">
                           <SlidersHorizontal className="h-3 w-3 shrink-0" />
-                          <span>Active Stack Profile</span>
+                          <span>Active Stack</span>
                         </div>
                         <h2 className="mt-0.5 truncate font-display text-sm font-bold text-slate-900 dark:text-slate-100">
-                          {stackProfile.matchedPreset?.name ?? 'Custom Storage Stack'}
+                          Custom Stack · {stackProfile.decidedCount}/{stackProfile.totalLayers} decided
                         </h2>
-                        {stackProfile.matchedPreset?.tagline && (
-                          <p className="mt-0.5 text-[11px] leading-snug text-slate-600 dark:text-slate-300">
-                            {stackProfile.matchedPreset.tagline}
-                          </p>
-                        )}
                       </div>
-                      <span className="shrink-0 rounded-full border border-sky-500/35 bg-sky-500/12 px-2 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-sky-800 dark:border-sky-400/40 dark:text-sky-200">
-                        {stackProfile.matchedPreset?.badge ?? 'Custom'}
-                      </span>
                     </div>
 
                     {/* Active vs Bypassed Counters */}
@@ -1273,70 +1362,107 @@ export function InspectorDrawer({
                       </div>
                     </div>
 
-                    {/* 5 Mini Trade-off Bars (Latency, IOPS, CPU Eff., Isolation, WAF) */}
-                    <div
-                      data-inspector-ui="stack-tradeoff-bars"
-                      className="space-y-1.5 rounded-lg border border-slate-200/80 bg-white/90 p-2 dark:border-slate-800 dark:bg-slate-950/55"
-                    >
-                      {STACK_SCORECARD_BARS.map((metric) => {
-                        const raw = stackProfile.scorecard[metric.key];
-                        const clamped = Math.max(0, Math.min(5, raw));
-                        const pct = (clamped / 5) * 100;
-                        return (
-                          <div
-                            key={metric.key}
-                            className="grid grid-cols-[62px_1fr_26px] items-center gap-2 text-[10px]"
-                          >
-                            <span className="truncate font-mono font-semibold text-slate-600 dark:text-slate-300">
-                              {metric.label}
-                            </span>
-                            <div className="h-1.5 overflow-hidden rounded-full bg-slate-200/90 dark:bg-slate-800">
-                              <div
-                                className="h-full rounded-full transition-all duration-300"
-                                style={{
-                                  width: `${pct.toFixed(1)}%`,
-                                  backgroundColor: metric.color,
-                                }}
-                              />
+                    {/* 5 Mini Trade-off Bars averaged across decided layers only (hidden when 0 decided) */}
+                    {stackProfile.scorecard && stackProfile.decidedCount > 0 && (
+                      <div
+                        data-inspector-ui="stack-tradeoff-bars"
+                        className="space-y-1.5 rounded-lg border border-slate-200/80 bg-white/90 p-2 dark:border-slate-800 dark:bg-slate-950/55"
+                      >
+                        {STACK_SCORECARD_BARS.map((metric) => {
+                          const raw = stackProfile.scorecard![metric.key];
+                          const clamped = Math.max(0, Math.min(5, raw));
+                          const pct = (clamped / 5) * 100;
+                          return (
+                            <div
+                              key={metric.key}
+                              className="grid grid-cols-[62px_1fr_26px] items-center gap-2 text-[10px]"
+                            >
+                              <span className="truncate font-mono font-semibold text-slate-600 dark:text-slate-300">
+                                {metric.label}
+                              </span>
+                              <div className="h-1.5 overflow-hidden rounded-full bg-slate-200/90 dark:bg-slate-800">
+                                <div
+                                  className="h-full rounded-full transition-all duration-300"
+                                  style={{
+                                    width: `${pct.toFixed(1)}%`,
+                                    backgroundColor: metric.color,
+                                  }}
+                                />
+                              </div>
+                              <span className="text-right font-mono text-[9.5px] font-bold tabular-nums text-slate-700 dark:text-slate-200">
+                                {clamped.toFixed(1)}
+                              </span>
                             </div>
-                            <span className="text-right font-mono text-[9.5px] font-bold tabular-nums text-slate-700 dark:text-slate-200">
-                              {clamped.toFixed(1)}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
+                          );
+                        })}
+                      </div>
+                    )}
 
-                    {/* Active Layer Choices as Scannable Pills */}
-                    {stackProfile.selectedOptions.length > 0 && (
+                    {/* All Stack Layers (decided choice or Undecided; click opens Stack Builder at that layer) */}
+                    {orderedStackLayers.length > 0 && (
                       <div className="space-y-1">
-                        <div className="font-mono text-[9px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                          Selected Stack Layers ({stackProfile.selectedOptions.length})
+                        <div className="flex items-center justify-between font-mono text-[9px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          <span>
+                            Stack Layers ({stackProfile.decidedCount}/{stackProfile.totalLayers})
+                          </span>
+                          <span className="font-normal normal-case tracking-normal opacity-80">
+                            Click layer to edit
+                          </span>
                         </div>
                         <div
-                          data-inspector-ui="stack-choice-pills"
-                          className="flex flex-wrap gap-1"
+                          data-inspector-ui="stack-layer-list"
+                          className="space-y-1"
                         >
-                          {stackProfile.selectedOptions.map(({ layer, option }) => {
+                          {orderedStackLayers.map((layer) => {
+                            const chosenOption = selectedOptionByLayerId.get(layer.id) ?? null;
                             const dotColor = STACK_LAYER_GROUP_DOT[layer.layerGroup] ?? '#0284C7';
                             return (
                               <button
                                 key={layer.id}
                                 type="button"
-                                onClick={() => onOpenStackModal?.()}
-                                title={`${layer.title}: ${option.label} — ${option.tagline}`}
-                                className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-md border border-slate-200/90 bg-white px-1.5 py-0.5 text-[10px] transition hover:border-sky-400 hover:bg-sky-50/70 dark:border-slate-700/90 dark:bg-slate-900 dark:hover:border-sky-500/70 dark:hover:bg-sky-950/35"
+                                data-stack-layer-row={layer.id}
+                                data-stack-layer-state={chosenOption ? 'decided' : 'undecided'}
+                                onClick={() => handleOpenStackBuilder(layer.id)}
+                                title={
+                                  chosenOption
+                                    ? `${layer.title}: ${chosenOption.label} — click to edit in Stack Builder`
+                                    : `${layer.title}: Undecided — click to choose in Stack Builder`
+                                }
+                                className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2 py-1 text-left text-[10.5px] transition ${
+                                  chosenOption
+                                    ? 'border-slate-200/90 bg-white hover:border-sky-400 hover:bg-sky-50/70 dark:border-slate-700/90 dark:bg-slate-900 dark:hover:border-sky-500/70 dark:hover:bg-sky-950/35'
+                                    : 'border-dashed border-slate-300/80 bg-slate-50/60 hover:border-sky-400 hover:bg-sky-50/50 dark:border-slate-700/75 dark:bg-slate-900/45 dark:hover:border-sky-500/70 dark:hover:bg-sky-950/25'
+                                }`}
                               >
-                                <span
-                                  aria-hidden="true"
-                                  className="h-1.5 w-1.5 shrink-0 rounded-full"
-                                  style={{ backgroundColor: dotColor }}
-                                />
-                                <span className="shrink-0 font-mono text-[9px] font-semibold text-slate-500 dark:text-slate-400">
-                                  {layer.shortTitle}:
+                                <span className="flex min-w-0 items-center gap-1.5">
+                                  {chosenOption ? (
+                                    <span
+                                      aria-hidden="true"
+                                      className="h-2 w-2 shrink-0 rounded-full"
+                                      style={{ backgroundColor: dotColor }}
+                                    />
+                                  ) : (
+                                    <span
+                                      aria-hidden="true"
+                                      className="h-2 w-2 shrink-0 rounded-full border-[1.5px]"
+                                      style={{ borderColor: dotColor }}
+                                    />
+                                  )}
+                                  <span className="shrink-0 font-mono text-[9.5px] font-semibold text-slate-600 dark:text-slate-300">
+                                    {layer.shortTitle}
+                                  </span>
                                 </span>
-                                <span className="truncate font-semibold text-slate-800 dark:text-slate-100">
-                                  {option.shortLabel}
+                                <span className="flex min-w-0 items-center gap-1">
+                                  {chosenOption ? (
+                                    <span className="truncate font-semibold text-slate-900 dark:text-slate-100">
+                                      {chosenOption.shortLabel}
+                                    </span>
+                                  ) : (
+                                    <span className="shrink-0 pr-1 italic text-slate-400 dark:text-slate-500">
+                                      Undecided
+                                    </span>
+                                  )}
+                                  <ChevronRight className="h-3 w-3 shrink-0 text-slate-400 dark:text-slate-500" />
                                 </span>
                               </button>
                             );
@@ -1345,7 +1471,7 @@ export function InspectorDrawer({
                       </div>
                     )}
 
-                    {/* Controls: Dim/Hide + Customize Stack + Show All (single-line crisp buttons) */}
+                    {/* Controls: Dim/Hide + Edit stack + Full Atlas */}
                     <div className="space-y-1.5 border-t border-slate-200/80 pt-2 dark:border-slate-800">
                       {onSetStackDisplayMode && (
                         <div className="flex items-center justify-between gap-2">
@@ -1388,26 +1514,26 @@ export function InspectorDrawer({
                       )}
 
                       <div className="flex items-center gap-1.5">
-                        {onOpenStackModal && (
+                        {hasStackBuilderOpener && (
                           <button
                             type="button"
                             data-inspector-ui="customize-stack-btn"
-                            onClick={onOpenStackModal}
+                            onClick={() => handleOpenStackBuilder()}
                             className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0284C7] px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-xs transition hover:bg-sky-700"
                           >
                             <SlidersHorizontal className="h-3 w-3 shrink-0" />
-                            <span>Customize Stack</span>
+                            <span>Edit stack</span>
                           </button>
                         )}
 
-                        {(onResetToShowAll || onSetStackDisplayMode) && (
+                        {(onGoFullAtlas || onResetToShowAll || onSetStackDisplayMode) && (
                           <button
                             type="button"
-                            data-inspector-ui="inspector-show-all-btn"
-                            onClick={handleShowAll}
+                            data-inspector-ui="inspector-full-atlas-btn"
+                            onClick={handleGoFullAtlas}
                             className="inline-flex shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:border-sky-400 hover:bg-sky-50 hover:text-sky-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-sky-500 dark:hover:bg-slate-800"
                           >
-                            Show All
+                            Full Atlas
                           </button>
                         )}
                       </div>
@@ -1843,8 +1969,8 @@ export function InspectorDrawer({
                         <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
                         <span>Bypassed in Current Stack</span>
                       </div>
-                      <span className="rounded-full border border-amber-500/40 bg-amber-500/12 px-2 py-0.5 font-mono text-[9px] font-bold text-amber-900 dark:text-amber-200">
-                        {stackProfile.matchedPreset?.shortName ?? 'Custom Stack'}
+                      <span className="font-mono text-[9.5px] font-semibold tabular-nums text-amber-800/85 dark:text-amber-200/85">
+                        Custom Stack · {stackProfile.decidedCount}/{stackProfile.totalLayers} decided
                       </span>
                     </div>
                     <p className="text-[11.5px] leading-relaxed text-amber-950 dark:text-amber-100">
@@ -1855,23 +1981,30 @@ export function InspectorDrawer({
                       />
                     </p>
                     <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                      {onOpenStackModal && (
+                      {hasStackBuilderOpener && (
                         <button
                           type="button"
-                          onClick={onOpenStackModal}
+                          data-inspector-ui="bypass-edit-stack-btn"
+                          data-bypass-layer-id={selectedEntityBypassLayerId}
+                          title={
+                            selectedEntityBypassLayerId
+                              ? `Open Stack Builder at ${stackLayerById.get(selectedEntityBypassLayerId)?.title ?? selectedEntityBypassLayerId}`
+                              : 'Open Stack Builder'
+                          }
+                          onClick={() => handleOpenStackBuilder(selectedEntityBypassLayerId)}
                           className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-amber-500/50 bg-white px-2 py-1 text-[10.5px] font-semibold text-amber-900 transition hover:bg-amber-100 dark:border-amber-400/40 dark:bg-slate-900 dark:text-amber-200 dark:hover:bg-amber-900/40"
                         >
                           <SlidersHorizontal className="h-3 w-3" />
-                          <span>Edit Stack</span>
+                          <span>Edit stack</span>
                         </button>
                       )}
-                      {(onResetToShowAll || onSetStackDisplayMode) && (
+                      {(onGoFullAtlas || onResetToShowAll || onSetStackDisplayMode) && (
                         <button
                           type="button"
-                          onClick={handleShowAll}
+                          onClick={handleGoFullAtlas}
                           className="inline-flex cursor-pointer items-center rounded-lg bg-amber-600 px-2.5 py-1 text-[10.5px] font-semibold text-white transition hover:bg-amber-700"
                         >
-                          Show All
+                          Full Atlas
                         </button>
                       )}
                     </div>
@@ -2822,31 +2955,38 @@ export function InspectorDrawer({
                         <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
                         <span>Bypassed in Current Stack</span>
                       </div>
-                      <span className="rounded-full border border-amber-500/40 bg-amber-500/12 px-2 py-0.5 font-mono text-[9px] font-bold text-amber-900 dark:text-amber-200">
-                        {stackProfile.matchedPreset?.shortName ?? 'Custom Stack'}
+                      <span className="font-mono text-[9.5px] font-semibold tabular-nums text-amber-800/85 dark:text-amber-200/85">
+                        Custom Stack · {stackProfile.decidedCount}/{stackProfile.totalLayers} decided
                       </span>
                     </div>
                     <p className="text-[11.5px] leading-relaxed text-amber-950 dark:text-amber-100">
                       <SpecRichText text={selectedBusBypassReason} hoverOnly />
                     </p>
                     <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                      {onOpenStackModal && (
+                      {hasStackBuilderOpener && (
                         <button
                           type="button"
-                          onClick={onOpenStackModal}
+                          data-inspector-ui="bypass-edit-stack-btn"
+                          data-bypass-layer-id={selectedBusBypassLayerId}
+                          title={
+                            selectedBusBypassLayerId
+                              ? `Open Stack Builder at ${stackLayerById.get(selectedBusBypassLayerId)?.title ?? selectedBusBypassLayerId}`
+                              : 'Open Stack Builder'
+                          }
+                          onClick={() => handleOpenStackBuilder(selectedBusBypassLayerId)}
                           className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-amber-500/50 bg-white px-2 py-1 text-[10.5px] font-semibold text-amber-900 transition hover:bg-amber-100 dark:border-amber-400/40 dark:bg-slate-900 dark:text-amber-200 dark:hover:bg-amber-900/40"
                         >
                           <SlidersHorizontal className="h-3 w-3" />
-                          <span>Edit Stack</span>
+                          <span>Edit stack</span>
                         </button>
                       )}
-                      {(onResetToShowAll || onSetStackDisplayMode) && (
+                      {(onGoFullAtlas || onResetToShowAll || onSetStackDisplayMode) && (
                         <button
                           type="button"
-                          onClick={handleShowAll}
+                          onClick={handleGoFullAtlas}
                           className="inline-flex cursor-pointer items-center rounded-lg bg-amber-600 px-2.5 py-1 text-[10.5px] font-semibold text-white transition hover:bg-amber-700"
                         >
-                          Show All
+                          Full Atlas
                         </button>
                       )}
                     </div>

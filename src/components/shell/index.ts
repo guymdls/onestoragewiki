@@ -7,6 +7,11 @@ export {
   type GlobalSearchModalProps,
 } from './GlobalSearchModal';
 export { FlowPickerModal, type FlowPickerModalProps } from './FlowPickerModal';
+export {
+  StackBuilderPanel,
+  type StackBuilderPanelProps,
+} from './StackBuilderPanel';
+export { StackWelcome, type StackWelcomeProps } from './StackWelcome';
 export { PlaneLegendList, PlaneLegendPopover } from './PlaneLegend';
 export { ShortcutHelpPopover } from './ShortcutHelp';
 export { CopyButton, type CopyButtonProps } from './CopyButton';

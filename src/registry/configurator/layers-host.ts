@@ -21,7 +21,9 @@ export const layers: StackLayerDefinition[] = [
     layerGroup: 'host-sw',
     summary:
       'Defines how workloads own or share host CPU cores, DDR5 memory, GPU accelerators, and PCIe NVMe functions—trading bare-metal latency against multi-tenant VM or container isolation.',
-    defaultOptionId: 'bare-metal',
+    question: 'How is this host shared across workloads or tenants?',
+    whyItMatters:
+      'Your tenancy boundary determines whether I/O runs directly on bare-metal silicon, shares a Linux kernel via cgroup v2, traverses a KVM hypervisor, or bypasses the CPU straight into GPU HBM3e. It sets the ceiling on hardware tenant isolation and unlocks or restricts downstream drivers, IOMMU translation, and PCIe topologies.',
     options: [
       {
         id: 'bare-metal',
@@ -479,7 +481,9 @@ export const layers: StackLayerDefinition[] = [
     layerGroup: 'host-sw',
     summary:
       'Selects the software submission API and NVMe driver architecture—from portable POSIX syscalls and Linux io_uring rings to kernel-bypass SPDK, guest VF drivers, and cuFile GDS.',
-    defaultOptionId: 'posix-sync',
+    question: 'How does your application submit I/O requests to the NVMe drive?',
+    whyItMatters:
+      'The submission engine controls how many syscalls, context switches, and kernel queues sit between your application and the NVMe BAR0 doorbell register. Moving from synchronous POSIX calls to io_uring, io_uring_cmd, or user-space SPDK trades OS portability and cgroup accounting for millions of extra IOPS per core.',
     options: [
       {
         id: 'posix-sync',
@@ -969,7 +973,9 @@ export const layers: StackLayerDefinition[] = [
     layerGroup: 'host-sw',
     summary:
       'Determines whether application payloads copy through the OS Page Cache, bypass it via aligned O_DIRECT, or stream from pre-registered pinned DMA pools.',
-    defaultOptionId: 'page-cache',
+    question: 'How are data buffers cached and pinned in host or GPU memory?',
+    whyItMatters:
+      'Choosing between the OS Page Cache, O_DIRECT, and pre-registered pinned DMA pools decides whether every I/O copies through kernel DRAM or streams zero-copy to the controller. It directly shapes cache-hit latency, tail-latency predictability, and compatibility with ZNS or kernel-bypass engines.',
     options: [
       {
         id: 'page-cache',
@@ -1138,7 +1144,9 @@ export const layers: StackLayerDefinition[] = [
     layerGroup: 'host-hw',
     summary:
       'Configures CPU/IOMMU page granularity (4 KiB vs. 2 MiB Huge Pages) and DMA remapping isolation—from strict per-I/O unmaps to identity passthrough, VFIO domains, and Stage-2 + ATS.',
-    defaultOptionId: '4k-iommu-strict',
+    question: 'What page size and IOMMU DMA translation isolate device memory access?',
+    whyItMatters:
+      'Every PCIe DMA transfer from the SSD must resolve virtual or guest addresses to physical RAM through the host IOMMU and TLB hierarchy. Larger 2 MiB huge pages, persistent VFIO domains, or PCIe ATS caches sharply cut page-walk overhead while balancing strict per-I/O hardware DMA containment.',
     options: [
       {
         id: '4k-iommu-strict',
@@ -1387,7 +1395,9 @@ export const layers: StackLayerDefinition[] = [
     layerGroup: 'host-hw',
     summary:
       'Controls how host CPUs detect completed 16B NVMe CQEs—balancing idle power efficiency (MSI-X) against sub-microsecond polled tail latency and zero-exit Posted VF interrupts.',
-    defaultOptionId: 'msix-irq',
+    question: 'How should the CPU detect completed NVMe commands?',
+    whyItMatters:
+      'Completion delivery trades idle CPU power against single-I/O tail latency across MSI-X interrupts, adaptive hybrid IOPOLL, CQE Phase-Tag busy polling, and zero-exit Posted VF interrupts. Interrupts let idle cores sleep at the cost of a few microseconds per wakeup, whereas polling burns CPU cycles for sub-10 µs jitter.',
     options: [
       {
         id: 'msix-irq',

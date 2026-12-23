@@ -9,7 +9,6 @@ import {
   GlossaryTerm,
   StackConfiguratorDefinition,
   StackLayerDefinition,
-  StackPreset,
 } from '../schema/atlas';
 
 export interface ValidationResult {
@@ -52,7 +51,6 @@ export function mergeStackConfiguratorModules(
   }
 
   const layers: StackLayerDefinition[] = [];
-  const presets: StackPreset[] = [];
   const baseActiveEntityIds: string[] = [];
   const baseActiveBusIds: string[] = [];
   const excludedEntityIds: string[] = [];
@@ -71,9 +69,6 @@ export function mergeStackConfiguratorModules(
 
     if (Array.isArray(source.layers)) {
       layers.push(...(source.layers as StackLayerDefinition[]));
-    }
-    if (Array.isArray(source.presets)) {
-      presets.push(...(source.presets as StackPreset[]));
     }
     if (Array.isArray(source.baseActiveEntityIds)) {
       for (const id of source.baseActiveEntityIds as string[]) {
@@ -101,7 +96,7 @@ export function mergeStackConfiguratorModules(
     }
   }
 
-  if (layers.length === 0 && presets.length === 0) {
+  if (layers.length === 0) {
     return undefined;
   }
 
@@ -109,7 +104,6 @@ export function mergeStackConfiguratorModules(
 
   return {
     layers,
-    presets,
     baseActiveEntityIds,
     baseActiveBusIds,
     ...(excludedEntityIds.length > 0 ? { excludedEntityIds } : {}),

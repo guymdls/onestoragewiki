@@ -54,11 +54,16 @@ export interface IsoLevelBarProps {
   stepSpanItems?: StepSpanEntityItem[];
   showStepSpansChip?: boolean;
   showReturnToStep?: boolean;
-  /** Active Stack Configurator profile & display controls (shown when no flow is running). */
+  /** Active Stack Configurator mode, profile & display controls (shown when no flow is running). */
+  stackMode?: 'atlas' | 'custom';
   stackProfile?: ResolvedStackProfile | null;
   stackDisplayMode?: StackDisplayMode;
+  /** Desktop pixel width of the left-docked Stack Builder panel (`0` when closed or on mobile). */
+  leftPanelWidth?: number;
+  onOpenStackBuilder?: (layerId?: string) => void;
   onOpenStackModal?: () => void;
   onSetStackDisplayMode?: (mode: StackDisplayMode) => void;
+  onGoFullAtlas?: () => void;
   onResetToShowAll?: () => void;
   theme: 'light' | 'dark';
   onSelectLevel: (level: ResolvedIsoLayoutMode) => void;
@@ -139,10 +144,14 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
   stepSpanItems = [],
   showStepSpansChip = false,
   showReturnToStep = false,
+  stackMode,
   stackProfile = null,
   stackDisplayMode = 'all',
+  leftPanelWidth = 0,
+  onOpenStackBuilder,
   onOpenStackModal,
   onSetStackDisplayMode,
+  onGoFullAtlas,
   onResetToShowAll,
   theme,
   onSelectLevel,
@@ -367,6 +376,8 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
     };
   }, [siblingOverflowOpen]);
 
+  const isCompactForBuilder = leftPanelWidth >= 200;
+
   const { currentParentId, currentParentLabel, inlineSiblings, overflowSiblings } = useMemo(() => {
     if (zoomEntityId === null) {
       return {
@@ -399,7 +410,11 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
     );
     const pool = drillable.length >= 2 ? drillable : sorted;
 
-    const MAX_INLINE_SIBLINGS = visibleDepthSteps.length >= 4 ? 4 : 5;
+    const MAX_INLINE_SIBLINGS = isCompactForBuilder
+      ? 2
+      : visibleDepthSteps.length >= 4
+        ? 4
+        : 5;
     let inline: Entity[];
     let overflow: Entity[];
     if (pool.length <= MAX_INLINE_SIBLINGS) {
@@ -429,7 +444,7 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
       inlineSiblings: inline,
       overflowSiblings: overflow,
     };
-  }, [entities, zoomEntityId, entityById, childCountById, visibleDepthSteps.length]);
+  }, [entities, zoomEntityId, entityById, childCountById, visibleDepthSteps.length, isCompactForBuilder]);
 
   const packetStatus = useMemo(() => {
     if (!activeStep) return null;
@@ -579,16 +594,28 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
         (showReturnToStep && onReturnToStep)),
   );
 
+  const effectiveStackMode: 'atlas' | 'custom' =
+    stackMode ?? (stackDisplayMode === 'all' ? 'atlas' : 'custom');
   const showStackStatusStrip = Boolean(
     stackProfile &&
+      effectiveStackMode === 'custom' &&
       stackDisplayMode !== 'all' &&
       !activeFlow &&
       !activeStep,
   );
-  const stackTitle = stackProfile?.matchedPreset?.shortName ?? 'Custom Stack';
   const isDimBypassedMode = stackDisplayMode === 'dim-bypassed';
-  const handleShowAllClick = () => {
-    if (onResetToShowAll) {
+  const hasBuilderOpener = Boolean(onOpenStackBuilder || onOpenStackModal);
+  const handleEditStackClick = () => {
+    if (onOpenStackBuilder) {
+      onOpenStackBuilder();
+    } else {
+      onOpenStackModal?.();
+    }
+  };
+  const handleFullAtlasClick = () => {
+    if (onGoFullAtlas) {
+      onGoFullAtlas();
+    } else if (onResetToShowAll) {
       onResetToShowAll();
     } else {
       onSetStackDisplayMode?.('all');
@@ -704,12 +731,12 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
       </div>
 
       {/* L1 Desktop Quick-Jump Chips for physical Z=0 root assemblies */}
-      {zoomEntityId === null && !activeStep && physicalRootAssemblies.length > 0 && (
+      {zoomEntityId === null && !activeStep && physicalRootAssemblies.length > 0 && !isCompactForBuilder && (
         <div
           data-iso-ui="quick-jump-bar"
           role="group"
           aria-label="Quick jump to physical assemblies"
-          className="pointer-events-auto hidden min-w-0 items-center gap-1 overflow-x-auto rounded-xl border p-1 shadow-md backdrop-blur-md lg:inline-flex"
+          className="pointer-events-auto hidden min-w-0 items-center gap-1 overflow-x-auto rounded-xl border p-1 shadow-md backdrop-blur-md [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:inline-flex"
           style={glassStyle}
         >
           {physicalRootAssemblies.map((ent) => {
@@ -831,10 +858,12 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
               <div
                 role="group"
                 aria-label="Switch sibling board"
-                className={`hidden min-w-0 flex-nowrap items-center gap-0.5 overflow-x-auto md:inline-flex ${
-                  visibleDepthSteps.length >= 4
-                    ? 'max-w-[min(560px,calc(100vw-740px))]'
-                    : 'max-w-[min(680px,calc(100vw-660px))]'
+                className={`hidden min-w-0 flex-nowrap items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:inline-flex ${
+                  isCompactForBuilder
+                    ? 'max-w-[200px]'
+                    : visibleDepthSteps.length >= 4
+                      ? 'max-w-[min(560px,calc(100vw-740px))]'
+                      : 'max-w-[min(680px,calc(100vw-660px))]'
                 }`}
               >
                 {inlineSiblings.map((sib) => {
@@ -1227,24 +1256,28 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
         <div
           data-iso-ui="stack-status-strip"
           data-stack-display-mode={stackDisplayMode}
-          className="pointer-events-auto inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border px-1.5 py-0.5 text-[10px] shadow-md backdrop-blur-md sm:gap-1.5 sm:px-2 sm:text-[10.5px]"
+          className={`pointer-events-auto inline-flex max-w-full flex-nowrap items-center overflow-x-auto rounded-xl border px-1.5 py-0.5 text-[10px] shadow-md backdrop-blur-md [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
+            isCompactForBuilder ? 'gap-1 sm:px-1.5 sm:text-[10px]' : 'gap-1 sm:gap-1.5 sm:px-2 sm:text-[10.5px]'
+          }`}
           style={{
             ...glassStyle,
             borderColor: isDark ? 'rgba(56, 189, 248, 0.42)' : 'rgba(2, 132, 199, 0.34)',
           }}
         >
-          <span className="inline-flex min-w-0 shrink items-center gap-1 font-semibold sm:shrink-0 sm:gap-1.5">
+          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-semibold">
             <span
               className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-md bg-sky-500/15 text-[#0284C7] dark:bg-sky-500/20 dark:text-sky-300"
               aria-hidden="true"
             >
               <SlidersHorizontal size={10} />
             </span>
-            <span className="max-w-[92px] truncate sm:max-w-[200px]">{stackTitle}</span>
+            <span>
+              Custom Stack · {stackProfile.decidedCount}/{stackProfile.totalLayers} decided
+            </span>
           </span>
 
           <span
-            className="hidden shrink-0 font-mono text-[9.5px] tabular-nums md:inline"
+            className="hidden shrink-0 whitespace-nowrap font-mono text-[9.5px] tabular-nums md:inline"
             style={{ color: palette.mutedText }}
           >
             · {stackProfile.activeEntityCount} active · {stackProfile.bypassedEntityCount} bypassed
@@ -1280,7 +1313,7 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
                       : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <Eye size={9.5} className="hidden sm:inline" />
+                {!isCompactForBuilder && <Eye size={9.5} className="hidden sm:inline" />}
                 <span>Dim</span>
               </button>
               <button
@@ -1297,42 +1330,46 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
                       : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <EyeOff size={9.5} className="hidden sm:inline" />
+                {!isCompactForBuilder && <EyeOff size={9.5} className="hidden sm:inline" />}
                 <span>Hide</span>
               </button>
             </div>
           )}
 
-          {onOpenStackModal && (
+          {hasBuilderOpener && (
             <button
               type="button"
               data-iso-ui="stack-edit-btn"
-              onClick={onOpenStackModal}
-              title="Open Stack Configurator to customize layers or switch presets"
-              className={`inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border px-1.5 py-0.5 font-medium transition sm:px-2 ${
+              onClick={handleEditStackClick}
+              title="Open Stack Builder to customize layers"
+              className={`inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border px-1.5 py-0.5 font-medium transition ${
+                isCompactForBuilder ? 'sm:px-1.5' : 'sm:px-2'
+              } ${
                 isDark
                   ? 'border-slate-700 bg-slate-800/80 text-slate-200 hover:border-sky-400/60 hover:text-white'
                   : 'border-slate-200 bg-white text-slate-700 hover:border-sky-400 hover:bg-sky-50 hover:text-sky-900'
               }`}
             >
               <span className="sm:hidden">Edit</span>
-              <span className="hidden sm:inline">Edit Stack</span>
+              <span className="hidden sm:inline">Edit stack</span>
             </button>
           )}
 
-          {(onResetToShowAll || onSetStackDisplayMode) && (
+          {(onGoFullAtlas || onResetToShowAll || onSetStackDisplayMode) && (
             <button
               type="button"
-              data-iso-ui="stack-show-all-btn"
-              onClick={handleShowAllClick}
-              title="Return to full atlas showing all subsystems and buses"
-              className={`inline-flex shrink-0 cursor-pointer items-center whitespace-nowrap rounded-lg px-1.5 py-0.5 font-semibold transition sm:px-2 ${
+              data-iso-ui="stack-full-atlas-btn"
+              onClick={handleFullAtlasClick}
+              title="Return to Full Atlas showing all subsystems and buses"
+              className={`inline-flex shrink-0 cursor-pointer items-center whitespace-nowrap rounded-lg px-1.5 py-0.5 font-semibold transition ${
+                isCompactForBuilder ? 'sm:px-1.5' : 'sm:px-2'
+              } ${
                 isDark
                   ? 'bg-sky-500/15 text-sky-300 hover:bg-sky-500/25 hover:text-white'
                   : 'bg-sky-50 text-[#0284C7] hover:bg-sky-100'
               }`}
             >
-              Show All
+              Full Atlas
             </button>
           )}
         </div>
