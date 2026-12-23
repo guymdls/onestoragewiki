@@ -8,6 +8,7 @@ import type {
   AtlasDataset,
   BusLink,
   Entity,
+  EntityMetricItem,
   PlaneId,
   StackDisplayMode,
 } from '../schema/atlas';
@@ -16,6 +17,16 @@ import {
   classifyEntityPlane,
   type AtlasGraphIndex,
 } from './flowPath';
+import {
+  detectPhysicalNandArray,
+  type DetectedNandArray,
+} from './nandHierarchy';
+import {
+  getHeadlineMetrics,
+  getPrimarySpecBadge,
+  getZoneSpecBadges,
+  type SpecAuthorityBadge,
+} from './specBadges';
 import type { ResolvedStackProfile } from './stackConfigurator';
 
 export interface PipelineNodeItem {
@@ -24,6 +35,8 @@ export interface PipelineNodeItem {
   title: string;
   subtitle: string;
   typeBadge: string;
+  primarySpecBadge: SpecAuthorityBadge | null;
+  headlineMetrics: EntityMetricItem[];
   isDirectlyActivated: boolean;
   isBypassed: boolean;
   isMutated: boolean;
@@ -43,6 +56,8 @@ export interface PipelineStage {
   order: number;
   accentColor: string;
   layerBadge: string;
+  specBadges: SpecAuthorityBadge[];
+  headlineMetrics: EntityMetricItem[];
   isExpanded: boolean;
   visibleNodes: PipelineNodeItem[];
   allActiveNodes: PipelineNodeItem[];
@@ -66,12 +81,14 @@ export interface PipelineConnection {
   isDashed: boolean;
   isFlowActive: boolean;
   isBypassed: boolean;
+  isSpecGovernance: boolean;
   count: number;
 }
 
 export interface PipelineGraph {
   mainStages: PipelineStage[];
   sidebandStages: PipelineStage[];
+  nandArray: DetectedNandArray | null;
   connections: PipelineConnection[];
   summaryLine: string;
   activeBlockCount: number;
@@ -95,8 +112,8 @@ export interface BuildStackPipelineParams {
   theme?: 'light' | 'dark';
 }
 
-const COLLAPSED_VISIBLE_LIMIT = 4;
-const COLLAPSED_SIDEBAND_VISIBLE_LIMIT = 3;
+const COLLAPSED_VISIBLE_LIMIT = 2;
+const COLLAPSED_SIDEBAND_VISIBLE_LIMIT = 2;
 const SUBTITLE_MAX_CHARS = 56;
 const SUBTITLE_MAX_WORDS = 9;
 const CONNECTION_LABEL_MAX_CHARS = 26;
@@ -1011,7 +1028,7 @@ export function formatPipelineConnectionLabel(bus: BusLink, count: number): stri
 }
 
 /**
- * Resolves the owning pipeline stage ID (either a root entity or a promoted L2 tier container)
+ * Resolves the owning pipeline stage ID (either a root entity or a promoted tier container)
  * for any entity ID in `entities`, using the exact same domain-agnostic promotion rule as
  * `buildStackPipelineGraph`. Useful for auto-expanding the containing stage on search.
  */
@@ -1209,6 +1226,23 @@ export function buildStackPipelineGraph(
     }
   }
 
+  // Step 1b: Detect physical 3D NAND array strictly from schema hierarchy and lift
+  // its media subtree (package..page) into a dedicated right-end cutaway bay so
+  // SSD Controller SoC and 3D NAND Flash Array are cleanly separated without duplication.
+  const rawDetectedNand = detectPhysicalNandArray(
+    dataset.entities,
+    dataset.buses,
+    stackProfile?.bypassedEntityIds,
+  );
+  const nandArray: DetectedNandArray | null =
+    rawDetectedNand &&
+    rawMainStages.some((s) => s.id === rawDetectedNand.hostChassisRootId) &&
+    (!hideBypassed ||
+      Array.from(rawDetectedNand.mediaEntityIds).some((id) => isEntityIncluded(id)))
+      ? rawDetectedNand
+      : null;
+  const liftedNandMediaIds = nandArray?.mediaEntityIds ?? new Set<string>();
+
   // Build entityId -> owning stageId lookup
   const stageIdByEntityId = new Map<string, string>();
   for (const stage of [...rawMainStages, ...rawSidebandStages]) {
@@ -1277,7 +1311,7 @@ export function buildStackPipelineGraph(
   const buildStage = (raw: RawStageDescriptor, order: number): PipelineStage => {
     const isExpanded = expandedSet.has(raw.id);
     const stageDescendants = Array.from(idx.descendantIdsByEntity.get(raw.id) ?? [])
-      .filter((id) => isEntityIncluded(id))
+      .filter((id) => isEntityIncluded(id) && !liftedNandMediaIds.has(id))
       .map((id) => idx.entityById.get(id)!)
       .filter(Boolean)
       .sort(
@@ -1337,6 +1371,8 @@ export function buildStackPipelineGraph(
         title: ent.name,
         subtitle: derivePlainSubtitle(ent),
         typeBadge: planeInfo.badge,
+        primarySpecBadge: getPrimarySpecBadge(ent),
+        headlineMetrics: getHeadlineMetrics(ent, 2),
         isDirectlyActivated: directlyActivatedIds.has(ent.id),
         isBypassed: isBypassedEntity(ent.id),
         isMutated: mutatedSet.has(ent.id),
@@ -1447,6 +1483,8 @@ export function buildStackPipelineGraph(
       order,
       accentColor: raw.entity.zoneColor || raw.rootEntity.zoneColor || '#2563EB',
       layerBadge: resolveStageLayerBadge(raw.entity, raw.rootEntity, raw.lane),
+      specBadges: getZoneSpecBadges(dataset.entities, raw.entity.id, 3),
+      headlineMetrics: getHeadlineMetrics(raw.entity, 2),
       isExpanded,
       visibleNodes,
       allActiveNodes,
@@ -1571,6 +1609,23 @@ export function buildStackPipelineGraph(
         resolveVisibleEndpointNodeId(primaryBus.toEntityId, group.toStageId);
       const isFlowActive = sortedBuses.some((b) => flowActiveLinkSet.has(b.id));
       const isBypassed = sortedBuses.every((b) => isBypassedBus(b.id));
+      const fromStageObj = stageById.get(group.fromStageId);
+      const toStageObj = stageById.get(group.toStageId);
+      const fromIsCompliance =
+        fromStageObj?.entity.layerKind === 'compliance-plane' ||
+        (fromStageObj
+          ? idx.entityById.get(fromStageObj.rootEntityId)?.layerKind === 'compliance-plane'
+          : false);
+      const toIsCompliance =
+        toStageObj?.entity.layerKind === 'compliance-plane' ||
+        (toStageObj
+          ? idx.entityById.get(toStageObj.rootEntityId)?.layerKind === 'compliance-plane'
+          : false);
+      const hasPhysicalSidebandHardware = sortedBuses.some(
+        (b) => b.medium === 'sideband-oob' || b.plane === 'in-band-data',
+      );
+      const isSpecGovernance =
+        (fromIsCompliance || toIsCompliance) && !hasPhysicalSidebandHardware;
 
       return {
         id: group.id,
@@ -1586,6 +1641,7 @@ export function buildStackPipelineGraph(
         isDashed: group.isDashed,
         isFlowActive,
         isBypassed,
+        isSpecGovernance,
         count: sortedBuses.length,
       };
     })
@@ -1600,10 +1656,22 @@ export function buildStackPipelineGraph(
       return a.id.localeCompare(b.id);
     });
 
-  const activeBlockCount = allStages.reduce(
-    (sum, stage) => sum + stage.totalActiveNodeCount,
-    0,
-  );
+  if (
+    nandArray?.busFromController &&
+    activePlanes.has(nandArray.busFromController.plane) &&
+    !isBypassedBus(nandArray.busFromController.id)
+  ) {
+    uniqueActivePipelineBusIds.add(nandArray.busFromController.id);
+  }
+
+  const activeNandBlockCount = nandArray
+    ? Array.from(nandArray.mediaEntityIds).filter(
+        (id) => isEntityIncluded(id) && !isBypassedEntity(id),
+      ).length
+    : 0;
+  const activeBlockCount =
+    allStages.reduce((sum, stage) => sum + stage.totalActiveNodeCount, 0) +
+    activeNandBlockCount;
   const activeBusCount = uniqueActivePipelineBusIds.size;
 
   const stageLabel = mainStages.length === 1 ? 'stage' : 'stages';
@@ -1616,6 +1684,7 @@ export function buildStackPipelineGraph(
   return {
     mainStages,
     sidebandStages,
+    nandArray,
     connections,
     summaryLine,
     activeBlockCount,

@@ -178,19 +178,35 @@ export const IsoMinimap: React.FC<IsoMinimapProps> = ({
             );
           })}
 
-          {/* Edges (use trunks on layered boards to stay clean) */}
-          {(layout.isLayeredTierBoard && layout.tierTrunks ? layout.tierTrunks : layout.edges).map((edge) => {
-            const color = (PLANE_THEME[edge.dominantPlane] ?? PLANE_THEME[edge.bus.plane]).color;
-            return (
-              <path
-                key={`mm-e-${edge.id}`}
-                d={edge.svgPath}
-                fill="none"
-                stroke={hexToRgba(color, 0.55)}
-                strokeWidth={1 / mapScale}
-              />
-            );
-          })}
+          {/* Edges (omit hidden spec-governance links on minimap to keep overview crisp) */}
+          {(layout.isLayeredTierBoard && layout.tierTrunks ? layout.tierTrunks : layout.edges)
+            .filter((edge) => edge.channelKind !== 'spec-governance')
+            .map((edge) => {
+              const color = (PLANE_THEME[edge.dominantPlane] ?? PLANE_THEME[edge.bus.plane]).color;
+              return (
+                <path
+                  key={`mm-e-${edge.id}`}
+                  d={edge.svgPath}
+                  fill="none"
+                  stroke={hexToRgba(color, 0.55)}
+                  strokeWidth={1 / mapScale}
+                />
+              );
+            })}
+
+          {/* Dedicated 3D NAND Cutaway Bay */}
+          {layout.nandCutawayBay && (
+            <rect
+              x={layout.nandCutawayBay.anchorX}
+              y={layout.nandCutawayBay.anchorY}
+              width={layout.nandCutawayBay.width}
+              height={layout.nandCutawayBay.height}
+              rx={16}
+              fill={theme === 'dark' ? 'rgba(16, 185, 129, 0.26)' : 'rgba(13, 148, 136, 0.22)'}
+              stroke="#0D9488"
+              strokeWidth={1.6 / mapScale}
+            />
+          )}
 
           {/* Blocks */}
           {layout.blocks.map((block) => {

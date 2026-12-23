@@ -55,7 +55,12 @@ import {
   type IsoLayoutNode,
   type IsoPreviewChild,
 } from '../../layout/elkIsoLayout';
-import type { ArchitecturalLayerKind, Entity } from '../../schema/atlas';
+import {
+  METRIC_CATEGORY_COLORS,
+  formatCompactMetricChip,
+  type SpecAuthorityBadge,
+} from '../../lib/specBadges';
+import type { ArchitecturalLayerKind, Entity, EntityMetricItem } from '../../schema/atlas';
 import {
   resolveSculptureArchetype,
   type HardwareSculptureArchetype,
@@ -1756,7 +1761,7 @@ const FullFootprintCadPackage: React.FC<FullFootprintCadPackageProps> = ({
     return (
       <g>
         <path d={aoShadowPath} fill={aoShadowFill} />
-        {/* Drilled L2/L3 SRAM/DRAM Memory Array Base Substrate with Bitcell Grid & Bond Pads */}
+        {/* Drilled SRAM/DRAM Memory Array Base Substrate with Bitcell Grid & Bond Pads */}
         {isSiliconDetailLevel && !xrayMode && (
           <>
             <CadBox
@@ -2813,6 +2818,9 @@ export interface IsoBlockProps {
   /** Spec Lens & Directional I/O Trace overlays (driven 100% by specCatalog / traceHighlight). */
   specDotColors?: string[];
   showSpecDots?: boolean;
+  /** Primary Source-of-Truth badge (`getPrimarySpecBadge`) & up to 2 headline KPI chips (`getHeadlineMetrics`). */
+  primarySpecBadge?: SpecAuthorityBadge | null;
+  headlineMetrics?: EntityMetricItem[];
   lensBadgeNumber?: number | null;
   lensGlowColor?: string | null;
   traceDimmed?: boolean;
@@ -2852,6 +2860,8 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
   stepSequenceNumbers,
   specDotColors,
   showSpecDots = false,
+  primarySpecBadge = null,
+  headlineMetrics = [],
   lensBadgeNumber = null,
   lensGlowColor = null,
   traceDimmed = false,
@@ -3892,49 +3902,87 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
     : 0;
   const localExplode = isFloorBlock ? 0 : explodeFactor;
 
+  const isUnifiedBlock = Boolean(node.isUnifiedBlock);
   const isTopDownBlock = !isMacroAssembly && cadViewPreset === 'top-down';
   const showFloatingCallout =
     (showCalloutLabels && zoomScale >= LOD_SUBTITLE_MIN_SCALE) || isElevated;
+  const showUnifiedMetaDetails =
+    isUnifiedBlock && (zoomScale >= 0.45 || isHovered || isSelected || isFocused);
+  const visibleKpiChips = showUnifiedMetaDetails
+    ? headlineMetrics.slice(0, 2).map((metric) => ({
+        metric,
+        text: formatCompactMetricChip(metric),
+        color: METRIC_CATEGORY_COLORS[metric.category] ?? '#0284C7',
+      }))
+    : [];
+  const visibleSpecMicroTag =
+    showUnifiedMetaDetails && primarySpecBadge ? primarySpecBadge : null;
 
   const calloutText = truncateText(
-    rawShortLabel.toUpperCase(),
-    isMacroAssembly
-      ? 16
-      : isFloorBlock
-        ? 13
-        : isTopDownBlock
-          ? canDrill
-            ? 12
-            : 14
-          : 15,
+    isUnifiedBlock ? rawShortLabel : rawShortLabel.toUpperCase(),
+    isUnifiedBlock
+      ? 22
+      : isMacroAssembly
+        ? 16
+        : isFloorBlock
+          ? 13
+          : isTopDownBlock
+            ? canDrill
+              ? 12
+              : 14
+            : 15,
   );
   const countText = canDrill ? `+${totalDescendantCount}` : '';
-  const calloutFontPx = isMacroAssembly ? 10.2 : isFloorBlock ? 9.8 : 9.3;
+  const calloutFontPx = isUnifiedBlock ? 9.6 : isMacroAssembly ? 10.2 : isFloorBlock ? 9.8 : 9.3;
   const rawCalloutFactor = lodLabelFactor(
     zoomScale,
     calloutFontPx,
-    isMacroAssembly ? 1.48 : isFloorBlock ? 1.88 : 1.38,
-    isMacroAssembly ? 10.4 : isFloorBlock ? 10.6 : 9.4,
+    isUnifiedBlock ? 1.42 : isMacroAssembly ? 1.45 : isFloorBlock ? 1.45 : 1.38,
+    isUnifiedBlock ? 9.8 : isMacroAssembly ? 10.4 : isFloorBlock ? 10.6 : 9.4,
   );
 
-  const labelTextW = Math.ceil(calloutText.length * (isMacroAssembly ? 6.25 : isFloorBlock ? 5.95 : 5.75)) + 6;
+  const labelTextW =
+    Math.ceil(calloutText.length * (isUnifiedBlock ? 5.9 : isMacroAssembly ? 6.25 : isFloorBlock ? 5.95 : 5.75)) + 6;
   const showTypeBadge = !isMacroAssembly;
   const typeBadgeStyle = ENTITY_TYPE_BADGE_STYLES[kindMeta.typeBadge];
   const typeBadgeW = showTypeBadge ? (kindMeta.typeBadge.length >= 4 ? 25 : kindMeta.typeBadge.length === 3 ? 22 : 18) : 0;
   const leadingContentX = showTypeBadge ? 5.5 + typeBadgeW + 4.5 : 15.5;
+  const specTagW = visibleSpecMicroTag
+    ? Math.max(32, Math.ceil(visibleSpecMicroTag.shortTag.length * 4.8) + 10)
+    : 0;
   const countPillW = countText ? Math.max(22, countText.length * 5.6 + 8) : 0;
   const zoomIconW = canDrill ? 15 : 0;
   const effectiveSpecDotsW = (isFloorBlock || isTopDownBlock) && !isElevated ? 0 : specDotsSectionW;
-  const calloutW =
+  const topRowW =
     leadingContentX +
     labelTextW +
+    (specTagW > 0 ? specTagW + 5 : 0) +
     (countPillW > 0 ? countPillW + 4 : 0) +
     zoomIconW +
     effectiveSpecDotsW +
     6;
-  const calloutH = isMacroAssembly ? 21 : isFloorBlock ? 18.5 : 19.5;
+  const kpiChipLayouts = visibleKpiChips.map((chip) => ({
+    ...chip,
+    width: Math.max(44, Math.ceil(chip.text.length * 4.75) + 16),
+  }));
+  const kpiRowW =
+    kpiChipLayouts.length > 0
+      ? 8 + kpiChipLayouts.reduce((sum, c) => sum + c.width + 4, 0) + 4
+      : 0;
+  const calloutW = Math.max(topRowW, kpiRowW);
+  const calloutH =
+    kpiChipLayouts.length > 0
+      ? 35
+      : isUnifiedBlock
+        ? 21
+        : isMacroAssembly
+          ? 21
+          : isFloorBlock
+            ? 18.5
+            : 19.5;
+  const topRowCenterY = kpiChipLayouts.length > 0 ? 10.5 : calloutH * 0.5;
   // In Top-Down PCB mode, strictly clamp pill width to column footprint + safe gutter so adjacent pills NEVER touch!
-  const maxTopDownPillW = rect.width + 40;
+  const maxTopDownPillW = rect.width + 32;
   const calloutFactor =
     isTopDownBlock && !isElevated
       ? Math.min(rawCalloutFactor, maxTopDownPillW / Math.max(1, calloutW))
@@ -4079,7 +4127,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
         }}
       >
         {/* ================================================================= */}
-        {/* L1 SPECIAL PHYSICAL-INTERCONNECT BRIDGE (Switch + Reinforced Slot) */}
+        {/* SPECIAL PHYSICAL-INTERCONNECT BRIDGE (Switch + Reinforced Slot) */}
         {/* ================================================================= */}
         {showBody && (
           <g
@@ -5146,7 +5194,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
               y={0}
               width={calloutW}
               height={calloutH}
-              rx={calloutH * 0.5}
+              rx={kpiChipLayouts.length > 0 ? 8.5 : calloutH * 0.5}
               fill={
                 isFocused
                   ? '#0F172A'
@@ -5211,7 +5259,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
             />
 
             {showTypeBadge ? (
-              <g transform={`translate(4.5, ${(calloutH * 0.5 - 6.3).toFixed(1)})`}>
+              <g transform={`translate(4.5, ${(topRowCenterY - 6.3).toFixed(1)})`}>
                 <rect
                   x={0}
                   y={0}
@@ -5256,7 +5304,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
             ) : isFocused ? (
               <text
                 x={8.5}
-                y={calloutH * 0.5 + 3.4}
+                y={topRowCenterY + 3.4}
                 textAnchor="middle"
                 fill="#FBBF24"
                 fontSize={9.5}
@@ -5267,7 +5315,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
             ) : (
               <circle
                 cx={8.5}
-                cy={calloutH * 0.5}
+                cy={topRowCenterY}
                 r={3.1}
                 fill={
                   lensGlowColor ??
@@ -5278,7 +5326,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
 
             <text
               x={leadingContentX}
-              y={calloutH * 0.5 + 3.3}
+              y={topRowCenterY + 3.3}
               fill={
                 isFocused
                   ? '#FEF08A'
@@ -5292,11 +5340,84 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
               }
               fontSize={calloutFontPx}
               fontWeight={700}
-              letterSpacing="0.03em"
-              fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+              letterSpacing={isUnifiedBlock ? '0.01em' : '0.03em'}
+              fontFamily={
+                isUnifiedBlock
+                  ? "var(--font-sans, Inter, system-ui, sans-serif)"
+                  : "var(--font-mono, 'JetBrains Mono', monospace)"
+              }
             >
               {calloutText}
             </text>
+
+            {/* Primary Source-of-Truth Spec Micro-Tag (readable zoom >= 0.45 or hovered/selected) */}
+            {visibleSpecMicroTag && (
+              <g
+                data-iso-ui="block-spec-badge"
+                transform={`translate(${(leadingContentX + labelTextW + 2).toFixed(1)}, ${(topRowCenterY - 6.2).toFixed(1)})`}
+                pointerEvents="none"
+              >
+                <rect
+                  x={0}
+                  y={0}
+                  width={specTagW}
+                  height={12.4}
+                  rx={6.2}
+                  fill={hexToRgba(visibleSpecMicroTag.color, isDark ? 0.28 : 0.12)}
+                  stroke={hexToRgba(visibleSpecMicroTag.color, isDark ? 0.62 : 0.42)}
+                  strokeWidth={0.7}
+                />
+                <text
+                  x={specTagW * 0.5}
+                  y={8.7}
+                  textAnchor="middle"
+                  fill={isDark ? '#F8FAFC' : visibleSpecMicroTag.color}
+                  fontSize={6.8}
+                  fontWeight={800}
+                  fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                >
+                  {visibleSpecMicroTag.shortTag}
+                </text>
+              </g>
+            )}
+
+            {/* Up to 2 Compact Monospace KPI Chips (readable zoom >= 0.45 or hovered/selected) */}
+            {kpiChipLayouts.length > 0 && (() => {
+              let kx = 5.5;
+              return (
+                <g data-iso-ui="block-kpi-chips" transform="translate(0, 19.5)" pointerEvents="none">
+                  {kpiChipLayouts.map((chip) => {
+                    const chipX = kx;
+                    kx += chip.width + 4;
+                    return (
+                      <g key={`${chip.metric.label}-${chip.text}`} transform={`translate(${chipX.toFixed(1)}, 0)`}>
+                        <rect
+                          x={0}
+                          y={0}
+                          width={chip.width}
+                          height={12}
+                          rx={4}
+                          fill={isDark ? 'rgba(30, 41, 59, 0.92)' : '#F8FAFC'}
+                          stroke={hexToRgba(chip.color, isDark ? 0.52 : 0.36)}
+                          strokeWidth={0.7}
+                        />
+                        <circle cx={5.2} cy={6} r={2} fill={chip.color} />
+                        <text
+                          x={9.5}
+                          y={8.6}
+                          fill={isDark ? '#E2E8F0' : '#0F172A'}
+                          fontSize={6.8}
+                          fontWeight={700}
+                          fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                        >
+                          {chip.text}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </g>
+              );
+            })()}
 
             {canDrill && (
               <g

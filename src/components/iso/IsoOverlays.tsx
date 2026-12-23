@@ -126,26 +126,16 @@ export const IsoNodeTooltip: React.FC<IsoNodeTooltipProps> = ({
         color: palette.text,
       }}
     >
-      {/* Location Ancestor Breadcrumb + Level Header */}
+      {/* Location Ancestor Breadcrumb Header */}
       {location && (
         <div
           data-tooltip-location="true"
           className="mb-1.5 flex items-center gap-1.5 border-b pb-1.5 font-mono text-[9.5px]"
           style={{ borderColor: palette.surfaceBorder, color: palette.mutedText }}
         >
-          <span
-            className="shrink-0 rounded px-1 py-0.5 text-[9px] font-bold"
-            style={{
-              backgroundColor:
-                theme === 'dark' ? 'rgba(56, 189, 248, 0.18)' : 'rgba(2, 132, 199, 0.12)',
-              color: theme === 'dark' ? '#7DD3FC' : '#0369A1',
-            }}
-          >
-            L{location.level}
-          </span>
           <MapPin size={10} className="shrink-0 opacity-70" />
           <span className="min-w-0 flex-1 truncate">
-            {location.parentBreadcrumb || 'Top-Level Domain'}
+            {location.parentBreadcrumb || 'Architecture Domain'}
           </span>
           <span
             className="shrink-0 rounded border px-1 py-0.5 text-[8.5px] font-semibold uppercase"
@@ -416,7 +406,7 @@ export const IsoEdgeTooltip: React.FC<IsoEdgeTooltipProps> = ({
           className="mt-0.5 truncate font-mono text-[9px] opacity-80"
           style={{ color: palette.mutedText }}
         >
-          L{srcLoc.level} {srcLoc.breadcrumb} → L{tgtLoc.level} {tgtLoc.breadcrumb}
+          {srcLoc.breadcrumb} → {tgtLoc.breadcrumb}
         </div>
       )}
 
@@ -819,12 +809,12 @@ export const IsoBoundaryPortPopover: React.FC<IsoBoundaryPortPopoverProps> = ({
             style={{ color: palette.mutedText }}
           >
             {extLoc && (
-              <span className="shrink-0 rounded bg-slate-500/15 px-1 py-0.2 font-bold">
-                L{extLoc.level}
+              <span className="shrink-0 rounded bg-slate-500/15 px-1 py-0.2 font-bold uppercase">
+                {extLoc.planeLabel}
               </span>
             )}
             <span className="truncate">
-              Pick a bus below to jump to its far endpoint
+              Pick a bus below to focus its far endpoint
             </span>
           </div>
         </div>
@@ -940,7 +930,6 @@ export const IsoBoundaryPortPopover: React.FC<IsoBoundaryPortPopoverProps> = ({
                           color: palette.mutedText,
                         }}
                       >
-                        <span className="font-bold">L{remoteLoc.level}</span>
                         <span className="truncate">
                           {remoteLoc.parentBreadcrumb || remoteLoc.rootEntity.shortLabel}
                         </span>

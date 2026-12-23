@@ -1,11 +1,15 @@
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import pipelineModelSource from '../src/lib/pipelineModel.ts?raw';
-import stackPipelineLayoutSource from '../src/layout/stackPipelineLayout.ts?raw';
-import stackPipelineCanvasSource from '../src/components/pipeline/StackPipelineCanvas.tsx?raw';
-import pipelineStageColumnSource from '../src/components/pipeline/PipelineStageColumn.tsx?raw';
-import pipelineNodeCardSource from '../src/components/pipeline/PipelineNodeCard.tsx?raw';
-import pipelineEdgeLayerSource from '../src/components/pipeline/PipelineEdgeLayer.tsx?raw';
 import { formatCompactCadTracePill } from '../src/components/iso/isoMath';
+import {
+  PipelineEdgeLayer,
+  PipelineNodeCard,
+  PipelineStageColumn,
+  StackPipelineCanvas,
+} from '../src/components/pipeline';
+import { InspectorDrawer, StackWelcome, TopBar } from '../src/components/shell';
+import { buildSpecCatalog } from '../src/lib/specTrace';
 import {
   EXPANDED_GRID_STAGE_WIDTH,
   MIN_COLLAPSED_STAGE_WIDTH,
@@ -364,6 +368,38 @@ describe('buildStackPipelineGraph across live registry selections', () => {
       'ocp-dssd-platform',
       'oob-security-root',
     ]);
+    // Physical 3D NAND array is cleanly split out of SSD Controller SoC with zero duplication
+    expect(graph.nandArray).not.toBeNull();
+    expect(graph.nandArray!.hostChassisRootId).toBe('ssd-soc-platform');
+    expect(graph.nandArray!.mediaEntityIds.size).toBe(5);
+    expect(graph.nandArray!.channelEntity?.id).toBe('ssd-nand-channel-ctrl');
+    const ssdStage = graph.mainStages.find((s) => s.id === 'ssd-soc-platform')!;
+    expect(ssdStage.allActiveNodes.some((n) => n.id === 'ssd-nand-channel-ctrl')).toBe(true);
+    for (const stage of [...graph.mainStages, ...graph.sidebandStages]) {
+      for (const node of stage.allActiveNodes) {
+        expect(
+          graph.nandArray!.mediaEntityIds.has(node.id),
+          `NAND media entity "${node.id}" duplicated inside stage "${stage.id}"`,
+        ).toBe(false);
+      }
+      expect(stage.specBadges.length, `stage "${stage.id}" missing specBadges`).toBeGreaterThan(0);
+    }
+    // Headline KPI chips and primary spec badges populate cleanly on nodes with structured metrics
+    const allNodes = [...graph.mainStages, ...graph.sidebandStages].flatMap((s) => s.allActiveNodes);
+    const nodesWithKpis = allNodes.filter((n) => n.headlineMetrics.length > 0);
+    expect(nodesWithKpis.length).toBeGreaterThan(5);
+    for (const n of nodesWithKpis) {
+      expect(n.headlineMetrics.length).toBeLessThanOrEqual(2);
+    }
+    expect(allNodes.some((n) => n.primarySpecBadge !== null)).toBe(true);
+    // Spec/compliance governance lines are tagged accurately and separated from main data/control paths
+    expect(graph.connections.some((c) => c.isSpecGovernance)).toBe(true);
+    expect(
+      graph.connections
+        .filter((c) => mainIds.includes(c.fromStageId) && mainIds.includes(c.toStageId))
+        .every((c) => !c.isSpecGovernance),
+    ).toBe(true);
+
     // Stage orders are strictly monotonic 0..N-1
     expect(graph.mainStages.map((s) => s.order)).toEqual(
       graph.mainStages.map((_, idx) => idx),
@@ -505,10 +541,11 @@ describe('buildStackPipelineGraph across live registry selections', () => {
     const expandable = collapsed.mainStages.find((s) => s.hiddenActiveNodeCount > 0);
     expect(expandable).toBeDefined();
     expect(expandable!.isExpanded).toBe(false);
-    expect(expandable!.visibleNodes.length).toBeLessThanOrEqual(4);
+    expect(expandable!.visibleNodes.length).toBeLessThanOrEqual(2);
     expect(expandable!.visibleNodes.length + expandable!.hiddenActiveNodeCount).toBe(
       expandable!.allActiveNodes.length,
     );
+    expect(collapsed.mainStages.some((s) => s.headlineMetrics.length > 0)).toBe(true);
 
     // Expand that stage in-place
     const { graph: expanded } = runSelection(selection, {
@@ -664,7 +701,7 @@ describe('computeStackPipelineLayout desktop horizontal & mobile vertical geomet
       }
     }
 
-    // No two stages overlap anywhere (main or sideband)
+    // No two stages (or the embedded 3D NAND cutaway bay) overlap anywhere
     const allStageLayouts = [...desktop.mainStages, ...desktop.sidebandStages];
     for (let i = 0; i < allStageLayouts.length; i += 1) {
       for (let j = i + 1; j < allStageLayouts.length; j += 1) {
@@ -675,15 +712,33 @@ describe('computeStackPipelineLayout desktop horizontal & mobile vertical geomet
       }
     }
 
-    // Sideband rail sits cleanly below the main pipeline with centered divider & compact summary cards
-    const mainMaxY = Math.max(...desktop.mainStages.map((s) => s.rect.y + s.rect.height));
+    // Embedded 3D NAND cutaway bay sits cleanly to the right of SSD Controller SoC with non-overlapping connector
+    expect(desktop.nandBay).not.toBeNull();
+    const nandBay = desktop.nandBay!;
+    const ssdLayout = desktop.stagesById[nandBay.hostStageId];
+    expect(ssdLayout).toBeDefined();
+    expect(nandBay.rect.x).toBeGreaterThan(ssdLayout.rect.x + ssdLayout.rect.width);
+    expect(nandBay.connectorPath).toMatch(/^M\s/);
+    expect(nandBay.connectorLabel.trim().length).toBeGreaterThan(0);
+    for (const stage of allStageLayouts) {
+      expect(
+        rectsOverlapStrict(nandBay.rect, stage.rect),
+        `3D NAND cutaway bay overlaps stage ${stage.id}`,
+      ).toBe(false);
+    }
+
+    // Sideband rail sits cleanly below the main pipeline (including NAND cutaway) with centered divider & compact summary cards
+    const mainMaxY = Math.max(
+      ...desktop.mainStages.map((s) => s.rect.y + s.rect.height),
+      nandBay.rect.y + nandBay.rect.height,
+    );
     expect(desktop.sidebandDividerY).not.toBeNull();
     expect(desktop.sidebandCenterX).not.toBeNull();
     expect(desktop.sidebandDividerY!).toBeGreaterThan(mainMaxY);
     for (const sb of desktop.sidebandStages) {
       expect(sb.rect.y).toBeGreaterThan(desktop.sidebandDividerY!);
       expect(sb.isCompactSideband).toBe(true);
-      expect(sb.rect.height).toBeLessThanOrEqual(190);
+      expect(sb.rect.height).toBeLessThanOrEqual(210);
     }
 
     // Expanded stage with > 6 visible nodes uses crisp 2-column internal grid (468px wide)
@@ -692,7 +747,7 @@ describe('computeStackPipelineLayout desktop horizontal & mobile vertical geomet
     expect(expandedNvme.columnCount).toBe(2);
     expect(expandedNvme.rect.width).toBe(EXPANDED_GRID_STAGE_WIDTH);
 
-    // Collapsed full-pipeline bounds fit 1400px+ desktop comfortably at ~63%+ zoom
+    // Collapsed full-pipeline bounds (including right-end 3D NAND cutaway bay) stay compact on desktop
     const collapsedGraph = buildStackPipelineGraph({
       dataset,
       stackProfile: profile,
@@ -703,13 +758,14 @@ describe('computeStackPipelineLayout desktop horizontal & mobile vertical geomet
     const collapsedDesktop = computeStackPipelineLayout(collapsedGraph, {
       orientation: 'horizontal',
     });
-    expect(collapsedDesktop.bounds.width).toBeLessThanOrEqual(2260);
-    expect(collapsedDesktop.bounds.height).toBeLessThanOrEqual(1120);
+    expect(collapsedDesktop.nandBay).not.toBeNull();
+    expect(collapsedDesktop.bounds.width).toBeLessThanOrEqual(3050);
+    expect(collapsedDesktop.bounds.height).toBeLessThanOrEqual(1260);
     const fitScaleAt1440 = Math.min(
       (1440 - 28) / collapsedDesktop.bounds.width,
       (852 - 100) / collapsedDesktop.bounds.height,
     );
-    expect(fitScaleAt1440).toBeGreaterThanOrEqual(0.62);
+    expect(fitScaleAt1440).toBeGreaterThanOrEqual(0.45);
 
     // Expanding a sideband stage switches it out of compact summary mode into a 2-column grid
     const expandedSbGraph = buildStackPipelineGraph({
@@ -747,7 +803,23 @@ describe('computeStackPipelineLayout desktop horizontal & mobile vertical geomet
       }
     }
 
-    // Compact mobile vertical layout stacks top-to-bottom within 390px viewport
+    // Foldable sideband rail & foldable 3D NAND cutaway bay shrink cleanly without overlap
+    const collapsedSidebandLayout = computeStackPipelineLayout(collapsedGraph, {
+      orientation: 'horizontal',
+      sidebandCollapsed: true,
+      nandBayFolded: true,
+    });
+    expect(collapsedSidebandLayout.sidebandStages).toHaveLength(0);
+    expect(collapsedSidebandLayout.sidebandDividerY).not.toBeNull();
+    expect(collapsedSidebandLayout.nandBay).not.toBeNull();
+    expect(collapsedSidebandLayout.nandBay!.rect.width).toBeLessThan(
+      collapsedDesktop.nandBay!.rect.width,
+    );
+    expect(collapsedSidebandLayout.bounds.height).toBeLessThan(
+      collapsedDesktop.bounds.height,
+    );
+
+    // Compact mobile vertical layout stacks top-to-bottom within 390px viewport (including NAND bay)
     const mobile = computeStackPipelineLayout(graph, {
       orientation: 'vertical',
       compactWidth: 354,
@@ -760,11 +832,17 @@ describe('computeStackPipelineLayout desktop horizontal & mobile vertical geomet
         expect(stage.rect.y).toBeGreaterThan(prev.rect.y + prev.rect.height);
       }
     }
+    expect(mobile.nandBay).not.toBeNull();
+    expect(mobile.nandBay!.rect.x + mobile.nandBay!.rect.width).toBeLessThanOrEqual(390);
+    const lastMobileMain = mobile.mainStages[mobile.mainStages.length - 1];
+    expect(mobile.nandBay!.rect.y).toBeGreaterThan(
+      lastMobileMain.rect.y + lastMobileMain.rect.height,
+    );
   });
 });
 
-describe('atlasStore & urlState 2D Pipeline defaults and actions', () => {
-  it('defaults to pipeline mode, supports pipeline actions, openStageInIso, selectFromSearch, and resetCadView cleanly', () => {
+describe('atlasStore & urlState unified 3D default and 2D Pipeline actions', () => {
+  it('defaults to unified iso mode and supports 2D pipeline actions, openStageInIso, selectFromSearch, and resetCadView cleanly', () => {
     const store = useAtlasStore;
     const config = store.getState().stackConfigurator!;
     const firstLayer = [...config.layers].sort((a, b) => a.order - b.order)[0];
@@ -779,10 +857,26 @@ describe('atlasStore & urlState 2D Pipeline defaults and actions', () => {
     const expectedStageId = resolvePipelineStageIdForEntity(entities, sampleLeaf.id)!;
 
     try {
-      expect(store.getState().viewMode).toBe('pipeline');
+      expect(store.getState().viewMode).toBe('iso');
+      expect(store.getState().layoutMode).toBe('unified');
+      expect(store.getState().showSpecGovernanceLinks).toBe(false);
+      expect(store.getState().cameraFocusRegionId).toBeNull();
       expect(store.getState().expandedPipelineStageIds).toEqual([]);
 
-      // Pipeline stage expand / toggle / collapse
+      // confirmSetupAndShowLayout lands on unified 'iso' and resets expanded stages & spec links
+      store.getState().selectOption(firstLayer.id, firstOpt.id);
+      store.getState().setShowSpecGovernanceLinks(true);
+      store.getState().togglePipelineStage(expectedStageId);
+      store.getState().confirmSetupAndShowLayout();
+      expect(store.getState().viewMode).toBe('iso');
+      expect(store.getState().layoutMode).toBe('unified');
+      expect(store.getState().showSpecGovernanceLinks).toBe(false);
+      expect(store.getState().expandedPipelineStageIds).toEqual([]);
+
+      // Switch to 2D Schematic ('pipeline') and test all pipeline stage controls
+      store.getState().setViewMode('pipeline');
+      expect(store.getState().viewMode).toBe('pipeline');
+
       store.getState().togglePipelineStage(expectedStageId);
       expect(store.getState().expandedPipelineStageIds).toEqual([expectedStageId]);
       store.getState().togglePipelineStage(expectedStageId);
@@ -792,13 +886,6 @@ describe('atlasStore & urlState 2D Pipeline defaults and actions', () => {
       store.getState().collapseAllPipelineStages();
       expect(store.getState().expandedPipelineStageIds).toEqual([]);
 
-      // confirmSetupAndShowLayout lands on 'pipeline' and resets expanded stages
-      store.getState().selectOption(firstLayer.id, firstOpt.id);
-      store.getState().togglePipelineStage(expectedStageId);
-      store.getState().confirmSetupAndShowLayout();
-      expect(store.getState().viewMode).toBe('pipeline');
-      expect(store.getState().expandedPipelineStageIds).toEqual([]);
-
       // selectFromSearch in 'pipeline' stays in 'pipeline' and auto-expands containing stage
       store.getState().selectFromSearch('entity', sampleLeaf.id, null);
       expect(store.getState().viewMode).toBe('pipeline');
@@ -806,29 +893,34 @@ describe('atlasStore & urlState 2D Pipeline defaults and actions', () => {
       expect(store.getState().inspectorOpen).toBe(true);
       expect(store.getState().expandedPipelineStageIds).toContain(expectedStageId);
 
-      // resetCadView in 'pipeline' stays in 'pipeline', collapses stages, keeps stack, bumps fitAllNonce
+      // resetCadView in 'pipeline' stays in 'pipeline', collapses stages, keeps stack, resets spec links, bumps fitAllNonce
+      store.getState().setShowSpecGovernanceLinks(true);
       const nonceBefore = store.getState().fitAllNonce;
       store.getState().resetCadView();
       expect(store.getState().viewMode).toBe('pipeline');
       expect(store.getState().expandedPipelineStageIds).toEqual([]);
+      expect(store.getState().showSpecGovernanceLinks).toBe(false);
       expect(store.getState().stackSelection).toEqual({ [firstLayer.id]: firstOpt.id });
       expect(store.getState().fitAllNonce).toBe(nonceBefore + 1);
 
-      // openStageInIso switches to 'iso' with zoomEntityId and pushes history so goBack returns to 'pipeline'
+      // openStageInIso switches to unified 'iso' focusing region and pushes history so goBack returns to 'pipeline'
       store.getState().openStageInIso(expectedStageId);
       expect(store.getState().viewMode).toBe('iso');
-      expect(store.getState().zoomEntityId).toBe(expectedStageId);
-      expect(store.getState().layoutMode).toBe('auto');
+      expect(store.getState().zoomEntityId).toBeNull();
+      expect(store.getState().layoutMode).toBe('unified');
+      expect(store.getState().cameraFocusRegionId).toBe(expectedStageId);
       expect(store.getState().selectedBusId).toBeNull();
 
       store.getState().goBack();
       expect(store.getState().viewMode).toBe('pipeline');
     } finally {
       store.setState({
-        viewMode: 'pipeline',
+        viewMode: 'iso',
         expandedPipelineStageIds: [],
         zoomEntityId: null,
-        layoutMode: 'auto',
+        layoutMode: 'unified',
+        showSpecGovernanceLinks: false,
+        cameraFocusRegionId: null,
         selectedEntityId: null,
         selectedBusId: null,
         inspectorOpen: false,
@@ -839,7 +931,7 @@ describe('atlasStore & urlState 2D Pipeline defaults and actions', () => {
     }
   });
 
-  it('serializes and restores pipeline/iso/micro URLs while keeping legacy #zoom= and #lvl= links opening iso', () => {
+  it('serializes and restores iso/pipeline/micro URLs while mapping legacy #zoom= and #lvl= links into unified iso camera focus', () => {
     const store = useAtlasStore;
     const config = store.getState().stackConfigurator!;
     const firstLayer = [...config.layers].sort((a, b) => a.order - b.order)[0];
@@ -848,44 +940,47 @@ describe('atlasStore & urlState 2D Pipeline defaults and actions', () => {
     const firstRoot = store.getState().entities.find((e) => e.parentId === null)!;
 
     try {
-      // Default pipeline mode omits view= when no active flow
+      // Default unified iso mode omits view= when no active flow
       store.getState().selectOption(firstLayer.id, firstOpt.id);
       store.getState().confirmSetupAndShowLayout();
-      const pipelineHash = serializeState(store.getState());
-      expect(pipelineHash).toContain(`stack=${code}`);
-      expect(pipelineHash).not.toContain('view=');
+      const isoHash = serializeState(store.getState());
+      expect(isoHash).toContain(`stack=${code}`);
+      expect(isoHash).not.toContain('view=');
 
-      // Switching to iso or micro emits view=iso / view=micro
-      store.getState().setViewMode('iso');
-      expect(serializeState(store.getState())).toContain('view=iso');
+      // Switching to pipeline or micro emits view=pipeline / view=micro
+      store.getState().setViewMode('pipeline');
+      expect(serializeState(store.getState())).toContain('view=pipeline');
       store.getState().setViewMode('micro');
       expect(serializeState(store.getState())).toContain('view=micro');
 
-      // #stack=v1.<code> without view= defaults to 'pipeline'
+      // #stack=v1.<code> without view= defaults to 'iso'
       applyUrlState(parseHash(`#stack=${code}`));
-      expect(store.getState().viewMode).toBe('pipeline');
+      expect(store.getState().viewMode).toBe('iso');
       expect(store.getState().stackSetupGateOpen).toBe(false);
 
-      // #stack=v1.<code>&view=iso opens 'iso'
-      applyUrlState(parseHash(`#stack=${code}&view=iso`));
-      expect(store.getState().viewMode).toBe('iso');
+      // #stack=v1.<code>&view=pipeline opens 'pipeline'
+      applyUrlState(parseHash(`#stack=${code}&view=pipeline`));
+      expect(store.getState().viewMode).toBe('pipeline');
 
-      // Legacy #zoom=<id> or #lvl=overview without explicit view= switches to 'iso'
+      // Legacy #zoom=<id> or #lvl=overview without explicit view= switches to unified 'iso' camera focus
       store.getState().setViewMode('pipeline');
       applyUrlState(parseHash(`#stack=${code}&zoom=${firstRoot.id}&lvl=overview`));
       expect(store.getState().viewMode).toBe('iso');
-      expect(store.getState().zoomEntityId).toBe(firstRoot.id);
-      expect(store.getState().layoutMode).toBe('overview');
+      expect(store.getState().zoomEntityId).toBeNull();
+      expect(store.getState().layoutMode).toBe('unified');
+      expect(store.getState().cameraFocusRegionId).toBe(firstRoot.id);
 
-      // Explicit view=pipeline overrides zoom fallback
+      // Explicit view=pipeline stays on 'pipeline'
       applyUrlState(parseHash(`#stack=${code}&zoom=${firstRoot.id}&view=pipeline`));
       expect(store.getState().viewMode).toBe('pipeline');
     } finally {
       store.setState({
-        viewMode: 'pipeline',
+        viewMode: 'iso',
         expandedPipelineStageIds: [],
         zoomEntityId: null,
-        layoutMode: 'auto',
+        layoutMode: 'unified',
+        showSpecGovernanceLinks: false,
+        cameraFocusRegionId: null,
         selectedEntityId: null,
         selectedBusId: null,
         inspectorOpen: false,
@@ -898,16 +993,35 @@ describe('atlasStore & urlState 2D Pipeline defaults and actions', () => {
 });
 
 describe('domain-agnosticism and hygiene guards', () => {
-  it('contains zero hardcoded entity, bus, flow, or configurator option IDs across all pipeline modules', () => {
+  it('contains zero hardcoded entity, bus, flow, or configurator option IDs across pipeline, elkIsoLayout, iso, and nand modules', () => {
     const dataset = loadAtlasRegistry();
-    const coreFiles: Array<{ name: string; content: string }> = [
-      { name: 'src/lib/pipelineModel.ts', content: pipelineModelSource },
-      { name: 'src/layout/stackPipelineLayout.ts', content: stackPipelineLayoutSource },
-      { name: 'src/components/pipeline/StackPipelineCanvas.tsx', content: stackPipelineCanvasSource },
-      { name: 'src/components/pipeline/PipelineStageColumn.tsx', content: pipelineStageColumnSource },
-      { name: 'src/components/pipeline/PipelineNodeCard.tsx', content: pipelineNodeCardSource },
-      { name: 'src/components/pipeline/PipelineEdgeLayer.tsx', content: pipelineEdgeLayerSource },
-    ];
+
+    const rawModules = import.meta.glob<string>(
+      [
+        '../src/lib/pipelineModel.ts',
+        '../src/lib/nandHierarchy.ts',
+        '../src/lib/specBadges.ts',
+        '../src/layout/stackPipelineLayout.ts',
+        '../src/layout/elkIsoLayout.ts',
+        '../src/components/pipeline/*.{ts,tsx}',
+        '../src/components/iso/*.{ts,tsx}',
+        '../src/components/nand/*.{ts,tsx}',
+      ],
+      { query: '?raw', import: 'default', eager: true },
+    );
+
+    const coreFiles = Object.entries(rawModules)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, content]) => ({
+        name: name.replace(/^\.\.\//, ''),
+        content,
+      }));
+
+    expect(coreFiles.length).toBeGreaterThanOrEqual(15);
+    expect(coreFiles.some((f) => f.name === 'src/layout/elkIsoLayout.ts')).toBe(true);
+    expect(coreFiles.some((f) => f.name.startsWith('src/components/iso/'))).toBe(true);
+    expect(coreFiles.some((f) => f.name.startsWith('src/components/nand/'))).toBe(true);
+    expect(coreFiles.some((f) => f.name.startsWith('src/components/pipeline/'))).toBe(true);
 
     const allRegistryIds = new Set<string>();
     for (const e of dataset.entities) allRegistryIds.add(e.id);
@@ -935,5 +1049,284 @@ describe('domain-agnosticism and hygiene guards', () => {
         ).toBe(false);
       }
     }
+  });
+
+  it('renders Inspector KPI section, TopBar 3D|2D switch, StackWelcome Architecture CTA, and Pipeline spec/KPI/governance UI cleanly with zero L1/L2/L3 badges', () => {
+    const dataset = loadAtlasRegistry();
+    const config = dataset.stackConfigurator!;
+    const specCatalog = buildSpecCatalog(dataset.entities, dataset.buses);
+    const metricEntity = dataset.entities.find((e) => e.metrics && e.metrics.length > 0)!;
+    const selection: StackSelection = {
+      tenancy: 'bare-metal',
+      'io-engine': 'spdk-pmd',
+      'buffer-mode': 'pinned-zero-copy',
+      'memory-iommu': '2m-huge-vfio-iommu',
+      completion: 'phase-tag-poll',
+      'pcie-security': 'pcie-standard-x4',
+      'nvme-descriptors': 'prp-host-dram',
+      'command-set': 'nvm-fdp',
+      'ssd-media': 'ocp-enterprise-tlc-plp',
+    };
+    const profile = resolveActiveStackProfile(dataset, config, selection, 'hide-bypassed');
+    const graph = buildStackPipelineGraph({
+      dataset,
+      stackProfile: profile,
+      stackDisplayMode: 'hide-bypassed',
+      expandedStageIds: [],
+      activePlanes: ALL_PLANES,
+    });
+    const layout = computeStackPipelineLayout(graph, { orientation: 'horizontal' });
+
+    // 1. InspectorDrawer renders Performance & Key Parameters section with Key Fields folded by default and zero L1/L2/L3/L4 level badges
+    const metricAndFieldsEntity =
+      dataset.entities.find(
+        (e) =>
+          e.metrics &&
+          e.metrics.length > 0 &&
+          e.specOverlays.some((ov) => ov.fieldsOrRegisters.length > 0),
+      ) ?? metricEntity;
+    const inspectorHtml = renderToStaticMarkup(
+      React.createElement(InspectorDrawer, {
+        entities: dataset.entities,
+        buses: dataset.buses,
+        flows: dataset.flows,
+        selectedEntityId: metricAndFieldsEntity.id,
+        selectedBusId: null,
+        activeFlow: null,
+        stepIndex: 0,
+        paramValues: {},
+        onParamChange: () => {},
+        onSelectEntity: () => {},
+        onDrillDown: () => {},
+        onJumpToStep: () => {},
+        specCatalog,
+      }),
+    );
+    expect(inspectorHtml).toContain('data-inspector-metrics-section="true"');
+    expect(inspectorHtml).toContain('Performance &amp; Key Parameters');
+    expect(inspectorHtml).toContain('data-inspector-fields-open="false"');
+    expect(inspectorHtml).not.toMatch(/\bL[1-4]\b/);
+
+    // 2. TopBar renders 3D Schematic | 2D Schematic segmented switch with zero L1/L2/L3 labels
+    const topBarHtml = renderToStaticMarkup(
+      React.createElement(TopBar, {
+        title: 'OneStorageWiki',
+        entities: dataset.entities,
+        flows: dataset.flows,
+        zoomEntityId: null,
+        onZoomChange: () => {},
+        activeFlowId: null,
+        compareFlowId: null,
+        compareEnabled: false,
+        onOpenFlowPicker: () => {},
+        onToggleCompare: () => {},
+        viewMode: 'iso',
+        onViewModeChange: () => {},
+        theme: 'light',
+        onToggleTheme: () => {},
+        onOpenSearch: () => {},
+        hasStackConfigurator: true,
+        stackDecidedCount: 9,
+        stackTotalLayers: 9,
+        onOpenStackBuilder: () => {},
+        showSpecGovernanceLinks: false,
+        onToggleSpecGovernanceLinks: () => {},
+      }),
+    );
+    expect(topBarHtml).toContain('data-topbar-mode-switch="true"');
+    expect(topBarHtml).toContain('3D');
+    expect(topBarHtml).toContain('2D');
+    expect(topBarHtml).not.toMatch(/\bL[1-4]\b/);
+
+    // 3. StackWelcome renders Show My Architecture / Build My Architecture CTAs
+    const welcomeWithSelectionHtml = renderToStaticMarkup(
+      React.createElement(StackWelcome, {
+        isOpen: true,
+        config,
+        selection,
+        profile,
+        displayMode: 'hide-bypassed',
+        autoAdjustedNotices: [],
+        savedStacks: [],
+        onSelectOption: () => {},
+        onClearLayer: () => {},
+        onDismissNotices: () => {},
+        onSetDisplayMode: () => {},
+        onLoadSavedStackAndShow: () => {},
+        onConfirmLayout: () => {},
+      }),
+    );
+    expect(welcomeWithSelectionHtml).toContain('Show My Architecture');
+
+    const emptyProfile = resolveActiveStackProfile(dataset, config, {}, 'hide-bypassed');
+    const welcomeEmptyHtml = renderToStaticMarkup(
+      React.createElement(StackWelcome, {
+        isOpen: true,
+        config,
+        selection: {},
+        profile: emptyProfile,
+        displayMode: 'hide-bypassed',
+        autoAdjustedNotices: [],
+        savedStacks: [],
+        onSelectOption: () => {},
+        onClearLayer: () => {},
+        onDismissNotices: () => {},
+        onSetDisplayMode: () => {},
+        onLoadSavedStackAndShow: () => {},
+        onConfirmLayout: () => {},
+      }),
+    );
+    expect(welcomeEmptyHtml).toContain('Build My Architecture');
+
+    // 4. PipelineStageColumn & PipelineNodeCard render Source-of-Truth spec badges & KPI chips
+    const stageWithKpi = graph.mainStages.find((s) =>
+      s.visibleNodes.some((n) => n.headlineMetrics.length > 0),
+    )!;
+    const nodeWithKpi = stageWithKpi.visibleNodes.find((n) => n.headlineMetrics.length > 0)!;
+    const stageHtml = renderToStaticMarkup(
+      React.createElement(PipelineStageColumn, {
+        stage: stageWithKpi,
+        mode: 'desktop',
+        theme: 'light',
+        selectedEntityId: null,
+        hoveredEntityId: null,
+        spotlightEntityIds: new Set<string>(),
+        spotlightStageIds: new Set<string>(),
+        hasSpotlight: false,
+        activeSpecLensId: null,
+        specCatalog,
+        onToggleStage: () => {},
+        onSelectEntity: () => {},
+        onHoverEntity: () => {},
+        onHoverStage: () => {},
+        onOpenStageInIso: () => {},
+      }),
+    );
+    expect(stageHtml).toContain('data-pipeline-stage-spec-badges="true"');
+    if (stageWithKpi.headlineMetrics.length > 0) {
+      expect(stageHtml).toContain('data-pipeline-stage-kpi-chips="true"');
+    }
+    const foldedSpecBadgeMatches = stageHtml.match(/data-pipeline-spec-badge="/g) ?? [];
+    expect(foldedSpecBadgeMatches.length).toBeLessThanOrEqual(1);
+
+    const nodeHtml = renderToStaticMarkup(
+      React.createElement(PipelineNodeCard, {
+        item: nodeWithKpi,
+        theme: 'light',
+        stageAccentColor: stageWithKpi.accentColor,
+        isSelected: false,
+        isHovered: false,
+        isConnectedToSpotlight: false,
+        isDimmedBySpotlight: false,
+        specLensActive: false,
+        isSpecLensLit: false,
+        specLensColor: null,
+        specDots: [],
+        onSelect: () => {},
+        onHoverChange: () => {},
+      }),
+    );
+    expect(nodeHtml).toContain('data-pipeline-node-kpi-chips="true"');
+    expect(nodeHtml).toContain('data-pipeline-node-spec-badge="true"');
+
+    // 5. PipelineEdgeLayer hides spec governance links when showSpecGovernanceLinks=false and shows them when true
+    const governanceEdge = layout.edges.find((e) => e.connection.isSpecGovernance)!;
+    expect(governanceEdge).toBeDefined();
+    const edgesHiddenHtml = renderToStaticMarkup(
+      React.createElement(PipelineEdgeLayer, {
+        edges: layout.edges,
+        bounds: layout.bounds,
+        theme: 'light',
+        selectedLinkId: null,
+        hoveredEdgeId: null,
+        spotlightEdgeIds: new Set<string>(),
+        hasSpotlight: false,
+        activeSpecLensId: null,
+        specCatalog,
+        livePacketsActive: false,
+        showSpecGovernanceLinks: false,
+        nandBay: layout.nandBay,
+        sidebandDividerY: layout.sidebandDividerY,
+        sidebandCenterX: layout.sidebandCenterX,
+        dividerSpanX: { minX: layout.bounds.minX, maxX: layout.bounds.maxX },
+        onSelectLink: () => {},
+        onHoverEdge: () => {},
+      }),
+    );
+    const escapedGovId = governanceEdge.id.replace(/>/g, '&gt;');
+    expect(edgesHiddenHtml).not.toContain(`data-pipeline-edge="${escapedGovId}"`);
+    expect(edgesHiddenHtml).toContain('data-pipeline-nand-connector="true"');
+    expect(edgesHiddenHtml).toContain('ONFI / Toggle');
+
+    const edgesShownHtml = renderToStaticMarkup(
+      React.createElement(PipelineEdgeLayer, {
+        edges: layout.edges,
+        bounds: layout.bounds,
+        theme: 'light',
+        selectedLinkId: null,
+        hoveredEdgeId: null,
+        spotlightEdgeIds: new Set<string>(),
+        hasSpotlight: false,
+        activeSpecLensId: null,
+        specCatalog,
+        livePacketsActive: false,
+        showSpecGovernanceLinks: true,
+        nandBay: layout.nandBay,
+        sidebandDividerY: layout.sidebandDividerY,
+        sidebandCenterX: layout.sidebandCenterX,
+        dividerSpanX: { minX: layout.bounds.minX, maxX: layout.bounds.maxX },
+        onSelectLink: () => {},
+        onHoverEdge: () => {},
+      }),
+    );
+    expect(edgesShownHtml).toContain(`data-pipeline-edge="${escapedGovId}"`);
+
+    // 6. Full StackPipelineCanvas SSR: calm 3-control bar (Fold/Expand, Signals popover, Edit Setup),
+    //    foldable 3D NAND bay & Sideband divider pill, zero L1-L4 badges, and EXACTLY ONE Reset View button
+    const canvasHtml = renderToStaticMarkup(
+      React.createElement(StackPipelineCanvas, {
+        dataset,
+        stackProfile: profile,
+        stackDisplayMode: 'hide-bypassed',
+        stackConfigurator: config,
+        stackPreview: null,
+        expandedStageIds: [],
+        activePlanes: ALL_PLANES,
+        selectedEntityId: null,
+        selectedLinkId: null,
+        activeFlow: null,
+        activeStep: null,
+        mutatedEntityIds: [],
+        activeSpecLensId: null,
+        specCatalog,
+        showLegend: false,
+        livePacketsActive: false,
+        showSpecGovernanceLinks: false,
+        cameraFocusRegionId: null,
+        cameraFocusNonce: 0,
+        theme: 'light',
+        leftPanelWidth: 0,
+        fitAllNonce: 0,
+        onToggleStage: () => {},
+        onExpandAllStages: () => {},
+        onCollapseAllStages: () => {},
+        onSelectEntity: () => {},
+        onSelectLink: () => {},
+        onOpenStageInIso: () => {},
+        onOpenStackBuilder: () => {},
+        onSetShowLegend: () => {},
+        onTogglePlane: () => {},
+        onSetShowSpecGovernanceLinks: () => {},
+        onFocusRegion: () => {},
+        onResetView: () => {},
+      }),
+    );
+    expect(canvasHtml).toContain('data-pipeline-ui="expand-collapse-all"');
+    expect(canvasHtml).toContain('data-pipeline-ui="signals-menu"');
+    expect(canvasHtml).toContain('data-pipeline-ui="edit-setup"');
+    expect(canvasHtml).toContain('data-pipeline-nand-toggle="true"');
+    expect(canvasHtml).toContain('data-pipeline-sideband-toggle="true"');
+    expect((canvasHtml.match(/data-reset-view-button="true"/g) ?? []).length).toBe(1);
+    expect(canvasHtml).not.toMatch(/\bL[1-4]\b/);
   });
 });

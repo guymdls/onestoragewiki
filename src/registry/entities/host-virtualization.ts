@@ -21,6 +21,26 @@ export const entities: Entity[] = [
       { label: 'OS Virtualization', value: 'Namespaces + cgroup v2 + OverlayFS' },
       { label: 'GPU Partitioning', value: '1:1 VFIO · MIG · vGPU · AMD SR-IOV' },
     ],
+    metrics: [
+      {
+        label: 'VM-Exit Overhead',
+        shortLabel: '0 Exit BM/VF',
+        value: '0 exits (BM/VF) vs trapped MMIO',
+        category: 'latency',
+        highlight: true,
+        benchmarkNote: 'Bare-metal and SR-IOV VF passthrough bypass hypervisor traps; emulated/virtio traps exit to KVM/QEMU',
+        sourceCitation: 'book-systems-perf-2e Ch. 11 Sec. 11.2.2 Fig. 11.6 & Sec. 11.6 Table 11.7 (pp. 589-595, 634-635)',
+      },
+      {
+        label: 'VF Isolation',
+        shortLabel: 'Up to 64 VFs',
+        value: 'Up to 64 SR-IOV VFs / PF',
+        category: 'capacity',
+        highlight: true,
+        benchmarkNote: 'Hardware IOMMU Stage-2 + ACS isolates per-VF DMA and VF BAR0 doorbells across tenants',
+        sourceCitation: 'PCI Express Base Specification, Revision 6.0, Sec. 9.3.3 (pp. 1450-1463)',
+      },
+    ],
     summary:
       'Multi-tenant isolation tier spanning bare-metal single-tenancy, KVM/QEMU hardware-virtualized VMs (virtio-blk/vhost & NVMe SR-IOV VF), Linux OS containers (namespaces & cgroup v2), and multi-tenant GPU partitioning.',
     deepDetails:
@@ -64,6 +84,25 @@ export const entities: Entity[] = [
       { label: 'Storage Access', value: 'Direct PF0 (nvme.ko / SPDK VFIO)' },
       { label: 'GPU Access', value: 'Full Physical Multi-GPU + GDS P2P' },
       { label: 'Isolation Scope', value: 'Single Physical Host Boundary' },
+    ],
+    metrics: [
+      {
+        label: 'VM-Exit Overhead',
+        shortLabel: '0 VM-Exits',
+        value: '0 exits · 1-stage VA → HPA',
+        category: 'latency',
+        highlight: true,
+        benchmarkNote: 'Native baseline with zero hypervisor exits, zero EPT 2D page walks, and direct PF0 BAR0 access',
+        sourceCitation: 'book-systems-perf-2e Ch. 11 Sec. 11.2 & 11.6 Table 11.7 (pp. 587-595, 634-635)',
+      },
+      {
+        label: 'P2P Bandwidth',
+        shortLabel: '128 GB/s P2P',
+        value: '128 GB/s PCIe 6.0 x16 GDS P2P',
+        category: 'throughput',
+        benchmarkNote: 'Direct zero-copy NVMe-to-GPU BAR1 DMA without hypervisor mediation',
+        sourceCitation: 'book-systems-perf-2e Ch. 11 Sec. 11.2 (pp. 587-595)',
+      },
     ],
     summary:
       'Single-tenant bare-metal deployment granting host applications and OS kernel direct unvirtualized ownership of physical CPUs, DDR5 NUMA, NVMe PF0 controllers, and AI GPUs.',
@@ -145,6 +184,25 @@ export const entities: Entity[] = [
       { label: 'vCPU Scheduling', value: 'Host Linux Scheduler (Per-vCPU Thread)' },
       { label: 'Fast Exit Paths', value: 'In-Kernel VM-Exit + ioeventfd / irqfd' },
       { label: 'Hardware Hooks', value: 'VMX/SVM · EPT/NPT · APICv/AVIC' },
+    ],
+    metrics: [
+      {
+        label: 'VM-Exit Handling',
+        shortLabel: 'In-Kern Exit',
+        value: 'In-kernel ioeventfd vs QEMU exit',
+        category: 'latency',
+        highlight: true,
+        benchmarkNote: 'Fast Ring-0 KVM handlers avoid expensive user-space QEMU VMM round-trips (Fig. 11.6)',
+        sourceCitation: 'book-systems-perf-2e Ch. 11 Sec. 11.2.2 Fig. 11.6 (pp. 589-594)',
+      },
+      {
+        label: 'Posted IRQ',
+        shortLabel: '0-Exit IRQ',
+        value: '0 VM-exits via APICv / AVIC',
+        category: 'efficiency',
+        benchmarkNote: 'Silicon posted interrupts deliver VFIO NVMe completions directly into running vCPUs',
+        sourceCitation: 'book-systems-perf-2e Ch. 11 Sec. 11.2.2 (pp. 592-594)',
+      },
     ],
     summary:
       'Linux Kernel-based Virtual Machine (kvm.ko) hypervisor managing VMX/AMD-V transitions, EPT/NPT guest memory slots, fast in-kernel VM-exit handlers (ioeventfd), and virtual/posted interrupt injection (irqfd/APICv).',
@@ -472,6 +530,25 @@ export const entities: Entity[] = [
       { label: 'Request Chain', value: 'virtio_blk_outhdr + Data + 1B Status' },
       { label: 'Notification', value: 'Doorbell Kick -> KVM ioeventfd' },
     ],
+    metrics: [
+      {
+        label: 'Ring Coalesce',
+        shortLabel: 'Shared VirtQ',
+        value: 'Shared-memory Split Virtqueue',
+        category: 'efficiency',
+        highlight: true,
+        benchmarkNote: 'Batches scatter-gather chains in guest RAM, avoiding legacy register-by-register emulation traps',
+        sourceCitation: 'OASIS VIRTIO Version 1.2 Specification, Sec. 2.7 & 5.2; book-systems-perf-2e Ch. 11 Sec. 11.2.2 (pp. 593-594)',
+      },
+      {
+        label: 'VM-Exit Kick',
+        shortLabel: 'MMIO Trap Kick',
+        value: 'Trapped MMIO notify → ioeventfd',
+        category: 'latency',
+        benchmarkNote: 'In-kernel KVM ioeventfd wakes vhost-blk without bouncing to user-space QEMU',
+        sourceCitation: 'book-systems-perf-2e Ch. 11 Sec. 11.2.2 (pp. 593-594)',
+      },
+    ],
     summary:
       'Paravirtualized guest block driver (OASIS VIRTIO 1.2 Device ID 2) queuing scatter-gather read/write descriptor chains into shared-memory Split Virtqueues (Descriptor Table, Available Ring, Used Ring).',
     deepDetails:
@@ -541,6 +618,26 @@ export const entities: Entity[] = [
       { label: 'Doorbell Path', value: 'Direct VF BAR0 MMIO (0 VM-Exits)' },
       { label: 'DMA Addresses', value: 'Guest PA (GPA) -> IOMMU Stage-2' },
       { label: 'Interrupts', value: 'VF MSI-X -> APICv/AVIC Posted IRQ' },
+    ],
+    metrics: [
+      {
+        label: 'VM-Exit Overhead',
+        shortLabel: '0-Exit VF BAR',
+        value: '0 exits (direct EPT VF BAR0)',
+        category: 'latency',
+        highlight: true,
+        benchmarkNote: 'Unmodified guest nvme.ko rings VF BAR0 doorbells directly with zero hypervisor mediation',
+        sourceCitation: 'nvme-base-2.4 Sec. 8.2.7.4 (pp. 775-777); book-systems-perf-2e Ch. 11 Sec. 11.2.2 (p. 594)',
+      },
+      {
+        label: 'VF Isolation',
+        shortLabel: '64 VFs · S2',
+        value: 'Up to 64 VFs/PF (IOMMU Stage-2)',
+        category: 'reliability',
+        highlight: true,
+        benchmarkNote: 'Hardware IOMMU Translation Agent + ACS translates GPA→HPA per VF with independent BME/FLR',
+        sourceCitation: 'pcie-base-6.0 Sec. 6.12.4 (pp. 753-754), Sec. 7.5.1.1-7.5.1.2 (pp. 942-947)',
+      },
     ],
     summary:
       'Unmodified guest NVMe PCIe driver talking directly to an SR-IOV Virtual Function secondary controller: writes 64B SQEs in guest memory and rings VF BAR0 doorbells directly with zero hypervisor data-path involvement.',
@@ -821,6 +918,25 @@ export const entities: Entity[] = [
       { label: 'Hard Caps', value: 'io.max (rbps/wbps/riops/wiops · blk-throttle)' },
       { label: 'Fair Share', value: 'io.weight [1..10000] (blk-iocost)' },
       { label: 'Block Integration', value: 'Native blk-mq + Writeback Accounting' },
+    ],
+    metrics: [
+      {
+        label: 'QoS Weight',
+        shortLabel: 'Wt 1..10000',
+        value: 'io.weight [1..10000] (default 100)',
+        category: 'efficiency',
+        highlight: true,
+        benchmarkNote: 'Work-conserving blk-iocost proportional share on multi-queue NVMe devices',
+        sourceCitation: 'Linux Kernel Documentation, "Control Group v2 — IO Controller" (docs.kernel.org/admin-guide/cgroup-v2.html)',
+      },
+      {
+        label: 'Hard Caps',
+        shortLabel: 'io.max Caps',
+        value: 'Per-device rbps/wbps/riops/wiops',
+        category: 'iops',
+        benchmarkNote: 'blk-throttle enforces hard per-container bandwidth & IOPS ceilings on host blk-mq',
+        sourceCitation: 'book-systems-perf-2e Ch. 11 Sec. 11.3.3 Table 11.5 (pp. 616-617)',
+      },
     ],
     summary:
       'Unified Linux cgroup v2 I/O resource controller enforcing hard per-device throughput/IOPS limits (io.max via blk-throttle) and proportional work-conserving fairness (io.weight via blk-iocost) across containers on host blk-mq.',

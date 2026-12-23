@@ -1,16 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import {
+  formatCompactMetricChip,
+  getEntitySpecBadges,
+  getHeadlineMetrics,
+  getPrimarySpecBadge,
+  getZoneSpecBadges,
+  shortenSpecName,
+} from '../src/lib/specBadges';
+import {
   loadAtlasRegistry,
   mergeStackConfiguratorModules,
   validateAtlasDataset,
   validateManifest,
 } from '../src/registry/loader';
-import type {
-  AtlasDataset,
-  AtlasManifest,
-  GlossaryTerm,
-  StackConfiguratorDefinition,
+import {
+  EntityMetricCategoryValues,
+  EntityMetricItemSchema,
+  type AtlasDataset,
+  type AtlasManifest,
+  type EntityMetricItem,
+  type GlossaryTerm,
+  type StackConfiguratorDefinition,
 } from '../src/schema/atlas';
+import atlasSchemaSource from '../src/schema/atlas.ts?raw';
+import specBadgesSource from '../src/lib/specBadges.ts?raw';
 
 function makeValidDataset(): AtlasDataset {
   return {
@@ -472,6 +485,63 @@ describe('validateAtlasDataset', () => {
     expect(res2.ok).toBe(false);
   });
 
+  it('validates optional Entity.metrics entries and rejects blank citations or invalid metric categories', () => {
+    const validDs = makeValidDataset();
+    validDs.entities[0].metrics = [
+      {
+        label: 'WAF (Write Amp)',
+        shortLabel: 'WAF 1.0–1.1×',
+        value: '1.0–1.1× (FDP) vs 2.5–4.0×',
+        category: 'endurance',
+        highlight: true,
+        benchmarkNote: 'WAF = MBMW / HBMW (Log 22h)',
+        sourceCitation: 'NVM Express Base Specification, Rev 2.4, Sec. 8.1.12',
+      },
+      {
+        label: 'Over-Provisioning',
+        shortLabel: 'OP 7%–28%',
+        value: '7% RI / 28% WI',
+        category: 'efficiency',
+        sourceCitation: 'Inside Solid State Drives (2nd Ed.), Ch. 1 Sec. 1.5',
+      },
+    ];
+    expect(validateAtlasDataset(validDs)).toEqual({ ok: true, errors: [] });
+
+    const blankCitationDs = makeValidDataset();
+    blankCitationDs.entities[0].metrics = [
+      {
+        label: 'Read Latency',
+        value: '45 µs',
+        category: 'latency',
+        sourceCitation: '   ',
+      },
+    ];
+    expect(validateAtlasDataset(blankCitationDs).ok).toBe(false);
+
+    const badCategoryDs = makeValidDataset();
+    badCategoryDs.entities[0].metrics = [
+      {
+        label: 'Read Latency',
+        value: '45 µs',
+        category: 'invalid-category' as unknown as EntityMetricItem['category'],
+        sourceCitation: 'Inside Solid State Drives (2nd Ed.), Sec. 6.5',
+      },
+    ];
+    expect(validateAtlasDataset(badCategoryDs).ok).toBe(false);
+
+    const blankShortLabelDs = makeValidDataset();
+    blankShortLabelDs.entities[0].metrics = [
+      {
+        label: 'Read Latency',
+        shortLabel: '  ',
+        value: '45 µs',
+        category: 'latency',
+        sourceCitation: 'Inside Solid State Drives (2nd Ed.), Sec. 6.5',
+      },
+    ];
+    expect(validateAtlasDataset(blankShortLabelDs).ok).toBe(false);
+  });
+
   it('rejects mismatched stateVisualPatch kind and unknown whenParams keys', () => {
     const dataset = makeValidDataset();
     dataset.flows[0].steps[0].stateVisualPatches[0].kind = 'MappingTable';
@@ -905,6 +975,152 @@ describe('live registry and manifest on disk', () => {
     if (manifest !== undefined) {
       const result = validateManifest(manifest);
       expect(result).toEqual({ ok: true, errors: [] });
+    }
+  });
+
+  it('validates live entity metrics against EntityMetricItemSchema with non-empty citations, compact shortLabels, and broad domain coverage', () => {
+    const liveDataset = loadAtlasRegistry();
+    let entitiesWithMetrics = 0;
+    let totalMetrics = 0;
+    const coveredCategories = new Set<string>();
+
+    for (const entity of liveDataset.entities) {
+      if (!entity.metrics || entity.metrics.length === 0) continue;
+      entitiesWithMetrics += 1;
+
+      for (const metric of entity.metrics) {
+        totalMetrics += 1;
+        const parsed = EntityMetricItemSchema.safeParse(metric);
+        expect(
+          parsed.success,
+          `Invalid metric "${metric.label}" on entity "${entity.id}"`,
+        ).toBe(true);
+        expect(
+          metric.sourceCitation.trim().length,
+          `Metric "${metric.label}" on "${entity.id}" must have non-empty sourceCitation`,
+        ).toBeGreaterThan(0);
+
+        if (metric.shortLabel !== undefined) {
+          expect(metric.shortLabel.trim().length).toBeGreaterThan(0);
+          expect(
+            metric.shortLabel.length,
+            `Metric shortLabel "${metric.shortLabel}" on "${entity.id}" exceeds 22 chars`,
+          ).toBeLessThanOrEqual(22);
+        }
+
+        const compactChip = formatCompactMetricChip(metric);
+        expect(compactChip.length).toBeGreaterThan(0);
+        expect(
+          compactChip.length,
+          `Compact chip "${compactChip}" on "${entity.id}" exceeds 18 chars`,
+        ).toBeLessThanOrEqual(18);
+
+        coveredCategories.add(metric.category);
+      }
+
+      const headlines = getHeadlineMetrics(entity, 2);
+      expect(headlines.length).toBeGreaterThan(0);
+      expect(headlines.length).toBeLessThanOrEqual(2);
+    }
+
+    expect(entitiesWithMetrics).toBeGreaterThanOrEqual(25);
+    expect(totalMetrics).toBeGreaterThanOrEqual(50);
+
+    for (const category of EntityMetricCategoryValues) {
+      expect(
+        coveredCategories.has(category),
+        `Expected live registry metrics to cover category "${category}"`,
+      ).toBe(true);
+    }
+  });
+
+  it('derives crisp Source-of-Truth spec badges and contains zero hardcoded registry IDs in schema/specBadges helpers', () => {
+    expect(shortenSpecName('NVM Express Base Specification, Rev 2.4')).toBe('NVMe 2.4');
+    expect(shortenSpecName('OCP Datacenter NVMe SSD v2.8')).toBe('OCP v2.8');
+    expect(shortenSpecName('OCP Datacenter NVMe SSD Specification v2.8 / v2.7')).toBe('OCP v2.8');
+    expect(shortenSpecName('NVMe PCIe Transport 1.4')).toBe('NVMe PCIe 1.4');
+    expect(shortenSpecName('NVM Express over PCIe Transport Specification, Revision 1.4')).toBe(
+      'NVMe PCIe 1.4',
+    );
+    expect(shortenSpecName('NVMe NVM Command Set 1.3')).toBe('NVM Cmd 1.3');
+    expect(shortenSpecName('PCI Express Base Specification, Revision 6.0')).toBe('PCIe 6.0');
+    expect(shortenSpecName('NVMe-MI 2.1')).toBe('NVMe-MI 2.1');
+    expect(shortenSpecName('NVM Express Management Interface Specification, Revision 2.2')).toBe(
+      'NVMe-MI 2.2',
+    );
+    expect(shortenSpecName('Inside Solid State Drives (2nd Ed.)')).toBe('Inside SSDs');
+
+    const unknownShort = shortenSpecName(
+      'Arbitrary External Interconnect Standard Specification, Revision 4.2',
+    );
+    expect(unknownShort.length).toBeGreaterThan(0);
+    expect(unknownShort.length).toBeLessThanOrEqual(16);
+
+    // Fallback citation parsing & mandatory preference on synthetic entities
+    const syntheticDataset = makeValidDataset();
+    const ctrlBadge = getPrimarySpecBadge(syntheticDataset.entities[0]);
+    expect(ctrlBadge?.shortTag).toBe('NVMe 2.4');
+    expect(ctrlBadge?.requirementLevel).toBe('mandatory');
+
+    const fallbackBadge = getPrimarySpecBadge(syntheticDataset.entities[1]);
+    expect(fallbackBadge?.shortTag).toBe('NVMe 2.4');
+    expect(fallbackBadge?.requirementLevel).toBeNull();
+
+    const longChip = formatCompactMetricChip({
+      label: 'Sequential Read Throughput',
+      value: '28,500 MB/s sustained across 16 parallel channels',
+      category: 'throughput',
+      sourceCitation: 'PCIe 6.0 Base',
+    });
+    expect(longChip.length).toBeLessThanOrEqual(18);
+
+    // Live registry: every root domain exposes >= 1 Source-of-Truth zone badge
+    const liveDataset = loadAtlasRegistry();
+    const roots = liveDataset.entities.filter((e) => e.parentId === null);
+    expect(roots.length).toBeGreaterThan(0);
+    for (const root of roots) {
+      const zoneBadges = getZoneSpecBadges(liveDataset.entities, root.id, 3);
+      expect(zoneBadges.length, `Root "${root.id}" must expose zone spec badges`).toBeGreaterThan(0);
+      for (const badge of zoneBadges) {
+        expect(badge.shortTag.trim().length).toBeGreaterThan(0);
+        expect(badge.color).toMatch(/^#[0-9A-Fa-f]{6}$/);
+        expect(badge.sourceCitation.trim().length).toBeGreaterThan(0);
+      }
+
+      const directBadges = getEntitySpecBadges(root);
+      expect(directBadges.length).toBeGreaterThan(0);
+    }
+
+    // Domain-agnosticism check:
+    // - zero hardcoded entity/bus/flow IDs in src/schema/atlas.ts
+    // - zero hardcoded entity/bus/flow/layer/option IDs in src/lib/specBadges.ts
+    const entityBusFlowIds = new Set<string>();
+    for (const e of liveDataset.entities) entityBusFlowIds.add(e.id);
+    for (const b of liveDataset.buses) entityBusFlowIds.add(b.id);
+    for (const f of liveDataset.flows) entityBusFlowIds.add(f.id);
+
+    const allRegistryIds = new Set<string>(entityBusFlowIds);
+    if (liveDataset.stackConfigurator) {
+      for (const layer of liveDataset.stackConfigurator.layers) {
+        allRegistryIds.add(layer.id);
+        for (const opt of layer.options) {
+          allRegistryIds.add(opt.id);
+        }
+      }
+    }
+
+    const guardTargets: Array<{ name: string; content: string; ids: Set<string> }> = [
+      { name: 'src/schema/atlas.ts', content: atlasSchemaSource, ids: entityBusFlowIds },
+      { name: 'src/lib/specBadges.ts', content: specBadgesSource, ids: allRegistryIds },
+    ];
+    for (const { name, content, ids } of guardTargets) {
+      for (const id of ids) {
+        const quotedHit =
+          content.includes(`'${id}'`) ||
+          content.includes(`"${id}"`) ||
+          content.includes(`\`${id}\``);
+        expect(quotedHit, `Hardcoded registry ID "${id}" found in ${name}`).toBe(false);
+      }
     }
   });
 });

@@ -1,5 +1,9 @@
 import React from 'react';
 import type { PipelineNodeItem } from '../../lib/pipelineModel';
+import {
+  formatCompactMetricChip,
+  METRIC_CATEGORY_COLORS,
+} from '../../lib/specBadges';
 import { resolveEntityIcon } from '../iso/IsoBlock';
 import { hexToRgba } from '../iso/isoMath';
 
@@ -300,6 +304,35 @@ export const PipelineNodeCard: React.FC<PipelineNodeCardProps> = React.memo(
             >
               {item.typeBadge}
             </span>
+            {item.primarySpecBadge && (
+              <span
+                data-pipeline-node-spec-badge="true"
+                title={`${item.primarySpecBadge.specName}${
+                  item.primarySpecBadge.sectionRef
+                    ? ` · ${item.primarySpecBadge.sectionRef}`
+                    : ''
+                } (${item.primarySpecBadge.sourceCitation})`}
+                className="inline-flex min-w-0 max-w-[96px] items-center gap-1 rounded border px-1 py-[1px] font-mono text-[8px] font-semibold leading-tight"
+                style={{
+                  borderColor: hexToRgba(
+                    item.primarySpecBadge.color,
+                    isDark ? 0.42 : 0.3,
+                  ),
+                  backgroundColor: hexToRgba(
+                    item.primarySpecBadge.color,
+                    isDark ? 0.14 : 0.07,
+                  ),
+                  color: isDark ? '#CBD5E1' : item.primarySpecBadge.color,
+                }}
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-1 w-1 shrink-0 rounded-full"
+                  style={{ backgroundColor: item.primarySpecBadge.color }}
+                />
+                <span className="truncate">{item.primarySpecBadge.shortTag}</span>
+              </span>
+            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
@@ -368,6 +401,46 @@ export const PipelineNodeCard: React.FC<PipelineNodeCardProps> = React.memo(
             className="mt-0.5 break-words text-[10.5px] leading-snug text-slate-500 dark:text-slate-400"
           >
             {item.subtitle}
+          </div>
+        )}
+
+        {/* 1–2 Headline Engineering KPI Chips with formula & citation hover tooltips */}
+        {item.headlineMetrics.length > 0 && (
+          <div
+            data-pipeline-node-kpi-chips="true"
+            className="mt-1 flex flex-wrap items-center gap-1"
+          >
+            {item.headlineMetrics.slice(0, 2).map((metric, idx) => {
+              const catColor = METRIC_CATEGORY_COLORS[metric.category] ?? '#0284C7';
+              const chipText = formatCompactMetricChip(metric);
+              const tooltipLines = [
+                `${metric.label}: ${metric.value}`,
+                metric.benchmarkNote ? metric.benchmarkNote : null,
+                `Source: ${metric.sourceCitation}`,
+              ].filter((line): line is string => Boolean(line));
+
+              return (
+                <span
+                  key={`${metric.label}-${idx}`}
+                  data-pipeline-kpi-chip="true"
+                  data-metric-category={metric.category}
+                  title={tooltipLines.join('\n')}
+                  className="inline-flex max-w-full items-center gap-1 rounded-md border px-1.5 py-[1px] font-mono text-[8.5px] font-semibold leading-tight tabular-nums"
+                  style={{
+                    borderColor: hexToRgba(catColor, isDark ? 0.42 : 0.32),
+                    backgroundColor: hexToRgba(catColor, isDark ? 0.14 : 0.08),
+                    color: isDark ? '#E2E8F0' : '#0F172A',
+                  }}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: catColor }}
+                  />
+                  <span className="truncate">{chipText}</span>
+                </span>
+              );
+            })}
           </div>
         )}
       </button>

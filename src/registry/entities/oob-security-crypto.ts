@@ -23,6 +23,26 @@ export const entities: Entity[] = [
       { label: 'Inline Cipher', value: 'XTS-AES-256/512 · FIPS 140-3 L2' },
       { label: 'SED Governance', value: 'TCG Core 2.01 / Opal 2.30' },
     ],
+    metrics: [
+      {
+        label: 'AES-256-XTS',
+        shortLabel: 'AES-256 0-Cyc',
+        value: 'Line-rate 0-cycle inline crypto',
+        category: 'throughput',
+        highlight: true,
+        benchmarkNote: 'Hardware NIST SP 800-38E XTS-AES-256 inside FIPS 140-3 Level 2 boundary (OCP SEC-2/7)',
+        sourceCitation: 'OCP DSSD v2.8, Sec. 12.1 SEC-2/7 (p. 249); Inside SSDs (2nd Ed.), Ch. 13.3-13.4 (pp. 482-486)',
+      },
+      {
+        label: 'SMBus / I3C',
+        shortLabel: '400k / 12.5M',
+        value: '400 kHz–1 MHz SMBus / 12.5 MHz I3C',
+        category: 'throughput',
+        highlight: true,
+        benchmarkNote: 'Out-of-band MCTP management remains active across host OS hang or PCIe link-down states',
+        sourceCitation: 'NVMe-MI Rev 2.2, Sec. 2.1-2.2 & 5.1.1 (pp. 35-38, 98-100); OCP DSSD v2.8 Sec. 11.3 (pp. 245-248)',
+      },
+    ],
     deepDetails:
       'Root security and out-of-band management domain inside the NVMe SSD subsystem. Isolates BMC-facing MCTP/NVMe-MI Management Endpoints and auxiliary SMBus/I2C/I3C FRU paths from the host PCIe data plane, governs TCG Core 2.01 / Opal 2.30 Security Providers (Admin SP and Locking SP) over Security Send/Receive (81h/82h), feeds hardware media encryption keys into the inline XTS-AES-256 / Key-Per-I/O crypto engine, roots firmware identity in DICE/CNSA 2.0 Secure Boot with SPDM 1.4 dual-bank attestation, and enforces Command & Feature Lockdown (Log 14h) and multi-phase Sanitize (Opcode 84h / Log 81h).',
     specOverlays: [
@@ -283,6 +303,26 @@ export const entities: Entity[] = [
       { label: 'In-Band Sideband', value: 'MCTP over PCIe VDM (PF0)' },
       { label: 'Packet MTU', value: '64B Default -> 250B SMBus / MPS' },
       { label: 'Multiplexing', value: 'NVMe-MI (MT=4h) + SPDM (DSP0276)' },
+    ],
+    metrics: [
+      {
+        label: 'SMBus / I3C',
+        shortLabel: '400kHz / I3C',
+        value: '400 kHz–1 MHz SMBus / 12.5 MHz I3C',
+        category: 'throughput',
+        highlight: true,
+        benchmarkNote: 'CID 01h configures 100 kHz / 400 kHz / 1 MHz SMBus; optional MIPI I3C (MDB AEh / DCR CCh)',
+        sourceCitation: 'NVMe-MI Rev 2.2, Sec. 2.1-2.2 & 5.1.1 (pp. 35-38, 98-100)',
+      },
+      {
+        label: 'OOB Message Cap',
+        shortLabel: '4,224B MCTP',
+        value: '4,224 B max (250 B SMBus MTU)',
+        category: 'capacity',
+        highlight: true,
+        benchmarkNote: '4 KiB + 128 B NVMe-MI payload guarded by 32-bit CRC-32C MIC (poly 1EDC6F41h)',
+        sourceCitation: 'NVMe-MI Rev 2.2, Sec. 3.1.1.1 Fig. 21 & Sec. 3.2.1 (pp. 44-47)',
+      },
     ],
     deepDetails:
       'Implements DMTF MCTP Base (DSP0236) framing, multi-packet assembly/segmentation (SOM, EOM, Pkt Seq #, Msg tag, TO, Source/Destination EID), and transport bindings across 2-Wire SMBus/I2C (default 7-bit/8-bit address 3Ah, 100 kHz / 400 kHz / 1 MHz frequencies via Configuration Identifier 01h, up to 250-byte MTU with SMBus PEC; optional MIPI I3C with MDB AEh / DCR CCh and 64B default MTU) and PCIe Vendor Defined Messages (VDMs on Function 0). Computes and validates the 32-bit CRC-32C (Castagnoli poly 1EDC6F41h, Init FFFFFFFFh, RefIn/RefOut True, XorOut FFFFFFFFh) Message Integrity Check (MIC) over the NVMe-MI Message Body.',
@@ -1010,6 +1050,25 @@ export const entities: Entity[] = [
       { label: 'Shadow MBR', value: '>= 128 MiB Pre-Boot Region' },
       { label: 'Crypto Erase', value: 'GenKey (10h) / RevertSP (11h)' },
     ],
+    metrics: [
+      {
+        label: 'Locking Bands',
+        shortLabel: '≥ 16 Bands/NS',
+        value: 'Global + ≥ 16 Ranges / Namespace',
+        category: 'capacity',
+        highlight: true,
+        benchmarkNote: 'OCP TCG-LOCKING-1/7 mandate ≥ 16 locking ranges, ≥ 4 Admins, ≥ 16 Users, and K_AES_256 MEKs',
+        sourceCitation: 'OCP DSSD v2.8, Sec. 12.5.7 TCG-LOCKING-1..7 (pp. 264-265); TCG Opal v2.30 Sec. 4.3.5 (pp. 85-90)',
+      },
+      {
+        label: 'Crypto Erase',
+        shortLabel: 'Instant CE',
+        value: 'Instant MEK rotation (GenKey / RevertSP)',
+        category: 'latency',
+        benchmarkNote: 'Destroying per-band K_AES_256 MEKs renders encrypted NAND blocks instantaneously unreadable',
+        sourceCitation: 'TCG Opal v2.30, Sec. 5.1.3 (pp. 94-95); Inside SSDs (2nd Ed.), Ch. 13.3-13.4 (pp. 482-486)',
+      },
+    ],
     deepDetails:
       'Governs LBA-range access control and per-band Media Encryption Keys (MEKs) once activated. Implements LockingInfo (UID 00 00 08 01 00 00 00 01, MaxRanges >= 8 in Opal / >= 16 per namespace in OCP DSSD 2.8), Locking table (GlobalRange 00 00 08 02 00 00 00 01 and Range1..RangeN 00 00 08 02 00 03 NN NN with RangeStart, RangeLength, ReadLockEnabled, WriteLockEnabled, ReadLocked, WriteLocked, LockOnReset {Power Cycle, Programmatic}, ActiveKey), MBRControl (00 00 08 03 00 00 00 01 Enable/Done/DoneOnReset) + >=128 MiB Shadow MBR byte table (00 00 08 04), K_AES_256 key objects (00 00 08 06 ...), >=10 MiB DataStore, and MethodIDs GenKey (00 00 00 06 00 00 00 10) and RevertSP (00 00 00 06 00 00 00 11).',
     defaultStateVisual: {
@@ -1127,6 +1186,26 @@ export const entities: Entity[] = [
       { label: 'Line Throughput', value: '32–64 GB/s Zero-Stall Inline' },
       { label: 'Key Selection', value: 'Opal Band MEK + NVMe KPIOTAG' },
       { label: 'FIPS Boundary', value: 'FIPS 140-3 L2 · SP 800-90 DRNG' },
+    ],
+    metrics: [
+      {
+        label: 'AES-256-XTS',
+        shortLabel: 'AES-256 0-Cyc',
+        value: 'Line-rate 0-cycle (32–64 GB/s)',
+        category: 'throughput',
+        highlight: true,
+        benchmarkNote: 'Inline hardware XTS-AES-256 / Key-Per-I/O (16-bit KPIOTAG) runs at full datapath bandwidth',
+        sourceCitation: 'OCP DSSD v2.8, Sec. 12.1 SEC-2/4/7/8 (p. 249); NVMe Base Rev 2.4 Sec. 8.1.15 (pp. 684-685)',
+      },
+      {
+        label: 'FIPS Boundary',
+        shortLabel: 'FIPS 140-3 L2',
+        value: 'FIPS 140-3 Level 2 · SP 800-90 DRNG',
+        category: 'reliability',
+        highlight: true,
+        benchmarkNote: 'Write-only K_AES_256 keyslots (TCG-LOCKING-4) support instant hardware zeroization on Sanitize',
+        sourceCitation: 'OCP DSSD v2.8, Sec. 12.1 & 12.5.6-12.5.7 (pp. 249, 264)',
+      },
     ],
     deepDetails:
       'Inline hardware cryptographic pipeline sitting in the datapath between host DMA and flash media. Implements NIST SP 800-38E / IEEE 1619 XTS-AES-256 (or AES-256-GCM per NIST SP 800-38D) inside a FIPS 140-3 Level 2 capable cryptographic boundary seeded by NIST SP 800-90A/B/C DRNG. Selects keyslot per LBA range from TCG Locking SP K_AES_256 MEKs or per-I/O command using NVMe Base 2.4 Key Per I/O (Identify Controller KPIOS, Namespace KPIOSNS/KPIOENS, Submission Queue Entry CETYPE=1h KPIOTAG & CEV=16-bit KEYTAG). Supports instant hardware zeroization for TCG GenKey/Revert and NVMe Sanitize Crypto Erase.',
@@ -1369,6 +1448,25 @@ export const entities: Entity[] = [
       { label: 'PQC Signatures', value: 'CNSA 1.0 + CNSA 2.0 (ML-DSA-87)' },
       { label: 'Attestation', value: 'SPDM 1.4.1 Dual-Bank + CoRIM' },
       { label: 'Bindings', value: 'PCIe DOE 1.1 · MCTP SMBus/VDM' },
+    ],
+    metrics: [
+      {
+        label: 'PQC Attestation',
+        shortLabel: 'ML-DSA-87',
+        value: 'CNSA 1.0 + CNSA 2.0 (ML-DSA-87)',
+        category: 'reliability',
+        highlight: true,
+        benchmarkNote: 'Dual-bank SPDM 1.4.1 cert chains + signed DICE measurement blocks verified via COSE CoRIM',
+        sourceCitation: 'OCP DSSD v2.8, Sec. 12.2-12.3 SBT-1..5 & SPDM-1..23 (pp. 254-260)',
+      },
+      {
+        label: 'Key Revocation',
+        shortLabel: '≥ 5 Root Keys',
+        value: '≥ 4 key revocations (≥ 5 root keys)',
+        category: 'reliability',
+        benchmarkNote: 'Immutable ROM CRTM enforces anti-rollback SVN across dual classical + PQC signing keys',
+        sourceCitation: 'OCP DSSD v2.8, Sec. 12.1-12.2 SEC-1/3/9 & SBT-4 (pp. 249, 254-255)',
+      },
     ],
     deepDetails:
       'Establishes immutable hardware identity and remote attestation. At reset, immutable ROM Core Root of Trust for Measurement (CRTM) verifies dual CNSA 1.0 + CNSA 2.0 (ML-DSA-87) firmware signatures with anti-rollback Security Version Number (SVN) and >=4 key revocations (>=5 keys), deriving layered DICE AliasCert/DeviceCert identities. Serves DMTF SPDM 1.4.1 (backwards compatible to 1.1) and PCI-SIG CMA-SPDM over PCIe Data Object Exchange (DOE Rev 1.1), MCTP over SMBus/I2C, MCTP over I3C, and MCTP over PCIe VDM, exposing dual-bank certificate chains (classical + ML-DSA-87) and signed measurement blocks (00h ROM, 01h mutable FW, 02h HW straps/debug, 03h FW config, 08h HEM) matching vendor CoRIM/COSE Reference Integrity Manifests.',

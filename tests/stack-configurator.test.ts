@@ -1585,6 +1585,11 @@ describe('atlasStore calm defaults, setup gate & urlState contract', () => {
   it('initializes with calm UI defaults, setup gate open, hide-bypassed mode, and zero Full Atlas state', () => {
     const state = useAtlasStore.getState();
 
+    expect(state.viewMode).toBe('iso');
+    expect(state.layoutMode).toBe('unified');
+    expect(state.expandedIsoZoneIds).toEqual([]);
+    expect(state.showSpecGovernanceLinks).toBe(false);
+    expect(state.cameraFocusRegionId).toBeNull();
     expect(state.stackDisplayMode).toBe('hide-bypassed');
     expect(state.stackSetupGateOpen).toBe(true);
     expect(state.stackBuilderOpen).toBe(false);
@@ -1614,12 +1619,17 @@ describe('atlasStore calm defaults, setup gate & urlState contract', () => {
       expect(store.getState().stackSetupGateOpen).toBe(true);
       expect(store.getState().stackSelection).toEqual({ [firstLayer.id]: firstOpt.id });
 
+      store.getState().toggleIsoZone(firstEntity.id);
+      expect(store.getState().expandedIsoZoneIds).toEqual([firstEntity.id]);
       store.getState().confirmSetupAndShowLayout();
+      expect(store.getState().viewMode).toBe('iso');
+      expect(store.getState().expandedIsoZoneIds).toEqual([]);
       expect(store.getState().stackSetupGateOpen).toBe(false);
       expect(store.getState().stackBuilderOpen).toBe(false);
       expect(store.getState().stackDisplayMode).toBe('hide-bypassed');
       expect(store.getState().zoomEntityId).toBeNull();
-      expect(store.getState().layoutMode).toBe('auto');
+      expect(store.getState().layoutMode).toBe('unified');
+      expect(store.getState().showSpecGovernanceLinks).toBe(false);
       expect(store.getState().inspectorOpen).toBe(false);
 
       // Collapsing builder closes it completely (no permanent 48px rail)
@@ -1645,19 +1655,25 @@ describe('atlasStore calm defaults, setup gate & urlState contract', () => {
       store.getState().toggleSpecBar();
       expect(store.getState().showSpecBar).toBe(false);
 
-      // Change display mode to dim-bypassed, turn on legend/dots, then resetCadView:
+      // Change display mode to dim-bypassed, turn on legend/dots/spec-links, then resetCadView:
       // keeps custom stackSelection & stackDisplayMode intact while restoring calm defaults
       store.getState().setStackDisplayMode('dim-bypassed');
       store.getState().setShowLegend(true);
       store.getState().setShowSpecDots(true);
       store.getState().setShowSpecBar(true);
+      store.getState().setShowSpecGovernanceLinks(true);
+      store.getState().expandAllIsoZones([firstEntity.id]);
+      expect(store.getState().expandedIsoZoneIds).toEqual([firstEntity.id]);
       store.getState().resetCadView();
 
       const afterReset = store.getState();
       expect(afterReset.stackSelection).toEqual({ [firstLayer.id]: firstOpt.id });
       expect(afterReset.stackDisplayMode).toBe('dim-bypassed');
       expect(afterReset.zoomEntityId).toBeNull();
-      expect(afterReset.layoutMode).toBe('auto');
+      expect(afterReset.layoutMode).toBe('unified');
+      expect(afterReset.expandedIsoZoneIds).toEqual([]);
+      expect(afterReset.cameraFocusRegionId).toBeNull();
+      expect(afterReset.showSpecGovernanceLinks).toBe(false);
       expect(afterReset.showLegend).toBe(false);
       expect(afterReset.showSpecDots).toBe(false);
       expect(afterReset.showSpecBar).toBe(false);
@@ -1669,6 +1685,11 @@ describe('atlasStore calm defaults, setup gate & urlState contract', () => {
       expect(store.getState().stackBuilderOpen).toBe(false);
     } finally {
       store.setState({
+        viewMode: 'iso',
+        layoutMode: 'unified',
+        expandedIsoZoneIds: [],
+        showSpecGovernanceLinks: false,
+        cameraFocusRegionId: null,
         stackSelection: {},
         stackDisplayMode: 'hide-bypassed',
         stackSetupGateOpen: true,

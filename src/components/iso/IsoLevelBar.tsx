@@ -1,18 +1,25 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowUp,
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Crosshair,
   ExternalLink,
   Layers,
+  MapPin,
+  Radio,
   RotateCcw,
   Route,
   SlidersHorizontal,
   Sparkles,
   Zap,
 } from 'lucide-react';
-import type { IsoLayoutMode, ResolvedIsoLayoutMode } from '../../layout/elkIsoLayout';
+import type {
+  IsoEdgeChannelKind,
+  IsoLayoutMode,
+  ResolvedIsoLayoutMode,
+} from '../../layout/elkIsoLayout';
 import type { ResolvedStackProfile, StackDisplayMode } from '../../lib/stackConfigurator';
 import type { BusLink, Entity, Flow, FlowStep } from '../../schema/atlas';
 import {
@@ -33,6 +40,16 @@ export interface StepSpanEntityItem {
   locationBreadcrumb: string;
 }
 
+export interface UnifiedFocusRegionItem {
+  id: string;
+  label: string;
+  fullName: string;
+  color: string;
+  band: 'hardware' | 'model-spec' | 'media';
+  isBypassed?: boolean;
+  isExpanded?: boolean;
+}
+
 export interface IsoLevelBarProps {
   entities: Entity[];
   buses: BusLink[];
@@ -45,12 +62,36 @@ export interface IsoLevelBarProps {
   activeStep?: FlowStep | null;
   activeStepDisplayNumber?: number;
   totalVisibleSteps?: number;
-  /** Visible ancestor id when the focused entity is collapsed inside an L1/L2 block. */
   visibleFocusContainerId?: string | null;
-  /** Flow Map mode helpers: ordered entities spanned by the active step (with visibility). */
   stepSpanItems?: StepSpanEntityItem[];
   showStepSpansChip?: boolean;
   showReturnToStep?: boolean;
+  /** Fold / Expand all state for the calm fold-by-default Unified 3D Schematic. */
+  hasAnyExpandedZone?: boolean;
+  onExpandAllZones?: () => void;
+  onCollapseAllZones?: () => void;
+  /** Dynamically derived unified sheet Quick-Focus regions (Band A, Band B & 3D NAND Cutaway Bay). */
+  focusRegions?: UnifiedFocusRegionItem[];
+  activeFocusRegionId?: string | null;
+  onFocusRegion?: (regionId: string | null) => void;
+  /** Signal channel filter state for the unified schematic. */
+  enabledChannelKinds?: Set<IsoEdgeChannelKind>;
+  onToggleChannelKind?: (channel: IsoEdgeChannelKind) => void;
+  showSpecGovernanceLinks?: boolean;
+  onToggleSpecGovernanceLinks?: () => void;
+  /** Consolidated Wire Legend & collapsible 3D CAD Options inside the Signals ▾ dropdown. */
+  showLegend?: boolean;
+  onToggleLegend?: () => void;
+  explodeFactor?: number;
+  onExplodeFactorChange?: (factor: number) => void;
+  xrayMode?: boolean;
+  onXrayModeChange?: (xray: boolean) => void;
+  showCalloutLabels?: boolean;
+  onShowCalloutLabelsChange?: (show: boolean) => void;
+  showSpecDots?: boolean;
+  onShowSpecDotsChange?: (show: boolean) => void;
+  livePacketsActive?: boolean;
+  onLivePacketsActiveChange?: (active: boolean) => void;
   /** Active Stack Configurator profile & display controls (shown when no flow is running). */
   stackProfile?: ResolvedStackProfile | null;
   stackDisplayMode?: StackDisplayMode;
@@ -61,14 +102,13 @@ export interface IsoLevelBarProps {
   onOpenSetupGate?: () => void;
   onSetStackDisplayMode?: (mode: StackDisplayMode) => void;
   theme: 'light' | 'dark';
-  onSelectLevel: (level: ResolvedIsoLayoutMode) => void;
+  onSelectLevel?: (level: ResolvedIsoLayoutMode) => void;
   onZoomOut?: () => void;
-  onNavigateToEntity: (
+  onNavigateToEntity?: (
     entityId: string | null,
     options?: { preserveLayoutMode?: boolean },
   ) => void;
   onSelectEntity?: (entityId: string) => void;
-  /** Optional quick-jump handler: selects AND smoothly focuses a visible assembly on canvas. */
   onFocusEntity?: (entityId: string) => void;
   onStartFlow?: (flowId: string) => void;
   onLocatePacket?: (entityId: string) => void;
@@ -76,61 +116,72 @@ export interface IsoLevelBarProps {
   onReturnToStep?: () => void;
 }
 
-interface LevelOption {
-  id: ResolvedIsoLayoutMode;
-  code: 'L1' | 'L2' | 'L3';
+interface ChannelSwitchMeta {
+  id: IsoEdgeChannelKind;
+  glyph: string;
   label: string;
-  description: string;
+  hint: string;
+  color: string;
 }
 
-const ROOT_LEVEL_OPTIONS: LevelOption[] = [
+const SIGNAL_CHANNEL_ROWS: readonly ChannelSwitchMeta[] = [
   {
-    id: 'macro',
-    code: 'L1',
-    label: 'System',
-    description:
-      'L1 · System Overview — Top-level 3D multi-PCB assemblies & primary copper highways',
+    id: 'data',
+    glyph: '●',
+    label: 'Data Path',
+    hint: 'Physical spine & flash channels',
+    color: '#2563EB',
   },
   {
-    id: 'overview',
-    code: 'L2',
-    label: 'Board',
-    description:
-      'L2 · Subsystem Board — Multi-layer PCB view with major functional hardware modules',
+    id: 'control',
+    glyph: '┄',
+    label: 'Control / Queues',
+    hint: 'Admin, doorbells & protocol links',
+    color: '#0891B2',
   },
   {
-    id: 'detailed',
-    code: 'L3',
-    label: 'Subsystem',
-    description:
-      'L3 · Deep Subsystem — Nested sub-zones, queues, registers, tables & silicon dies',
+    id: 'oob-security',
+    glyph: '⋯',
+    label: 'OOB / Security',
+    hint: 'Subtle sideband & crypto rails',
+    color: '#D97706',
+  },
+  {
+    id: 'spec-governance',
+    glyph: '◇',
+    label: 'Spec Governance Links',
+    hint: 'Off by default to keep sheet calm',
+    color: '#7C3AED',
   },
 ];
 
-function getDepthLevelMeta(levelNum: number): { code: string; label: string } {
-  if (levelNum <= 1) return { code: 'L1', label: 'System' };
-  if (levelNum === 2) return { code: 'L2', label: 'Board' };
-  if (levelNum === 3) return { code: 'L3', label: 'Subsystem' };
-  if (levelNum === 4) return { code: 'L4', label: 'Silicon' };
-  return { code: `L${levelNum}`, label: 'Deep' };
-}
-
-interface DepthStepItem {
-  key: string;
-  levelNum: number;
-  code: string;
-  label: string;
-  title: string;
-  isActive: boolean;
-  onClick: () => void;
-}
+const MiniSwitch: React.FC<{
+  checked: boolean;
+  color?: string;
+  isDark: boolean;
+}> = ({ checked, color = '#0284C7', isDark }) => (
+  <span
+    aria-hidden="true"
+    className="relative inline-flex h-[15px] w-[27px] shrink-0 items-center rounded-full p-0.5 transition-colors duration-150"
+    style={{
+      backgroundColor: checked
+        ? color
+        : isDark
+          ? 'rgba(51, 65, 85, 0.9)'
+          : '#CBD5E1',
+    }}
+  >
+    <span
+      className="inline-block h-[11px] w-[11px] rounded-full bg-white shadow-xs transition-transform duration-150"
+      style={{ transform: checked ? 'translateX(12px)' : 'translateX(0px)' }}
+    />
+  </span>
+);
 
 export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
   entities,
   buses,
-  zoomEntityId,
   selectedEntityId = null,
-  effectiveMode,
   activeFlow = null,
   activeStep = null,
   activeStepDisplayNumber = 1,
@@ -139,17 +190,35 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
   stepSpanItems = [],
   showStepSpansChip = false,
   showReturnToStep = false,
+  hasAnyExpandedZone = false,
+  onExpandAllZones,
+  onCollapseAllZones,
+  focusRegions = [],
+  activeFocusRegionId = null,
+  onFocusRegion,
+  enabledChannelKinds,
+  onToggleChannelKind,
+  showSpecGovernanceLinks = false,
+  onToggleSpecGovernanceLinks,
+  showLegend = false,
+  onToggleLegend,
+  explodeFactor = 0.35,
+  onExplodeFactorChange,
+  xrayMode = false,
+  onXrayModeChange,
+  showCalloutLabels = true,
+  onShowCalloutLabelsChange,
+  showSpecDots = false,
+  onShowSpecDotsChange,
+  livePacketsActive = true,
+  onLivePacketsActiveChange,
   stackProfile = null,
   stackDisplayMode = 'hide-bypassed',
-  leftPanelWidth = 0,
   onOpenStackBuilder,
   onOpenStackModal,
   onOpenSetupGate,
   onSetStackDisplayMode,
   theme,
-  onSelectLevel,
-  onZoomOut,
-  onNavigateToEntity,
   onSelectEntity,
   onLocatePacket,
   onJumpToStepEntity,
@@ -158,199 +227,49 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
   const palette = CANVAS_PALETTE[theme];
   const isDark = theme === 'dark';
 
-  const { entityById, childCountById } = useMemo(() => {
-    const byId = new Map<string, Entity>();
-    const counts = new Map<string, number>();
-    for (const e of entities) {
-      byId.set(e.id, e);
-      if (e.parentId !== null) {
-        counts.set(e.parentId, (counts.get(e.parentId) ?? 0) + 1);
-      }
-    }
-    return { entityById: byId, childCountById: counts };
-  }, [entities]);
+  const entityById = useMemo(
+    () => new Map<string, Entity>(entities.map((e) => [e.id, e])),
+    [entities],
+  );
   const busById = useMemo(() => new Map(buses.map((b) => [b.id, b])), [buses]);
 
-  // Ancestor chain from root-level domain down to `zoomEntityId` for arbitrary-depth L1..Ln navigation
-  const ancestorChain = useMemo(() => {
-    if (zoomEntityId === null) return [] as Entity[];
-    const chain: Entity[] = [];
-    const seen = new Set<string>();
-    let cur: string | null = zoomEntityId;
-    while (cur !== null && !seen.has(cur)) {
-      const ent = entityById.get(cur);
-      if (!ent) break;
-      seen.add(cur);
-      chain.unshift(ent);
-      cur = ent.parentId;
-    }
-    return chain;
-  }, [zoomEntityId, entityById]);
+  const [jumpOpen, setJumpOpen] = useState(false);
+  const [signalsOpen, setSignalsOpen] = useState(false);
+  const [cadSectionOpen, setCadSectionOpen] = useState(false);
+  const [spanOverflowOpen, setSpanOverflowOpen] = useState(false);
 
-  const currentDepth = ancestorChain.length;
-  const currentLevelNum = currentDepth + 1;
-
-  const [depthOverflowOpen, setDepthOverflowOpen] = useState(false);
-  const depthOverflowRef = useRef<HTMLDivElement | null>(null);
+  const jumpMenuRef = useRef<HTMLDivElement | null>(null);
+  const signalsMenuRef = useRef<HTMLDivElement | null>(null);
+  const spanOverflowRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    setDepthOverflowOpen(false);
-  }, [zoomEntityId]);
+    setSpanOverflowOpen(false);
+  }, [activeStep?.id]);
 
   useEffect(() => {
-    if (!depthOverflowOpen) return;
+    if (!jumpOpen && !signalsOpen && !spanOverflowOpen) return;
     const onPointerDown = (e: PointerEvent) => {
-      if (depthOverflowRef.current && !depthOverflowRef.current.contains(e.target as Node)) {
-        setDepthOverflowOpen(false);
+      const target = e.target as Node;
+      if (jumpOpen && jumpMenuRef.current && !jumpMenuRef.current.contains(target)) {
+        setJumpOpen(false);
       }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setDepthOverflowOpen(false);
-    };
-    window.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [depthOverflowOpen]);
-
-  const { visibleDepthSteps, collapsedDepthSteps } = useMemo(() => {
-    if (currentDepth === 0) {
-      const steps: DepthStepItem[] = ROOT_LEVEL_OPTIONS.map((opt, idx) => ({
-        key: opt.id,
-        levelNum: idx + 1,
-        code: opt.code,
-        label: opt.label,
-        title: opt.description,
-        isActive: effectiveMode === opt.id,
-        onClick: () => onSelectLevel(opt.id),
-      }));
-      return { visibleDepthSteps: steps, collapsedDepthSteps: [] as DepthStepItem[] };
-    }
-
-    const totalLevels = Math.max(3, currentLevelNum);
-    const allSteps: DepthStepItem[] = [];
-
-    for (let lvl = 1; lvl <= totalLevels; lvl++) {
-      const meta = getDepthLevelMeta(lvl);
-      if (lvl === 1) {
-        allSteps.push({
-          key: 'depth-1',
-          levelNum: 1,
-          code: meta.code,
-          label: meta.label,
-          title: 'L1 · System Overview — jump up to top-level system map',
-          isActive: false,
-          onClick: () => onSelectLevel('macro'),
-        });
-        continue;
+      if (signalsOpen && signalsMenuRef.current && !signalsMenuRef.current.contains(target)) {
+        setSignalsOpen(false);
       }
-
-      if (lvl === 2) {
-        const ent = ancestorChain[0];
-        const isCurrent = currentDepth === 1;
-        allSteps.push({
-          key: 'depth-2',
-          levelNum: 2,
-          code: meta.code,
-          label: meta.label,
-          title: isCurrent
-            ? `L2 · Board: ${ent?.name ?? 'Current Board'}`
-            : `Jump up to L2 · Board: ${ent?.name ?? 'Board'}`,
-          isActive: isCurrent && effectiveMode === 'overview',
-          onClick: () => {
-            if (isCurrent) {
-              onSelectLevel('overview');
-            } else if (ent) {
-              onNavigateToEntity(ent.id);
-            }
-          },
-        });
-        continue;
-      }
-
-      if (lvl === 3) {
-        const ent = ancestorChain[1];
-        const isAtDepth1 = currentDepth === 1;
-        const isCurrent = currentDepth === 2;
-        allSteps.push({
-          key: 'depth-3',
-          levelNum: 3,
-          code: meta.code,
-          label: meta.label,
-          title: isAtDepth1
-            ? `L3 · Subsystem — expand deeper inside ${ancestorChain[0]?.name ?? 'Board'}`
-            : isCurrent
-              ? `L3 · Subsystem: ${ent?.name ?? 'Current Subsystem'}`
-              : `Jump up to L3 · Subsystem: ${ent?.name ?? 'Subsystem'}`,
-          isActive: (isAtDepth1 && effectiveMode === 'detailed') || isCurrent,
-          onClick: () => {
-            if (isAtDepth1 || isCurrent) {
-              onSelectLevel('detailed');
-            } else if (ent) {
-              onNavigateToEntity(ent.id);
-            }
-          },
-        });
-        continue;
-      }
-
-      // L4+ arbitrary depth derived directly from ancestor chain
-      const ent = ancestorChain[lvl - 2];
-      const isCurrent = lvl === currentLevelNum;
-      allSteps.push({
-        key: `depth-${lvl}`,
-        levelNum: lvl,
-        code: meta.code,
-        label: meta.label,
-        title: isCurrent
-          ? `${meta.code} · ${meta.label}: ${ent?.name ?? 'Current View'}`
-          : `Jump up to ${meta.code} · ${meta.label}: ${ent?.name ?? meta.label}`,
-        isActive: isCurrent,
-        onClick: () => {
-          if (!isCurrent && ent) {
-            onNavigateToEntity(ent.id);
-          }
-        },
-      });
-    }
-
-    // Keep switcher compact even at very deep hierarchies (L6+): collapse middle steps into a clickable popover
-    if (allSteps.length > 5) {
-      return {
-        visibleDepthSteps: [
-          allSteps[0],
-          allSteps[1],
-          allSteps[allSteps.length - 2],
-          allSteps[allSteps.length - 1],
-        ],
-        collapsedDepthSteps: allSteps.slice(2, allSteps.length - 2),
-      };
-    }
-    return { visibleDepthSteps: allSteps, collapsedDepthSteps: [] as DepthStepItem[] };
-  }, [currentDepth, currentLevelNum, effectiveMode, ancestorChain, onSelectLevel, onNavigateToEntity]);
-
-  // Dynamic L2/L3 Sibling Switcher pills (root-level scoped by elevation group; overflow into +N popover)
-  const [siblingOverflowOpen, setSiblingOverflowOpen] = useState(false);
-  const siblingOverflowRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    setSiblingOverflowOpen(false);
-  }, [zoomEntityId]);
-
-  useEffect(() => {
-    if (!siblingOverflowOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
       if (
-        siblingOverflowRef.current &&
-        !siblingOverflowRef.current.contains(e.target as Node)
+        spanOverflowOpen &&
+        spanOverflowRef.current &&
+        !spanOverflowRef.current.contains(target)
       ) {
-        setSiblingOverflowOpen(false);
+        setSpanOverflowOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSiblingOverflowOpen(false);
+      if (e.key === 'Escape') {
+        setJumpOpen(false);
+        setSignalsOpen(false);
+        setSpanOverflowOpen(false);
+      }
     };
     window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
@@ -358,77 +277,7 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [siblingOverflowOpen]);
-
-  const isCompactForBuilder = leftPanelWidth >= 200;
-
-  const { currentParentId, currentParentLabel, inlineSiblings, overflowSiblings } = useMemo(() => {
-    if (zoomEntityId === null) {
-      return {
-        currentParentId: null as string | null,
-        currentParentLabel: null as string | null,
-        inlineSiblings: [] as Entity[],
-        overflowSiblings: [] as Entity[],
-      };
-    }
-    const current = entityById.get(zoomEntityId) ?? null;
-    const parentId = current?.parentId ?? null;
-    const parentEnt = parentId ? entityById.get(parentId) ?? null : null;
-    const rawSibs = entities.filter((e) => e.parentId === parentId);
-    // At root L2 level, scope siblings to the same architectural elevation group
-    // (Z=0 physical boards vs Z>=1 elevated SW/Protocol/Spec planes) so pills stay coherent & unclipped.
-    const currentIsPhysical = (current?.elevationTier ?? 0) === 0;
-    const scopedSibs =
-      parentId === null && current
-        ? rawSibs.filter((e) => ((e.elevationTier ?? 0) === 0) === currentIsPhysical)
-        : rawSibs;
-    const sorted = [...scopedSibs].sort((a, b) => {
-      const elevDiff = (a.elevationTier ?? 0) - (b.elevationTier ?? 0);
-      if (elevDiff !== 0) return elevDiff;
-      const tierDiff = (a.layoutTier ?? 99) - (b.layoutTier ?? 99);
-      if (tierDiff !== 0) return tierDiff;
-      return (childCountById.get(b.id) ?? 0) - (childCountById.get(a.id) ?? 0);
-    });
-    const drillable = sorted.filter(
-      (e) => e.id === zoomEntityId || (childCountById.get(e.id) ?? 0) > 0,
-    );
-    const pool = drillable.length >= 2 ? drillable : sorted;
-
-    const MAX_INLINE_SIBLINGS = isCompactForBuilder
-      ? 2
-      : visibleDepthSteps.length >= 4
-        ? 2
-        : 3;
-    let inline: Entity[];
-    let overflow: Entity[];
-    if (pool.length <= MAX_INLINE_SIBLINGS) {
-      inline = pool;
-      overflow = [];
-    } else {
-      const inlineCount = MAX_INLINE_SIBLINGS - 1;
-      inline = pool.slice(0, inlineCount);
-      overflow = pool.slice(inlineCount);
-      if (current && !inline.some((e) => e.id === current.id)) {
-        const idxInOverflow = overflow.findIndex((e) => e.id === current.id);
-        if (idxInOverflow !== -1) {
-          const displaced = inline[inline.length - 1];
-          inline = [...inline.slice(0, -1), current];
-          overflow = [
-            displaced,
-            ...overflow.slice(0, idxInOverflow),
-            ...overflow.slice(idxInOverflow + 1),
-          ];
-        }
-      }
-    }
-
-    return {
-      currentParentId: parentId,
-      currentParentLabel: parentEnt ? parentEnt.shortLabel || parentEnt.name : 'System',
-      inlineSiblings: inline,
-      overflowSiblings: overflow,
-    };
-  }, [entities, zoomEntityId, entityById, childCountById, visibleDepthSteps.length, isCompactForBuilder]);
+  }, [jumpOpen, signalsOpen, spanOverflowOpen]);
 
   const packetStatus = useMemo(() => {
     if (!activeStep) return null;
@@ -461,39 +310,10 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
   }, [activeStep, entityById, visibleFocusContainerId, busById]);
 
   const glassStyle: React.CSSProperties = {
-    backgroundColor: isDark ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.95)',
+    backgroundColor: isDark ? 'rgba(15, 23, 42, 0.94)' : 'rgba(255, 255, 255, 0.96)',
     borderColor: isDark ? 'rgba(51, 65, 85, 0.85)' : '#E2E8F0',
     color: palette.text,
   };
-
-  // Compact single-row step spans grouping: when > 4 entities span >= 2 root domains,
-  // group per spanned root domain (e.g. "Host › NVMe Ctrl › Storage Hierarchy › SSD SoC")
-  // with per-domain primary entity jump + clean "+N" dropdown for all individual entities,
-  // keeping the bar single-line with ZERO scrollbar overlap!
-  const [spanOverflowOpen, setSpanOverflowOpen] = useState(false);
-  const spanOverflowRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    setSpanOverflowOpen(false);
-  }, [activeStep?.id, zoomEntityId]);
-
-  useEffect(() => {
-    if (!spanOverflowOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (spanOverflowRef.current && !spanOverflowRef.current.contains(e.target as Node)) {
-        setSpanOverflowOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSpanOverflowOpen(false);
-    };
-    window.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [spanOverflowOpen]);
 
   const { compactSpanChips, extraSpanItems } = useMemo(() => {
     if (stepSpanItems.length <= 4) {
@@ -506,17 +326,13 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
           isFocus: item.isFocus,
           isDirectlyVisible: item.isDirectlyVisible,
           countInDomain: 1,
-          title: `Jump to L${item.level} ${item.locationBreadcrumb}`,
+          title: `Focus ${item.locationBreadcrumb}`,
         })),
         extraSpanItems: [] as StepSpanEntityItem[],
       };
     }
 
-    // Group by root domain in walk order
-    const domainGroups: Array<{
-      rootEntity: Entity;
-      items: StepSpanEntityItem[];
-    }> = [];
+    const domainGroups: Array<{ rootEntity: Entity; items: StepSpanEntityItem[] }> = [];
     const byRoot = new Map<string, { rootEntity: Entity; items: StepSpanEntityItem[] }>();
     for (const item of stepSpanItems) {
       let g = byRoot.get(item.rootEntity.id);
@@ -537,8 +353,7 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
         const allVisible = g.items.every((it) => it.isDirectlyVisible);
         const domainShort = truncateText(g.rootEntity.shortLabel || g.rootEntity.name, 14);
         const repShort = truncateText(rep.entity.shortLabel || rep.entity.name, 12);
-        const showRep =
-          g.rootEntity.id !== rep.entity.id && domainGroups.length <= 3;
+        const showRep = g.rootEntity.id !== rep.entity.id && domainGroups.length <= 3;
         return {
           key: `dom:${g.rootEntity.id}`,
           jumpEntityId: rep.entity.id,
@@ -547,7 +362,7 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
           isFocus: g.items.some((it) => it.isFocus),
           isDirectlyVisible: allVisible,
           countInDomain: g.items.length,
-          title: `${g.rootEntity.name}: ${g.items.map((it) => it.entity.shortLabel).join(', ')} — click to jump to ${rep.entity.shortLabel}`,
+          title: `${g.rootEntity.name}: ${g.items.map((it) => it.entity.shortLabel).join(', ')}`,
         };
       });
       const shownIds = new Set(chips.map((c) => c.jumpEntityId));
@@ -566,7 +381,7 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
         isFocus: item.isFocus,
         isDirectlyVisible: item.isDirectlyVisible,
         countInDomain: 1,
-        title: `Jump to L${item.level} ${item.locationBreadcrumb}`,
+        title: `Focus ${item.locationBreadcrumb}`,
       })),
       extraSpanItems: tail,
     };
@@ -579,17 +394,22 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
   );
 
   const showSetupPill = Boolean(stackProfile && !activeFlow && !activeStep);
-  const isDimBypassedMode = stackDisplayMode === 'dim-bypassed';
   const hasBuilderOpener = Boolean(onOpenStackBuilder || onOpenStackModal || onOpenSetupGate);
   const handleEditStackClick = () => {
-    if (onOpenStackBuilder) {
-      onOpenStackBuilder();
-    } else if (onOpenStackModal) {
-      onOpenStackModal();
-    } else {
-      onOpenSetupGate?.();
-    }
+    if (onOpenStackBuilder) onOpenStackBuilder();
+    else if (onOpenStackModal) onOpenStackModal();
+    else onOpenSetupGate?.();
   };
+
+  const activeRegionLabel = useMemo(() => {
+    if (!activeFocusRegionId) return null;
+    return focusRegions.find((r) => r.id === activeFocusRegionId)?.label ?? null;
+  }, [activeFocusRegionId, focusRegions]);
+
+  const activeSignalCount =
+    (enabledChannelKinds ? enabledChannelKinds.size : 3) +
+    (showSpecGovernanceLinks ? 1 : 0);
+  const explodePercent = Math.round(explodeFactor * 100);
 
   return (
     <div
@@ -599,440 +419,555 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
       onDoubleClick={(e) => e.stopPropagation()}
     >
       <div className="pointer-events-none flex w-full max-w-full flex-wrap items-center justify-between gap-1.5">
-      <div className="pointer-events-none flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
-      {/* Crisp Compact Arbitrary-Depth Level Switcher (L1 System | L2 Board | L3 Subsystem | L4+ Silicon/Deep) */}
-      <div
-        role="group"
-        aria-label="Semantic abstraction level"
-        data-level-depth={currentLevelNum}
-        className="pointer-events-auto inline-flex shrink-0 items-center gap-0.5 rounded-xl border p-1 shadow-md backdrop-blur-md"
-        style={glassStyle}
-      >
-        {visibleDepthSteps.map((step, idx) => {
-          const insertEllipsisBefore = collapsedDepthSteps.length > 0 && idx === 2;
-          const compactInactiveOnMobile = !step.isActive;
-          return (
-            <React.Fragment key={step.key}>
-              {insertEllipsisBefore && (
-                <div ref={depthOverflowRef} className="relative inline-flex shrink-0">
-                  <button
-                    type="button"
-                    aria-expanded={depthOverflowOpen}
-                    aria-haspopup="menu"
-                    title={`Show ${collapsedDepthSteps.length} intermediate hierarchy ${collapsedDepthSteps.length === 1 ? 'level' : 'levels'}`}
-                    onClick={() => setDepthOverflowOpen((open) => !open)}
-                    className={`inline-flex items-center rounded-lg px-1.5 py-1 font-mono text-[10.5px] font-bold transition ${
-                      isDark
-                        ? 'text-slate-300 hover:bg-white/10 hover:text-white'
-                        : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'
-                    }`}
-                  >
-                    …
-                  </button>
-                  {depthOverflowOpen && (
-                    <div
-                      role="menu"
-                      className="absolute left-0 top-full z-40 mt-1.5 flex min-w-[168px] flex-col gap-0.5 rounded-xl border p-1 shadow-xl backdrop-blur-md"
-                      style={glassStyle}
-                    >
-                      {collapsedDepthSteps.map((mid) => (
-                        <button
-                          key={mid.key}
-                          type="button"
-                          role="menuitem"
-                          title={mid.title}
-                          onClick={() => {
-                            setDepthOverflowOpen(false);
-                            mid.onClick();
-                          }}
-                          className={`flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold transition ${
-                            isDark
-                              ? 'text-slate-200 hover:bg-white/10 hover:text-white'
-                              : 'text-slate-700 hover:bg-slate-900/5 hover:text-slate-900'
-                          }`}
-                        >
-                          <span
-                            className={`rounded px-1 py-0.5 font-mono text-[9px] font-bold ${
-                              isDark ? 'bg-slate-800 text-sky-300' : 'bg-slate-200 text-slate-700'
-                            }`}
-                          >
-                            {mid.code}
-                          </span>
-                          <span className="truncate">{mid.label}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
+        <div className="pointer-events-none flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
+          {/* Ultra-Calm Minimal Top-Left Control Pill Bar (<= 36px tall): Fold/Expand All · Jump ▾ · Signals ▾ */}
+          <div
+            data-iso-ui="unified-minimal-bar"
+            className="pointer-events-auto inline-flex h-[34px] shrink-0 items-center gap-0.5 rounded-xl border px-1 shadow-md backdrop-blur-md"
+            style={glassStyle}
+          >
+            {/* 1. Fold all / Expand all toggle */}
+            {(onExpandAllZones || onCollapseAllZones) && (
               <button
                 type="button"
-                aria-pressed={step.isActive}
-                title={step.title}
-                onClick={step.onClick}
-                className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11.5px] font-semibold transition-all ${
-                  step.isActive
-                    ? 'bg-[#0284C7] text-white shadow-sm'
+                data-iso-ui="fold-expand-all-btn"
+                title={
+                  hasAnyExpandedZone
+                    ? 'Fold all domains back to calm overview'
+                    : 'Expand all domains on the unified sheet'
+                }
+                onClick={() => {
+                  setJumpOpen(false);
+                  setSignalsOpen(false);
+                  if (hasAnyExpandedZone) {
+                    onCollapseAllZones?.();
+                  } else {
+                    onExpandAllZones?.();
+                  }
+                }}
+                className={`inline-flex h-[26px] shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11px] font-semibold transition ${
+                  hasAnyExpandedZone
+                    ? isDark
+                      ? 'bg-sky-500/20 text-sky-200 hover:bg-sky-500/30'
+                      : 'bg-sky-50 text-[#0284C7] hover:bg-sky-100'
                     : isDark
-                      ? 'text-slate-300 hover:bg-white/10 hover:text-white'
-                      : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'
+                      ? 'text-slate-200 hover:bg-white/10 hover:text-white'
+                      : 'text-slate-700 hover:bg-slate-900/5 hover:text-slate-900'
                 }`}
               >
-                <span
-                  className={`rounded px-1 py-0.5 font-mono text-[9.5px] font-bold leading-none tracking-tight ${
-                    step.isActive
-                      ? 'bg-white/20 text-white'
-                      : isDark
-                        ? 'bg-slate-800 text-sky-300'
-                        : 'bg-slate-200/85 text-slate-700'
-                  }`}
-                >
-                  {step.code}
-                </span>
-                <span className={compactInactiveOnMobile ? 'hidden sm:inline' : undefined}>
-                  {step.label}
-                </span>
+                {hasAnyExpandedZone ? (
+                  <ChevronsDownUp size={12} className="shrink-0" />
+                ) : (
+                  <ChevronsUpDown size={12} className="shrink-0" />
+                )}
+                <span>{hasAnyExpandedZone ? 'Fold all' : 'Expand all'}</span>
               </button>
-            </React.Fragment>
-          );
-        })}
-      </div>
+            )}
 
-      {/* L2 / L3 Drilled Bar: ↑ Up button + 1-Click Sibling Switcher Pills */}
-      {zoomEntityId !== null && (
-        <div
-          data-iso-ui="sibling-switcher-bar"
-          className="pointer-events-auto inline-flex min-w-0 items-center gap-1 rounded-xl border p-1 shadow-md backdrop-blur-md"
-          style={glassStyle}
-        >
-          <button
-            type="button"
-            data-iso-ui="level-up-chip"
-            title={`Up to ${currentParentLabel ?? 'System'} (Backspace)`}
-            onClick={() => {
-              if (onZoomOut) {
-                onZoomOut();
-              } else {
-                onNavigateToEntity(currentParentId);
-              }
-            }}
-            className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
-              isDark
-                ? 'bg-sky-500/15 text-sky-300 hover:bg-sky-500/25 hover:text-white'
-                : 'bg-sky-50 text-[#0284C7] hover:bg-sky-100'
-            }`}
-          >
-            <ArrowUp size={11.5} />
-            <span>Up</span>
-          </button>
-
-          {!activeStep && inlineSiblings.length + overflowSiblings.length > 1 && (
-            <>
-              <span
-                aria-hidden="true"
-                className="mx-0.5 hidden h-3.5 w-px shrink-0 md:inline-block"
-                style={{ backgroundColor: isDark ? '#334155' : '#E2E8F0' }}
-              />
-              <div
-                role="group"
-                aria-label="Switch sibling board"
-                className={`hidden min-w-0 flex-nowrap items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:inline-flex ${
-                  isCompactForBuilder
-                    ? 'max-w-[200px]'
-                    : visibleDepthSteps.length >= 4
-                      ? 'max-w-[min(560px,calc(100vw-740px))]'
-                      : 'max-w-[min(680px,calc(100vw-660px))]'
-                }`}
-              >
-                {inlineSiblings.map((sib) => {
-                  const isCurrent = sib.id === zoomEntityId;
-                  const accent = sib.zoneColor || '#0284C7';
-                  const isSibBypassed = Boolean(
-                    showSetupPill &&
-                      isDimBypassedMode &&
-                      stackProfile?.bypassedEntityIds.has(sib.id),
-                  );
-                  return (
-                    <button
-                      key={sib.id}
-                      type="button"
-                      aria-current={isCurrent ? 'page' : undefined}
-                      title={
-                        isCurrent
-                          ? `Current view: ${sib.name}`
-                          : isSibBypassed
-                            ? `${sib.name} (bypassed in active stack) — click to switch`
-                            : `Switch directly to ${sib.name}`
-                      }
-                      onClick={() => {
-                        if (!isCurrent) {
-                          onNavigateToEntity(sib.id);
-                        }
-                      }}
-                      className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-semibold transition-all ${
-                        isCurrent
-                          ? 'shadow-sm'
-                          : isSibBypassed
-                            ? isDark
-                              ? 'border border-dashed border-slate-700/80 text-slate-400 opacity-50 hover:opacity-85 hover:text-white'
-                              : 'border border-dashed border-slate-300/80 text-slate-500 opacity-50 hover:opacity-85 hover:text-slate-900'
-                            : isDark
-                              ? 'text-slate-300 hover:bg-white/10 hover:text-white'
-                              : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'
-                      }`}
-                      style={
-                        isCurrent
-                          ? {
-                              backgroundColor: hexToRgba(accent, isDark ? 0.24 : 0.14),
-                              color: isDark ? '#F8FAFC' : '#0F172A',
-                              boxShadow: `inset 0 0 0 1px ${hexToRgba(accent, isDark ? 0.55 : 0.45)}`,
-                            }
-                          : undefined
-                      }
-                    >
-                      <span
-                        className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: accent }}
-                      />
-                      <span>{truncateText(sib.shortLabel || sib.name, 15)}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {overflowSiblings.length > 0 && (
-                <div ref={siblingOverflowRef} className="relative hidden shrink-0 md:inline-flex">
+            {/* 2. Jump ▾ compact region glide menu */}
+            {focusRegions.length > 0 && onFocusRegion && (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="mx-0.5 h-3.5 w-px shrink-0"
+                  style={{ backgroundColor: isDark ? '#334155' : '#E2E8F0' }}
+                />
+                <div ref={jumpMenuRef} className="relative inline-flex shrink-0">
                   <button
                     type="button"
-                    data-iso-ui="sibling-overflow-trigger"
-                    aria-expanded={siblingOverflowOpen}
+                    data-iso-ui="jump-region-trigger"
+                    aria-expanded={jumpOpen}
                     aria-haspopup="menu"
-                    title={`Show ${overflowSiblings.length} more sibling ${overflowSiblings.length === 1 ? 'board' : 'boards'}`}
-                    onClick={() => setSiblingOverflowOpen((open) => !open)}
-                    className={`inline-flex items-center gap-0.5 whitespace-nowrap rounded-lg px-2 py-1 font-mono text-[10.5px] font-semibold transition ${
-                      siblingOverflowOpen
+                    title="Smoothly glide camera to any architecture region"
+                    onClick={() => {
+                      setSignalsOpen(false);
+                      setJumpOpen((v) => !v);
+                    }}
+                    className={`inline-flex h-[26px] shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11px] font-semibold transition ${
+                      jumpOpen || activeRegionLabel
                         ? isDark
-                          ? 'bg-white/15 text-white'
-                          : 'bg-slate-900/10 text-slate-900'
+                          ? 'bg-white/12 text-white'
+                          : 'bg-slate-900/6 text-slate-900'
                         : isDark
-                          ? 'text-slate-300 hover:bg-white/10 hover:text-white'
-                          : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'
+                          ? 'text-slate-200 hover:bg-white/10 hover:text-white'
+                          : 'text-slate-700 hover:bg-slate-900/5 hover:text-slate-900'
                     }`}
                   >
-                    <span>+{overflowSiblings.length}</span>
-                    <ChevronDown size={11} />
+                    <MapPin size={11.5} className="shrink-0 text-[#0284C7] dark:text-sky-400" />
+                    <span className="max-w-[108px] truncate">
+                      {activeRegionLabel ? truncateText(activeRegionLabel, 14) : 'Jump'}
+                    </span>
+                    <ChevronDown size={11} className="shrink-0 opacity-70" />
                   </button>
 
-                  {siblingOverflowOpen && (
+                  {jumpOpen && (
                     <div
                       role="menu"
-                      data-iso-ui="sibling-overflow-menu"
-                      className="absolute right-0 top-full z-40 mt-1.5 flex min-w-[200px] max-w-[260px] flex-col gap-0.5 rounded-xl border p-1 shadow-xl backdrop-blur-md"
+                      data-iso-ui="jump-region-menu"
+                      className="absolute left-0 top-full z-40 mt-1.5 flex max-h-[340px] min-w-[232px] max-w-[280px] flex-col gap-0.5 overflow-y-auto rounded-xl border p-1.5 shadow-xl backdrop-blur-md"
                       style={glassStyle}
                     >
-                      {overflowSiblings.map((sib) => {
-                        const accent = sib.zoneColor || '#0284C7';
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-focus-region="all"
+                        onClick={() => {
+                          setJumpOpen(false);
+                          onFocusRegion(null);
+                        }}
+                        className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold transition ${
+                          activeFocusRegionId === null
+                            ? isDark
+                              ? 'bg-sky-500/20 text-sky-200'
+                              : 'bg-sky-50 text-[#0284C7]'
+                            : isDark
+                              ? 'text-slate-200 hover:bg-white/10 hover:text-white'
+                              : 'text-slate-700 hover:bg-slate-900/5 hover:text-slate-900'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <MapPin size={11} className="shrink-0" />
+                          <span>All Regions</span>
+                        </span>
+                        <span className="font-mono text-[9px] opacity-65">Fit sheet</span>
+                      </button>
+
+                      <div
+                        className="my-1 border-t"
+                        style={{ borderColor: isDark ? 'rgba(51, 65, 85, 0.7)' : '#E2E8F0' }}
+                      />
+
+                      {focusRegions.map((region) => {
+                        const isFocused = activeFocusRegionId === region.id;
                         return (
                           <button
-                            key={sib.id}
+                            key={region.id}
                             type="button"
                             role="menuitem"
+                            data-focus-region={region.id}
                             onClick={() => {
-                              setSiblingOverflowOpen(false);
-                              onNavigateToEntity(sib.id);
+                              setJumpOpen(false);
+                              onFocusRegion(region.id);
                             }}
-                            className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold transition ${
-                              isDark
-                                ? 'text-slate-200 hover:bg-white/10 hover:text-white'
-                                : 'text-slate-700 hover:bg-slate-900/5 hover:text-slate-900'
+                            className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] font-medium transition ${
+                              isFocused
+                                ? isDark
+                                  ? 'bg-sky-500/20 font-semibold text-white'
+                                  : 'bg-sky-50 font-semibold text-sky-900'
+                                : isDark
+                                  ? 'text-slate-200 hover:bg-white/10 hover:text-white'
+                                  : 'text-slate-700 hover:bg-slate-900/5 hover:text-slate-900'
                             }`}
                           >
-                            <span
-                              className="inline-block h-2 w-2 shrink-0 rounded-full"
-                              style={{ backgroundColor: accent }}
-                            />
-                            <span className="truncate">{sib.shortLabel || sib.name}</span>
+                            <span className="flex min-w-0 items-center gap-2">
+                              <span
+                                className="inline-block h-2 w-2 shrink-0 rounded-full"
+                                style={{ backgroundColor: region.color }}
+                              />
+                              <span className="truncate">{region.fullName}</span>
+                            </span>
+                            <span className="shrink-0 font-mono text-[8.5px] uppercase opacity-60">
+                              {region.band === 'media'
+                                ? 'NAND'
+                                : region.band === 'hardware'
+                                  ? 'HW'
+                                  : 'Model'}
+                            </span>
                           </button>
                         );
                       })}
                     </div>
                   )}
                 </div>
-              )}
-            </>
-          )}
-        </div>
-      )}
-
-      {/* Slim Guided Flow Packet Status Pill (shown ONLY when a guided flow step is active) */}
-      {activeStep && packetStatus && (
-        <div
-          data-iso-ui="live-packet-banner"
-          className="pointer-events-auto inline-flex min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden rounded-xl border px-2 py-1 text-[11px] shadow-md backdrop-blur-md sm:px-2.5 sm:text-[11.5px]"
-          style={{
-            ...glassStyle,
-            borderColor: hexToRgba(packetStatus.planeColor, isDark ? 0.55 : 0.42),
-          }}
-        >
-          <span
-            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold text-white"
-            style={{ backgroundColor: packetStatus.planeColor }}
-          >
-            <Zap size={10.5} className="fill-current" />
-            <span>
-              Step {activeStepDisplayNumber}/{totalVisibleSteps}
-            </span>
-          </span>
-
-          <span className="hidden shrink-0 opacity-70 sm:inline">Packet at</span>
-
-          <span className="inline-flex min-w-0 items-center gap-1 font-semibold">
-            <span
-              className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
-              style={{
-                backgroundColor: packetStatus.focused?.zoneColor || packetStatus.planeColor,
-              }}
-            />
-            <span className="max-w-[96px] truncate sm:max-w-none">
-              {truncateText(packetStatus.focusedLabel, 20)}
-            </span>
-            {packetStatus.containerLabel && (
-              <span
-                className="hidden shrink-0 rounded px-1 py-0.5 font-mono text-[9.5px] font-medium md:inline"
-                style={{
-                  backgroundColor: isDark
-                    ? 'rgba(148, 163, 184, 0.16)'
-                    : 'rgba(15, 23, 42, 0.06)',
-                  color: palette.mutedText,
-                }}
-              >
-                in {truncateText(packetStatus.containerLabel, 14)}
-              </span>
+              </>
             )}
-          </span>
 
-          {packetStatus.busBadge && (
-            <span
-              className="hidden shrink-0 rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold lg:inline"
+            {/* 3. Signals ▾ compact dropdown (Channels + Wire Legend + Collapsible 3D CAD Options) */}
+            {(onToggleChannelKind || onToggleSpecGovernanceLinks || onToggleLegend) && (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="mx-0.5 h-3.5 w-px shrink-0"
+                  style={{ backgroundColor: isDark ? '#334155' : '#E2E8F0' }}
+                />
+                <div ref={signalsMenuRef} className="relative inline-flex shrink-0">
+                  <button
+                    type="button"
+                    data-iso-ui="signals-menu-trigger"
+                    aria-expanded={signalsOpen}
+                    aria-haspopup="menu"
+                    title="Filter signal channels, toggle wire legend & 3D CAD options"
+                    onClick={() => {
+                      setJumpOpen(false);
+                      setSignalsOpen((v) => !v);
+                    }}
+                    className={`inline-flex h-[26px] shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11px] font-semibold transition ${
+                      signalsOpen || showSpecGovernanceLinks
+                        ? isDark
+                          ? 'bg-white/12 text-white'
+                          : 'bg-slate-900/6 text-slate-900'
+                        : isDark
+                          ? 'text-slate-200 hover:bg-white/10 hover:text-white'
+                          : 'text-slate-700 hover:bg-slate-900/5 hover:text-slate-900'
+                    }`}
+                  >
+                    <Radio size={11.5} className="shrink-0 text-[#0284C7] dark:text-sky-400" />
+                    <span>Signals</span>
+                    <span
+                      className="rounded px-1 font-mono text-[9px] font-bold tabular-nums opacity-70"
+                      style={{
+                        backgroundColor: isDark
+                          ? 'rgba(148, 163, 184, 0.16)'
+                          : 'rgba(15, 23, 42, 0.06)',
+                      }}
+                    >
+                      {activeSignalCount}
+                    </span>
+                    <ChevronDown size={11} className="shrink-0 opacity-70" />
+                  </button>
+
+                  {signalsOpen && (
+                    <div
+                      role="menu"
+                      data-iso-ui="signals-menu"
+                      className="absolute left-0 top-full z-40 mt-1.5 flex w-[248px] flex-col gap-1 rounded-xl border p-2 shadow-xl backdrop-blur-md"
+                      style={glassStyle}
+                    >
+                      <div
+                        className="px-1 font-mono text-[9px] font-bold uppercase tracking-wider"
+                        style={{ color: palette.mutedText }}
+                      >
+                        Signal Channels
+                      </div>
+
+                      {SIGNAL_CHANNEL_ROWS.map((row) => {
+                        const isSpecGov = row.id === 'spec-governance';
+                        const isOn = isSpecGov
+                          ? showSpecGovernanceLinks
+                          : enabledChannelKinds
+                            ? enabledChannelKinds.has(row.id)
+                            : true;
+                        return (
+                          <button
+                            key={row.id}
+                            type="button"
+                            role="menuitemcheckbox"
+                            aria-checked={isOn}
+                            data-channel-filter={row.id}
+                            onClick={() => {
+                              if (isSpecGov) onToggleSpecGovernanceLinks?.();
+                              else onToggleChannelKind?.(row.id);
+                            }}
+                            className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-1.5 py-1.5 text-left transition ${
+                              isDark ? 'hover:bg-white/8' : 'hover:bg-slate-900/5'
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 text-[11px] font-semibold leading-tight">
+                                <span
+                                  aria-hidden="true"
+                                  className="font-mono text-[11px]"
+                                  style={{ color: row.color }}
+                                >
+                                  {row.glyph}
+                                </span>
+                                <span className="truncate">{row.label}</span>
+                              </div>
+                              <div
+                                className="truncate pl-4 text-[9.5px] leading-tight"
+                                style={{ color: palette.mutedText }}
+                              >
+                                {row.hint}
+                              </div>
+                            </div>
+                            <MiniSwitch checked={isOn} color={row.color} isDark={isDark} />
+                          </button>
+                        );
+                      })}
+
+                      {/* Wire Legend Switch */}
+                      {onToggleLegend && (
+                        <>
+                          <div
+                            className="my-0.5 border-t"
+                            style={{
+                              borderColor: isDark ? 'rgba(51, 65, 85, 0.7)' : '#E2E8F0',
+                            }}
+                          />
+                          <button
+                            type="button"
+                            role="menuitemcheckbox"
+                            aria-checked={showLegend}
+                            data-iso-ui="signals-legend-toggle"
+                            onClick={onToggleLegend}
+                            className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-1.5 py-1.5 text-left text-[11px] font-semibold transition ${
+                              isDark ? 'hover:bg-white/8' : 'hover:bg-slate-900/5'
+                            }`}
+                          >
+                            <span>Wire Legend</span>
+                            <MiniSwitch checked={showLegend} isDark={isDark} />
+                          </button>
+                        </>
+                      )}
+
+                      {/* Collapsible 3D CAD Options */}
+                      <div
+                        className="my-0.5 border-t"
+                        style={{
+                          borderColor: isDark ? 'rgba(51, 65, 85, 0.7)' : '#E2E8F0',
+                        }}
+                      />
+                      <button
+                        type="button"
+                        data-iso-ui="cad-options-accordion"
+                        aria-expanded={cadSectionOpen}
+                        onClick={() => setCadSectionOpen((v) => !v)}
+                        className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-1.5 py-1 text-left font-mono text-[9.5px] font-bold uppercase tracking-wider transition ${
+                          isDark ? 'text-slate-300 hover:bg-white/8' : 'text-slate-600 hover:bg-slate-900/5'
+                        }`}
+                      >
+                        <span>3D CAD Options</span>
+                        {cadSectionOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                      </button>
+
+                      {cadSectionOpen && (
+                        <div className="flex flex-col gap-1.5 px-1.5 pb-1 pt-0.5 text-[10.5px]">
+                          {onXrayModeChange && (
+                            <button
+                              type="button"
+                              onClick={() => onXrayModeChange(!xrayMode)}
+                              className="flex w-full cursor-pointer items-center justify-between gap-2 py-0.5"
+                            >
+                              <span>X-Ray / Wireframe</span>
+                              <MiniSwitch checked={xrayMode} isDark={isDark} />
+                            </button>
+                          )}
+                          {onShowCalloutLabelsChange && (
+                            <button
+                              type="button"
+                              onClick={() => onShowCalloutLabelsChange(!showCalloutLabels)}
+                              className="flex w-full cursor-pointer items-center justify-between gap-2 py-0.5"
+                            >
+                              <span>3D Callout Labels</span>
+                              <MiniSwitch checked={showCalloutLabels} isDark={isDark} />
+                            </button>
+                          )}
+                          {onShowSpecDotsChange && (
+                            <button
+                              type="button"
+                              onClick={() => onShowSpecDotsChange(!showSpecDots)}
+                              className="flex w-full cursor-pointer items-center justify-between gap-2 py-0.5"
+                            >
+                              <span>Spec Dots on Chips</span>
+                              <MiniSwitch checked={showSpecDots} isDark={isDark} />
+                            </button>
+                          )}
+                          {onLivePacketsActiveChange && (
+                            <button
+                              type="button"
+                              onClick={() => onLivePacketsActiveChange(!livePacketsActive)}
+                              className="flex w-full cursor-pointer items-center justify-between gap-2 py-0.5"
+                            >
+                              <span>Live Signal Pulses</span>
+                              <MiniSwitch checked={livePacketsActive} isDark={isDark} />
+                            </button>
+                          )}
+                          {onExplodeFactorChange && (
+                            <div className="pt-0.5">
+                              <div className="mb-1 flex items-center justify-between font-mono text-[9px] uppercase opacity-75">
+                                <span>3D Depth Relief</span>
+                                <span className="tabular-nums">{explodePercent}%</span>
+                              </div>
+                              <input
+                                type="range"
+                                aria-label="3D Depth Relief percentage"
+                                min={0}
+                                max={100}
+                                step={1}
+                                value={explodePercent}
+                                onChange={(e) => onExplodeFactorChange(Number(e.target.value) / 100)}
+                                className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-slate-200 accent-[#0284C7] dark:bg-slate-700"
+                              />
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Slim Guided Flow Packet Status Pill (shown ONLY when a guided flow step is active) */}
+          {activeStep && packetStatus && (
+            <div
+              data-iso-ui="live-packet-banner"
+              className="pointer-events-auto inline-flex h-[34px] min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden rounded-xl border px-2 text-[11px] shadow-md backdrop-blur-md sm:px-2.5 sm:text-[11.5px]"
               style={{
-                borderColor: hexToRgba(packetStatus.planeColor, 0.4),
-                backgroundColor: hexToRgba(packetStatus.planeColor, isDark ? 0.18 : 0.08),
-                color: isDark ? '#E2E8F0' : packetStatus.planeColor,
+                ...glassStyle,
+                borderColor: hexToRgba(packetStatus.planeColor, isDark ? 0.55 : 0.42),
               }}
             >
-              {packetStatus.busBadge}
-            </span>
-          )}
+              <span
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold text-white"
+                style={{ backgroundColor: packetStatus.planeColor }}
+              >
+                <Zap size={10.5} className="fill-current" />
+                <span>
+                  Step {activeStepDisplayNumber}/{totalVisibleSteps}
+                </span>
+              </span>
 
-          {onLocatePacket && (
-            <button
-              type="button"
-              title={`Center & drill directly to ${packetStatus.focused?.name ?? packetStatus.focusedLabel}`}
-              onClick={() => onLocatePacket(activeStep.focusEntityId)}
-              className="hidden shrink-0 items-center gap-1 rounded-lg bg-sky-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#0284C7] ring-1 ring-inset ring-sky-500/35 transition hover:bg-sky-500/25 dark:text-sky-300 sm:inline-flex"
-            >
-              <Crosshair size={11} />
-              <span>Locate</span>
-            </button>
+              <span className="hidden shrink-0 opacity-70 sm:inline">Packet at</span>
+
+              <span className="inline-flex min-w-0 items-center gap-1 font-semibold">
+                <span
+                  className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
+                  style={{
+                    backgroundColor: packetStatus.focused?.zoneColor || packetStatus.planeColor,
+                  }}
+                />
+                <span className="max-w-[96px] truncate sm:max-w-none">
+                  {truncateText(packetStatus.focusedLabel, 20)}
+                </span>
+                {packetStatus.containerLabel && (
+                  <span
+                    className="hidden shrink-0 rounded px-1 py-0.5 font-mono text-[9.5px] font-medium md:inline"
+                    style={{
+                      backgroundColor: isDark
+                        ? 'rgba(148, 163, 184, 0.16)'
+                        : 'rgba(15, 23, 42, 0.06)',
+                      color: palette.mutedText,
+                    }}
+                  >
+                    in {truncateText(packetStatus.containerLabel, 14)}
+                  </span>
+                )}
+              </span>
+
+              {packetStatus.busBadge && (
+                <span
+                  className="hidden shrink-0 rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold lg:inline"
+                  style={{
+                    borderColor: hexToRgba(packetStatus.planeColor, 0.4),
+                    backgroundColor: hexToRgba(packetStatus.planeColor, isDark ? 0.18 : 0.08),
+                    color: isDark ? '#E2E8F0' : packetStatus.planeColor,
+                  }}
+                >
+                  {packetStatus.busBadge}
+                </span>
+              )}
+
+              {onLocatePacket && (
+                <button
+                  type="button"
+                  title={`Center directly on ${packetStatus.focused?.name ?? packetStatus.focusedLabel}`}
+                  onClick={() => onLocatePacket(activeStep.focusEntityId)}
+                  className="hidden shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-sky-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#0284C7] ring-1 ring-inset ring-sky-500/35 transition hover:bg-sky-500/25 dark:text-sky-300 sm:inline-flex"
+                >
+                  <Crosshair size={11} />
+                  <span>Locate</span>
+                </button>
+              )}
+            </div>
           )}
         </div>
-      )}
-      </div>
 
-      {/* Compact Right-Side Setup Pill on the Same Single Top Row (hidden during active flows) */}
-      {showSetupPill && stackProfile && (
-        <div
-          data-iso-ui="stack-status-strip"
-          data-stack-display-mode={stackDisplayMode}
-          className="pointer-events-auto inline-flex max-w-full shrink-0 items-center gap-1 rounded-xl border px-2 py-1 text-[10.5px] shadow-md backdrop-blur-md"
-          style={glassStyle}
-        >
-          <span
-            title={`${stackProfile.decidedCount}/${stackProfile.totalLayers} layers decided · ${stackProfile.activeEntityCount} active · ${stackProfile.bypassedEntityCount} bypassed`}
-            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-semibold tabular-nums"
+        {/* Compact Right-Side Setup Pill (hidden during active flows and on <640px mobile where TopBar 4/9 + View menu own setup) */}
+        {showSetupPill && stackProfile && (
+          <div
+            data-iso-ui="stack-status-strip"
+            data-stack-display-mode={stackDisplayMode}
+            className="pointer-events-auto hidden h-[34px] max-w-full shrink-0 items-center gap-1 rounded-xl border px-2 text-[10.5px] shadow-md backdrop-blur-md sm:inline-flex"
+            style={glassStyle}
           >
-            <SlidersHorizontal size={10.5} className="shrink-0 text-[#0284C7] dark:text-sky-400" />
-            <span>
-              {stackProfile.decidedCount}/{stackProfile.totalLayers} setup
+            <span
+              title={`${stackProfile.decidedCount}/${stackProfile.totalLayers} layers decided · ${stackProfile.activeEntityCount} active · ${stackProfile.bypassedEntityCount} bypassed`}
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-semibold tabular-nums"
+            >
+              <SlidersHorizontal size={10.5} className="shrink-0 text-[#0284C7] dark:text-sky-400" />
+              <span>
+                Setup ({stackProfile.decidedCount}/{stackProfile.totalLayers})
+              </span>
             </span>
-          </span>
 
-          {onSetStackDisplayMode && (
-            <>
-              <span
-                aria-hidden="true"
-                className="mx-0.5 h-3.5 w-px shrink-0"
-                style={{ backgroundColor: isDark ? '#334155' : '#E2E8F0' }}
-              />
-              <div
-                role="group"
-                aria-label="Bypassed blocks visibility"
-                className={`inline-flex shrink-0 items-center rounded-lg border p-0.5 font-mono text-[9.5px] font-semibold ${
-                  isDark
-                    ? 'border-slate-700 bg-slate-900/90'
-                    : 'border-slate-200 bg-slate-100/90'
-                }`}
-              >
-                <button
-                  type="button"
-                  data-stack-mode-btn="hide-bypassed"
-                  aria-pressed={stackDisplayMode === 'hide-bypassed'}
-                  title="Hide bypassed blocks & re-pack 3D layout to your active setup"
-                  onClick={() => onSetStackDisplayMode('hide-bypassed')}
-                  className={`cursor-pointer rounded-md px-1.5 py-0.5 transition ${
-                    stackDisplayMode === 'hide-bypassed'
-                      ? 'bg-[#0284C7] text-white shadow-2xs'
-                      : isDark
-                        ? 'text-slate-300 hover:text-white'
-                        : 'text-slate-600 hover:text-slate-900'
+            {onSetStackDisplayMode && (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="mx-0.5 h-3.5 w-px shrink-0"
+                  style={{ backgroundColor: isDark ? '#334155' : '#E2E8F0' }}
+                />
+                <div
+                  role="group"
+                  aria-label="Bypassed blocks visibility"
+                  className={`inline-flex shrink-0 items-center rounded-lg border p-0.5 font-mono text-[9.5px] font-semibold ${
+                    isDark
+                      ? 'border-slate-700 bg-slate-900/90'
+                      : 'border-slate-200 bg-slate-100/90'
                   }`}
                 >
-                  Hide
-                </button>
+                  <button
+                    type="button"
+                    data-stack-mode-btn="hide-bypassed"
+                    aria-pressed={stackDisplayMode === 'hide-bypassed'}
+                    title="Hide bypassed blocks & re-pack schematic to your active setup"
+                    onClick={() => onSetStackDisplayMode('hide-bypassed')}
+                    className={`cursor-pointer rounded-md px-1.5 py-0.5 transition ${
+                      stackDisplayMode === 'hide-bypassed'
+                        ? 'bg-[#0284C7] text-white shadow-2xs'
+                        : isDark
+                          ? 'text-slate-300 hover:text-white'
+                          : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Hide
+                  </button>
+                  <button
+                    type="button"
+                    data-stack-mode-btn="dim-bypassed"
+                    aria-pressed={stackDisplayMode === 'dim-bypassed'}
+                    title="Fade bypassed blocks while keeping surrounding context"
+                    onClick={() => onSetStackDisplayMode('dim-bypassed')}
+                    className={`cursor-pointer rounded-md px-1.5 py-0.5 transition ${
+                      stackDisplayMode === 'dim-bypassed'
+                        ? 'bg-[#0284C7] text-white shadow-2xs'
+                        : isDark
+                          ? 'text-slate-300 hover:text-white'
+                          : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Dim
+                  </button>
+                </div>
+              </>
+            )}
+
+            {hasBuilderOpener && (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="mx-0.5 h-3.5 w-px shrink-0"
+                  style={{ backgroundColor: isDark ? '#334155' : '#E2E8F0' }}
+                />
                 <button
                   type="button"
-                  data-stack-mode-btn="dim-bypassed"
-                  aria-pressed={stackDisplayMode === 'dim-bypassed'}
-                  title="Fade bypassed blocks while keeping surrounding context"
-                  onClick={() => onSetStackDisplayMode('dim-bypassed')}
-                  className={`cursor-pointer rounded-md px-1.5 py-0.5 transition ${
-                    stackDisplayMode === 'dim-bypassed'
-                      ? 'bg-[#0284C7] text-white shadow-2xs'
-                      : isDark
-                        ? 'text-slate-300 hover:text-white'
-                        : 'text-slate-600 hover:text-slate-900'
+                  data-iso-ui="stack-edit-btn"
+                  onClick={handleEditStackClick}
+                  title="Edit your custom setup layers"
+                  className={`inline-flex shrink-0 cursor-pointer items-center whitespace-nowrap rounded-lg px-1.5 py-0.5 font-semibold transition ${
+                    isDark
+                      ? 'text-sky-300 hover:bg-white/10 hover:text-white'
+                      : 'text-[#0284C7] hover:bg-sky-50 hover:text-sky-800'
                   }`}
                 >
-                  Dim
+                  Edit
                 </button>
-              </div>
-            </>
-          )}
-
-          {hasBuilderOpener && (
-            <>
-              <span
-                aria-hidden="true"
-                className="mx-0.5 h-3.5 w-px shrink-0"
-                style={{ backgroundColor: isDark ? '#334155' : '#E2E8F0' }}
-              />
-              <button
-                type="button"
-                data-iso-ui="stack-edit-btn"
-                onClick={handleEditStackClick}
-                title="Edit your custom setup layers"
-                className={`inline-flex shrink-0 cursor-pointer items-center whitespace-nowrap rounded-lg px-1.5 py-0.5 font-semibold transition ${
-                  isDark
-                    ? 'text-sky-300 hover:bg-white/10 hover:text-white'
-                    : 'text-[#0284C7] hover:bg-sky-50 hover:text-sky-800'
-                }`}
-              >
-                Edit
-              </button>
-            </>
-          )}
-        </div>
-      )}
+              </>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Flow Map Mode Helper Row: "This step spans: ..." per-entity jump chip + "Return to step" pill */}
@@ -1059,7 +994,6 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
               <div className="inline-flex min-w-0 flex-nowrap items-center gap-0.5 overflow-hidden">
                 {compactSpanChips.map((chip, idx) => {
                   const isSelected = selectedEntityId === chip.jumpEntityId;
-
                   const hideOnMobile = idx >= 2;
                   return (
                     <React.Fragment key={chip.key}>
@@ -1136,7 +1070,7 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
                     data-iso-ui="step-spans-all-trigger"
                     aria-expanded={spanOverflowOpen}
                     aria-haspopup="menu"
-                    title={`Jump to any of all ${stepSpanItems.length} entities in this step`}
+                    title={`Jump to any of ${stepSpanItems.length} entities in this step`}
                     onClick={() => setSpanOverflowOpen((v) => !v)}
                     className={`inline-flex cursor-pointer items-center gap-0.5 rounded-lg px-1.5 py-0.5 font-mono text-[9.5px] font-bold transition ${
                       isDark
@@ -1144,7 +1078,7 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
                         : 'text-[#0284C7] hover:bg-slate-900/5'
                     }`}
                   >
-                    <span>All {stepSpanItems.length}</span>
+                    <span>+{extraSpanItems.length}</span>
                     <ChevronDown size={10} />
                   </button>
                   {spanOverflowOpen && (
@@ -1189,7 +1123,7 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
                               className="truncate pl-3 font-mono text-[9px]"
                               style={{ color: palette.mutedText }}
                             >
-                              L{it.level} {it.rootEntity.shortLabel}
+                              {it.rootEntity.shortLabel || it.rootEntity.name}
                             </div>
                           </div>
                           {it.isFocus && (
@@ -1211,7 +1145,7 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
               type="button"
               data-iso-ui="return-to-step-pill"
               onClick={onReturnToStep}
-              title="Return to the active flow step's level and focus view"
+              title="Re-center camera on the active flow step"
               className={`pointer-events-auto inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 py-1 text-[10.5px] font-semibold shadow-md backdrop-blur-md transition ${
                 isDark
                   ? 'border-amber-400/65 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30 hover:text-white'

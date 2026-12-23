@@ -1,7 +1,6 @@
 import { create } from 'zustand';
 import type { CompareHighlight } from '../components/iso';
 import {
-  getEntityHierarchyDepth,
   resolveEffectiveLayoutMode,
   type IsoLayoutMode,
   type ResolvedIsoLayoutMode,
@@ -43,7 +42,7 @@ import {
 } from '../schema/atlas';
 
 export type PlaybackSpeed = 0.5 | 1 | 2;
-export type ViewMode = 'pipeline' | 'iso' | 'micro';
+export type ViewMode = 'iso' | 'pipeline' | 'micro';
 export type FlowViewMode = 'path' | 'map';
 export type CadViewPreset = 'isometric' | 'top-down' | 'side-stack';
 export type InspectorTab = 'io' | 'spec' | 'matrix';
@@ -158,9 +157,9 @@ export interface NavSnapshot {
 const MAX_NAV_HISTORY = 30;
 
 const INITIAL_NAV_SNAPSHOT: NavSnapshot = {
-  viewMode: 'pipeline',
+  viewMode: 'iso',
   zoomEntityId: null,
-  layoutMode: 'auto',
+  layoutMode: 'unified',
   selectedEntityId: null,
   selectedBusId: null,
   flowViewMode: 'path',
@@ -259,14 +258,18 @@ export interface AtlasState {
   viewMode: ViewMode;
   theme: ThemeMode;
   expandedPipelineStageIds: string[];
+  expandedIsoZoneIds: string[];
 
   explodeFactor: number;
   showSpecLayers: boolean;
+  showSpecGovernanceLinks: boolean;
   showHeatsink: boolean;
   xrayMode: boolean;
   showCalloutLabels: boolean;
   livePacketsActive: boolean;
   cadViewPreset: CadViewPreset;
+  cameraFocusRegionId: string | null;
+  cameraFocusNonce: number;
 
   activeSpecLensId: string | null;
   hoverSpecLensId: string | null;
@@ -343,16 +346,22 @@ export interface AtlasState {
   togglePipelineStage: (stageId: string) => void;
   expandAllPipelineStages: (stageIds: string[]) => void;
   collapseAllPipelineStages: () => void;
+  toggleIsoZone: (zoneId: string) => void;
+  expandAllIsoZones: (zoneIds: string[]) => void;
+  collapseAllIsoZones: () => void;
   openStageInIso: (entityId: string) => void;
 
   setExplodeFactor: (factor: number) => void;
   toggleExplode: () => void;
   setShowSpecLayers: (show: boolean) => void;
+  setShowSpecGovernanceLinks: (show: boolean) => void;
+  toggleSpecGovernanceLinks: () => void;
   setShowHeatsink: (show: boolean) => void;
   setXrayMode: (xray: boolean) => void;
   setShowCalloutLabels: (show: boolean) => void;
   setLivePacketsActive: (active: boolean) => void;
   setCadViewPreset: (preset: CadViewPreset) => void;
+  focusCameraOnRegion: (entityId: string | null) => void;
   resetCadView: () => void;
 
   setActiveSpecLensId: (specId: string | null) => void;
@@ -504,151 +513,44 @@ function buildHierarchyMaps(entities: Entity[]): {
 }
 
 /**
- * Mirrors `elkIsoLayout.ts` 3-tier visibility rules (`macro` L1 / `overview` L2 / `detailed` L3)
- * so we know which entity IDs render directly as visible nodes at a given zoom & layout mode.
+ * Mirrors unified single-page schematic visibility rules so we know which entity IDs
+ * render directly on the canvas (all active entities on the unified sheet).
  */
 function getDirectlyVisibleIdsAtZoom(
   entityById: Map<string, Entity>,
   childrenByParent: Map<string | null, Entity[]>,
   zoomEntityId: string | null,
-  layoutMode: IsoLayoutMode = 'auto',
+  layoutMode: IsoLayoutMode = 'unified',
 ): Set<string> {
-  let topLevel = childrenByParent.get(zoomEntityId) ?? [];
-  if (topLevel.length === 0 && zoomEntityId !== null) {
-    const self = entityById.get(zoomEntityId);
-    if (self) topLevel = [self];
+  void resolveEffectiveLayoutMode(layoutMode, zoomEntityId, entityById);
+  if (zoomEntityId === null) {
+    return new Set(entityById.keys());
   }
-  if (topLevel.length === 0) return new Set();
-
-  const resolved = resolveEffectiveLayoutMode(layoutMode, zoomEntityId, entityById);
   const visible = new Set<string>();
-
-  if (resolved === 'macro' && zoomEntityId === null) {
-    for (const ent of topLevel) visible.add(ent.id);
-    return visible;
+  const queue: string[] = [];
+  if (entityById.has(zoomEntityId)) {
+    queue.push(zoomEntityId);
   }
-
-  if (resolved === 'overview' && zoomEntityId === null) {
-    for (const ent of topLevel) {
-      visible.add(ent.id);
-      let kids = childrenByParent.get(ent.id) ?? [];
-      let hops = 0;
-      while (kids.length === 1 && hops < 2) {
-        const grand = childrenByParent.get(kids[0].id) ?? [];
-        if (grand.length === 0) break;
-        kids = grand;
-        hops += 1;
-      }
-      for (const kid of kids) visible.add(kid.id);
-    }
-    return visible;
-  }
-
-  if (resolved === 'overview' || resolved === 'macro') {
-    let l2 = topLevel;
-    let hops = 0;
-    while (l2.length === 1 && hops < 2) {
-      const grand = childrenByParent.get(l2[0].id) ?? [];
-      if (grand.length === 0) break;
-      l2 = grand;
-      hops += 1;
-    }
-    for (const ent of l2) visible.add(ent.id);
-    return visible;
-  }
-
-  // `detailed` (`L3 · Deep Silicon`)
-  let maxDepth = zoomEntityId === null ? 3 : 2;
-  if (zoomEntityId !== null) {
-    let cursorIds = topLevel.map((e) => e.id);
-    while (cursorIds.length === 1 && maxDepth < 4) {
-      const nextKids = childrenByParent.get(cursorIds[0]) ?? [];
-      if (nextKids.length === 0) break;
-      maxDepth += 1;
-      cursorIds = nextKids.map((k) => k.id);
-    }
-  }
-
-  const queue: Array<{ id: string; depth: number }> = topLevel.map((e) => ({
-    id: e.id,
-    depth: 1,
-  }));
   while (queue.length > 0) {
-    const current = queue.shift()!;
-    visible.add(current.id);
-    if (current.depth < maxDepth) {
-      for (const child of childrenByParent.get(current.id) ?? []) {
-        queue.push({ id: child.id, depth: current.depth + 1 });
-      }
+    const cur = queue.shift()!;
+    if (visible.has(cur)) continue;
+    visible.add(cur);
+    for (const child of childrenByParent.get(cur) ?? []) {
+      if (!visible.has(child.id)) queue.push(child.id);
     }
   }
   return visible;
 }
 
-function getAncestorChain(
-  entityId: string,
-  entityById: Map<string, Entity>,
-): string[] {
-  const chain: string[] = [];
-  let cur: string | null = entityId;
-  const seen = new Set<string>();
-  while (cur !== null && !seen.has(cur)) {
-    const ent = entityById.get(cur);
-    if (!ent) break;
-    seen.add(cur);
-    chain.unshift(cur);
-    cur = ent.parentId;
-  }
-  return chain;
-}
-
-function isEntityInZoomSubtree(
-  entityId: string,
-  zoomRootId: string | null,
-  entityById: Map<string, Entity>,
-): boolean {
-  if (zoomRootId === null) return entityById.has(entityId);
-  let cur: string | null = entityId;
-  const seen = new Set<string>();
-  while (cur !== null && !seen.has(cur)) {
-    if (cur === zoomRootId) return true;
-    seen.add(cur);
-    cur = entityById.get(cur)?.parentId ?? null;
-  }
-  return false;
-}
-
-function findLowestCommonAncestor(
-  entityIds: string[],
-  entityById: Map<string, Entity>,
-): string | null {
-  const chains = entityIds
-    .filter((id) => entityById.has(id))
-    .map((id) => getAncestorChain(id, entityById));
-  if (chains.length === 0) return null;
-
-  let lca: string | null = null;
-  const minLen = Math.min(...chains.map((c) => c.length));
-  for (let i = 0; i < minLen; i++) {
-    const cand = chains[0][i];
-    if (chains.every((c) => c[i] === cand)) {
-      lca = cand;
-    } else {
-      break;
-    }
-  }
-  return lca;
-}
-
 /**
  * Ensures `targetEntityId` is directly visible as its own 3D block on the IsoCanvas
- * (used for Search selection and `Locate Packet 🎯`).
+ * (used for Search selection and `Locate Packet`).
  */
 export function resolveSafeZoomEntityId(
   entities: Entity[],
   currentZoomId: string | null,
   targetEntityId: string | null,
-  layoutMode: IsoLayoutMode = 'auto',
+  layoutMode: IsoLayoutMode = 'unified',
 ): string | null {
   if (!targetEntityId) return currentZoomId;
   const { entityById, childrenByParent } = buildHierarchyMaps(entities);
@@ -696,222 +598,30 @@ export function resolveSafeZoomEntityId(
  */
 export function resolveBestMapViewForEntity(
   entities: Entity[],
-  currentZoomId: string | null,
-  currentLayoutMode: IsoLayoutMode,
+  _currentZoomId: string | null,
+  _currentLayoutMode: IsoLayoutMode,
   targetEntityId: string | null,
-  preferCurrentIfVisible = true,
+  _preferCurrentIfVisible = true,
 ): { zoomEntityId: string | null; layoutMode: IsoLayoutMode } {
-  if (!targetEntityId) {
-    return { zoomEntityId: currentZoomId, layoutMode: currentLayoutMode };
+  if (!targetEntityId || !entities.some((e) => e.id === targetEntityId)) {
+    return { zoomEntityId: null, layoutMode: 'unified' };
   }
-  const { entityById, childrenByParent } = buildHierarchyMaps(entities);
-  const target = entityById.get(targetEntityId);
-  if (!target) {
-    return { zoomEntityId: currentZoomId, layoutMode: currentLayoutMode };
-  }
-
-  if (preferCurrentIfVisible) {
-    const currentVisible = getDirectlyVisibleIdsAtZoom(
-      entityById,
-      childrenByParent,
-      currentZoomId,
-      currentLayoutMode,
-    );
-    if (currentVisible.has(targetEntityId)) {
-      return { zoomEntityId: currentZoomId, layoutMode: currentLayoutMode };
-    }
-  }
-
-  if (target.parentId === null) {
-    return { zoomEntityId: null, layoutMode: 'macro' };
-  }
-
-  const safeZoom = resolveSafeZoomEntityId(entities, null, targetEntityId, 'auto');
-  const autoVisible = getDirectlyVisibleIdsAtZoom(
-    entityById,
-    childrenByParent,
-    safeZoom,
-    'auto',
-  );
-  if (autoVisible.has(targetEntityId)) {
-    return { zoomEntityId: safeZoom, layoutMode: 'auto' };
-  }
-
-  const detailedVisible = getDirectlyVisibleIdsAtZoom(
-    entityById,
-    childrenByParent,
-    target.parentId,
-    'detailed',
-  );
-  if (detailedVisible.has(targetEntityId)) {
-    return { zoomEntityId: target.parentId, layoutMode: 'detailed' };
-  }
-
-  return { zoomEntityId: safeZoom, layoutMode: 'detailed' };
+  return { zoomEntityId: null, layoutMode: 'unified' };
 }
 
 /**
- * Domain-agnostic Step Focus auto-drill resolver:
- * Finds the shallowest `(zoomEntityId, layoutMode)` level where all active entities of `step`
- * are directly visible (mirroring `elkIsoLayout`'s `descendantToVisibleMap` rules).
- *
- * - If all step entities share a common container (`lca !== null`), walks from the shallowest
- *   domain container down to `lca`, trying `overview` (L2) then `detailed` (L3), picking the
- *   first view where every active entity is directly visible (keeping view stability across
- *   adjacent steps inside the same domain).
- * - If step entities span multiple root domains (`lca === null`), picks `(null, 'macro')` or
- *   `(null, 'overview')`, preferring `overview` whenever it reveals more distinct step nodes
- *   or active links without exploding the entire atlas to root `detailed`.
+ * Unified Step Focus resolver: keeps all entities on the single-page schematic
+ * (`zoomEntityId: null, layoutMode: 'unified'`) while the canvas glides the camera
+ * smoothly to frame the active step's focus entities and links.
  */
 export function resolveStepFocusView(
-  entities: Entity[],
-  buses: BusLink[],
-  step: FlowStep | null | undefined,
-  currentZoomId: string | null,
-  currentLayoutMode: IsoLayoutMode,
+  _entities: Entity[],
+  _buses: BusLink[],
+  _step: FlowStep | null | undefined,
+  _currentZoomId: string | null,
+  _currentLayoutMode: IsoLayoutMode,
 ): { zoomEntityId: string | null; layoutMode: IsoLayoutMode } {
-  if (!step) {
-    return { zoomEntityId: currentZoomId, layoutMode: currentLayoutMode };
-  }
-
-  const { entityById, childrenByParent } = buildHierarchyMaps(entities);
-  const busById = new Map(buses.map((b) => [b.id, b]));
-
-  const stepEntitySet = new Set<string>();
-  if (entityById.has(step.focusEntityId)) {
-    stepEntitySet.add(step.focusEntityId);
-  }
-  for (const id of step.activeEntityIds) {
-    if (entityById.has(id)) stepEntitySet.add(id);
-  }
-  const stepEntityIds = Array.from(stepEntitySet);
-  if (stepEntityIds.length === 0) {
-    return { zoomEntityId: currentZoomId, layoutMode: currentLayoutMode };
-  }
-
-  const evaluateCandidate = (candZoomId: string | null, candMode: IsoLayoutMode) => {
-    const directVis = getDirectlyVisibleIdsAtZoom(
-      entityById,
-      childrenByParent,
-      candZoomId,
-      candMode,
-    );
-
-    const mapToVisible = (id: string): string | null => {
-      let cur: string | null = id;
-      const seen = new Set<string>();
-      while (cur !== null && !seen.has(cur)) {
-        seen.add(cur);
-        if (directVis.has(cur)) return cur;
-        if (candZoomId !== null && cur === candZoomId) break;
-        cur = entityById.get(cur)?.parentId ?? null;
-      }
-      return null;
-    };
-
-    let directCount = 0;
-    let allInside = true;
-    const distinctVis = new Set<string>();
-    for (const id of stepEntityIds) {
-      const mapped = mapToVisible(id);
-      if (!mapped) {
-        allInside = false;
-      } else {
-        distinctVis.add(mapped);
-        if (directVis.has(id)) directCount += 1;
-      }
-    }
-
-    let visibleHopCount = 0;
-    for (const linkId of step.activeLinkIds) {
-      const bus = busById.get(linkId);
-      if (!bus) continue;
-      const sv = mapToVisible(bus.fromEntityId);
-      const tv = mapToVisible(bus.toEntityId);
-      if (sv && tv && sv !== tv) {
-        visibleHopCount += 1;
-      }
-    }
-
-    return {
-      allInside,
-      allDirect: allInside && directCount === stepEntityIds.length,
-      directCount,
-      distinctVisibleCount: distinctVis.size,
-      visibleHopCount,
-    };
-  };
-
-  // Find deepest container strictly containing all step entities as descendants
-  let lca = findLowestCommonAncestor(stepEntityIds, entityById);
-  while (
-    lca !== null &&
-    (stepEntitySet.has(lca) || (childrenByParent.get(lca)?.length ?? 0) === 0)
-  ) {
-    lca = entityById.get(lca)?.parentId ?? null;
-  }
-
-  // Cross-domain step: stays at System root (`null`) at shallowest effective level (L1 macro vs L2 overview)
-  if (lca === null) {
-    const macroEval = evaluateCandidate(null, 'macro');
-    if (macroEval.allDirect) {
-      return { zoomEntityId: null, layoutMode: 'auto' };
-    }
-    const overviewEval = evaluateCandidate(null, 'overview');
-    if (
-      overviewEval.directCount > macroEval.directCount ||
-      overviewEval.distinctVisibleCount > macroEval.distinctVisibleCount ||
-      overviewEval.visibleHopCount > macroEval.visibleHopCount
-    ) {
-      return { zoomEntityId: null, layoutMode: 'overview' };
-    }
-    return { zoomEntityId: null, layoutMode: 'auto' };
-  }
-
-  // Single-domain or nested subsystem step: walk shallowest domain container down to LCA
-  const zoomChain = getAncestorChain(lca, entityById);
-  const candidates: Array<{
-    zoomId: string;
-    mode: IsoLayoutMode;
-    evalRes: ReturnType<typeof evaluateCandidate>;
-  }> = [];
-
-  for (const candZoomId of zoomChain) {
-    const autoResolved = resolveEffectiveLayoutMode('auto', candZoomId, entityById);
-    const overviewMode: IsoLayoutMode = autoResolved === 'overview' ? 'auto' : 'overview';
-    const detailedMode: IsoLayoutMode = autoResolved === 'detailed' ? 'auto' : 'detailed';
-
-    const ovEval = evaluateCandidate(candZoomId, overviewMode);
-    if (ovEval.allDirect) {
-      return { zoomEntityId: candZoomId, layoutMode: overviewMode };
-    }
-    candidates.push({ zoomId: candZoomId, mode: overviewMode, evalRes: ovEval });
-
-    const detEval = evaluateCandidate(candZoomId, detailedMode);
-    if (detEval.allDirect) {
-      return { zoomEntityId: candZoomId, layoutMode: detailedMode };
-    }
-    candidates.push({ zoomId: candZoomId, mode: detailedMode, evalRes: detEval });
-  }
-
-  // Fallback when entities span more than 2 nesting levels inside `lca`: maximize directly visible nodes + hops
-  let best = candidates[candidates.length - 1];
-  let bestScore = -1;
-  for (const cand of candidates) {
-    if (!cand.evalRes.allInside) continue;
-    const score =
-      cand.evalRes.directCount * 12 +
-      cand.evalRes.visibleHopCount * 5 +
-      cand.evalRes.distinctVisibleCount * 2;
-    if (score > bestScore) {
-      bestScore = score;
-      best = cand;
-    }
-  }
-
-  return best
-    ? { zoomEntityId: best.zoomId, layoutMode: best.mode }
-    : { zoomEntityId: lca, layoutMode: 'detailed' };
+  return { zoomEntityId: null, layoutMode: 'unified' };
 }
 
 function collectFlowFootprint(
@@ -1046,7 +756,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   validation: initialValidation,
 
   zoomEntityId: null,
-  layoutMode: 'auto',
+  layoutMode: 'unified',
   selectedEntityId: null,
   selectedBusId: null,
 
@@ -1071,17 +781,21 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   preFlowView: null,
 
   activePlanes: [...PlaneIdValues],
-  viewMode: 'pipeline',
+  viewMode: 'iso',
   theme: initialTheme,
   expandedPipelineStageIds: [],
+  expandedIsoZoneIds: [],
 
   explodeFactor: 0.35,
   showSpecLayers: true,
+  showSpecGovernanceLinks: false,
   showHeatsink: false,
   xrayMode: false,
   showCalloutLabels: true,
   livePacketsActive: true,
   cadViewPreset: 'isometric',
+  cameraFocusRegionId: null,
+  cameraFocusNonce: 0,
 
   activeSpecLensId: null,
   hoverSpecLensId: null,
@@ -1108,193 +822,102 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   stackPreview: null,
   savedStacks: initialSavedStacks,
 
-  setZoomEntityId: (entityId, options) =>
+  setZoomEntityId: (entityId, _options) =>
     set((state) => {
-      const nextLayoutMode = options?.preserveLayoutMode
-        ? state.layoutMode
-        : 'auto';
       const nextFlowViewMode: FlowViewMode =
         state.activeFlowId !== null ? 'map' : state.flowViewMode;
       const nextSnap: NavSnapshot = {
         viewMode: state.viewMode,
-        zoomEntityId: entityId,
-        layoutMode: nextLayoutMode,
+        zoomEntityId: null,
+        layoutMode: 'unified',
         selectedEntityId: state.selectedEntityId,
         selectedBusId: state.selectedBusId,
         flowViewMode: nextFlowViewMode,
       };
       return {
-        zoomEntityId: entityId,
-        layoutMode: nextLayoutMode,
+        zoomEntityId: null,
+        layoutMode: 'unified',
+        cameraFocusRegionId: entityId,
+        cameraFocusNonce: state.cameraFocusNonce + 1,
+        fitAllNonce: entityId === null ? state.fitAllNonce + 1 : state.fitAllNonce,
         flowViewMode: nextFlowViewMode,
         flowAutoFramePaused: state.activeFlowId !== null ? true : state.flowAutoFramePaused,
         ...pushNavSnapshot(state, nextSnap),
       };
     }),
 
-  setLayoutMode: (mode) =>
+  setLayoutMode: (_mode) =>
     set((state) => {
       const nextFlowViewMode: FlowViewMode =
         state.activeFlowId !== null ? 'map' : state.flowViewMode;
       const nextSnap: NavSnapshot = {
         viewMode: state.viewMode,
-        zoomEntityId: state.zoomEntityId,
-        layoutMode: mode,
+        zoomEntityId: null,
+        layoutMode: 'unified',
         selectedEntityId: state.selectedEntityId,
         selectedBusId: state.selectedBusId,
         flowViewMode: nextFlowViewMode,
       };
       return {
-        layoutMode: mode,
+        zoomEntityId: null,
+        layoutMode: 'unified',
         flowViewMode: nextFlowViewMode,
         flowAutoFramePaused: state.activeFlowId !== null ? true : state.flowAutoFramePaused,
         ...pushNavSnapshot(state, nextSnap),
       };
     }),
 
-  setLayoutLevel: (level) => {
-    const { zoomEntityId, entities, selectedEntityId } = get();
-    const { entityById } = buildHierarchyMaps(entities);
-
-    if (level === 'macro') {
-      // L1 · System ALWAYS reliably up-levels to the clean top-level system map
-      let highlightTopId = selectedEntityId;
-      if (zoomEntityId !== null) {
-        const chain = getAncestorChain(zoomEntityId, entityById);
-        highlightTopId = chain[0] ?? zoomEntityId;
-      }
-      set((state) => {
-        const nextFlowViewMode: FlowViewMode =
-          state.activeFlowId !== null ? 'map' : state.flowViewMode;
-        const nextSnap: NavSnapshot = {
-          viewMode: state.viewMode,
-          zoomEntityId: null,
-          layoutMode: 'macro',
-          selectedEntityId: highlightTopId,
-          selectedBusId: state.selectedBusId,
-          flowViewMode: nextFlowViewMode,
-        };
-        return {
-          zoomEntityId: null,
-          layoutMode: 'macro',
-          selectedEntityId: highlightTopId,
-          flowViewMode: nextFlowViewMode,
-          flowAutoFramePaused: state.activeFlowId !== null ? true : state.flowAutoFramePaused,
-          ...pushNavSnapshot(state, nextSnap),
-        };
-      });
-      return;
-    }
-
-    if (level === 'overview') {
-      if (zoomEntityId === null) {
-        set((state) => {
-          const nextFlowViewMode: FlowViewMode =
-            state.activeFlowId !== null ? 'map' : state.flowViewMode;
-          const nextSnap: NavSnapshot = {
-            viewMode: state.viewMode,
-            zoomEntityId: null,
-            layoutMode: 'overview',
-            selectedEntityId: state.selectedEntityId,
-            selectedBusId: state.selectedBusId,
-            flowViewMode: nextFlowViewMode,
-          };
-          return {
-            layoutMode: 'overview',
-            flowViewMode: nextFlowViewMode,
-            flowAutoFramePaused: state.activeFlowId !== null ? true : state.flowAutoFramePaused,
-            ...pushNavSnapshot(state, nextSnap),
-          };
-        });
-        return;
-      }
-      const depth = getEntityHierarchyDepth(zoomEntityId, entityById);
-      if (depth >= 2) {
-        // Up-level from L3 deep subsystem up to its Depth-1 domain in L2 overview mode
-        const chain = getAncestorChain(zoomEntityId, entityById);
-        const topDomainId = chain[0] ?? null;
-        set((state) => {
-          const nextFlowViewMode: FlowViewMode =
-            state.activeFlowId !== null ? 'map' : state.flowViewMode;
-          const nextSnap: NavSnapshot = {
-            viewMode: state.viewMode,
-            zoomEntityId: topDomainId,
-            layoutMode: 'overview',
-            selectedEntityId: zoomEntityId,
-            selectedBusId: null,
-            flowViewMode: nextFlowViewMode,
-          };
-          return {
-            zoomEntityId: topDomainId,
-            layoutMode: 'overview',
-            selectedEntityId: zoomEntityId,
-            selectedBusId: null,
-            flowViewMode: nextFlowViewMode,
-            flowAutoFramePaused: state.activeFlowId !== null ? true : state.flowAutoFramePaused,
-            ...pushNavSnapshot(state, nextSnap),
-          };
-        });
-        return;
-      }
-      set((state) => {
-        const nextFlowViewMode: FlowViewMode =
-          state.activeFlowId !== null ? 'map' : state.flowViewMode;
-        const nextSnap: NavSnapshot = {
-          viewMode: state.viewMode,
-          zoomEntityId: state.zoomEntityId,
-          layoutMode: 'overview',
-          selectedEntityId: state.selectedEntityId,
-          selectedBusId: state.selectedBusId,
-          flowViewMode: nextFlowViewMode,
-        };
-        return {
-          layoutMode: 'overview',
-          flowViewMode: nextFlowViewMode,
-          flowAutoFramePaused: state.activeFlowId !== null ? true : state.flowAutoFramePaused,
-          ...pushNavSnapshot(state, nextSnap),
-        };
-      });
-      return;
-    }
-
-    // level === 'detailed' (`L3 · Silicon`)
+  setLayoutLevel: (_level) =>
     set((state) => {
       const nextFlowViewMode: FlowViewMode =
         state.activeFlowId !== null ? 'map' : state.flowViewMode;
       const nextSnap: NavSnapshot = {
         viewMode: state.viewMode,
-        zoomEntityId: state.zoomEntityId,
-        layoutMode: 'detailed',
+        zoomEntityId: null,
+        layoutMode: 'unified',
         selectedEntityId: state.selectedEntityId,
         selectedBusId: state.selectedBusId,
         flowViewMode: nextFlowViewMode,
       };
       return {
-        layoutMode: 'detailed',
+        zoomEntityId: null,
+        layoutMode: 'unified',
+        cameraFocusRegionId: null,
+        cameraFocusNonce: state.cameraFocusNonce + 1,
+        fitAllNonce: state.fitAllNonce + 1,
         flowViewMode: nextFlowViewMode,
         flowAutoFramePaused: state.activeFlowId !== null ? true : state.flowAutoFramePaused,
         ...pushNavSnapshot(state, nextSnap),
       };
-    });
-  },
+    }),
 
   locateEntityOnCanvas: (entityId) => {
-    const { entities, zoomEntityId, layoutMode, activeFlowId, flowViewMode } = get();
-    const preferCurrent = !(activeFlowId !== null && flowViewMode === 'path');
-    const nextView = resolveBestMapViewForEntity(
-      entities,
-      zoomEntityId,
-      layoutMode,
-      entityId,
-      preferCurrent,
-    );
+    const { entities } = get();
+    const byId = new Map(entities.map((e) => [e.id, e]));
+    let rootId: string | null = null;
+    const ent = byId.get(entityId);
+    if (ent && ent.parentId !== null) {
+      let cur: Entity | undefined = ent;
+      const seen = new Set<string>();
+      while (cur && cur.parentId !== null && !seen.has(cur.id)) {
+        seen.add(cur.id);
+        cur = byId.get(cur.parentId);
+      }
+      if (cur && cur.id !== entityId) {
+        rootId = cur.id;
+      }
+    }
     set((state) => {
+      const nextExpandedIso =
+        rootId && !state.expandedIsoZoneIds.includes(rootId)
+          ? [...state.expandedIsoZoneIds, rootId]
+          : state.expandedIsoZoneIds;
       const nextFlowViewMode: FlowViewMode =
         state.activeFlowId !== null ? 'map' : state.flowViewMode;
       const nextSnap: NavSnapshot = {
         viewMode: 'iso',
-        zoomEntityId: nextView.zoomEntityId,
-        layoutMode: nextView.layoutMode,
+        zoomEntityId: null,
+        layoutMode: 'unified',
         selectedEntityId: entityId,
         selectedBusId: null,
         flowViewMode: nextFlowViewMode,
@@ -1302,8 +925,11 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       return {
         viewMode: 'iso',
         flowViewMode: nextFlowViewMode,
-        zoomEntityId: nextView.zoomEntityId,
-        layoutMode: nextView.layoutMode,
+        zoomEntityId: null,
+        layoutMode: 'unified',
+        expandedIsoZoneIds: nextExpandedIso,
+        cameraFocusRegionId: entityId,
+        cameraFocusNonce: state.cameraFocusNonce + 1,
         selectedEntityId: entityId,
         selectedBusId: null,
         inspectorOpen: true,
@@ -1321,67 +947,26 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   },
 
   zoomOut: () => {
-    const { zoomEntityId, layoutMode, entities } = get();
-    if (zoomEntityId === null) {
-      if (layoutMode === 'detailed') {
-        set((state) => {
-          const nextFlowViewMode: FlowViewMode =
-            state.activeFlowId !== null ? 'map' : state.flowViewMode;
-          const nextSnap: NavSnapshot = {
-            viewMode: state.viewMode,
-            zoomEntityId: null,
-            layoutMode: 'overview',
-            selectedEntityId: state.selectedEntityId,
-            selectedBusId: state.selectedBusId,
-            flowViewMode: nextFlowViewMode,
-          };
-          return {
-            layoutMode: 'overview',
-            flowViewMode: nextFlowViewMode,
-            flowAutoFramePaused: state.activeFlowId !== null ? true : state.flowAutoFramePaused,
-            ...pushNavSnapshot(state, nextSnap),
-          };
-        });
-      } else if (layoutMode === 'overview') {
-        set((state) => {
-          const nextFlowViewMode: FlowViewMode =
-            state.activeFlowId !== null ? 'map' : state.flowViewMode;
-          const nextSnap: NavSnapshot = {
-            viewMode: state.viewMode,
-            zoomEntityId: null,
-            layoutMode: 'auto',
-            selectedEntityId: state.selectedEntityId,
-            selectedBusId: state.selectedBusId,
-            flowViewMode: nextFlowViewMode,
-          };
-          return {
-            layoutMode: 'auto',
-            flowViewMode: nextFlowViewMode,
-            flowAutoFramePaused: state.activeFlowId !== null ? true : state.flowAutoFramePaused,
-            ...pushNavSnapshot(state, nextSnap),
-          };
-        });
-      }
-      return;
-    }
-    const current = entities.find((e) => e.id === zoomEntityId);
-    const nextZoomId = current?.parentId ?? null;
     set((state) => {
+      if (state.zoomEntityId === null && state.cameraFocusRegionId === null) {
+        return state;
+      }
       const nextFlowViewMode: FlowViewMode =
         state.activeFlowId !== null ? 'map' : state.flowViewMode;
       const nextSnap: NavSnapshot = {
         viewMode: state.viewMode,
-        zoomEntityId: nextZoomId,
-        layoutMode: 'auto',
-        selectedEntityId: zoomEntityId,
-        selectedBusId: null,
+        zoomEntityId: null,
+        layoutMode: 'unified',
+        selectedEntityId: state.selectedEntityId,
+        selectedBusId: state.selectedBusId,
         flowViewMode: nextFlowViewMode,
       };
       return {
-        zoomEntityId: nextZoomId,
-        layoutMode: 'auto',
-        selectedEntityId: zoomEntityId,
-        selectedBusId: null,
+        zoomEntityId: null,
+        layoutMode: 'unified',
+        cameraFocusRegionId: null,
+        cameraFocusNonce: state.cameraFocusNonce + 1,
+        fitAllNonce: state.fitAllNonce + 1,
         flowViewMode: nextFlowViewMode,
         flowAutoFramePaused: state.activeFlowId !== null ? true : state.flowAutoFramePaused,
         ...pushNavSnapshot(state, nextSnap),
@@ -1532,15 +1117,33 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
     }
 
     if (kind === 'entity') {
-      const nextView = resolveBestMapViewForEntity(entities, zoomEntityId, layoutMode, id, true);
+      const ent = entities.find((e) => e.id === id);
+      if (!ent) return;
+      const byId = new Map(entities.map((e) => [e.id, e]));
+      let rootId: string | null = null;
+      if (ent.parentId !== null) {
+        let cur: Entity | undefined = ent;
+        const seen = new Set<string>();
+        while (cur && cur.parentId !== null && !seen.has(cur.id)) {
+          seen.add(cur.id);
+          cur = byId.get(cur.parentId);
+        }
+        if (cur && cur.id !== id) {
+          rootId = cur.id;
+        }
+      }
       set((state) => {
+        const nextExpandedIso =
+          rootId && !state.expandedIsoZoneIds.includes(rootId)
+            ? [...state.expandedIsoZoneIds, rootId]
+            : state.expandedIsoZoneIds;
         const keepMatrix = state.inspectorTab === 'matrix';
         const nextFlowViewMode: FlowViewMode =
           state.activeFlowId !== null ? 'map' : state.flowViewMode;
         const nextSnap: NavSnapshot = {
           viewMode: 'iso',
-          zoomEntityId: nextView.zoomEntityId,
-          layoutMode: nextView.layoutMode,
+          zoomEntityId: null,
+          layoutMode: 'unified',
           selectedEntityId: id,
           selectedBusId: null,
           flowViewMode: nextFlowViewMode,
@@ -1550,8 +1153,11 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
           flowViewMode: nextFlowViewMode,
           selectedEntityId: id,
           selectedBusId: null,
-          zoomEntityId: nextView.zoomEntityId,
-          layoutMode: nextView.layoutMode,
+          zoomEntityId: null,
+          layoutMode: 'unified',
+          expandedIsoZoneIds: nextExpandedIso,
+          cameraFocusRegionId: id,
+          cameraFocusNonce: state.cameraFocusNonce + 1,
           inspectorOpen: true,
           flowAutoFramePaused: state.activeFlowId !== null ? true : state.flowAutoFramePaused,
           activeSpecLensId: keepMatrix ? state.activeSpecLensId : null,
@@ -1565,38 +1171,17 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
 
     const bus = buses.find((b) => b.id === id);
     if (!bus) return;
-    const { entityById, childrenByParent } = buildHierarchyMaps(entities);
-    const currentVisible = getDirectlyVisibleIdsAtZoom(
-      entityById,
-      childrenByParent,
-      zoomEntityId,
-      layoutMode,
-    );
-
-    const resolveEndpointZoom = (): string | null => {
-      if (
-        isEntityInZoomSubtree(bus.fromEntityId, zoomEntityId, entityById) &&
-        isEntityInZoomSubtree(bus.toEntityId, zoomEntityId, entityById) &&
-        (currentVisible.has(bus.fromEntityId) || currentVisible.has(bus.toEntityId))
-      ) {
-        return zoomEntityId;
-      }
-      return (
-        suggestedZoomId ??
-        findLowestCommonAncestor([bus.fromEntityId, bus.toEntityId], entityById)
-      );
-    };
-
-    const targetZoom = resolveEndpointZoom();
+    void suggestedZoomId;
+    void zoomEntityId;
+    void layoutMode;
     set((state) => {
       const keepMatrix = state.inspectorTab === 'matrix';
-      const nextLayoutMode = targetZoom === zoomEntityId ? layoutMode : 'auto';
       const nextFlowViewMode: FlowViewMode =
         state.activeFlowId !== null ? 'map' : state.flowViewMode;
       const nextSnap: NavSnapshot = {
         viewMode: 'iso',
-        zoomEntityId: targetZoom,
-        layoutMode: nextLayoutMode,
+        zoomEntityId: null,
+        layoutMode: 'unified',
         selectedEntityId: null,
         selectedBusId: id,
         flowViewMode: nextFlowViewMode,
@@ -1606,8 +1191,8 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         flowViewMode: nextFlowViewMode,
         selectedBusId: id,
         selectedEntityId: null,
-        zoomEntityId: targetZoom,
-        layoutMode: nextLayoutMode,
+        zoomEntityId: null,
+        layoutMode: 'unified',
         inspectorOpen: true,
         flowAutoFramePaused: state.activeFlowId !== null ? true : state.flowAutoFramePaused,
         activeSpecLensId: keepMatrix ? state.activeSpecLensId : null,
@@ -2023,7 +1608,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       const nextView = resolveStepFocusView(entities, buses, step, zoomEntityId, layoutMode);
       set((state) => {
         const nextViewMode: ViewMode =
-          state.viewMode === 'micro' ? 'pipeline' : state.viewMode;
+          state.viewMode === 'micro' ? 'iso' : state.viewMode;
         const nextSnap: NavSnapshot = {
           viewMode: nextViewMode,
           zoomEntityId: nextView.zoomEntityId,
@@ -2047,7 +1632,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
 
     set((state) => {
       const nextViewMode: ViewMode =
-        state.viewMode === 'micro' ? 'pipeline' : state.viewMode;
+        state.viewMode === 'micro' ? 'iso' : state.viewMode;
       const nextSnap: NavSnapshot = {
         viewMode: nextViewMode,
         zoomEntityId: state.zoomEntityId,
@@ -2139,22 +1724,51 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       expandedPipelineStageIds: [],
     }),
 
+  toggleIsoZone: (zoneId) =>
+    set((state) => {
+      const exists = state.expandedIsoZoneIds.includes(zoneId);
+      const next = exists
+        ? state.expandedIsoZoneIds.filter((id) => id !== zoneId)
+        : [...state.expandedIsoZoneIds, zoneId];
+      return {
+        expandedIsoZoneIds: next,
+        cameraFocusRegionId: exists ? state.cameraFocusRegionId : zoneId,
+        cameraFocusNonce: exists ? state.cameraFocusNonce : state.cameraFocusNonce + 1,
+      };
+    }),
+
+  expandAllIsoZones: (zoneIds) =>
+    set((state) => ({
+      expandedIsoZoneIds: Array.from(new Set(zoneIds)),
+      cameraFocusRegionId: null,
+      fitAllNonce: state.fitAllNonce + 1,
+    })),
+
+  collapseAllIsoZones: () =>
+    set((state) => ({
+      expandedIsoZoneIds: [],
+      cameraFocusRegionId: null,
+      fitAllNonce: state.fitAllNonce + 1,
+    })),
+
   openStageInIso: (entityId) =>
     set((state) => {
       const nextFlowViewMode: FlowViewMode =
         state.activeFlowId !== null ? 'map' : state.flowViewMode;
       const nextSnap: NavSnapshot = {
         viewMode: 'iso',
-        zoomEntityId: entityId,
-        layoutMode: 'auto',
+        zoomEntityId: null,
+        layoutMode: 'unified',
         selectedEntityId: state.selectedEntityId,
         selectedBusId: null,
         flowViewMode: nextFlowViewMode,
       };
       return {
         viewMode: 'iso',
-        zoomEntityId: entityId,
-        layoutMode: 'auto',
+        zoomEntityId: null,
+        layoutMode: 'unified',
+        cameraFocusRegionId: entityId,
+        cameraFocusNonce: state.cameraFocusNonce + 1,
         selectedBusId: null,
         flowViewMode: nextFlowViewMode,
         flowAutoFramePaused: state.activeFlowId !== null ? true : state.flowAutoFramePaused,
@@ -2185,27 +1799,41 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
     })),
 
   setShowSpecLayers: (show) => set({ showSpecLayers: show }),
+  setShowSpecGovernanceLinks: (show) => set({ showSpecGovernanceLinks: show }),
+  toggleSpecGovernanceLinks: () =>
+    set((state) => ({ showSpecGovernanceLinks: !state.showSpecGovernanceLinks })),
   setShowHeatsink: (show) => set({ showHeatsink: show }),
   setXrayMode: (xray) => set({ xrayMode: xray }),
   setShowCalloutLabels: (show) => set({ showCalloutLabels: show }),
   setLivePacketsActive: (active) => set({ livePacketsActive: active }),
   setCadViewPreset: (preset) => set({ cadViewPreset: preset }),
+  focusCameraOnRegion: (entityId) =>
+    set((state) => ({
+      zoomEntityId: null,
+      layoutMode: 'unified',
+      cameraFocusRegionId: entityId,
+      cameraFocusNonce: state.cameraFocusNonce + 1,
+      fitAllNonce: entityId === null ? state.fitAllNonce + 1 : state.fitAllNonce,
+    })),
   resetCadView: () =>
     set((state) => {
       const nextViewMode: ViewMode = state.viewMode;
       const nextSnap: NavSnapshot = {
         viewMode: nextViewMode,
         zoomEntityId: null,
-        layoutMode: 'auto',
+        layoutMode: 'unified',
         selectedEntityId: null,
         selectedBusId: null,
         flowViewMode: 'path',
       };
       return {
         zoomEntityId: null,
-        layoutMode: 'auto',
+        layoutMode: 'unified',
+        cameraFocusRegionId: null,
+        cameraFocusNonce: state.cameraFocusNonce + 1,
         viewMode: nextViewMode,
         expandedPipelineStageIds: [],
+        expandedIsoZoneIds: [],
         flowViewMode: 'path',
         selectedEntityId: null,
         selectedBusId: null,
@@ -2227,6 +1855,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         cadViewPreset: 'isometric',
         explodeFactor: 0.35,
         showSpecLayers: true,
+        showSpecGovernanceLinks: false,
         showHeatsink: false,
         xrayMode: false,
         showCalloutLabels: true,
@@ -2319,11 +1948,11 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       const nextDisplayMode: StackDisplayMode =
         displayMode ?? state.stackDisplayMode ?? 'hide-bypassed';
       const nextViewMode: ViewMode =
-        state.viewMode === 'micro' ? 'micro' : 'pipeline';
+        state.viewMode === 'micro' ? 'micro' : 'iso';
       const nextSnap: NavSnapshot = {
         viewMode: nextViewMode,
         zoomEntityId: null,
-        layoutMode: 'auto',
+        layoutMode: 'unified',
         selectedEntityId: null,
         selectedBusId: null,
         flowViewMode: state.activeFlowId !== null ? state.flowViewMode : 'path',
@@ -2335,9 +1964,12 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         stackPreview: null,
         stackDisplayMode: nextDisplayMode,
         zoomEntityId: null,
-        layoutMode: 'auto',
+        layoutMode: 'unified',
+        cameraFocusRegionId: null,
+        showSpecGovernanceLinks: false,
         viewMode: nextViewMode,
         expandedPipelineStageIds: [],
+        expandedIsoZoneIds: [],
         selectedEntityId: null,
         selectedBusId: null,
         inspectorOpen: state.activeFlowId !== null ? state.inspectorOpen : false,

@@ -25,6 +25,26 @@ export const entities: Entity[] = [
       { label: 'Logs & Features', value: 'LID C0h–CBh · FID C0h–CDh' },
       { label: 'Ready Budget', value: 'Identify <= 1 s · I/O <= 20 s' },
     ],
+    metrics: [
+      {
+        label: 'Ready Budget',
+        shortLabel: 'TTR ≤ 1s / 20s',
+        value: 'Identify ≤ 1 s · I/O ≤ 20 s (TTR-1/2)',
+        category: 'latency',
+        highlight: true,
+        benchmarkNote: 'OCP TTR-1/2/5/12 also bound Normal Shutdown ≤ 10 s and metadata rebuild ≤ 120 s',
+        sourceCitation: 'OCP DSSD v2.8 FINAL, Sec. 7.3 TTR-1/2/5/12 (pp. 221-222)',
+      },
+      {
+        label: 'FW Activate',
+        shortLabel: 'FW ≤ 1.0 s',
+        value: '≤ 1.0 s hitless (CA=011b, FWUP-3)',
+        category: 'reliability',
+        highlight: true,
+        benchmarkNote: 'Zero-reset firmware activation preserving Opal locks, queues, PCIe link, and NVMe-MI state',
+        sourceCitation: 'OCP DSSD v2.8 FINAL, Sec. 4.11 FWUP-3/7/11/30 (pp. 158-160)',
+      },
+    ],
     defaultStateVisual: {
       kind: 'MappingTable',
       title: 'OCP DSSD Compliance & UUID Binding Matrix',
@@ -115,6 +135,25 @@ export const entities: Entity[] = [
       { label: 'Data Area 1', value: '32 KiB (040h) · < 5 ms' },
       { label: 'Format Version', value: 'v0004h (DA1–DA4 TVDFHR)' },
       { label: 'Reason Header', value: '128B Persistent TELRI' },
+    ],
+    metrics: [
+      {
+        label: 'DA1 Latency Cap',
+        shortLabel: 'DA1 < 5 ms',
+        value: '32 KiB · < 1 ms typ / < 5 ms max',
+        category: 'latency',
+        highlight: true,
+        benchmarkNote: 'TEL-5/6/7 permit periodic fleet polling of Data Area 1 without disturbing foreground I/O SLAs',
+        sourceCitation: 'OCP DSSD v2.8 FINAL, Sec. 4.9.7 TEL-5..7 (pp. 99-101)',
+      },
+      {
+        label: 'Capture Budget',
+        shortLabel: '≤ 32 MiB DA1-3',
+        value: '≤ 32 MiB DA1–3 (DA4S extended)',
+        category: 'capacity',
+        benchmarkNote: 'OCP v2.8 TELDF-69 adds optional Human-Readable Areas 3–4 controlled via Feature C8h',
+        sourceCitation: 'OCP DSSD v2.8 FINAL, Sec. 4.9.17 & 4.15.17 (pp. 144-156, 197-200)',
+      },
     ],
     deepDetails:
       'Built atop NVMe Base 2.4 Log Pages 07h (Host-Initiated, CTHID/MCDA) and 08h (Controller-Initiated, TCDA/TCDGN), the OCP Telemetry Engine partitions debug captures across four Data Areas. Data Area 1 is fixed at 32,768 bytes (64 blocks, Last Block 040h, <1 ms typical / <5 ms max I/O latency impact), carrying the OCP Telemetry Data Format header (Major 0004h in v2.8 vs 0003h in v2.7, Minor 0001h, GUID BA560A9C3043424CBC73719D87E64EFAh), a 512B copy of SMART Log 02h (bytes 1023:512), and a 512B copy of SMART Extended Log C0h (bytes 1535:1024). Data Area 2 holds latency-impacting statistics and event FIFOs. In OCP DSSD v2.8 (TELDF-69 & Feature C8h Telemetry Management), Data Areas 3 and 4 expand from proprietary vendor-unique blobs into optional Fully Human Readable (TVDFHR, bit 1) or Partially Human Readable (TVDPHR, bit 0) decodable regions controlled by Feature C8h (TDFHRSF/TDFHRSFV) and advertised in Log C4h (DCLP-15), extending beyond the 32 MiB DA1–DA3 cap when DA4S is enabled. Bytes 511:384 of the NVMe 512B header carry the Reason Identifier (TELRI-1..7: Error ID, File ID, Line Number, Valid Flags, VU Extension).',
@@ -943,6 +982,25 @@ export const entities: Entity[] = [
       { label: 'Fault Signal', value: 'DSSD-AEN-1 (C1h) or CSTS.CFS' },
       { label: 'Error History', value: 'Active ID + 4 Prior Error IDs' },
     ],
+    metrics: [
+      {
+        label: 'CRASH-5 Watchdog',
+        shortLabel: 'WDT < 2.0 s',
+        value: '< 2.0 s hang detection timeout',
+        category: 'reliability',
+        highlight: true,
+        benchmarkNote: 'Triggers DSSD-AEN-1 (Log C1h) or CSTS.CFS and saves Error ID + Telemetry Log 08h core dump',
+        sourceCitation: 'OCP DSSD v2.8 FINAL, Sec. 4.8.7 & Sec. 7.4 CRASH-5 (pp. 41-54, 223)',
+      },
+      {
+        label: 'SMART Read Cap',
+        shortLabel: 'Log ≤ 5 ms',
+        value: '≤ 5 ms max foreground I/O impact',
+        category: 'latency',
+        benchmarkNote: 'OCP SLOG-6/15 require bounded log-read overhead even during diagnostic polling',
+        sourceCitation: 'OCP DSSD v2.8 FINAL, Sec. 4.8.5 SLOG-6/15 (pp. 29-31)',
+      },
+    ],
     deepDetails:
       'Log Page C1h (512 bytes, Version 0004h, GUID 5A1983BA3DFD4DABAE3430FE2131D944h) orchestrates automatic host-driven recovery after firmware hang, watchdog expiry (<2 s per CRASH-5), or assert via two workflows: AEN-based (DSSD-AEN-1, LID C1h, AEI 01h, AET 111b) or CSTS.CFS-based. Upon fault, the device saves Error ID (bytes 11:4; 00000000_00000001h reserved for PLP flush failure/data loss), Device Recovery Actions 1 & 2, and Telemetry Log 08h debug data. The host waits Error Reset Wait Time (bytes 1:0, ms), executes resets in Error Reset Action (byte 2, preferred order: bit 0 NVMe Controller Reset -> bit 1 NVM Subsystem Reset -> bit 2 FLR -> bit 5 PCIe Hot Reset -> bit 3 PERST# -> bit 4 Main Power Cycle), then runs the Admin Command Recovery Test (EREC-FUNC-2: Identify CNS=1, Log 03h, FW Commit CA=011b, Short Self-Test, Log C1h) and I/O Command Recovery Test (EREC-FUNC-3: check SC=06h/SCT=00h). If Device Recovery Action 1 (byte 3) requests Format NVM/Vendor Cmd/Sanitize or indicates User Data Loss (bit 6 -> populate LBA Status Log 0Eh), the host applies Action 1 + Action 2 (byte 29) and finally reads Log C1h with RAE=0 to shift Error ID into the 4-entry Previous Error IDs history (bytes 63:32).',
     defaultStateVisual: {
@@ -1190,6 +1248,26 @@ export const entities: Entity[] = [
       { label: 'Form Factors', value: 'E1.S · E1.L · E3 · E2 · M.2 · U.3' },
       { label: 'Touch Limit', value: '<= 80°C Case Envelope' },
     ],
+    metrics: [
+      {
+        label: 'UBER & AFR',
+        shortLabel: 'AFR ≤ 0.35%',
+        value: 'UBER < 1e-18 · ≤ 0.35% AFR (50°C)',
+        category: 'reliability',
+        highlight: true,
+        benchmarkNote: 'MTBF 2.5M hr @ 0–50°C (REL-1) / 2.0M hr ≤ 0.44% AFR @ 55°C (REL-2); JESD218B 5-yr service life',
+        sourceCitation: 'OCP DSSD v2.8 FINAL, Sec. 7.1 UBER-1 & REL-1/2 (pp. 219-221)',
+      },
+      {
+        label: 'Idle Power',
+        shortLabel: 'Idle ≤ 5.0 W',
+        value: '≤ 5.0 W EU Lot-9 (OCP PWR-6)',
+        category: 'power',
+        highlight: true,
+        benchmarkNote: 'DSSD Power State Feature C7h caps active wattage; M.2 defaults ≤ 8.25 W / ≤ 80°C touch',
+        sourceCitation: 'OCP DSSD v2.8 FINAL, Sec. 7 & Sec. 10 (pp. 219-227, 232-239)',
+      },
+    ],
     deepDetails:
       'Governs physical reliability, endurance, power envelopes, and form-factor compliance across OCP DSSD Sections 7–10. Reliability targets mandate UBER < 1 sector per 10^18 bits read (tested to < 1 per 10^17 per JESD218B, UBER-1), MTBF 2.5M hours / AFR <= 0.35% at 0–50°C (REL-1) and 2.0M hours / AFR <= 0.44% at 0–55°C (REL-2) across a 5-year service life (with 7-year data disclosed), Time-to-Identify <= 1 s (TTR-1), Time-to-I/O-Ready <= 20 s (TTR-2), Normal Shutdown <= 10 s (TTR-5), metadata rebuild <= 120 s (TTR-12), continuous background data refresh (BKGND-1..3), and full-capacity wear leveling (WRL-1). Power envelopes follow European Lot 9 <= 5 W idle (PWR-6), DSSD Power State watt caps (Feature C7h), and form-factor rules for M.2 (8.25 W default max, 80°C touch), E1.S, E1.L, E3, SFF-8639 (U.2/U.3), and E2 (SFF-TA-1042, Gen5+ x4, air/liquid cold plate, 80°C touch).',
     defaultStateVisual: {
@@ -1276,6 +1354,26 @@ export const entities: Entity[] = [
       { label: 'Health Metric', value: 'SMART-19 True Energy Margin %' },
       { label: 'Failure Policy', value: '01b ROM · 10b WTM · 11b Norm' },
       { label: 'FUA Overhead', value: 'Zero Penalty (NV Write Cache)' },
+    ],
+    metrics: [
+      {
+        label: 'SMART-19 Cap Test',
+        shortLabel: 'Cap Test 15m',
+        value: 'Every 15 min (FID C6h = 000Fh)',
+        category: 'reliability',
+        highlight: true,
+        benchmarkNote: 'Power-on + periodic true energy margin discharge test with reserve energy retained mid-test (PLP-4/6/7)',
+        sourceCitation: 'OCP DSSD v2.8 FINAL, Sec. 4.15.13 & Sec. 7.8 PLP-4..7 (pp. 193-195, 225-226)',
+      },
+      {
+        label: 'Cap Margin',
+        shortLabel: 'Margin > 1%',
+        value: '> 1% min reliable (≥ 100% factory)',
+        category: 'power',
+        highlight: true,
+        benchmarkNote: 'Failure triggers volatile flush + SMART AEN + Feature C2h ROM/WTM fallback (PLP-9)',
+        sourceCitation: 'OCP DSSD v2.8 FINAL, Sec. 4.8.6 SMART-19 & Sec. 4.15.5 (pp. 35, 184-186)',
+      },
     ],
     deepDetails:
       'Enforces full Power Loss Protection for all acknowledged data and metadata (PLP-1) without impacting I/O latency (PLP-2) and while retaining enough reserve energy during self-test to survive an abrupt power loss (PLP-4). The controller executes a PLP circuitry health check at power-on prior to accepting writes and periodically at the interval configured by Feature C6h (PLP Health Check Interval, SPLPI-13 CDW11 bits 31:16, factory default 000Fh = 15 minutes per PLP-7/GPLPI-2). Rather than simple open/short checks, PLP-6 measures true capacitor holdup energy margin and updates Capacitor Health in Log C0h bytes 129:128 (SMART-19: >=100% factory, 1% minimum reliable). On confirmed PLP failure (with glitch safeguards per PLP-5), the device flushes volatile user data and metadata to NAND, sends a SMART/Health Status AEN (PLP-9), and transitions according to Feature C2h (EOL/PLP Failure Mode, SROWTM-13 CDW11 bits 31:30): 01b Read-Only Mode (ROM, factory default ROWTM-1), 10b Write-Through Mode (WTM on PLP failure, ROM at EOL), or 11b Normal Operation (ROM at EOL).',
@@ -1364,6 +1462,25 @@ export const entities: Entity[] = [
       { label: 'Hysteresis Exit', value: '< 75°C Composite' },
       { label: 'Thermal Cutoff', value: 'CCTEMP 85°C (0166h)' },
       { label: 'Sensor Poll', value: '+/- 1°C @ >= 1 Hz (4 Zones)' },
+    ],
+    metrics: [
+      {
+        label: 'Thermal Limits',
+        shortLabel: '77°C / 85°C',
+        value: '77°C WCTEMP throttle · 85°C CCTEMP cutoff',
+        category: 'power',
+        highlight: true,
+        benchmarkNote: 'Hysteresis exits below 75°C; 85°C executes data-preserving Thermal Shutdown without entering ROM',
+        sourceCitation: 'OCP DSSD v2.8 FINAL, Sec. 9.2-9.4 TTHROTTLE-5..13 & THRMS-1..3 (pp. 229-232)',
+      },
+      {
+        label: 'Sensor Accuracy',
+        shortLabel: '±1°C @ ≥1Hz',
+        value: '±1°C accuracy @ ≥ 1 Hz (4 zones)',
+        category: 'reliability',
+        benchmarkNote: 'Composite temp aggregates SoC, DRAM, NAND, and PMIC sensors (TRPT-2/5)',
+        sourceCitation: 'OCP DSSD v2.8 FINAL, Sec. 9.3 TRPT-1..5 (pp. 230-231)',
+      },
     ],
     deepDetails:
       'Monitors Composite Temperature (+/-1°C accuracy across SoC, DRAM, NAND, PMIC per TRPT-2..5) plus raw internal sensors (TRPT-1) at >=1 Hz (TTHROTTLE-1) with slew-rate immunity and glitch filtering (TTHROTTLE-4, 6). Identify Controller sets WCTEMP = 015Eh (77°C) and CCTEMP = 0166h (85°C) (TTHROTTLE-9, 10). Thermal throttling engages at 77°C composite (TTHROTTLE-5), sets SMART Log 02h Critical Warning bit 1, sends a SMART/Health Status AEN (TTHROTTLE-2), logs Warning Composite Temperature Time every minute (TTHROTTLE-11), and updates Log C0h byte 97 Current Throttling Status (01h–03h) and byte 96 event count (SMART-12) without ever entering Read-Only Mode (TTHROTTLE-13). Hysteresis exits throttling below 75°C (TTHROTTLE-7). If Composite Temperature reaches 85°C (THRMS-1), the device performs a data-preserving Thermal Shutdown (ceasing NVM I/O while keeping Admin/NVMe-MI/PCIe accessible if safe) and recovers only via main power cycle or PWRDIS toggle (THRMS-2, 3).',
@@ -1576,6 +1693,26 @@ export const entities: Entity[] = [
       { label: 'Hitless Commit', value: 'CA=011b · MTFA <= 1.0 s' },
       { label: 'Anti-Rollback', value: 'SVN Enforced (SC=13h Reject)' },
       { label: 'Audit Log', value: 'PEL 0Dh Event 02h + Log 03h' },
+    ],
+    metrics: [
+      {
+        label: 'FW Activate',
+        shortLabel: 'FW ≤ 1.0 s',
+        value: '≤ 1.0 s hitless (CA=011b MTFA)',
+        category: 'latency',
+        highlight: true,
+        benchmarkNote: 'OCP FWUP-3/7/11/30 require hitless activation without reset while preserving queues & Opal state',
+        sourceCitation: 'OCP DSSD v2.8 FINAL, Sec. 4.11 FWUP-3/7/11/30 (pp. 158-160)',
+      },
+      {
+        label: 'Slot Redundancy',
+        shortLabel: '2–7 FW Slots',
+        value: '2–7 R/W slots · multi-copy NVM',
+        category: 'reliability',
+        highlight: true,
+        benchmarkNote: 'Anti-rollback SVN (SMART-22) rejects downgrade with SC=13h; history audited in PEL 0Dh Event 02h',
+        sourceCitation: 'OCP DSSD v2.8 FINAL, Sec. 4.11 FWUP-6/8/9 (pp. 158-160)',
+      },
     ],
     deepDetails:
       'Implements dual-to-seven read/write firmware slots (FWUP-6, >=2 slots) with multi-copy physical NVM redundancy per slot (FWUP-9) and Firmware Image Download / Commit supporting Commit Actions CA=000b (download only), 001b (download & activate on reset), 010b (activate on reset), and 011b (hitless activate immediately without reset within MTFA <= 1 s per FWUP-3, 7, 11, 30). Preserves Opal locking, Features, Timestamp, I/O queues, NVMe-MI/MCTP, and PCIe link state across CA=011b, and enforces anti-rollback via Security Version Number (SMART-22, FWUP-8, status 13h Firmware Activation Prohibited). Firmware activation history—replacing obsolete Log C2h—is recorded in Persistent Event Log 0Dh Event Type 02h (Firmware Commit: Old/New FW Rev, Commit Action, Slot, SCT/SC) alongside Log 03h (AFI/FRS1..7) and Log C0h SMART-49..51 (Major.Minor.Release, Build UUID, Build Label). Factory Default (FDEF-1..6) initializes all slots to latest production FW. Boot requirements prohibit Option ROMs (BOOT-2), mandate UEFI 2.0+ EDKII compatibility (BOOT-1), and align with NVMe Base 2.4 Boot Partitions (Log 15h, Feature 85h write protection, BAR0 BPINFO/BPRSEL/BPMBL at offsets 40h/44h/48h).',

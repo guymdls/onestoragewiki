@@ -5,6 +5,12 @@ import {
   resolveStackBandKind,
   type IsoLayoutNode,
 } from '../../layout/elkIsoLayout';
+import {
+  METRIC_CATEGORY_COLORS,
+  formatCompactMetricChip,
+  type SpecAuthorityBadge,
+} from '../../lib/specBadges';
+import type { EntityMetricItem } from '../../schema/atlas';
 import type { CompareRole, StackPreviewState, StackVisualState } from './IsoBlock';
 import { IsoHardwareSculpture } from './IsoHardwareSculpture';
 import {
@@ -19,6 +25,7 @@ import {
   shadeHexColor,
   toIso,
   truncateText,
+  wrapLabel,
   type CadViewPresetKind,
 } from './isoMath';
 import {
@@ -41,6 +48,13 @@ export interface IsoZoneProps {
   /** Spec Lens & Directional I/O Trace overlays (driven 100% by specCatalog / traceHighlight). */
   specDotColors?: string[];
   showSpecDots?: boolean;
+  /** Source-of-Truth spec badges aggregated for this zone (`getZoneSpecBadges`). */
+  specBadges?: SpecAuthorityBadge[];
+  onClickSpecBadge?: (badge: SpecAuthorityBadge) => void;
+  /** Up to 2 headline KPI metrics displayed on calm folded domain pads. */
+  headlineMetrics?: EntityMetricItem[];
+  /** Toggle fold/expand in-place on the unified single-page schematic. */
+  onToggleExpand?: (zoneId: string) => void;
   lensBadgeNumber?: number | null;
   lensGlowColor?: string | null;
   traceDimmed?: boolean;
@@ -81,6 +95,10 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
   compareRole = null,
   specDotColors,
   showSpecDots = false,
+  specBadges = [],
+  onClickSpecBadge,
+  headlineMetrics = [],
+  onToggleExpand,
   lensBadgeNumber = null,
   lensGlowColor = null,
   traceDimmed = false,
@@ -133,8 +151,13 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
     Boolean(compareRole) ||
     Boolean(lensGlowColor) ||
     isTraceFocus;
+  const isUnifiedZone = Boolean(node.isUnifiedZone);
+  const isUnifiedFoldedPad = isUnifiedZone && Boolean(node.isFolded);
+  const isUnifiedExpandable = isUnifiedZone && Boolean(node.isExpandable) && node.depth === 1;
+  const isBlueprintBand = isUnifiedZone && node.sheetBand === 'model-spec';
   const pcb = resolvePcbSubstrateMaterial(entity, theme);
   const isGlassSubstrate =
+    isBlueprintBand ||
     (bandMat ? !bandMat.isSolidPcb : false) ||
     pcb.kind === 'virtual-glass' ||
     pcb.kind === 'software-glass';
@@ -317,36 +340,69 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
   const floorCardW = 14 + floorLabelW + floorCountW + floorZoomW + 6;
   const floorCardH = 26;
 
-  // Sleek Floating White `• LABEL` 3D Callout Pill (or `[BADGE] LABEL` for Top-Down Horizontal Tier Bands)
-  const topEdgeMid = isStackBand
-    ? toIso(rect.x + Math.min(rect.width * 0.2, 138), rect.y + 10, 0)
-    : toIso(rect.x + Math.min(rect.width * 0.24, 56), rect.y, 0);
-  const rawLabel = (entity.shortLabel || entity.name).toUpperCase();
-  const pillLabel = truncateText(rawLabel, isStackBand ? 20 : 18);
-  const countBadgeText = totalDescendantCount > 0 ? `+${totalDescendantCount}` : '';
+  // Sleek Floating White `• LABEL` 3D Callout Pill (or full Unified Zone Header with Band Tag + Spec Pills)
+  const topEdgeMid = isUnifiedZone
+    ? cadViewPreset === 'top-down'
+      ? toIso(rect.x + Math.min(rect.width * 0.5, 280), rect.y + 34, 0)
+      : toIso(
+          rect.x + Math.min(rect.width * 0.16, node.depth === 1 ? 56 : 44),
+          rect.y + (node.depth === 1 ? 14 : 10),
+          0,
+        )
+    : isStackBand
+      ? toIso(rect.x + Math.min(rect.width * 0.2, 138), rect.y + 10, 0)
+      : toIso(rect.x + Math.min(rect.width * 0.24, 56), rect.y, 0);
+  const rawLabel = isUnifiedZone
+    ? node.depth === 1
+      ? entity.name
+      : entity.shortLabel || entity.name
+    : (entity.shortLabel || entity.name).toUpperCase();
+  const pillLabel = isUnifiedZone
+    ? rawLabel
+    : truncateText(rawLabel, isStackBand ? 20 : 18);
+  const countBadgeText = !isUnifiedZone && totalDescendantCount > 0 ? `+${totalDescendantCount}` : '';
 
-  const pillFontPx = 10.0;
-  const maxPillScale = node.isOverviewZone ? 1.54 : isStackBand ? 1.44 : 1.26;
+  const pillFontPx = isUnifiedZone ? (node.depth === 1 ? 10.6 : 9.4) : 10.0;
+  const maxPillScale = isUnifiedZone ? 1.42 : node.isOverviewZone ? 1.45 : isStackBand ? 1.44 : 1.26;
   const pillFactor = lodLabelFactor(
     zoomScale,
     pillFontPx,
     maxPillScale,
-    node.isOverviewZone ? 10.4 : isStackBand ? 10.2 : 9.4,
+    isUnifiedZone ? (node.depth === 1 ? 10.8 : 9.6) : node.isOverviewZone ? 10.4 : isStackBand ? 10.2 : 9.4,
   );
   const pillLiftY =
-    (node.isOverviewZone ? 14 : isStackBand ? 8 : 9) * pillFactor +
-    (pillFactor > 1.35 ? 8 * (pillFactor - 1.35) : 0) +
-    subZoneExplodeLift;
+    isUnifiedZone && cadViewPreset === 'top-down'
+      ? 0
+      : (isUnifiedZone ? (node.depth === 1 ? 26 : 14) : node.isOverviewZone ? 14 : isStackBand ? 8 : 9) *
+          pillFactor +
+        (pillFactor > 1.35 ? 6 * (pillFactor - 1.35) : 0) +
+        subZoneExplodeLift;
 
-  const bandBadgeText = bandMat ? bandMat.badge : '';
-  const bandBadgeW = bandBadgeText ? Math.max(30, Math.ceil(bandBadgeText.length * 5.6) + 12) : 0;
-  const pillLeadX = bandBadgeText ? 7 + bandBadgeW + 6 : 18.5;
-  const labelWidth = Math.min(192, Math.max(52, Math.ceil(pillLabel.length * 6.35) + 12));
+  const unifiedBandTagText = isUnifiedZone ? (node.bandTag ?? '') : '';
+  const bandBadgeText = isUnifiedZone ? unifiedBandTagText : bandMat ? bandMat.badge : '';
+  const bandBadgeW = bandBadgeText
+    ? Math.max(30, Math.ceil(bandBadgeText.length * 5.3) + 12)
+    : 0;
+  const pillLeadX = bandBadgeText ? 7 + bandBadgeW + 7 : 18.5;
+  const labelWidth = isUnifiedZone
+    ? Math.max(64, Math.ceil(pillLabel.length * (node.depth === 1 ? 6.45 : 5.85)) + 10)
+    : Math.min(192, Math.max(52, Math.ceil(pillLabel.length * 6.35) + 12));
   const countWidth = countBadgeText
     ? Math.max(23, Math.ceil(countBadgeText.length * 5.8) + 8)
     : 0;
-  const zoomBtnWidth = totalDescendantCount > 0 ? 18 : 0;
+  const zoomBtnWidth = !isUnifiedZone && totalDescendantCount > 0 ? 18 : 0;
   const ioFlagWidth = isFocused ? 54 : 0;
+  const visibleZoneSpecBadges =
+    isUnifiedZone && node.depth === 1 ? specBadges.slice(0, 2) : [];
+  const zoneSpecBadgeLayouts = visibleZoneSpecBadges.map((b) => ({
+    badge: b,
+    width: Math.max(36, Math.ceil(b.shortTag.length * 5.2) + 12),
+  }));
+  const zoneSpecBadgesTotalW =
+    zoneSpecBadgeLayouts.length > 0
+      ? zoneSpecBadgeLayouts.reduce((s, item) => s + item.width + 4, 4)
+      : 0;
+  const foldBtnWidth = isUnifiedExpandable && !isUnifiedFoldedPad ? 52 : 0;
   const visibleSpecDots = showSpecDots ? (specDotColors ?? []).slice(0, 4) : [];
   const specDotsWidth = visibleSpecDots.length > 0 ? visibleSpecDots.length * 8.0 + 4 : 0;
   const totalPillWidth =
@@ -354,10 +410,12 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
     labelWidth +
     countWidth +
     zoomBtnWidth +
+    zoneSpecBadgesTotalW +
+    (foldBtnWidth > 0 ? foldBtnWidth + 5 : 0) +
     (ioFlagWidth > 0 ? ioFlagWidth + 5 : 0) +
     specDotsWidth +
-    6;
-  const pillHeight = isStackBand ? 22 : 20.5;
+    8;
+  const pillHeight = isUnifiedZone ? (node.depth === 1 ? 24 : 20) : isStackBand ? 22 : 20.5;
 
   const isStackBypassed = stackState === 'bypassed';
   const isPreviewAdd = stackPreviewState === 'add';
@@ -429,7 +487,9 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
       }}
       onDoubleClick={(e) => {
         e.stopPropagation();
-        if (totalDescendantCount > 0) {
+        if (isUnifiedExpandable && onToggleExpand) {
+          onToggleExpand(entity.id);
+        } else if (totalDescendantCount > 0) {
           onDrillDown(entity.id);
         }
       }}
@@ -702,7 +762,7 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
             />
           )}
 
-          {!hasVisibleChildren && (
+          {!hasVisibleChildren && !isUnifiedFoldedPad && (
             <g transform={`translate(${centerIso.x}, ${centerIso.y})`} pointerEvents="none">
               {showCollapsedChrome && (
                 <>
@@ -809,8 +869,302 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
         />
       )}
 
-      {/* Architectural Left-Wing Floor Header Card (Stacked Floors) OR Floating Top-Edge Zone Callout Pill */}
-      {showPill && isStackedFloor && westDeckEdgeIso && bandMat ? (
+      {/* Calm Folded Architectural Domain Pad Card (Unified Fold-by-Default Overview) */}
+      {showPill && isUnifiedFoldedPad ? (() => {
+        const compactBandTag =
+          entity.layerKind === 'physical-interconnect'
+            ? 'INTERCONNECT'
+            : entity.layerKind === 'physical-chassis'
+              ? 'PHYSICAL'
+              : entity.layerKind === 'protocol-plane'
+                ? 'PROTOCOL'
+                : entity.layerKind === 'logical-plane'
+                  ? 'LOGICAL'
+                  : entity.layerKind === 'compliance-plane'
+                    ? /security|oob|mgmt|crypto/i.test(`${entity.category} ${entity.name}`)
+                      ? 'OOB / SEC'
+                      : 'SPEC'
+                    : 'MODEL';
+        const titleLines = wrapLabel(entity.name, 28, 2);
+        const primarySpec = specBadges[0] ?? null;
+        const kpiItems = headlineMetrics.slice(0, 2).map((metric) => ({
+          metric,
+          label: formatCompactMetricChip(metric),
+          color: METRIC_CATEGORY_COLORS[metric.category] ?? baseColor,
+        }));
+
+        const bandTagW = Math.max(46, Math.ceil(compactBandTag.length * 5.3) + 12);
+        const expandPillW = 64;
+        const maxTitlePx = Math.max(...titleLines.map((l) => Math.ceil(l.length * 6.5) + 4), 130);
+        const primarySpecW = primarySpec
+          ? Math.max(44, Math.ceil(primarySpec.shortTag.length * 5.2) + 14)
+          : 0;
+        const kpiLayouts = kpiItems.map((k) => ({
+          ...k,
+          w: Math.max(48, Math.ceil(k.label.length * 4.9) + 16),
+        }));
+        const metaRowW =
+          (primarySpecW > 0 ? primarySpecW + 5 : 0) +
+          kpiLayouts.reduce((s, k) => s + k.w + 4, 0);
+        const cardW = Math.max(216, Math.min(286, Math.max(bandTagW + expandPillW + 24, maxTitlePx + 24, metaRowW + 20)));
+        const titleBlockH = titleLines.length * 14.5;
+        const hasMetaRow = primarySpec !== null || kpiLayouts.length > 0;
+        const cardH = 30 + titleBlockH + (hasMetaRow ? 24 : 8);
+        const cardFactor = lodLabelFactor(zoomScale, 10.6, 1.36, 10.2);
+
+        return (
+          <g
+            data-iso-ui="folded-domain-card"
+            data-folded-zone-id={entity.id}
+            transform={`${getCadCounterTransform(centerIso.x, centerIso.y - 6, cadViewPreset)} scale(${cardFactor.toFixed(3)}) translate(${(-cardW * 0.5).toFixed(1)}, ${(-cardH * 0.5).toFixed(1)})`}
+            style={{ opacity: pillOpacity, transition: 'opacity 220ms ease' }}
+          >
+            {lensBadgeNumber != null && lensGlowColor && (
+              <g transform="translate(-22, 6)" pointerEvents="none">
+                <rect
+                  x={0}
+                  y={0}
+                  width={18}
+                  height={18}
+                  rx={4.5}
+                  fill={lensGlowColor}
+                  stroke="#FFFFFF"
+                  strokeWidth={1.3}
+                />
+                <text
+                  x={9}
+                  y={12.6}
+                  textAnchor="middle"
+                  fill="#FFFFFF"
+                  fontSize={10.2}
+                  fontWeight={800}
+                  fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                >
+                  {lensBadgeNumber}
+                </text>
+              </g>
+            )}
+
+            <rect
+              x={0}
+              y={0}
+              width={cardW}
+              height={cardH}
+              rx={11}
+              fill={isDark ? 'rgba(15, 23, 42, 0.96)' : 'rgba(255, 255, 255, 0.98)'}
+              stroke={
+                lensGlowColor
+                  ? lensGlowColor
+                  : isFocused
+                    ? '#FBBF24'
+                    : isSelected || isHovered
+                      ? baseColor
+                      : isBlueprintBand
+                        ? hexToRgba(baseColor, isDark ? 0.55 : 0.45)
+                        : isDark
+                          ? '#334155'
+                          : '#CBD5E1'
+              }
+              strokeWidth={lensGlowColor || isFocused || isSelected || isHovered ? 2.0 : 1.25}
+              strokeDasharray={isBlueprintBand && !isSelected && !isHovered ? '5 3' : undefined}
+              style={{
+                filter: isDark
+                  ? 'drop-shadow(0 6px 16px rgba(2, 6, 23, 0.6))'
+                  : 'drop-shadow(0 5px 14px rgba(15, 23, 42, 0.14))',
+              }}
+            />
+
+            {/* Top colored accent bar */}
+            <rect
+              x={10}
+              y={0}
+              width={cardW - 20}
+              height={3}
+              rx={1.5}
+              fill={lensGlowColor ?? baseColor}
+              opacity={0.9}
+            />
+
+            {/* Header Row: Band Tag + Clean Expand ▾ button */}
+            <g transform="translate(10, 9)">
+              <rect
+                x={0}
+                y={0}
+                width={bandTagW}
+                height={15}
+                rx={7.5}
+                fill={
+                  isBlueprintBand
+                    ? isDark
+                      ? 'rgba(56, 189, 248, 0.2)'
+                      : '#E0F2FE'
+                    : isDark
+                      ? 'rgba(16, 185, 129, 0.22)'
+                      : '#ECFDF5'
+                }
+                stroke={hexToRgba(baseColor, isDark ? 0.52 : 0.4)}
+                strokeWidth={0.75}
+              />
+              <text
+                x={bandTagW * 0.5}
+                y={10.4}
+                textAnchor="middle"
+                fill={
+                  isBlueprintBand
+                    ? isDark
+                      ? '#7DD3FC'
+                      : '#0369A1'
+                    : isDark
+                      ? '#6EE7B7'
+                      : '#047857'
+                }
+                fontSize={7.2}
+                fontWeight={800}
+                letterSpacing="0.05em"
+                fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+              >
+                {compactBandTag}
+              </text>
+
+              {isUnifiedExpandable && onToggleExpand && (
+                <g
+                  data-zone-expand-btn={entity.id}
+                  transform={`translate(${(cardW - 20 - expandPillW).toFixed(1)}, -0.5)`}
+                  style={{ cursor: 'pointer' }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleExpand(entity.id);
+                  }}
+                >
+                  <title>{`Expand ${entity.name} in-place`}</title>
+                  <rect
+                    x={0}
+                    y={0}
+                    width={expandPillW}
+                    height={16.5}
+                    rx={8.25}
+                    fill={hexToRgba('#0284C7', isDark ? 0.28 : 0.12)}
+                    stroke={hexToRgba('#0284C7', isDark ? 0.65 : 0.45)}
+                    strokeWidth={0.85}
+                  />
+                  <text
+                    x={expandPillW * 0.5}
+                    y={11.2}
+                    textAnchor="middle"
+                    fill={isDark ? '#7DD3FC' : '#0369A1'}
+                    fontSize={8.0}
+                    fontWeight={800}
+                    fontFamily="var(--font-sans, Inter, system-ui, sans-serif)"
+                  >
+                    Expand ▾
+                  </text>
+                </g>
+              )}
+            </g>
+
+            {/* Full Untruncated Domain Title (1-2 clean lines) */}
+            <g transform="translate(11, 38)">
+              {titleLines.map((line, lineIdx) => (
+                <text
+                  key={lineIdx}
+                  x={0}
+                  y={lineIdx * 14.5}
+                  fill={isDark ? '#F8FAFC' : '#0F172A'}
+                  fontSize={11.0}
+                  fontWeight={750}
+                  fontFamily="var(--font-display, 'Space Grotesk', system-ui, sans-serif)"
+                >
+                  {line}
+                </text>
+              ))}
+            </g>
+
+            {/* Bottom Row: 1 Primary Source-of-Truth Spec Pill + 1-2 Headline KPI Chips */}
+            {hasMetaRow && (() => {
+              let mx = 10;
+              const my = 30 + titleBlockH + 2;
+              return (
+                <g transform={`translate(0, ${my.toFixed(1)})`}>
+                  {primarySpec && (() => {
+                    const sx = mx;
+                    mx += primarySpecW + 5;
+                    return (
+                      <g
+                        data-zone-spec-badge={primarySpec.shortTag}
+                        transform={`translate(${sx.toFixed(1)}, 0)`}
+                        style={{ cursor: onClickSpecBadge ? 'pointer' : 'default' }}
+                        onClick={(e) => {
+                          if (!onClickSpecBadge) return;
+                          e.stopPropagation();
+                          onClickSpecBadge(primarySpec);
+                        }}
+                      >
+                        <title>{`${primarySpec.specName}${primarySpec.sectionRef ? ` · ${primarySpec.sectionRef}` : ''} — click to highlight governed blocks`}</title>
+                        <rect
+                          x={0}
+                          y={0}
+                          width={primarySpecW}
+                          height={15}
+                          rx={7.5}
+                          fill={hexToRgba(primarySpec.color, isDark ? 0.26 : 0.12)}
+                          stroke={hexToRgba(primarySpec.color, isDark ? 0.62 : 0.44)}
+                          strokeWidth={0.8}
+                        />
+                        <text
+                          x={primarySpecW * 0.5}
+                          y={10.3}
+                          textAnchor="middle"
+                          fill={isDark ? '#F8FAFC' : primarySpec.color}
+                          fontSize={7.5}
+                          fontWeight={800}
+                          fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                        >
+                          {primarySpec.shortTag}
+                        </text>
+                      </g>
+                    );
+                  })()}
+                  {kpiLayouts.map((kpi) => {
+                    if (mx + kpi.w > cardW - 6) return null;
+                    const kx = mx;
+                    mx += kpi.w + 4;
+                    return (
+                      <g
+                        key={`${kpi.metric.label}-${kpi.label}`}
+                        data-zone-kpi-chip={kpi.label}
+                        transform={`translate(${kx.toFixed(1)}, 0)`}
+                        pointerEvents="none"
+                      >
+                        <rect
+                          x={0}
+                          y={0}
+                          width={kpi.w}
+                          height={15}
+                          rx={4.5}
+                          fill={isDark ? 'rgba(30, 41, 59, 0.92)' : '#F8FAFC'}
+                          stroke={hexToRgba(kpi.color, isDark ? 0.5 : 0.36)}
+                          strokeWidth={0.75}
+                        />
+                        <circle cx={5.5} cy={7.5} r={2.2} fill={kpi.color} />
+                        <text
+                          x={10}
+                          y={10.4}
+                          fill={isDark ? '#E2E8F0' : '#0F172A'}
+                          fontSize={7.3}
+                          fontWeight={700}
+                          fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                        >
+                          {kpi.label}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </g>
+              );
+            })()}
+          </g>
+        );
+      })() : showPill && isStackedFloor && westDeckEdgeIso && bandMat ? (
         <g
           data-iso-ui="stack-floor-header"
           style={{
@@ -944,7 +1298,7 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
                 </text>
               </g>
             )}
-            {totalDescendantCount > 0 && (
+            {!isUnifiedZone && totalDescendantCount > 0 && (
               <g
                 transform={`translate(${floorCardW - 18}, ${(floorCardH * 0.5 - 6).toFixed(1)})`}
                 onClick={(e) => {
@@ -1113,29 +1467,49 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
             }}
           />
 
-          {bandMat ? (
-            <g transform={`translate(5.5, ${(pillHeight * 0.5 - 7).toFixed(1)})`}>
+          {bandBadgeText ? (
+            <g transform={`translate(5.5, ${(pillHeight * 0.5 - 7.5).toFixed(1)})`}>
               <rect
                 x={0}
                 y={0}
                 width={bandBadgeW}
-                height={14}
-                rx={7}
-                fill={bandMat.badgeBg}
-                stroke={hexToRgba(bandMat.accent, isDark ? 0.55 : 0.45)}
-                strokeWidth={0.7}
+                height={15}
+                rx={7.5}
+                fill={
+                  bandMat
+                    ? bandMat.badgeBg
+                    : isBlueprintBand
+                      ? isDark
+                        ? 'rgba(56, 189, 248, 0.2)'
+                        : '#E0F2FE'
+                      : isDark
+                        ? 'rgba(16, 185, 129, 0.22)'
+                        : '#ECFDF5'
+                }
+                stroke={hexToRgba(bandMat ? bandMat.accent : baseColor, isDark ? 0.55 : 0.45)}
+                strokeWidth={0.75}
               />
               <text
                 x={bandBadgeW * 0.5}
-                y={9.8}
+                y={10.4}
                 textAnchor="middle"
-                fill={bandMat.badgeText}
-                fontSize={7.8}
+                fill={
+                  bandMat
+                    ? bandMat.badgeText
+                    : isBlueprintBand
+                      ? isDark
+                        ? '#7DD3FC'
+                        : '#0369A1'
+                      : isDark
+                        ? '#6EE7B7'
+                        : '#047857'
+                }
+                fontSize={7.4}
                 fontWeight={800}
                 letterSpacing="0.04em"
                 fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
               >
-                {bandMat.badge}
+                {bandBadgeText}
               </text>
             </g>
           ) : (
@@ -1144,7 +1518,7 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
 
           <text
             x={pillLeadX}
-            y={pillHeight * 0.5 + 3.4}
+            y={pillHeight * 0.5 + 3.6}
             fill={
               isTraceFocus && !lensGlowColor
                 ? isDark
@@ -1156,11 +1530,64 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
             }
             fontSize={pillFontPx}
             fontWeight={700}
-            letterSpacing="0.03em"
-            fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+            letterSpacing={isUnifiedZone ? '0.01em' : '0.03em'}
+            fontFamily={
+              isUnifiedZone
+                ? "var(--font-display, 'Space Grotesk', system-ui, sans-serif)"
+                : "var(--font-mono, 'JetBrains Mono', monospace)"
+            }
           >
             {pillLabel}
           </text>
+
+          {/* Clickable Source-of-Truth Spec Pills on Unified Zone Headers */}
+          {zoneSpecBadgeLayouts.length > 0 && (() => {
+            let specOffsetX = pillLeadX + labelWidth + countWidth + zoomBtnWidth + 4;
+            return (
+              <g data-iso-ui="zone-spec-badges">
+                {zoneSpecBadgeLayouts.map(({ badge, width }) => {
+                  const xPos = specOffsetX;
+                  specOffsetX += width + 4;
+                  return (
+                    <g
+                      key={badge.shortTag}
+                      data-zone-spec-badge={badge.shortTag}
+                      transform={`translate(${xPos.toFixed(1)}, ${(pillHeight * 0.5 - 7.5).toFixed(1)})`}
+                      style={{ cursor: onClickSpecBadge ? 'pointer' : 'default' }}
+                      onClick={(e) => {
+                        if (!onClickSpecBadge) return;
+                        e.stopPropagation();
+                        onClickSpecBadge(badge);
+                      }}
+                    >
+                      <title>{`${badge.specName}${badge.sectionRef ? ` · ${badge.sectionRef}` : ''} — click to highlight governed blocks`}</title>
+                      <rect
+                        x={0}
+                        y={0}
+                        width={width}
+                        height={15}
+                        rx={7.5}
+                        fill={hexToRgba(badge.color, isDark ? 0.26 : 0.12)}
+                        stroke={hexToRgba(badge.color, isDark ? 0.65 : 0.45)}
+                        strokeWidth={0.85}
+                      />
+                      <text
+                        x={width * 0.5}
+                        y={10.4}
+                        textAnchor="middle"
+                        fill={isDark ? '#F8FAFC' : badge.color}
+                        fontSize={7.6}
+                        fontWeight={800}
+                        fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                      >
+                        {badge.shortTag}
+                      </text>
+                    </g>
+                  );
+                })}
+              </g>
+            );
+          })()}
 
           {countBadgeText && (
             <g transform={`translate(${pillLeadX + labelWidth - 4.5}, ${(pillHeight * 0.5 - 7.4).toFixed(1)})`}>
@@ -1187,7 +1614,7 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
             </g>
           )}
 
-          {totalDescendantCount > 0 && (
+          {!isUnifiedZone && totalDescendantCount > 0 && (
             <g
               transform={`translate(${pillLeadX + labelWidth - 4.5 + countWidth + 3}, ${(pillHeight * 0.5 - 8).toFixed(1)})`}
               onClick={(e) => {
@@ -1213,9 +1640,45 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
             </g>
           )}
 
+          {/* Clean Fold ▴ button on expanded Unified Zone header */}
+          {isUnifiedExpandable && !isUnifiedFoldedPad && onToggleExpand && (
+            <g
+              data-zone-fold-btn={entity.id}
+              transform={`translate(${(pillLeadX + labelWidth + countWidth + zoomBtnWidth + zoneSpecBadgesTotalW + 4).toFixed(1)}, ${(pillHeight * 0.5 - 7.5).toFixed(1)})`}
+              style={{ cursor: 'pointer' }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleExpand(entity.id);
+              }}
+            >
+              <title>{`Fold ${entity.name} back to calm overview`}</title>
+              <rect
+                x={0}
+                y={0}
+                width={foldBtnWidth}
+                height={15}
+                rx={7.5}
+                fill={hexToRgba('#0284C7', isDark ? 0.28 : 0.12)}
+                stroke={hexToRgba('#0284C7', isDark ? 0.65 : 0.45)}
+                strokeWidth={0.85}
+              />
+              <text
+                x={foldBtnWidth * 0.5}
+                y={10.4}
+                textAnchor="middle"
+                fill={isDark ? '#7DD3FC' : '#0369A1'}
+                fontSize={7.8}
+                fontWeight={800}
+                fontFamily="var(--font-sans, Inter, system-ui, sans-serif)"
+              >
+                Fold ▴
+              </text>
+            </g>
+          )}
+
           {isFocused && (
             <g
-              transform={`translate(${pillLeadX + labelWidth - 4.5 + countWidth + zoomBtnWidth + 5}, ${(pillHeight * 0.5 - 7.9).toFixed(1)})`}
+              transform={`translate(${pillLeadX + labelWidth - 4.5 + countWidth + zoomBtnWidth + zoneSpecBadgesTotalW + (foldBtnWidth > 0 ? foldBtnWidth + 5 : 0) + 5}, ${(pillHeight * 0.5 - 7.9).toFixed(1)})`}
               pointerEvents="none"
             >
               <rect
@@ -1246,7 +1709,7 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
           {visibleSpecDots.length > 0 && (
             <g
               data-iso-ui="spec-dots"
-              transform={`translate(${pillLeadX + labelWidth - 4.5 + countWidth + zoomBtnWidth + (ioFlagWidth > 0 ? ioFlagWidth + 5 : 0) + 4}, ${(pillHeight * 0.5).toFixed(1)})`}
+              transform={`translate(${pillLeadX + labelWidth - 4.5 + countWidth + zoomBtnWidth + zoneSpecBadgesTotalW + (foldBtnWidth > 0 ? foldBtnWidth + 5 : 0) + (ioFlagWidth > 0 ? ioFlagWidth + 5 : 0) + 4}, ${(pillHeight * 0.5).toFixed(1)})`}
               pointerEvents="none"
             >
               {visibleSpecDots.map((dotColor, dIdx) => (

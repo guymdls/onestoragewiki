@@ -677,7 +677,7 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
   const palette = CANVAS_PALETTE[theme];
   const isDark = theme === 'dark';
   const medium = activeBusOverride ? resolveBusMedium(activeBusOverride) : (edge.medium ?? resolveBusMedium(bus));
-  const wireFamily = resolveWireStyleFamily(
+  const rawWireFamily = resolveWireStyleFamily(
     {
       plane: bus.plane ?? dominantPlane,
       medium,
@@ -687,6 +687,30 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
     },
     theme,
   );
+  // Apply crisp untangled unified schematic channel grammar (`data`, `control`, `oob-security`, `spec-governance`)
+  const channelKind = edge.channelKind;
+  const wireFamily: WireStyleFamily =
+    channelKind === 'control'
+      ? {
+          ...rawWireFamily,
+          color: isDark ? '#22D3EE' : '#0891B2',
+          dashArray: '8 4',
+          pattern: 'short-dash',
+        }
+      : channelKind === 'oob-security'
+        ? {
+            ...rawWireFamily,
+            dashArray: '3 3',
+            pattern: 'dotted-chain',
+          }
+        : channelKind === 'spec-governance'
+          ? {
+              ...rawWireFamily,
+              color: isDark ? '#A78BFA' : '#7C3AED',
+              dashArray: '5 4',
+              pattern: 'short-dash',
+            }
+          : rawWireFamily;
   const pkt = resolveCadPacketColor(dominantPlane, medium);
   const strokeColor = compareRole
     ? COMPARE_THEME[compareRole]
@@ -740,7 +764,7 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
     screenComp * (flowLinkRole === 'active' ? 1.32 : isTraceLit ? 1.24 : isAggregated ? 1.1 : 1),
   );
 
-  // Orient directional I/O trace arrows & flow step hop arrows accurately
+  // Orient directional I/O trace arrows, primary Band A spine arrows & flow step hop arrows accurately
   const traceFlowForward =
     traceDirection === 'in'
       ? traceFocusEnd === 'target'
@@ -748,16 +772,17 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
         ? traceFocusEnd !== 'target'
         : true;
 
+  const isPrimaryDataSpine = Boolean(edge.isPrimarySpine || edge.isNandFlashBus);
   const showEndArrow = isTraceLit
     ? traceDirection === 'bi' || (traceDirection !== null && traceFlowForward)
     : flowLinkRole === 'active' || isFlowPrevGhost || isFlowNextPreview
       ? flowDirectionForward !== false
-      : isHighlighted;
+      : isHighlighted || isPrimaryDataSpine;
   const showStartArrow = isTraceLit
     ? traceDirection === 'bi' || (traceDirection !== null && !traceFlowForward)
     : flowLinkRole === 'active' || isFlowPrevGhost || isFlowNextPreview
       ? flowDirectionForward === false
-      : isHighlighted && edge.bidirectional;
+      : (isHighlighted || isPrimaryDataSpine) && edge.bidirectional;
 
   const endArrow = showEndArrow ? arrowTransformAt(effectivePointsIso, true, arrowScale) : null;
   const startArrow = showStartArrow ? arrowTransformAt(effectivePointsIso, false, arrowScale) : null;
@@ -768,15 +793,15 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
   const showLabel = renderPart === 'both' || renderPart === 'label';
 
   // Declutter resting link callouts:
-  // - Cross-plane holographic links stay quiet at rest (pill shows on hover/selection/active flow)
-  // - At rest, only major L1 inter-board highways show concise labels; drilled boards hide resting text
-  //   pills (showing only a tiny quiet count dot on large aggregated bundles) so blocks stay uncluttered!
+  // - 0 resting labels on internal wires; ONLY primary inter-assembly spine highways show concise resting badges
+  // - Hovering, selecting, or activating a flow step always reveals the exact interconnect badge!
   const traceLen = polylineLength(effectivePointsIso);
-  const isMajorMacroHighway =
-    isMacroLevel &&
-    !isCrossPlane &&
-    traceLen >= 72 &&
-    (count >= 2 || dominantPlane === 'in-band-data');
+  const isMajorSpineHighway =
+    isPrimaryDataSpine ||
+    (isMacroLevel &&
+      !isCrossPlane &&
+      traceLen >= 72 &&
+      (count >= 2 || dominantPlane === 'in-band-data'));
 
   const showText =
     isStackBypassed || isFlowHairline || isFlowPrevGhost || isFlowNextPreview
@@ -790,22 +815,9 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
             : showCalloutLabels &&
               zoomScale >= LOD_EDGE_LABEL_MIN_SCALE &&
               !edge.labelHiddenByCollision &&
-              isMajorMacroHighway;
+              isMajorSpineHighway;
 
-  const showQuietBundleDot =
-    !showText &&
-    !hasStackPreview &&
-    !isStackBypassed &&
-    !isFlowHairline &&
-    !isFlowPrevGhost &&
-    !isFlowNextPreview &&
-    !traceDimmed &&
-    !isDimmed &&
-    !isCrossPlane &&
-    isAggregated &&
-    showCalloutLabels &&
-    traceLen >= 84 &&
-    zoomScale >= 0.74;
+  const showQuietBundleDot = false;
 
   const compactTrunkTag =
     wireFamily.id === 'control-ipc'
@@ -864,13 +876,32 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
     }
   };
 
-  const defaultCalmOpacity = isMajorMacroHighway
-    ? isDark
-      ? 0.5
-      : 0.42
-    : isDark
-      ? 0.44
-      : 0.37;
+  const defaultCalmOpacity =
+    channelKind === 'data'
+      ? isPrimaryDataSpine
+        ? isDark
+          ? 0.94
+          : 0.9
+        : isDark
+          ? 0.3
+          : 0.24
+      : channelKind === 'control'
+        ? edge.labelHiddenByCollision
+          ? isDark
+            ? 0.36
+            : 0.32
+          : 0.38
+        : channelKind === 'oob-security'
+          ? 0.22
+          : channelKind === 'spec-governance'
+            ? 0.56
+            : isMajorSpineHighway
+              ? isDark
+                ? 0.5
+                : 0.42
+              : isDark
+                ? 0.44
+                : 0.37;
 
   const groupOpacity = isPreviewAdd
     ? 1
@@ -939,6 +970,9 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
       data-edge-count={count}
       data-edge-medium={medium}
       data-wire-family={wireFamily.id}
+      data-channel-kind={channelKind ?? undefined}
+      data-primary-spine={isPrimaryDataSpine ? 'true' : undefined}
+      data-nand-flash-bus={edge.isNandFlashBus ? 'true' : undefined}
       data-tier-trunk={isTierTrunk ? 'true' : undefined}
       data-cross-plane-link={isCrossPlane ? 'true' : undefined}
       data-edge-active={isActive ? 'true' : undefined}

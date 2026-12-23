@@ -94,14 +94,18 @@ export function App() {
   const expandedPipelineStageIds = useAtlasStore(
     (s) => s.expandedPipelineStageIds,
   );
+  const expandedIsoZoneIds = useAtlasStore((s) => s.expandedIsoZoneIds);
 
   const explodeFactor = useAtlasStore((s) => s.explodeFactor);
   const showSpecLayers = useAtlasStore((s) => s.showSpecLayers);
+  const showSpecGovernanceLinks = useAtlasStore((s) => s.showSpecGovernanceLinks);
   const showHeatsink = useAtlasStore((s) => s.showHeatsink);
   const xrayMode = useAtlasStore((s) => s.xrayMode);
   const showCalloutLabels = useAtlasStore((s) => s.showCalloutLabels);
   const livePacketsActive = useAtlasStore((s) => s.livePacketsActive);
   const cadViewPreset = useAtlasStore((s) => s.cadViewPreset);
+  const cameraFocusRegionId = useAtlasStore((s) => s.cameraFocusRegionId);
+  const cameraFocusNonce = useAtlasStore((s) => s.cameraFocusNonce);
 
   const activeSpecLensId = useAtlasStore((s) => s.activeSpecLensId);
   const hoverSpecLensId = useAtlasStore((s) => s.hoverSpecLensId);
@@ -148,6 +152,9 @@ export function App() {
   const collapseAllPipelineStages = useAtlasStore(
     (s) => s.collapseAllPipelineStages,
   );
+  const toggleIsoZone = useAtlasStore((s) => s.toggleIsoZone);
+  const expandAllIsoZones = useAtlasStore((s) => s.expandAllIsoZones);
+  const collapseAllIsoZones = useAtlasStore((s) => s.collapseAllIsoZones);
   const openStageInIso = useAtlasStore((s) => s.openStageInIso);
 
   const selectFlow = useAtlasStore((s) => s.selectFlow);
@@ -178,11 +185,18 @@ export function App() {
   const setExplodeFactor = useAtlasStore((s) => s.setExplodeFactor);
   const toggleExplode = useAtlasStore((s) => s.toggleExplode);
   const setShowSpecLayers = useAtlasStore((s) => s.setShowSpecLayers);
+  const setShowSpecGovernanceLinks = useAtlasStore(
+    (s) => s.setShowSpecGovernanceLinks,
+  );
+  const toggleSpecGovernanceLinks = useAtlasStore(
+    (s) => s.toggleSpecGovernanceLinks,
+  );
   const setShowHeatsink = useAtlasStore((s) => s.setShowHeatsink);
   const setXrayMode = useAtlasStore((s) => s.setXrayMode);
   const setShowCalloutLabels = useAtlasStore((s) => s.setShowCalloutLabels);
   const setLivePacketsActive = useAtlasStore((s) => s.setLivePacketsActive);
   const setCadViewPreset = useAtlasStore((s) => s.setCadViewPreset);
+  const focusCameraOnRegion = useAtlasStore((s) => s.focusCameraOnRegion);
   const resetCadView = useAtlasStore((s) => s.resetCadView);
 
   const setActiveSpecLensId = useAtlasStore((s) => s.setActiveSpecLensId);
@@ -288,7 +302,7 @@ export function App() {
   const handleToggleSpecBar = useCallback(() => {
     const state = useAtlasStore.getState();
     if (state.viewMode === 'micro') {
-      state.setViewMode('pipeline');
+      state.setViewMode('iso');
       state.setShowSpecBar(true);
     } else {
       state.toggleSpecBar();
@@ -374,9 +388,9 @@ export function App() {
         state.openStageInIso(entityId);
         return;
       }
-      setZoomEntityId(entityId);
+      focusCameraOnRegion(entityId);
     },
-    [setZoomEntityId],
+    [focusCameraOnRegion],
   );
 
   const activeFlow = useMemo(
@@ -518,7 +532,11 @@ export function App() {
           state.selectBus(null);
           return;
         }
-        if (state.zoomEntityId !== null || state.layoutMode !== 'auto') {
+        if (state.cameraFocusRegionId !== null) {
+          state.focusCameraOnRegion(null);
+          return;
+        }
+        if (state.zoomEntityId !== null) {
           state.zoomOut();
         }
         return;
@@ -646,6 +664,8 @@ export function App() {
           onOpenStackBuilder={handleToggleStackBuilder}
           stackDisplayMode={stackDisplayMode}
           onSetStackDisplayMode={setStackDisplayMode}
+          showSpecGovernanceLinks={showSpecGovernanceLinks}
+          onToggleSpecGovernanceLinks={toggleSpecGovernanceLinks}
           showLegend={showLegend}
           onToggleLegend={toggleLegend}
           showSpecBar={showSpecBar}
@@ -763,6 +783,9 @@ export function App() {
                 specCatalog={specCatalog}
                 showLegend={showLegend}
                 livePacketsActive={livePacketsActive}
+                showSpecGovernanceLinks={showSpecGovernanceLinks}
+                cameraFocusRegionId={cameraFocusRegionId}
+                cameraFocusNonce={cameraFocusNonce}
                 theme={theme}
                 leftPanelWidth={leftPanelWidth}
                 fitAllNonce={fitAllNonce}
@@ -774,6 +797,9 @@ export function App() {
                 onOpenStageInIso={openStageInIso}
                 onOpenStackBuilder={openBuilder}
                 onSetShowLegend={setShowLegend}
+                onTogglePlane={togglePlane}
+                onSetShowSpecGovernanceLinks={setShowSpecGovernanceLinks}
+                onFocusRegion={focusCameraOnRegion}
                 onResetView={resetCadView}
               />
             ) : (
@@ -798,11 +824,20 @@ export function App() {
                 theme={theme}
                 explodeFactor={explodeFactor}
                 showSpecLayers={showSpecLayers}
+                showSpecGovernanceLinks={showSpecGovernanceLinks}
+                onSetShowSpecGovernanceLinks={setShowSpecGovernanceLinks}
                 showHeatsink={showHeatsink}
                 xrayMode={xrayMode}
                 showCalloutLabels={showCalloutLabels}
                 livePacketsActive={livePacketsActive}
                 cadViewPreset={cadViewPreset}
+                cameraFocusRegionId={cameraFocusRegionId}
+                cameraFocusNonce={cameraFocusNonce}
+                onFocusRegion={focusCameraOnRegion}
+                expandedIsoZoneIds={expandedIsoZoneIds}
+                onToggleIsoZone={toggleIsoZone}
+                onExpandAllIsoZones={expandAllIsoZones}
+                onCollapseAllIsoZones={collapseAllIsoZones}
                 onSelectEntity={selectEntity}
                 onSelectLink={selectBus}
                 onDrillDown={setZoomEntityId}

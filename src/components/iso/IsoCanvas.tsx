@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Crosshair, Maximize2, Minus, Plus } from 'lucide-react';
+import { Maximize2, Minus, Plus } from 'lucide-react';
 import {
   computeIsoLayout,
   computeStackFloorLiftY,
   resolveEffectiveLayoutMode,
   type IsoBoundaryPort,
+  type IsoEdgeChannelKind,
   type IsoLayoutEdge,
   type IsoLayoutMode,
   type IsoLayoutNode,
@@ -18,6 +19,12 @@ import {
   getEntityLocation,
   isAncestorOf,
 } from '../../lib/flowPath';
+import {
+  getHeadlineMetrics,
+  getPrimarySpecBadge,
+  getZoneSpecBadges,
+  type SpecAuthorityBadge,
+} from '../../lib/specBadges';
 import {
   buildSpecCatalog,
   computeTraceHighlight,
@@ -35,11 +42,13 @@ import type {
   AtlasDataset,
   BusLink,
   Entity,
+  EntityMetricItem,
   Flow,
   FlowStep,
   PlaneId,
   StackConfiguratorDefinition,
 } from '../../schema/atlas';
+import { NandHierarchy3DCutawaySvg } from '../nand';
 import {
   IsoBlock,
   resolveEntityVisualKind,
@@ -47,11 +56,14 @@ import {
   type StackPreviewState,
   type StackVisualState,
 } from './IsoBlock';
-import { IsoCadControls } from './IsoCadControls';
 import { IsoDrilledChassis, computeDecollidedBoundaryPortTabs } from './IsoDrilledChassis';
 import { resolveSculptureArchetype } from './IsoHardwareSculpture';
 import { IsoLegend } from './IsoLegend';
-import { IsoLevelBar, type StepSpanEntityItem } from './IsoLevelBar';
+import {
+  IsoLevelBar,
+  type StepSpanEntityItem,
+  type UnifiedFocusRegionItem,
+} from './IsoLevelBar';
 import {
   IsoLink,
   resolveEdgeLiftedGeometry,
@@ -128,16 +140,25 @@ export interface IsoCanvasProps {
   mutatedEntityIds?: string[];
   compareHighlight?: CompareHighlight | null;
   theme?: 'light' | 'dark';
-  /** 3-tier semantic layout strategy (`auto` = L1 macro at Root, L2 overview at Domain, L3 detailed at Deep Silicon). */
+  /** Unified high-resolution single-page architectural schematic layout mode. */
   layoutMode?: IsoLayoutMode;
   /** CAD Studio controls (controlled or uncontrolled with sensible defaults). */
   explodeFactor?: number;
   showSpecLayers?: boolean;
+  showSpecGovernanceLinks?: boolean;
+  onSetShowSpecGovernanceLinks?: (show: boolean) => void;
   showHeatsink?: boolean;
   xrayMode?: boolean;
   showCalloutLabels?: boolean;
   livePacketsActive?: boolean;
   cadViewPreset?: CadViewPreset;
+  cameraFocusRegionId?: string | null;
+  cameraFocusNonce?: number;
+  onFocusRegion?: (entityId: string | null) => void;
+  expandedIsoZoneIds?: string[];
+  onToggleIsoZone?: (zoneId: string) => void;
+  onExpandAllIsoZones?: (zoneIds: string[]) => void;
+  onCollapseAllIsoZones?: () => void;
   /** Spec Lens, Directional I/O Trace & Zoom-to-Selection props (100% dynamic via specCatalog). */
   specCatalog?: SpecCatalog;
   activeSpecLensId?: string | null;
@@ -393,6 +414,17 @@ function computeProjectedSceneBounds(
     const lifted = resolveEdgeLiftedGeometry(e, effectiveExplode, preset);
     for (const pt of lifted.pointsIso) includeIso(pt.x, pt.y);
   }
+  if (res.nandCutawayBay) {
+    const bay = res.nandCutawayBay;
+    includeScreenPill(
+      bay.isoCenter.x,
+      bay.isoCenter.y,
+      bay.width * 0.5 + 14,
+      bay.width * 0.5 + 14,
+      bay.height * 0.5 + 34,
+      bay.height * 0.5 + 14,
+    );
+  }
   if (res.chassis) {
     const topFloorLift = res.chassis.isStackedFloorChassis
       ? computeStackFloorLiftY(
@@ -478,14 +510,23 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   mutatedEntityIds,
   compareHighlight = null,
   theme: themeProp,
-  layoutMode = 'auto',
+  layoutMode = 'unified',
   explodeFactor: explodeFactorProp,
   showSpecLayers: showSpecLayersProp,
+  showSpecGovernanceLinks: showSpecGovernanceLinksProp,
+  onSetShowSpecGovernanceLinks,
   showHeatsink: showHeatsinkProp,
   xrayMode: xrayModeProp,
   showCalloutLabels: showCalloutLabelsProp,
   livePacketsActive: livePacketsActiveProp,
   cadViewPreset: cadViewPresetProp,
+  cameraFocusRegionId = null,
+  cameraFocusNonce,
+  onFocusRegion,
+  expandedIsoZoneIds: expandedIsoZoneIdsProp,
+  onToggleIsoZone,
+  onExpandAllIsoZones,
+  onCollapseAllIsoZones,
   specCatalog: specCatalogProp,
   activeSpecLensId = null,
   hoverSpecLensId = null,
@@ -503,6 +544,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   onSetShowLegend,
   onSetShowSpecDots,
   onTriggerZoomToSelection,
+  onSetActiveSpecLensId,
   onSelectEntity,
   onSelectLink,
   onDrillDown,
@@ -510,11 +552,8 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   onSelectLevel,
   onLayoutModeChange,
   onNavigateToZoom,
-  onTogglePlane,
   onExplodeFactorChange,
-  onToggleExplode,
   onShowSpecLayersChange,
-  onShowHeatsinkChange,
   onXrayModeChange,
   onShowCalloutLabelsChange,
   onLivePacketsActiveChange,
@@ -557,18 +596,26 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     useState<BoundaryPortPopoverState | null>(null);
   const [uncontrolledMode, setUncontrolledMode] = useState<IsoLayoutMode | null>(null);
 
-  // Uncontrolled fallbacks for CAD Studio & Legend state when rendered standalone
+  // Uncontrolled fallbacks for CAD Studio, Legend, Signal Channels & Unified Fold/Expand state
   const [localExplode, setLocalExplode] = useState<number>(DEFAULT_EXPLODE_FACTOR);
   const [localShowSpecLayers, setLocalShowSpecLayers] = useState<boolean>(true);
+  const [localShowSpecGovernanceLinks, setLocalShowSpecGovernanceLinks] = useState<boolean>(false);
   const [localHeatsink, setLocalHeatsink] = useState<boolean>(false);
   const [localXray, setLocalXray] = useState<boolean>(false);
   const [localCallouts, setLocalCallouts] = useState<boolean>(true);
   const [localShowSpecDots, setLocalShowSpecDots] = useState<boolean>(false);
   const [localLivePackets, setLocalLivePackets] = useState<boolean>(true);
   const [localViewPreset, setLocalViewPreset] = useState<CadViewPreset>('isometric');
-  const [cadControlsOpen, setCadControlsOpen] = useState<boolean>(false);
   const [localLegendOpen, setLocalLegendOpen] = useState<boolean>(false);
-  const userToggledCadControlsRef = useRef<boolean>(false);
+  const [localExpandedZoneIds, setLocalExpandedZoneIds] = useState<string[]>([]);
+  const [activeFocusRegionId, setActiveFocusRegionId] = useState<string | null>(
+    cameraFocusRegionId ?? null,
+  );
+  const [enabledChannelKinds, setEnabledChannelKinds] = useState<Set<IsoEdgeChannelKind>>(
+    () => new Set<IsoEdgeChannelKind>(['data', 'control', 'oob-security']),
+  );
+  const pendingFocusZoneAfterLayoutRef = useRef<string | null>(null);
+  const pendingRefitAfterCollapseRef = useRef<boolean>(false);
   const userToggledLegendRef = useRef<boolean>(false);
   const programmaticLegendTargetRef = useRef<boolean | null>(null);
   const prevShowLegendPropRef = useRef<boolean | undefined>(showLegendProp);
@@ -622,15 +669,13 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   const isBuilderSqueezingLeftRail =
     effectiveLeftPanelWidth > 0 && visibleCanvasWidth < 720;
 
-  // Auto-collapse CAD & Legend cards whenever a guided flow starts OR left-docked builder narrows canvas.
-  // Never auto-open them: both stay calmly collapsed by default until the user expands them.
+  // Auto-collapse Legend whenever a guided flow starts OR left-docked builder narrows canvas.
   const prevCollapseReasonRef = useRef<boolean>(Boolean(activeFlow) || isBuilderSqueezingLeftRail);
   useEffect(() => {
     const shouldAutoCollapse = Boolean(activeFlow) || isBuilderSqueezingLeftRail;
     if (shouldAutoCollapse !== prevCollapseReasonRef.current) {
       prevCollapseReasonRef.current = shouldAutoCollapse;
       if (shouldAutoCollapse) {
-        setCadControlsOpen(false);
         applyLegendOpen(false, false);
       }
     }
@@ -638,12 +683,48 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
 
   const activeExplodeFactor = explodeFactorProp ?? localExplode;
   const activeShowSpecLayers = showSpecLayersProp ?? localShowSpecLayers;
+  const activeShowSpecGovernanceLinks =
+    showSpecGovernanceLinksProp ?? localShowSpecGovernanceLinks;
   const activeShowHeatsink = showHeatsinkProp ?? localHeatsink;
   const activeXrayMode = xrayModeProp ?? localXray;
   const activeShowCalloutLabels = showCalloutLabelsProp ?? localCallouts;
   const activeShowSpecDots = showSpecDotsProp ?? localShowSpecDots;
   const activeLivePackets = livePacketsActiveProp ?? localLivePackets;
   const activeViewPreset: CadViewPreset = cadViewPresetProp ?? localViewPreset;
+  const activeExpandedZoneIds = expandedIsoZoneIdsProp ?? localExpandedZoneIds;
+
+  const handleSetShowSpecGovernanceLinks = useCallback(
+    (show: boolean) => {
+      if (onSetShowSpecGovernanceLinks) {
+        onSetShowSpecGovernanceLinks(show);
+      } else {
+        setLocalShowSpecGovernanceLinks(show);
+      }
+      if (onShowSpecLayersChange) {
+        onShowSpecLayersChange(show);
+      }
+    },
+    [onSetShowSpecGovernanceLinks, onShowSpecLayersChange],
+  );
+
+  const handleToggleChannelKind = useCallback(
+    (channel: IsoEdgeChannelKind) => {
+      if (channel === 'spec-governance') {
+        handleSetShowSpecGovernanceLinks(!activeShowSpecGovernanceLinks);
+        return;
+      }
+      setEnabledChannelKinds((prev) => {
+        const next = new Set(prev);
+        if (next.has(channel)) {
+          next.delete(channel);
+        } else {
+          next.add(channel);
+        }
+        return next;
+      });
+    },
+    [activeShowSpecGovernanceLinks, handleSetShowSpecGovernanceLinks],
+  );
 
   const effectiveExplodeFactor =
     activeViewPreset === 'top-down'
@@ -1047,11 +1128,11 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
 
   const getSafeViewportCenter = useCallback(() => {
     const effAvailW = Math.max(200, viewport.width - effectiveLeftPanelWidth);
-    const reserveLeftCadCard = (cadControlsOpen || activeLegendOpen) && effAvailW >= 560;
-    const leftPad = effectiveLeftPanelWidth + (reserveLeftCadCard ? 236 : 20);
+    const reserveLeftLegendCard = activeLegendOpen && effAvailW >= 560;
+    const leftPad = effectiveLeftPanelWidth + (reserveLeftLegendCard ? 236 : 20);
     const rightPad = 24;
-    const topPad = hasSecondTopHudRow ? 98 : 48;
-    const bottomPad = viewport.width >= 720 ? 76 : 64;
+    const topPad = hasSecondTopHudRow ? 96 : 52;
+    const bottomPad = viewport.width >= 720 ? 72 : 64;
     const availW = Math.max(200, viewport.width - leftPad - rightPad);
     const availH = Math.max(200, viewport.height - topPad - bottomPad);
     return {
@@ -1062,7 +1143,6 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     };
   }, [
     effectiveLeftPanelWidth,
-    cadControlsOpen,
     activeLegendOpen,
     hasSecondTopHudRow,
     viewport.width,
@@ -1073,7 +1153,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     (bounds: IsoLayoutResult['bounds']): CameraState => {
       const { availW, availH, screenCenterX, screenCenterY } = getSafeViewportCenter();
       const scale = Math.max(
-        0.14,
+        0.18,
         Math.min(1.35, Math.min(availW / bounds.width, availH / bounds.height)),
       );
       const centerX = bounds.minX + bounds.width * 0.5;
@@ -1089,6 +1169,108 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
 
   const computeFitCameraRef = useRef(computeFitCamera);
   computeFitCameraRef.current = computeFitCamera;
+
+  const computeCameraForRegion = useCallback(
+    (targetLayout: IsoLayoutResult, regionId: string): CameraState | null => {
+      const m = presetMatrix;
+      let minX = Number.POSITIVE_INFINITY;
+      let minY = Number.POSITIVE_INFINITY;
+      let maxX = Number.NEGATIVE_INFINITY;
+      let maxY = Number.NEGATIVE_INFINITY;
+
+      const includeIso = (ix: number, iy: number) => {
+        const tx = m.a * ix + m.c * iy;
+        const ty = m.b * ix + m.d * iy;
+        if (tx < minX) minX = tx;
+        if (ty < minY) minY = ty;
+        if (tx > maxX) maxX = tx;
+        if (ty > maxY) maxY = ty;
+      };
+
+      const bay = targetLayout.nandCutawayBay;
+      if (
+        bay &&
+        (regionId === bay.nand.mediaRootId || bay.nand.mediaEntityIds.has(regionId))
+      ) {
+        const tx = m.a * bay.isoCenter.x + m.c * bay.isoCenter.y;
+        const ty = m.b * bay.isoCenter.x + m.d * bay.isoCenter.y;
+        minX = tx - bay.width * 0.5 - 24;
+        maxX = tx + bay.width * 0.5 + 24;
+        minY = ty - bay.height * 0.5 - 38;
+        maxY = ty + bay.height * 0.5 + 24;
+      } else {
+        const targetNode =
+          targetLayout.nodesById[regionId] ??
+          (targetLayout.descendantToVisibleMap[regionId]
+            ? targetLayout.nodesById[targetLayout.descendantToVisibleMap[regionId]]
+            : null);
+        if (!targetNode) return null;
+        const liftY = getFloatingPlaneLiftY(targetNode, effectiveExplodeFactor, activeViewPreset);
+        for (const pt of targetNode.isoTopFace) includeIso(pt.x, pt.y + liftY);
+        if (activeViewPreset !== 'top-down') {
+          for (const pt of targetNode.isoLeftFace) includeIso(pt.x, pt.y + liftY);
+          for (const pt of targetNode.isoRightFace) includeIso(pt.x, pt.y + liftY);
+        }
+        includeIso(targetNode.centerIso.x, targetNode.centerIso.y + liftY);
+        if (!Number.isFinite(minX)) return null;
+        const pad = targetNode.kind === 'zone' ? 110 : 135;
+        minX -= pad;
+        minY -= pad;
+        maxX += pad;
+        maxY += pad;
+      }
+
+      const boxW = Math.max(180, maxX - minX);
+      const boxH = Math.max(150, maxY - minY);
+      const { availW, availH, screenCenterX, screenCenterY } = getSafeViewportCenter();
+      const targetScale = Math.max(
+        0.24,
+        Math.min(1.18, Math.min(availW / boxW, availH / boxH)),
+      );
+      const cx = (minX + maxX) * 0.5;
+      const cy = (minY + maxY) * 0.5;
+      return {
+        x: screenCenterX - cx * targetScale,
+        y: screenCenterY - cy * targetScale,
+        scale: targetScale,
+      };
+    },
+    [presetMatrix, effectiveExplodeFactor, activeViewPreset, getSafeViewportCenter],
+  );
+  const computeCameraForRegionRef = useRef(computeCameraForRegion);
+  computeCameraForRegionRef.current = computeCameraForRegion;
+
+  // During guided flows, automatically unfold the domain containing the active focus entity
+  // so exact silicon / NAND sub-blocks are immediately visible without switching levels!
+  const effectiveExpandedZoneIds = useMemo(() => {
+    const next = new Set<string>(activeExpandedZoneIds);
+    const activeFocus =
+      focusEntityId !== undefined ? focusEntityId : (activeStep?.focusEntityId ?? null);
+    if (activeFlow && activeFocus && entityById.has(activeFocus)) {
+      let cur: string | null = activeFocus;
+      let rootId: string = activeFocus;
+      const seen = new Set<string>();
+      while (cur && !seen.has(cur)) {
+        seen.add(cur);
+        rootId = cur;
+        cur = entityById.get(cur)?.parentId ?? null;
+      }
+      next.add(rootId);
+      if (
+        layout?.nandCutawayBay &&
+        (activeFocus === layout.nandCutawayBay.nand.mediaRootId ||
+          layout.nandCutawayBay.nand.mediaEntityIds.has(activeFocus))
+      ) {
+        next.add(layout.nandCutawayBay.nand.mediaRootId);
+      }
+    }
+    return Array.from(next);
+  }, [activeExpandedZoneIds, activeFlow, activeStep?.focusEntityId, focusEntityId, entityById, layout?.nandCutawayBay]);
+
+  const effectiveExpandedKey = useMemo(
+    () => [...effectiveExpandedZoneIds].sort().join(','),
+    [effectiveExpandedZoneIds],
+  );
 
   // Clear ephemeral popovers / hover / manual pan drift on zoom level, active flow, or active step change
   useEffect(() => {
@@ -1135,7 +1317,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [bundlePopover, boundaryPortPopover, zoomEntityId, activeLayoutMode, onZoomOut]);
 
-  // Run async ELK isometric layout whenever graph inputs or stacked-floor preset toggle change
+  // Run deterministic unified 2-band isometric layout (<15ms) whenever graph inputs or fold/expand state change
   const wantStackedTierFloors = activeViewPreset !== 'top-down';
   useEffect(() => {
     let cancelled = false;
@@ -1147,6 +1329,8 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       zoomEntityId: effectiveZoomEntityId,
       activePlanes,
       mode: activeLayoutMode,
+      expandedZoneIds: effectiveExpandedZoneIds,
+      bypassedEntityIds: isStackDimMode ? stackProfile?.bypassedEntityIds : undefined,
       stackedTierFloors: wantStackedTierFloors,
     })
       .then((res) => {
@@ -1155,6 +1339,34 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         setIsLayouting(false);
 
         const zoomKey = `${effectiveZoomEntityId ?? '__root__'}::${res.mode}::${res.isStackedFloorLayout ? 'stack' : 'flat'}::${layoutEntities.length}::${layoutBuses.length}::${isStackHideMode ? 'hide' : 'full'}`;
+
+        // Smoothly glide camera onto a newly unfolded domain without abrupt jumps
+        const pendingFocusId = pendingFocusZoneAfterLayoutRef.current;
+        if (pendingFocusId) {
+          pendingFocusZoneAfterLayoutRef.current = null;
+          lastZoomKeyRef.current = zoomKey;
+          const focusCam = computeCameraForRegionRef.current(res, pendingFocusId);
+          if (focusCam) {
+            userAdjustedCameraRef.current = true;
+            animateCameraTo(focusCam, 340);
+            return;
+          }
+        }
+
+        // Smoothly re-fit full unified sheet after Collapse All / Expand All
+        if (pendingRefitAfterCollapseRef.current) {
+          pendingRefitAfterCollapseRef.current = false;
+          lastZoomKeyRef.current = zoomKey;
+          userAdjustedCameraRef.current = false;
+          const projBounds = computeProjectedSceneBounds(
+            res,
+            activeViewPreset,
+            effectiveExplodeFactor,
+          );
+          animateCameraTo(computeFitCameraRef.current(projBounds), 320);
+          return;
+        }
+
         if (lastZoomKeyRef.current !== zoomKey) {
           lastZoomKeyRef.current = zoomKey;
           cancelAnimation();
@@ -1191,6 +1403,9 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     effectiveZoomEntityId,
     activePlanes,
     activeLayoutMode,
+    effectiveExpandedKey,
+    isStackDimMode,
+    stackProfile?.bypassedEntityIds,
     wantStackedTierFloors,
     isStackHideMode,
   ]);
@@ -1232,8 +1447,8 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     setCamera(computeFitCamera(projectedBounds));
   }, [projectedBounds, computeFitCamera, cancelAnimation]);
 
-  // Smoothly re-frame camera when Inspector drawer, Left Rail (CAD Studio / Legend), or docked Stack Builder toggles
-  const hasLeftRailOpen = cadControlsOpen || activeLegendOpen;
+  // Smoothly re-frame camera when Inspector drawer, Legend, or docked Stack Builder toggles
+  const hasLeftRailOpen = activeLegendOpen;
   const prevPanelLayoutRef = useRef<{
     width: number;
     railOpen: boolean;
@@ -1507,7 +1722,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
           ? 'focus-hidden'
           : 'focus-hairline';
 
-  // Dynamically build/consume SpecCatalog and compute TraceHighlight across ALL 3 levels (L1/L2/L3)
+  // Dynamically build/consume SpecCatalog and compute TraceHighlight across the unified schematic
   const resolvedSpecCatalog = useMemo(
     () => specCatalogProp ?? buildSpecCatalog(entities, buses),
     [specCatalogProp, entities, buses],
@@ -1515,11 +1730,141 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
 
   const visibleEntityIds = useMemo(() => {
     if (!layout) return [] as string[];
-    return [
+    const ids = [
       ...layout.zones.map((z) => z.entity.id),
       ...layout.blocks.map((b) => b.entity.id),
     ];
+    if (layout.nandCutawayBay) {
+      for (const mid of layout.nandCutawayBay.nand.mediaEntityIds) {
+        if (!ids.includes(mid)) ids.push(mid);
+      }
+    }
+    return ids;
   }, [layout]);
+
+  // Source-of-Truth spec authority badges & headline KPI chips (100% schema-derived)
+  const zoneSpecBadgesById = useMemo(() => {
+    const map = new Map<string, SpecAuthorityBadge[]>();
+    if (!layout) return map;
+    for (const z of layout.zones) {
+      const badges = getZoneSpecBadges(layoutEntities, z.entity.id, 2);
+      if (badges.length > 0) map.set(z.entity.id, badges);
+    }
+    return map;
+  }, [layout, layoutEntities]);
+
+  const zoneHeadlineMetricsById = useMemo(() => {
+    const map = new Map<string, EntityMetricItem[]>();
+    if (!layout) return map;
+    for (const z of layout.zones) {
+      const collected: EntityMetricItem[] = [...getHeadlineMetrics(z.entity, 2)];
+      const seenLabels = new Set(collected.map((m) => m.label.toLowerCase()));
+      if (collected.length < 2) {
+        const descIds = graphIndex.descendantIdsByEntity.get(z.entity.id);
+        if (descIds) {
+          for (const did of descIds) {
+            if (collected.length >= 2) break;
+            const desc = entityById.get(did);
+            if (!desc) continue;
+            for (const m of getHeadlineMetrics(desc, 2)) {
+              const key = m.label.toLowerCase();
+              if (seenLabels.has(key)) continue;
+              seenLabels.add(key);
+              collected.push(m);
+              if (collected.length >= 2) break;
+            }
+          }
+        }
+      }
+      if (collected.length > 0) map.set(z.entity.id, collected.slice(0, 2));
+    }
+    return map;
+  }, [layout, graphIndex, entityById]);
+
+  const blockPrimarySpecById = useMemo(() => {
+    const map = new Map<string, SpecAuthorityBadge | null>();
+    if (!layout) return map;
+    for (const b of layout.blocks) {
+      map.set(b.entity.id, getPrimarySpecBadge(b.entity));
+    }
+    return map;
+  }, [layout]);
+
+  const blockHeadlineMetricsById = useMemo(() => {
+    const map = new Map<string, EntityMetricItem[]>();
+    if (!layout) return map;
+    for (const b of layout.blocks) {
+      const metrics = getHeadlineMetrics(b.entity, 2);
+      if (metrics.length > 0) map.set(b.entity.id, metrics);
+    }
+    return map;
+  }, [layout]);
+
+  const handleClickZoneSpecBadge = useCallback(
+    (badge: SpecAuthorityBadge) => {
+      if (!onSetActiveSpecLensId) return;
+      const needleName = badge.specName.trim().toLowerCase();
+      const needleTag = badge.shortTag.trim().toLowerCase();
+      const matched = resolvedSpecCatalog.specs.find((s) => {
+        const sName = s.fullName.trim().toLowerCase();
+        const sShort = s.shortLabel.trim().toLowerCase();
+        return (
+          sName === needleName ||
+          sShort === needleTag ||
+          sName.includes(needleTag) ||
+          needleName.includes(sShort)
+        );
+      });
+      if (matched) {
+        onSetActiveSpecLensId(activeSpecLensId === matched.id ? null : matched.id);
+      }
+    },
+    [onSetActiveSpecLensId, resolvedSpecCatalog, activeSpecLensId],
+  );
+
+  // Dynamically derived unified Quick-Focus Region items (Band A, 3D NAND Array, Band B)
+  const focusRegions = useMemo<UnifiedFocusRegionItem[]>(() => {
+    if (!layout) return [];
+    const expandedSet = new Set(effectiveExpandedZoneIds);
+    const hwItems: UnifiedFocusRegionItem[] = [];
+    const modelItems: UnifiedFocusRegionItem[] = [];
+    for (const z of layout.zones) {
+      if (z.depth !== 1) continue;
+      const band = z.sheetBand === 'model-spec' ? 'model-spec' : 'hardware';
+      const item: UnifiedFocusRegionItem = {
+        id: z.entity.id,
+        label: z.entity.shortLabel || z.entity.name,
+        fullName: z.entity.name,
+        color: z.entity.zoneColor || '#0284C7',
+        band,
+        isBypassed: Boolean(
+          isStackDimMode && stackProfile?.bypassedEntityIds.has(z.entity.id),
+        ),
+        isExpanded: expandedSet.has(z.entity.id),
+      };
+      if (band === 'hardware') hwItems.push(item);
+      else modelItems.push(item);
+    }
+    const items: UnifiedFocusRegionItem[] = [...hwItems];
+    if (layout.nandCutawayBay) {
+      const mediaRoot = entityById.get(layout.nandCutawayBay.nand.mediaRootId);
+      items.push({
+        id: layout.nandCutawayBay.nand.mediaRootId,
+        label: '3D NAND Array',
+        fullName: mediaRoot?.name ?? '3D NAND Flash Media Hierarchy',
+        color: '#059669',
+        band: 'media',
+        isExpanded: Boolean(layout.nandCutawayBay.isExpanded),
+      });
+    }
+    items.push(...modelItems);
+    return items;
+  }, [layout, effectiveExpandedZoneIds, isStackDimMode, stackProfile, entityById]);
+
+  const hasAnyExpandedZone = useMemo(
+    () => activeExpandedZoneIds.length > 0,
+    [activeExpandedZoneIds],
+  );
 
   const traceHighlight: TraceHighlightState = useMemo(() => {
     if (!layout) return EMPTY_TRACE_HIGHLIGHT;
@@ -2013,6 +2358,25 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         }
       }
 
+      if (targetLayout.nandCutawayBay) {
+        const bay = targetLayout.nandCutawayBay;
+        const stepTouchesNand =
+          (resolvedFocusId !== null &&
+            (resolvedFocusId === bay.nand.mediaRootId ||
+              bay.nand.mediaEntityIds.has(resolvedFocusId))) ||
+          resolvedActiveEntityIds.some(
+            (id) => id === bay.nand.mediaRootId || bay.nand.mediaEntityIds.has(id),
+          );
+        if (stepTouchesNand) {
+          const tx = m.a * bay.isoCenter.x + m.c * bay.isoCenter.y;
+          const ty = m.b * bay.isoCenter.x + m.d * bay.isoCenter.y;
+          if (tx - bay.width * 0.5 < minX) minX = tx - bay.width * 0.5;
+          if (tx + bay.width * 0.5 > maxX) maxX = tx + bay.width * 0.5;
+          if (ty - bay.height * 0.5 < minY) minY = ty - bay.height * 0.5;
+          if (ty + bay.height * 0.5 > maxY) maxY = ty + bay.height * 0.5;
+        }
+      }
+
       if (!Number.isFinite(minX)) {
         const fallback = computeProjectedSceneBounds(
           targetLayout,
@@ -2034,7 +2398,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       const boxH = Math.max(180, maxY - minY);
       const { availW, availH, screenCenterX, screenCenterY } = getSafeViewportCenter();
       const targetScale = Math.max(
-        0.24,
+        0.18,
         Math.min(1.26, Math.min(availW / boxW, availH / boxH)),
       );
       const cx = (minX + maxX) * 0.5;
@@ -2138,7 +2502,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
 
       const cur = cameraRef.current;
       const factor = Math.exp(-e.deltaY * 0.0014);
-      const nextScale = Math.max(0.14, Math.min(3.2, cur.scale * factor));
+      const nextScale = Math.max(0.18, Math.min(3.2, cur.scale * factor));
       const ratio = nextScale / cur.scale;
 
       setCamera({
@@ -2230,10 +2594,10 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     handlePointerUp(e);
   };
 
-  // Double-clicking empty canvas grid background smoothly up-levels when drilled in
+  // Double-clicking empty canvas grid background smoothly up-levels only when drilled in
   const handleCanvasDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!onZoomOut) return;
-    if (zoomEntityId === null && effectiveMode === 'macro') return;
+    if (zoomEntityId === null) return;
     const target = e.target as Element | null;
     const clickedInteractive = target?.closest(
       '[data-entity-id],[data-block-pill-id],[data-zone-id],[data-zone-pill-id],[data-link-id],[data-drilled-chassis-id],[data-iso-ui]',
@@ -2248,18 +2612,132 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
 
   const handleFitToView = useCallback(() => {
     if (!projectedBounds) return;
+    setActiveFocusRegionId(null);
     userAdjustedCameraRef.current = false;
     animateCameraTo(computeFitCamera(projectedBounds), 320);
   }, [projectedBounds, animateCameraTo, computeFitCamera]);
 
-  const hasZoomSelectionTarget = useMemo(() => {
-    if (!layout) return false;
-    if (traceHighlight.mode !== 'none' && traceHighlight.litEntityIds.size > 0) return true;
-    if (visibleSelectedId && layout.nodesById[visibleSelectedId]) return true;
-    if (visibleFocusId && layout.nodesById[visibleFocusId]) return true;
-    if (selectedLinkId) return true;
-    return false;
-  }, [layout, traceHighlight, visibleSelectedId, visibleFocusId, selectedLinkId]);
+  const handleToggleIsoZone = useCallback(
+    (zoneId: string) => {
+      setBundlePopover(null);
+      setBoundaryPortPopover(null);
+      const isCurrentlyExpanded = activeExpandedZoneIds.includes(zoneId);
+      if (!isCurrentlyExpanded) {
+        pendingFocusZoneAfterLayoutRef.current = zoneId;
+        pendingRefitAfterCollapseRef.current = false;
+        setActiveFocusRegionId(zoneId);
+      } else if (activeExpandedZoneIds.length <= 1) {
+        pendingFocusZoneAfterLayoutRef.current = null;
+        pendingRefitAfterCollapseRef.current = true;
+        setActiveFocusRegionId(null);
+      }
+      if (onToggleIsoZone) {
+        onToggleIsoZone(zoneId);
+      } else {
+        setLocalExpandedZoneIds((prev) =>
+          prev.includes(zoneId) ? prev.filter((id) => id !== zoneId) : [...prev, zoneId],
+        );
+      }
+    },
+    [activeExpandedZoneIds, onToggleIsoZone],
+  );
+
+  const handleExpandAllZones = useCallback(() => {
+    if (!layout) return;
+    setBundlePopover(null);
+    setBoundaryPortPopover(null);
+    const allIds = layout.zones.filter((z) => z.depth === 1).map((z) => z.entity.id);
+    if (layout.nandCutawayBay && !allIds.includes(layout.nandCutawayBay.nand.mediaRootId)) {
+      allIds.push(layout.nandCutawayBay.nand.mediaRootId);
+    }
+    pendingFocusZoneAfterLayoutRef.current = null;
+    pendingRefitAfterCollapseRef.current = true;
+    setActiveFocusRegionId(null);
+    if (onExpandAllIsoZones) {
+      onExpandAllIsoZones(allIds);
+    } else {
+      setLocalExpandedZoneIds(allIds);
+    }
+  }, [layout, onExpandAllIsoZones]);
+
+  const handleCollapseAllZones = useCallback(() => {
+    setBundlePopover(null);
+    setBoundaryPortPopover(null);
+    pendingFocusZoneAfterLayoutRef.current = null;
+    pendingRefitAfterCollapseRef.current = true;
+    setActiveFocusRegionId(null);
+    if (onCollapseAllIsoZones) {
+      onCollapseAllIsoZones();
+    } else {
+      setLocalExpandedZoneIds([]);
+    }
+  }, [onCollapseAllIsoZones]);
+
+  const skipNextCameraFocusNonceRef = useRef<number | null>(null);
+
+  const handleFocusRegion = useCallback(
+    (regionId: string | null) => {
+      setBundlePopover(null);
+      setBoundaryPortPopover(null);
+      setActiveFocusRegionId(regionId);
+      if (onFocusRegion) {
+        skipNextCameraFocusNonceRef.current = (cameraFocusNonce ?? 0) + 1;
+        onFocusRegion(regionId);
+      }
+      if (regionId === null) {
+        handleFitToView();
+        return;
+      }
+      if (!layout) return;
+      const focusCam = computeCameraForRegion(layout, regionId);
+      if (focusCam) {
+        userAdjustedCameraRef.current = true;
+        animateCameraTo(focusCam, 340);
+      }
+    },
+    [
+      onFocusRegion,
+      cameraFocusNonce,
+      handleFitToView,
+      layout,
+      computeCameraForRegion,
+      animateCameraTo,
+    ],
+  );
+
+  // React to external `cameraFocusNonce` increments (e.g. search jump, pipeline "Open in 3D", deep-link focus)
+  const lastHandledCameraFocusNonceRef = useRef<number>(
+    cameraFocusRegionId ? 0 : (cameraFocusNonce ?? 0),
+  );
+  useEffect(() => {
+    if (cameraFocusNonce === undefined) return;
+    if (cameraFocusNonce === lastHandledCameraFocusNonceRef.current) return;
+    if (skipNextCameraFocusNonceRef.current === cameraFocusNonce) {
+      lastHandledCameraFocusNonceRef.current = cameraFocusNonce;
+      skipNextCameraFocusNonceRef.current = null;
+      return;
+    }
+    if (isLayouting || !layout) return;
+    lastHandledCameraFocusNonceRef.current = cameraFocusNonce;
+    setActiveFocusRegionId(cameraFocusRegionId ?? null);
+    if (!cameraFocusRegionId) {
+      handleFitToView();
+      return;
+    }
+    const focusCam = computeCameraForRegion(layout, cameraFocusRegionId);
+    if (focusCam) {
+      userAdjustedCameraRef.current = true;
+      animateCameraTo(focusCam, 340);
+    }
+  }, [
+    cameraFocusNonce,
+    cameraFocusRegionId,
+    isLayouting,
+    layout,
+    handleFitToView,
+    computeCameraForRegion,
+    animateCameraTo,
+  ]);
 
   const handleZoomToSelection = useCallback(
     (notifyParent = false) => {
@@ -2320,6 +2798,21 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         for (const pt of pts) includeIso(pt.x, pt.y);
       }
 
+      if (layout.nandCutawayBay && selectedEntityId) {
+        const bay = layout.nandCutawayBay;
+        if (
+          selectedEntityId === bay.nand.mediaRootId ||
+          bay.nand.mediaEntityIds.has(selectedEntityId)
+        ) {
+          const tx = m.a * bay.isoCenter.x + m.c * bay.isoCenter.y;
+          const ty = m.b * bay.isoCenter.x + m.d * bay.isoCenter.y;
+          if (tx - bay.width * 0.5 < minX) minX = tx - bay.width * 0.5;
+          if (tx + bay.width * 0.5 > maxX) maxX = tx + bay.width * 0.5;
+          if (ty - bay.height * 0.5 < minY) minY = ty - bay.height * 0.5;
+          if (ty + bay.height * 0.5 > maxY) maxY = ty + bay.height * 0.5;
+        }
+      }
+
       if (!Number.isFinite(minX)) {
         handleFitToView();
         return;
@@ -2335,7 +2828,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       const boxH = Math.max(120, maxY - minY);
       const { availW, availH, screenCenterX, screenCenterY } = getSafeViewportCenter();
       const targetScale = Math.max(
-        0.2,
+        0.18,
         Math.min(1.42, Math.min(availW / boxW, availH / boxH)),
       );
       const cx = (minX + maxX) * 0.5;
@@ -2421,19 +2914,25 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   const handleResetCamera = () => {
     setBundlePopover(null);
     setBoundaryPortPopover(null);
+    setActiveFocusRegionId(null);
+    setEnabledChannelKinds(new Set<IsoEdgeChannelKind>(['data', 'control', 'oob-security']));
     userAdjustedCameraRef.current = false;
+    pendingFocusZoneAfterLayoutRef.current = null;
+    pendingRefitAfterCollapseRef.current = true;
     if (onResetCadView) {
       onResetCadView();
-      if (zoomEntityId !== null || activeLayoutMode !== 'auto') {
+      if (zoomEntityId !== null || activeExpandedZoneIds.length > 0) {
         return;
       }
     } else {
       setLocalViewPreset('isometric');
       setLocalExplode(DEFAULT_EXPLODE_FACTOR);
       setLocalShowSpecLayers(true);
+      setLocalShowSpecGovernanceLinks(false);
       setLocalXray(false);
       setLocalHeatsink(false);
       setLocalCallouts(true);
+      setLocalExpandedZoneIds([]);
     }
     if (!layout) {
       animateCameraTo({ x: viewport.width * 0.5, y: viewport.height * 0.5, scale: 1 }, 260);
@@ -2621,6 +3120,21 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     (entityId: string) => {
       setBundlePopover(null);
       setBoundaryPortPopover(null);
+      // On the Unified Single-Page Schematic, double-clicking a domain unfolds it in-place
+      // instead of hiding the rest of the architecture.
+      if (effectiveZoomEntityId === null) {
+        let rootId = entityId;
+        let cur: string | null = entityId;
+        const seen = new Set<string>();
+        while (cur && !seen.has(cur)) {
+          seen.add(cur);
+          rootId = cur;
+          cur = entityById.get(cur)?.parentId ?? null;
+        }
+        onSelectEntity?.(entityId);
+        handleToggleIsoZone(rootId);
+        return;
+      }
       const hasChildren = (childCountById.get(entityId) ?? 0) > 0;
       if (!hasChildren) {
         const ent = entityById.get(entityId);
@@ -2632,7 +3146,15 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       }
       onDrillDown?.(entityId);
     },
-    [childCountById, entityById, onDrillDown, onSelectEntity, zoomEntityId],
+    [
+      effectiveZoomEntityId,
+      childCountById,
+      entityById,
+      onDrillDown,
+      onSelectEntity,
+      zoomEntityId,
+      handleToggleIsoZone,
+    ],
   );
 
   const handleSelectLevel = useCallback(
@@ -2643,7 +3165,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         onSelectLevel(level);
         return;
       }
-      if (level === 'macro' && zoomEntityId !== null && onNavigateToZoom) {
+      if (zoomEntityId !== null && onNavigateToZoom) {
         onNavigateToZoom(null);
       }
       if (onLayoutModeChange) {
@@ -3246,12 +3768,10 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
           lifted.pointsIso[i].y - lifted.pointsIso[i - 1].y,
         );
       }
-      const isMacroLevel = effectiveZoomEntityId === null && effectiveMode === 'macro';
       const isMajorMacroHighway =
-        isMacroLevel &&
+        Boolean(edge.isPrimarySpine || edge.isNandFlashBus) &&
         !edge.isCrossPlaneLink &&
-        traceLen >= 72 &&
-        (edge.count >= 2 || edge.dominantPlane === 'in-band-data');
+        traceLen >= 68;
 
       const willShowPill =
         isStackBypassedEdge || isFlowHairline || flowRole === 'prev-ghost' || flowRole === 'next-preview'
@@ -3872,20 +4392,13 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         : []),
       // Top IsoLevelBar (+ optional Flow Map helper row)
       { minX: hudLeftOrigin, minY: 0, maxX: viewport.width, maxY: topHudY },
-      // Left HUD rail (expanded panels or ultra-compact single-row collapsed CAD + Legend pills)
-      cadControlsOpen || activeLegendOpen
-        ? { minX: hudLeftOrigin, minY: topHudY - 2, maxX: hudLeftOrigin + 238, maxY: viewport.height - 44 }
-        : { minX: hudLeftOrigin + 6, minY: topHudY - 2, maxX: hudLeftOrigin + 178, maxY: topHudY + 38 },
-      // Bottom-center CAD View Preset Bar
+      // Left HUD rail (only present when Wire Legend is explicitly opened via Signals ▾)
+      ...(activeLegendOpen
+        ? [{ minX: hudLeftOrigin, minY: topHudY - 2, maxX: hudLeftOrigin + 238, maxY: viewport.height - 44 }]
+        : []),
+      // Bottom-right consolidated view/zoom pill
       {
-        minX: Math.max(hudLeftOrigin, hudLeftOrigin + (viewport.width - hudLeftOrigin) * 0.5 - 245),
-        minY: viewport.height - 64,
-        maxX: Math.min(viewport.width, hudLeftOrigin + (viewport.width - hudLeftOrigin) * 0.5 + 245),
-        maxY: viewport.height,
-      },
-      // Bottom-right Camera Controls
-      {
-        minX: Math.max(0, viewport.width - 190),
+        minX: Math.max(hudLeftOrigin, viewport.width - 420),
         minY: viewport.height - 64,
         maxX: viewport.width,
         maxY: viewport.height,
@@ -3953,7 +4466,6 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     viewport.width,
     viewport.height,
     effectiveLeftPanelWidth,
-    cadControlsOpen,
     activeLegendOpen,
     hasFlowHelperRow,
     lodScale,
@@ -4166,7 +4678,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
             key: `root:${rootId}`,
             targetEntityId: extra.targetEntityId,
             targetLabel: rootEnt?.shortLabel || extra.targetLabel,
-            destinationLocation: rootEnt ? `L1 ${rootEnt.name}` : extra.destinationLocation,
+            destinationLocation: rootEnt ? rootEnt.name : extra.destinationLocation,
             remoteTier: extra.remoteTier,
             hasOut: extra.hasOut,
             hasIn: extra.hasIn,
@@ -4701,6 +5213,8 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         stepSequenceNumbers={stepNums}
         specDotColors={specDotColorsByEntityId.get(block.entity.id)}
         showSpecDots={activeShowSpecDots}
+        primarySpecBadge={blockPrimarySpecById.get(block.entity.id) ?? null}
+        headlineMetrics={blockHeadlineMetricsById.get(block.entity.id)}
         lensBadgeNumber={lensBadgeNumber}
         lensGlowColor={lensGlowColor}
         traceDimmed={traceDimmed}
@@ -4833,6 +5347,10 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         stepSequenceNumbers={stepNums}
         specDotColors={specDotColorsByEntityId.get(zone.entity.id)}
         showSpecDots={activeShowSpecDots}
+        specBadges={zoneSpecBadgesById.get(zone.entity.id)}
+        onClickSpecBadge={handleClickZoneSpecBadge}
+        headlineMetrics={zoneHeadlineMetricsById.get(zone.entity.id)}
+        onToggleExpand={zone.isExpandable ? handleToggleIsoZone : undefined}
         lensBadgeNumber={lensBadgeNumber}
         lensGlowColor={lensGlowColor}
         traceDimmed={traceDimmed}
@@ -4890,9 +5408,52 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
 
   const renderEdgePass = (edge: IsoLayoutEdge, renderPart: 'path' | 'label') => {
     const rawState = resolveEdgeState(edge);
+    const isTrunk = Boolean(edge.isTierTrunk);
+    const isTraceActive = traceHighlight.mode !== 'none';
+    const isLitEdge =
+      !isTrunk &&
+      isTraceActive &&
+      (traceHighlight.litBusIds.has(edge.id) ||
+        edge.busIds.some((bid) => traceHighlight.litBusIds.has(bid)));
+
+    // Untangled Unified Schematic Signal Channel & Spec-Governance Filtering:
+    // Spec-governance links stay hidden at rest unless explicitly enabled or connected to hover/selection.
+    const channelKind: IsoEdgeChannelKind = edge.channelKind ?? 'data';
+    const isConnectedToSelection =
+      selectedEntityId !== null &&
+      (edge.sourceVisibleId === visibleSelectedId ||
+        edge.targetVisibleId === visibleSelectedId ||
+        edge.buses.some(
+          (b) => b.fromEntityId === selectedEntityId || b.toEntityId === selectedEntityId,
+        ));
+    const isEdgeRevealedByInteraction =
+      rawState.isHovered ||
+      rawState.isSelected ||
+      rawState.isConnectedHover ||
+      rawState.isActive ||
+      isLitEdge ||
+      isConnectedToSelection;
+
+    if (
+      channelKind === 'spec-governance' &&
+      !activeShowSpecGovernanceLinks &&
+      !isEdgeRevealedByInteraction
+    ) {
+      return null;
+    }
+    if (
+      channelKind !== 'spec-governance' &&
+      !enabledChannelKinds.has(channelKind) &&
+      !rawState.isActive &&
+      !rawState.isSelected &&
+      !rawState.isHovered &&
+      !isLitEdge
+    ) {
+      return null;
+    }
+
     // On layered-tier boards, when individual active/inspected wires are revealed, trunks yield
     // to quiet hairlines/dimmed context so exact individual step/hover wires pop without duplication!
-    const isTrunk = Boolean(edge.isTierTrunk);
     const trunkYieldsToFlow = isTrunk && hasActiveFlowStep && !hasCompareMode;
     const trunkYieldsToInspect =
       isTrunk &&
@@ -4913,12 +5474,6 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         ? { ...rawState, isDimmed: true, isConnectedHover: false }
         : rawState;
 
-    const isTraceActive = traceHighlight.mode !== 'none';
-    const isLitEdge =
-      !isTrunk &&
-      isTraceActive &&
-      (traceHighlight.litBusIds.has(edge.id) ||
-        edge.busIds.some((bid) => traceHighlight.litBusIds.has(bid)));
     const traceDimmed = isTraceActive && !isLitEdge;
     const lensGlowColor =
       traceHighlight.mode === 'lens' && isLitEdge ? traceHighlight.lensColor : null;
@@ -5062,7 +5617,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         portAnchorPoint={portAnchorPoint}
         traceFocusEnd={traceFocusEnd}
         calmRestingOpacity={edgePreviewState !== 'none' ? undefined : calmRestingOpacity}
-        isMacroLevel={effectiveZoomEntityId === null && effectiveMode === 'macro'}
+        isMacroLevel={Boolean(edge.isPrimarySpine || edge.isNandFlashBus)}
         stackLinkState={stackLinkState}
         stackPreviewState={edgePreviewState}
         renderPart={renderPart}
@@ -5319,7 +5874,86 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
                   renderBlockNode(block, block.isMacroAssembly ? 'body' : 'both'),
                 )}
 
-                {/* Layer 3b: Cross-Plane Holographic Links Rising to Floating Glass Planes */}
+                {/* Layer 3a-media: Embedded Pure-SVG 3D NAND Cutaway Bay */}
+                {layout?.nandCutawayBay && (() => {
+                  const bay = layout.nandCutawayBay;
+                  const isBayExpanded = Boolean(bay.isExpanded);
+                  const rawActiveSet = new Set(resolvedActiveEntityIds);
+                  const rawMutatedSet = new Set(resolvedMutatedIds);
+                  const isBayDark = theme === 'dark';
+                  const btnBg = isBayDark ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.96)';
+                  const btnBorder = isBayDark
+                    ? 'rgba(16, 185, 129, 0.65)'
+                    : 'rgba(5, 150, 105, 0.45)';
+                  const btnInk = isBayDark ? '#6EE7B7' : '#047857';
+                  return (
+                    <g
+                      data-iso-ui="nand-cutaway-bay"
+                      data-nand-expanded={isBayExpanded ? 'true' : 'false'}
+                      transform={getCadCounterTransform(
+                        bay.isoCenter.x,
+                        bay.isoCenter.y,
+                        activeViewPreset,
+                      )}
+                    >
+                      <NandHierarchy3DCutawaySvg
+                        nand={bay.nand}
+                        x={-bay.width * 0.5}
+                        y={-bay.height * 0.5}
+                        width={bay.width}
+                        height={bay.height}
+                        theme={theme}
+                        selectedEntityId={selectedEntityId}
+                        hoveredEntityId={hoveredEntityId}
+                        activeEntityIds={rawActiveSet}
+                        focusEntityId={resolvedFocusId}
+                        mutatedEntityIds={rawMutatedSet}
+                        onSelectEntity={handleSelectEntity}
+                        onHoverEntity={setHoveredEntityId}
+                      />
+                      {/* Native SVG Expand / Fold toggle anchored cleanly above the top-right rim */}
+                      <g
+                        data-nand-expand-btn="true"
+                        data-iso-ui="nand-expand-toggle"
+                        role="button"
+                        tabIndex={0}
+                        aria-label={isBayExpanded ? 'Fold 3D NAND Array' : 'Expand 3D NAND Array'}
+                        style={{ cursor: 'pointer' }}
+                        transform={`translate(${(bay.width * 0.5 - 78).toFixed(1)}, ${(-bay.height * 0.5 - 24).toFixed(1)})`}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleToggleIsoZone(bay.nand.mediaRootId);
+                        }}
+                        onDoubleClick={(e) => e.stopPropagation()}
+                      >
+                        <rect
+                          x={0}
+                          y={0}
+                          width={74}
+                          height={20}
+                          rx={10}
+                          fill={btnBg}
+                          stroke={btnBorder}
+                          strokeWidth={1.1}
+                        />
+                        <text
+                          x={37}
+                          y={13.5}
+                          textAnchor="middle"
+                          fill={btnInk}
+                          fontSize={9.5}
+                          fontWeight={700}
+                          fontFamily="Inter, system-ui, sans-serif"
+                        >
+                          {isBayExpanded ? 'Fold ▴' : 'Expand ▾'}
+                        </text>
+                      </g>
+                    </g>
+                  );
+                })()}
+
+                {/* Layer 3b: Cross-Plane Links & Protocol/Model Traces */}
                 {crossPlaneEdges.map((edge) => renderEdgePass(edge, 'path'))}
 
                 {/* Layer 3c: Floating Holographic SW, Protocol, Logical & Spec Glass Planes (Z+1 -> Z+2) */}
@@ -5880,7 +6514,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         />
       )}
 
-      {/* Top HUD Bar: Single Slim Row (L1/L2/L3 + Drilled Up/Siblings + Right-Side Setup Pill) */}
+      {/* Top HUD Bar: Calm Minimal Unified Schematic Strip (Fold/Expand · Jump ▾ · Signals ▾ + Setup Pill) */}
       <div
         className="pointer-events-none absolute top-3 right-3 z-20 flex items-start transition-[left] duration-200"
         style={{ left: effectiveLeftPanelWidth + 12 }}
@@ -5901,6 +6535,38 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
           stepSpanItems={stepSpanItems}
           showStepSpansChip={showStepSpansChip}
           showReturnToStep={showReturnToStep}
+          hasAnyExpandedZone={hasAnyExpandedZone}
+          onExpandAllZones={handleExpandAllZones}
+          onCollapseAllZones={handleCollapseAllZones}
+          focusRegions={focusRegions}
+          activeFocusRegionId={activeFocusRegionId}
+          onFocusRegion={handleFocusRegion}
+          enabledChannelKinds={enabledChannelKinds}
+          onToggleChannelKind={handleToggleChannelKind}
+          showSpecGovernanceLinks={activeShowSpecGovernanceLinks}
+          onToggleSpecGovernanceLinks={() =>
+            handleSetShowSpecGovernanceLinks(!activeShowSpecGovernanceLinks)
+          }
+          showLegend={activeLegendOpen}
+          onToggleLegend={() => applyLegendOpen(!activeLegendOpen, true)}
+          explodeFactor={activeExplodeFactor}
+          onExplodeFactorChange={(f) =>
+            onExplodeFactorChange ? onExplodeFactorChange(f) : setLocalExplode(f)
+          }
+          xrayMode={activeXrayMode}
+          onXrayModeChange={(v) => (onXrayModeChange ? onXrayModeChange(v) : setLocalXray(v))}
+          showCalloutLabels={activeShowCalloutLabels}
+          onShowCalloutLabelsChange={(v) =>
+            onShowCalloutLabelsChange ? onShowCalloutLabelsChange(v) : setLocalCallouts(v)
+          }
+          showSpecDots={activeShowSpecDots}
+          onShowSpecDotsChange={(v) =>
+            onSetShowSpecDots ? onSetShowSpecDots(v) : setLocalShowSpecDots(v)
+          }
+          livePacketsActive={activeLivePackets}
+          onLivePacketsActiveChange={(v) =>
+            onLivePacketsActiveChange ? onLivePacketsActiveChange(v) : setLocalLivePackets(v)
+          }
           stackProfile={stackProfile}
           stackDisplayMode={effectiveStackDisplayMode}
           leftPanelWidth={effectiveLeftPanelWidth}
@@ -5921,135 +6587,84 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         />
       </div>
 
-      {/* Left HUD Corner: Compact Side-by-Side `CAD` + `Legend` Pills (<36px tall when collapsed) */}
-      <div
-        data-iso-ui="left-rail"
-        className={`pointer-events-none absolute z-20 flex gap-1.5 transition-[top,left] duration-200 ${
-          cadControlsOpen || activeLegendOpen || Boolean(compareHighlight)
-            ? 'flex-col items-start overflow-y-auto pr-0.5'
-            : 'flex-row items-center'
-        } ${
-          hasSecondTopHudRow
-            ? 'top-[96px] max-h-[calc(100%-152px)]'
-            : effectiveZoomEntityId !== null || (stackProfile && !activeFlow)
-              ? 'top-[94px] sm:top-[54px] max-h-[calc(100%-150px)] sm:max-h-[calc(100%-110px)]'
+      {/* Left HUD Corner: Rendered ONLY when Wire Legend (toggled in Signals ▾) or Impact Compare is active */}
+      {(activeLegendOpen || Boolean(compareHighlight)) && (
+        <div
+          data-iso-ui="left-rail"
+          className={`pointer-events-none absolute z-20 flex flex-col items-start gap-1.5 overflow-y-auto pr-0.5 transition-[top,left] duration-200 ${
+            hasSecondTopHudRow
+              ? 'top-[96px] max-h-[calc(100%-152px)]'
               : 'top-[54px] max-h-[calc(100%-110px)]'
-        }`}
-        style={{ left: effectiveLeftPanelWidth + 12 }}
-      >
-        <IsoCadControls
-          theme={theme}
-          isOpen={cadControlsOpen}
-          onOpenChange={(open) => {
-            userToggledCadControlsRef.current = true;
-            setCadControlsOpen(open);
-          }}
-          explodeFactor={activeExplodeFactor}
-          onExplodeFactorChange={(f) =>
-            onExplodeFactorChange ? onExplodeFactorChange(f) : setLocalExplode(f)
-          }
-          onToggleExplode={() =>
-            onToggleExplode
-              ? onToggleExplode()
-              : setLocalExplode((prev) => (prev > 0.45 ? 0 : 0.85))
-          }
-          showSpecLayers={activeShowSpecLayers}
-          onShowSpecLayersChange={(v) =>
-            onShowSpecLayersChange ? onShowSpecLayersChange(v) : setLocalShowSpecLayers(v)
-          }
-          showHeatsink={activeShowHeatsink}
-          onShowHeatsinkChange={(v) =>
-            onShowHeatsinkChange ? onShowHeatsinkChange(v) : setLocalHeatsink(v)
-          }
-          xrayMode={activeXrayMode}
-          onXrayModeChange={(v) =>
-            onXrayModeChange ? onXrayModeChange(v) : setLocalXray(v)
-          }
-          showCalloutLabels={activeShowCalloutLabels}
-          onShowCalloutLabelsChange={(v) =>
-            onShowCalloutLabelsChange ? onShowCalloutLabelsChange(v) : setLocalCallouts(v)
-          }
-          showSpecDots={activeShowSpecDots}
-          onShowSpecDotsChange={(v) =>
-            onSetShowSpecDots ? onSetShowSpecDots(v) : setLocalShowSpecDots(v)
-          }
-          livePacketsActive={activeLivePackets}
-          onLivePacketsActiveChange={(v) =>
-            onLivePacketsActiveChange ? onLivePacketsActiveChange(v) : setLocalLivePackets(v)
-          }
-          activePlanes={activePlanes}
-          onTogglePlane={onTogglePlane}
-          flows={flows}
-          hasActiveGuidedFlow={hasActiveFlowStep}
-          onStartFlow={onStartFlow}
-        />
+          }`}
+          style={{ left: effectiveLeftPanelWidth + 12 }}
+        >
+          {activeLegendOpen && (
+            <IsoLegend
+              theme={theme}
+              isOpen={activeLegendOpen}
+              onOpenChange={(open) => applyLegendOpen(open, true)}
+              showSpecLayers={activeShowSpecGovernanceLinks}
+              onToggleSpecLayers={() =>
+                handleSetShowSpecGovernanceLinks(!activeShowSpecGovernanceLinks)
+              }
+            />
+          )}
 
-        <IsoLegend
-          theme={theme}
-          isOpen={activeLegendOpen}
-          onOpenChange={(open) => applyLegendOpen(open, true)}
-          showSpecLayers={activeShowSpecLayers}
-          onToggleSpecLayers={() =>
-            onShowSpecLayersChange
-              ? onShowSpecLayersChange(!activeShowSpecLayers)
-              : setLocalShowSpecLayers(!activeShowSpecLayers)
-          }
-        />
-
-        {/* Floating Impact Compare Legend */}
-        {compareHighlight && (
-          <div
-            data-iso-ui="compare-legend"
-            className="pointer-events-auto rounded-xl border px-3 py-2.5 shadow-lg backdrop-blur-md"
-            style={{
-              backgroundColor: palette.pillBg,
-              borderColor: palette.surfaceBorder,
-              color: palette.text,
-            }}
-            onPointerDown={(e) => e.stopPropagation()}
-          >
-            <div className="mb-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider opacity-70">
-              Impact Compare
-            </div>
-            <div className="flex flex-col gap-1.5 text-xs">
-              <div className="flex items-center gap-2">
-                <span
-                  className="inline-block h-2.5 w-2.5 rounded-full"
-                  style={{ backgroundColor: COMPARE_THEME.flowAOnly }}
-                />
-                <span className="font-medium">
-                  {compareHighlight.flowALabel ?? 'Flow A Only'}
-                </span>
-                <span className="ml-auto font-mono text-[11px] tabular-nums opacity-70">
-                  {compareHighlight.flowAOnlyIds.length}n / {compareHighlight.flowAOnlyLinks.length}l
-                </span>
+          {/* Floating Impact Compare Legend */}
+          {compareHighlight && (
+            <div
+              data-iso-ui="compare-legend"
+              className="pointer-events-auto rounded-xl border px-3 py-2.5 shadow-lg backdrop-blur-md"
+              style={{
+                backgroundColor: palette.pillBg,
+                borderColor: palette.surfaceBorder,
+                color: palette.text,
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              <div className="mb-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider opacity-70">
+                Impact Compare
               </div>
-              <div className="flex items-center gap-2">
-                <span
-                  className="inline-block h-2.5 w-2.5 rounded-full"
-                  style={{ backgroundColor: COMPARE_THEME.flowBOnly }}
-                />
-                <span className="font-medium">
-                  {compareHighlight.flowBLabel ?? 'Flow B Only'}
-                </span>
-                <span className="ml-auto font-mono text-[11px] tabular-nums opacity-70">
-                  {compareHighlight.flowBOnlyIds.length}n / {compareHighlight.flowBOnlyLinks.length}l
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span
-                  className="inline-block h-2.5 w-2.5 rounded-full"
-                  style={{ backgroundColor: COMPARE_THEME.shared }}
-                />
-                <span className="font-medium">Shared Path</span>
-                <span className="ml-auto font-mono text-[11px] tabular-nums opacity-70">
-                  {compareHighlight.sharedIds.length}n / {compareHighlight.sharedLinks.length}l
-                </span>
+              <div className="flex flex-col gap-1.5 text-xs">
+                <div className="flex items-center gap-2">
+                  <span
+                    className="inline-block h-2.5 w-2.5 rounded-full"
+                    style={{ backgroundColor: COMPARE_THEME.flowAOnly }}
+                  />
+                  <span className="font-medium">
+                    {compareHighlight.flowALabel ?? 'Flow A Only'}
+                  </span>
+                  <span className="ml-auto font-mono text-[11px] tabular-nums opacity-70">
+                    {compareHighlight.flowAOnlyIds.length}n / {compareHighlight.flowAOnlyLinks.length}l
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span
+                    className="inline-block h-2.5 w-2.5 rounded-full"
+                    style={{ backgroundColor: COMPARE_THEME.flowBOnly }}
+                  />
+                  <span className="font-medium">
+                    {compareHighlight.flowBLabel ?? 'Flow B Only'}
+                  </span>
+                  <span className="ml-auto font-mono text-[11px] tabular-nums opacity-70">
+                    {compareHighlight.flowBOnlyIds.length}n / {compareHighlight.flowBOnlyLinks.length}l
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span
+                    className="inline-block h-2.5 w-2.5 rounded-full"
+                    style={{ backgroundColor: COMPARE_THEME.shared }}
+                  />
+                  <span className="font-medium">Shared Path</span>
+                  <span className="ml-auto font-mono text-[11px] tabular-nums opacity-70">
+                    {compareHighlight.sharedIds.length}n / {compareHighlight.sharedLinks.length}l
+                  </span>
+                </div>
               </div>
             </div>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
       {/* Floating Hover Readout Pill (single-line status bar neatly above bottom preset bar) */}
       {!isDragging && (hoveredNode || hoveredReadoutBus) && (
@@ -6114,19 +6729,12 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
                     </span>
                   ) : (
                     <>
-                      {hoveredNodeLocation && (
+                      {hoveredNodeLocation?.parentBreadcrumb && (
                         <span
-                          className="hidden shrink-0 items-center gap-1 font-mono text-[9.5px] md:inline-flex"
+                          className="hidden max-w-[200px] shrink-0 truncate font-mono text-[9.5px] md:inline"
                           style={{ color: palette.mutedText }}
                         >
-                          <span className="rounded bg-slate-500/15 px-1 py-0.2 font-bold">
-                            L{hoveredNodeLocation.level}
-                          </span>
-                          {hoveredNodeLocation.parentBreadcrumb && (
-                            <span className="max-w-[180px] truncate">
-                              {hoveredNodeLocation.parentBreadcrumb}
-                            </span>
-                          )}
+                          {hoveredNodeLocation.parentBreadcrumb}
                         </span>
                       )}
                       <span
@@ -6143,9 +6751,11 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
                         style={{ color: palette.mutedText }}
                       >
                         ·{' '}
-                        {isDrillable
-                          ? `Click: trace I/O · Double-click: drill (+${hoveredNode.totalDescendantCount})`
-                          : 'Click: trace I/O & inspect'}
+                        {hoveredNode.isFolded
+                          ? 'Click: inspect · Expand ▾ to unfold in-place'
+                          : isDrillable
+                            ? 'Click: trace I/O & inspect'
+                            : 'Click: trace I/O & inspect'}
                       </span>
                     </>
                   )}
@@ -6209,211 +6819,144 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         </div>
       )}
 
-      {/* Bottom-Center CAD View Preset Bar (Isometric 3D | Top-Down PCB | Up Level | Focus | Reset View) */}
-      {(() => {
-        const useCompactBottomPresetLabels =
-          effectiveLeftPanelWidth > 0 && visibleCanvasWidth < 788;
-        const bottomStripWidth = visibleCanvasWidth - 196;
-        const liftCameraControlsForPresetBar =
-          effectiveLeftPanelWidth > 0 && bottomStripWidth < 320;
-        const presetBarLeftStyle =
-          effectiveLeftPanelWidth === 0
-            ? '50%'
-            : visibleCanvasWidth >= 788
-              ? `${Math.round(effectiveLeftPanelWidth + visibleCanvasWidth * 0.5)}px`
-              : liftCameraControlsForPresetBar
-                ? `${Math.round(effectiveLeftPanelWidth + visibleCanvasWidth * 0.5)}px`
-                : `${Math.round(effectiveLeftPanelWidth + 12 + bottomStripWidth * 0.5)}px`;
-        return (
-          <>
-            <div
-              data-iso-ui="cad-view-presets"
-              className="pointer-events-auto absolute bottom-3 z-20 flex -translate-x-1/2 items-center gap-0.5 rounded-2xl border p-1 shadow-[0_10px_28px_-8px_rgba(15,23,42,0.2)] backdrop-blur-md transition-[left] duration-200 sm:bottom-3.5 sm:gap-1 sm:p-1.5"
-              style={{
-                left: presetBarLeftStyle,
-                maxWidth:
-                  effectiveLeftPanelWidth > 0
-                    ? `${Math.max(220, visibleCanvasWidth - 16)}px`
-                    : 'calc(100% - 16px)',
-                backgroundColor:
-                  theme === 'dark' ? 'rgba(15, 23, 42, 0.94)' : 'rgba(255, 255, 255, 0.96)',
-                borderColor: theme === 'dark' ? 'rgba(51, 65, 85, 0.85)' : '#E2E8F0',
-                color: palette.text,
-              }}
-              onPointerDown={(e) => e.stopPropagation()}
-              onDoubleClick={(e) => e.stopPropagation()}
-            >
-              {(
-                [
-                  { id: 'isometric', label: 'Isometric 3D', compactLabel: 'Iso 3D', shortLabel: 'Iso', title: 'Isometric 3D' },
-                  { id: 'top-down', label: 'Top-Down PCB', compactLabel: 'Top PCB', shortLabel: 'Top', title: 'Top-Down PCB' },
-                ] as const
-              ).map((preset) => {
-                const isActive =
-                  preset.id === 'isometric'
-                    ? activeViewPreset !== 'top-down'
-                    : activeViewPreset === 'top-down';
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    aria-pressed={isActive}
-                    title={preset.title}
-                    onClick={() => handleSelectViewPreset(preset.id)}
-                    className={`whitespace-nowrap rounded-xl px-2 py-1 text-[11px] font-semibold transition-all sm:py-1.5 sm:text-xs ${
-                      useCompactBottomPresetLabels ? 'sm:px-2' : 'sm:px-3'
-                    } ${
-                      isActive
-                        ? 'bg-[#0284C7] text-white shadow-sm'
-                        : theme === 'dark'
-                          ? 'text-slate-300 hover:bg-white/10 hover:text-white'
-                          : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'
-                    }`}
-                  >
-                    <span className="sm:hidden">{preset.shortLabel}</span>
-                    <span className="hidden sm:inline">
-                      {useCompactBottomPresetLabels ? preset.compactLabel : preset.label}
-                    </span>
-                  </button>
-                );
-              })}
+      {/* Corner minimap (shown automatically when zoomed in on wide desktop when Legend is closed) */}
+      {!isLayouting &&
+        !activeLegendOpen &&
+        isMinimapVisible &&
+        visibleCanvasWidth >= 720 &&
+        layout &&
+        (layout.zones.length > 0 || layout.blocks.length > 0) && (
+          <div
+            className="pointer-events-none absolute inset-y-0 right-0 z-10 transition-[left] duration-200"
+            style={{ left: effectiveLeftPanelWidth }}
+          >
+            <IsoMinimap
+              layout={layout}
+              camera={camera}
+              viewport={viewport}
+              theme={theme}
+              selectedEntityId={selectedEntityId}
+              activeEntityIds={visibleActiveEntitySet}
+              onNavigate={handleMinimapNavigate}
+            />
+          </div>
+        )}
 
-              {zoomEntityId !== null && onZoomOut && (
-                <button
-                  type="button"
-                  title="Up Level (Backspace)"
-                  onClick={onZoomOut}
-                  className={`whitespace-nowrap rounded-xl px-2 py-1 text-[11px] font-semibold transition-all sm:py-1.5 sm:text-xs ${
-                    useCompactBottomPresetLabels ? 'sm:px-2' : 'sm:px-3'
-                  } ${
-                    theme === 'dark'
-                      ? 'text-sky-300 hover:bg-white/10 hover:text-white'
-                      : 'text-[#0284C7] hover:bg-sky-500/10'
-                  }`}
-                >
-                  <span className="sm:hidden">Up</span>
-                  <span className="hidden sm:inline">
-                    {useCompactBottomPresetLabels ? 'Up' : 'Up Level'}
-                  </span>
-                </button>
-              )}
-
-              <div
-                className="mx-0.5 h-4 w-px shrink-0"
-                style={{ backgroundColor: theme === 'dark' ? '#334155' : '#E2E8F0' }}
-              />
-
-              <button
-                type="button"
-                data-iso-ui="zoom-to-selection"
-                title="Focus Selection (F)"
-                onClick={() => handleZoomToSelection(true)}
-                className={`inline-flex items-center gap-1 whitespace-nowrap rounded-xl px-2 py-1 text-[11px] font-semibold transition-all sm:py-1.5 sm:text-xs ${
-                  useCompactBottomPresetLabels ? 'sm:px-2' : 'sm:px-3'
-                } ${
-                  hasZoomSelectionTarget
-                    ? theme === 'dark'
-                      ? 'bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/40 hover:bg-sky-500/30 hover:text-white'
-                      : 'bg-sky-50 text-[#0284C7] ring-1 ring-sky-300/70 hover:bg-sky-100'
-                    : theme === 'dark'
-                      ? 'text-slate-300 hover:bg-white/10 hover:text-white'
-                      : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'
-                }`}
-              >
-                <Crosshair size={13} className="shrink-0" />
-                <span className="sm:hidden">Focus</span>
-                <span className="hidden sm:inline">Focus</span>
-              </button>
-
-              <button
-                type="button"
-                data-iso-ui="reset-view"
-                title="Reset View (R)"
-                onClick={handleResetCamera}
-                className={`whitespace-nowrap rounded-xl px-2 py-1 text-[11px] font-semibold transition-all sm:py-1.5 sm:text-xs ${
-                  useCompactBottomPresetLabels ? 'sm:px-2' : 'sm:px-3'
-                } ${
-                  theme === 'dark'
+      {/* Single Clean Bottom-Right View & Zoom Pill (`3D | Top-Down | - % + | Fit | Reset View`) */}
+      <div
+        data-iso-ui="cad-view-presets"
+        className="pointer-events-auto absolute right-3 bottom-3 z-20 flex items-center gap-0.5 rounded-xl border p-1 shadow-[0_10px_28px_-8px_rgba(15,23,42,0.2)] backdrop-blur-md sm:right-4 sm:bottom-3.5 sm:gap-1"
+        style={{
+          maxWidth:
+            effectiveLeftPanelWidth > 0
+              ? `${Math.max(220, visibleCanvasWidth - 20)}px`
+              : 'calc(100% - 20px)',
+          backgroundColor:
+            theme === 'dark' ? 'rgba(15, 23, 42, 0.94)' : 'rgba(255, 255, 255, 0.96)',
+          borderColor: theme === 'dark' ? 'rgba(51, 65, 85, 0.85)' : '#E2E8F0',
+          color: palette.text,
+        }}
+        onPointerDown={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+      >
+        {(
+          [
+            { id: 'isometric', label: '3D', title: 'Isometric 3D View' },
+            { id: 'top-down', label: 'Top-Down', shortLabel: 'Top', title: 'Top-Down 2D Blueprint View' },
+          ] as const
+        ).map((preset) => {
+          const isActive =
+            preset.id === 'isometric'
+              ? activeViewPreset !== 'top-down'
+              : activeViewPreset === 'top-down';
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              aria-pressed={isActive}
+              title={preset.title}
+              onClick={() => handleSelectViewPreset(preset.id)}
+              className={`whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-semibold transition-all sm:px-2.5 ${
+                isActive
+                  ? 'bg-[#0284C7] text-white shadow-sm'
+                  : theme === 'dark'
                     ? 'text-slate-300 hover:bg-white/10 hover:text-white'
                     : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'
-                }`}
-              >
-                <span className="sm:hidden">Reset</span>
-                <span className="hidden sm:inline">Reset View</span>
-              </button>
-            </div>
-
-            {/* Corner minimap (shown automatically when zoomed in on wide desktop when Left Rail is collapsed) */}
-            {!isLayouting &&
-              !cadControlsOpen &&
-              !activeLegendOpen &&
-              isMinimapVisible &&
-              visibleCanvasWidth >= 720 &&
-              layout &&
-              (layout.zones.length > 0 || layout.blocks.length > 0) && (
-                <div
-                  className="pointer-events-none absolute inset-y-0 right-0 z-10 transition-[left] duration-200"
-                  style={{ left: effectiveLeftPanelWidth }}
-                >
-                  <IsoMinimap
-                    layout={layout}
-                    camera={camera}
-                    viewport={viewport}
-                    theme={theme}
-                    selectedEntityId={selectedEntityId}
-                    activeEntityIds={visibleActiveEntitySet}
-                    onNavigate={handleMinimapNavigate}
-                  />
-                </div>
-              )}
-
-            {/* Camera zoom toolbar (hidden on narrow mobile where pinch/preset bar takes center stage) */}
-            <div
-              data-iso-ui="camera-controls"
-              className="hidden items-center gap-1 rounded-xl border p-1 shadow-lg backdrop-blur-md transition-[bottom] duration-200 md:absolute md:right-4 md:z-10 md:flex"
-              style={{
-                bottom: liftCameraControlsForPresetBar ? 62 : 16,
-                backgroundColor: palette.pillBg,
-                borderColor: palette.surfaceBorder,
-                color: palette.text,
-              }}
-              onPointerDown={(e) => e.stopPropagation()}
+              }`}
             >
-              <button
-                type="button"
-                title="Zoom out"
-                onClick={() => handleZoomBy(0.8)}
-                className="rounded-lg p-1.5 transition hover:bg-black/5 dark:hover:bg-white/10"
-              >
-                <Minus size={15} />
-              </button>
-              <span className="min-w-[44px] text-center font-mono text-[11px] font-medium tabular-nums">
-                {zoomPercent}%
-              </span>
-              <button
-                type="button"
-                title="Zoom in"
-                onClick={() => handleZoomBy(1.25)}
-                className="rounded-lg p-1.5 transition hover:bg-black/5 dark:hover:bg-white/10"
-              >
-                <Plus size={15} />
-              </button>
-              <div
-                className="mx-0.5 h-4 w-px"
-                style={{ backgroundColor: palette.surfaceBorder }}
-              />
-              <button
-                type="button"
-                title="Fit All (0)"
-                onClick={handleFitToView}
-                className="rounded-lg p-1.5 transition hover:bg-black/5 dark:hover:bg-white/10"
-              >
-                <Maximize2 size={15} />
-              </button>
-            </div>
-          </>
-        );
-      })()}
+              {'shortLabel' in preset ? (
+                <>
+                  <span className="sm:hidden">{preset.shortLabel}</span>
+                  <span className="hidden sm:inline">{preset.label}</span>
+                </>
+              ) : (
+                preset.label
+              )}
+            </button>
+          );
+        })}
+
+        <div
+          className="mx-0.5 hidden h-4 w-px shrink-0 sm:block"
+          style={{ backgroundColor: theme === 'dark' ? '#334155' : '#E2E8F0' }}
+        />
+
+        <div data-iso-ui="camera-controls" className="hidden items-center gap-0.5 sm:flex">
+          <button
+            type="button"
+            title="Zoom out"
+            onClick={() => handleZoomBy(0.8)}
+            className="rounded-lg p-1 transition hover:bg-black/5 dark:hover:bg-white/10"
+          >
+            <Minus size={14} />
+          </button>
+          <span className="min-w-[40px] text-center font-mono text-[11px] font-medium tabular-nums">
+            {zoomPercent}%
+          </span>
+          <button
+            type="button"
+            title="Zoom in"
+            onClick={() => handleZoomBy(1.25)}
+            className="rounded-lg p-1 transition hover:bg-black/5 dark:hover:bg-white/10"
+          >
+            <Plus size={14} />
+          </button>
+        </div>
+
+        <div
+          className="mx-0.5 h-4 w-px shrink-0"
+          style={{ backgroundColor: theme === 'dark' ? '#334155' : '#E2E8F0' }}
+        />
+
+        <button
+          type="button"
+          title="Fit Sheet (0)"
+          onClick={handleFitToView}
+          className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-semibold transition-all ${
+            theme === 'dark'
+              ? 'text-slate-300 hover:bg-white/10 hover:text-white'
+              : 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900'
+          }`}
+        >
+          <Maximize2 size={13} className="shrink-0" />
+          <span className="hidden sm:inline">Fit</span>
+        </button>
+
+        <button
+          type="button"
+          data-reset-view-button="true"
+          data-iso-ui="reset-view"
+          title="Reset View (R)"
+          onClick={handleResetCamera}
+          className={`whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-semibold transition-all sm:px-2.5 ${
+            theme === 'dark'
+              ? 'text-slate-200 hover:bg-white/10 hover:text-white'
+              : 'text-slate-700 hover:bg-slate-900/5 hover:text-slate-900'
+          }`}
+        >
+          Reset View
+        </button>
+      </div>
 
       {/* Layout computing / empty state overlay */}
       {isLayouting && (

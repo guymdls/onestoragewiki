@@ -4,6 +4,7 @@ export {
   IsoBlockTypesKey,
   type IsoLevelBarProps,
   type IsoBlockTypesKeyProps,
+  type UnifiedFocusRegionItem,
 } from './IsoLevelBar';
 export { IsoCadControls, type IsoCadControlsProps } from './IsoCadControls';
 export { IsoLegend, type IsoLegendProps } from './IsoLegend';

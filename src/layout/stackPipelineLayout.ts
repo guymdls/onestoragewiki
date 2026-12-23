@@ -1,3 +1,4 @@
+import type { DetectedNandArray } from '../lib/nandHierarchy';
 import type {
   PipelineConnection,
   PipelineGraph,
@@ -77,10 +78,22 @@ export interface PipelineLayoutBounds {
   height: number;
 }
 
+export interface PipelineNandBayLayout {
+  nand: DetectedNandArray;
+  hostStageId: string;
+  rect: PipelineRect;
+  connectorPoints: PipelinePoint[];
+  connectorPath: string;
+  connectorLabel: string;
+  connectorLabelPoint: PipelinePoint;
+  busId: string | null;
+}
+
 export interface PipelineLayoutResult {
   orientation: PipelineLayoutOrientation;
   mainStages: PipelineStageLayout[];
   sidebandStages: PipelineStageLayout[];
+  nandBay: PipelineNandBayLayout | null;
   stagesById: Record<string, PipelineStageLayout>;
   nodesById: Record<string, PipelineNodeLayout>;
   edges: PipelineEdgeLayout[];
@@ -101,6 +114,10 @@ export interface ComputeStackPipelineLayoutOptions {
   expandedGridStageWidth?: number;
   /** Horizontal corridor gap between adjacent main stages (default 56px). */
   stageGapX?: number;
+  /** When true, the embedded 3D NAND Cutaway bay folds into a compact summary pad. */
+  nandBayFolded?: boolean;
+  /** When true, the sideband rail folds into a compact collapsible bar beneath the main flow. */
+  sidebandCollapsed?: boolean;
 }
 
 export const MIN_COLLAPSED_STAGE_WIDTH = 224;
@@ -113,6 +130,23 @@ const DEFAULT_COMPACT_WIDTH = 352;
 const DEFAULT_STAGE_GAP_X = 56;
 const COMPACT_SIDEBAND_WIDTH = 440;
 const VERTICAL_STAGE_GAP_Y = 42;
+const NAND_BAY_WIDTH = 440;
+const NAND_BAY_FOLDED_WIDTH = 248;
+const NAND_BAY_FOLDED_HEIGHT = 216;
+const NAND_BAY_HEADER_CHROME_H = 34;
+const NAND_BAY_ASPECT_H_OVER_W = 420 / 640;
+const NAND_BAY_GAP_X = 128;
+
+function deriveNandConnectorLabel(nand: DetectedNandArray): string {
+  const bus = nand.busFromController;
+  if (bus?.interconnectType?.trim()) {
+    return bus.interconnectType.trim();
+  }
+  if (bus?.label?.trim()) {
+    return bus.label.trim();
+  }
+  return 'ONFI / Toggle Flash Channels';
+}
 
 const STAGE_PADDING_X = 10;
 const STAGE_PADDING_BOTTOM = 10;
@@ -165,21 +199,26 @@ function estimateStageHeaderHeight(
   const titleLines = estimateWrappedLines(stage.title, innerW / 7.8, 3);
   const subtitleLines = estimateWrappedLines(stage.subtitle, innerW / 6.0, 2);
   const hasLayerTags = stage.activeLayerTags.length > 0;
+  const hasSpecBadges = stage.specBadges.length > 0;
+  const hasHeadlineMetrics = stage.headlineMetrics.length > 0;
   if (isCompactSideband) {
-    // Accent bar + compact top badge row + wrapped title + 1-line subtitle + optional tags
+    // Accent bar + compact top badge row + wrapped title + 1-line subtitle + optional spec/KPI/layer tags
     return (
       30 +
       titleLines * 18 +
       (subtitleLines > 0 ? 2 + subtitleLines * 14 : 0) +
+      (hasSpecBadges || hasHeadlineMetrics ? 20 : 0) +
       (hasLayerTags ? 20 : 0) +
       6
     );
   }
-  // Top badge row (22px) + title lines + subtitle lines + optional tag row + crisp padding
+  // Top badge row (22px) + title lines + subtitle lines + spec/KPI chip row + optional tag row + crisp padding
   return (
     32 +
     titleLines * 18 +
     (subtitleLines > 0 ? 2 + subtitleLines * 14.5 : 0) +
+    (hasSpecBadges ? 20 : 0) +
+    (hasHeadlineMetrics ? 20 : 0) +
     (hasLayerTags ? 22 : 0) +
     8
   );
@@ -189,11 +228,13 @@ function estimateNodeCardHeight(item: PipelineNodeItem, cardWidth: number): numb
   const innerW = Math.max(140, cardWidth - 20);
   const titleLines = estimateWrappedLines(item.title, innerW / 7.1, 4);
   const subtitleLines = estimateWrappedLines(item.subtitle, innerW / 5.9, 3);
-  // Top badge/status row (18px) + title lines + subtitle lines + compact crisp padding
+  const hasMetrics = item.headlineMetrics.length > 0;
+  // Top badge/status row (18px) + title lines + subtitle lines + optional KPI chip row + compact crisp padding
   return (
     26 +
     titleLines * 16.5 +
     (subtitleLines > 0 ? 2 + subtitleLines * 14 : 0) +
+    (hasMetrics ? 22 : 0) +
     8
   );
 }
@@ -684,8 +725,9 @@ function assignIntervalTracks(
 function computeBounds(
   stages: PipelineStageLayout[],
   edges: PipelineEdgeLayout[],
+  nandBay: PipelineNandBayLayout | null = null,
 ): PipelineLayoutBounds {
-  if (stages.length === 0) {
+  if (stages.length === 0 && !nandBay) {
     return { minX: 0, minY: 0, maxX: 600, maxY: 320, width: 600, height: 320 };
   }
 
@@ -703,6 +745,15 @@ function computeBounds(
 
   for (const s of stages) {
     includeRect(s.rect);
+  }
+  if (nandBay) {
+    includeRect(nandBay.rect);
+    for (const pt of nandBay.connectorPoints) {
+      if (pt.x < minX) minX = pt.x;
+      if (pt.y < minY) minY = pt.y;
+      if (pt.x > maxX) maxX = pt.x;
+      if (pt.y > maxY) maxY = pt.y;
+    }
   }
   for (const e of edges) {
     for (const pt of e.points) {
@@ -741,6 +792,8 @@ function layoutHorizontalPipeline(
   expandedWidth: number,
   expandedGridWidth: number,
   stageGapX: number,
+  nandBayFolded = false,
+  sidebandCollapsed = false,
 ): PipelineLayoutResult {
   const mainOrderById = new Map<string, number>();
   graph.mainStages.forEach((s, i) => mainOrderById.set(s.id, i));
@@ -808,12 +861,74 @@ function layoutHorizontalPipeline(
     layoutSingleStage(m.stage, m.x, mainTopY, m.width, m.cols),
   );
 
-  const mainMaxY =
+  // 1b. Place embedded 3D NAND Flash Array cutaway bay right after the SSD Controller SoC stage
+  let nandBay: PipelineNandBayLayout | null = null;
+  if (graph.nandArray && mainStages.length > 0) {
+    const hostStageLayout =
+      mainStages.find((s) => s.id === graph.nandArray!.hostChassisRootId) ??
+      mainStages[mainStages.length - 1];
+    const rightmostMainX =
+      mainStages[mainStages.length - 1].rect.x +
+      mainStages[mainStages.length - 1].rect.width;
+    const nandW = nandBayFolded ? NAND_BAY_FOLDED_WIDTH : NAND_BAY_WIDTH;
+    const nandH = nandBayFolded
+      ? NAND_BAY_FOLDED_HEIGHT
+      : Math.round(nandW * NAND_BAY_ASPECT_H_OVER_W) + NAND_BAY_HEADER_CHROME_H;
+    const nandRect: PipelineRect = {
+      x: rightmostMainX + NAND_BAY_GAP_X,
+      y: mainTopY,
+      width: nandW,
+      height: nandH,
+    };
+
+    const channelNodeLayout = graph.nandArray.channelEntity
+      ? hostStageLayout.nodes.find((n) => n.id === graph.nandArray!.channelEntity!.id)
+      : undefined;
+    const startX = hostStageLayout.rect.x + hostStageLayout.rect.width;
+    const startY = channelNodeLayout
+      ? channelNodeLayout.center.y
+      : hostStageLayout.rect.y + Math.min(hostStageLayout.rect.height * 0.5, nandH * 0.44);
+    const endX = nandRect.x;
+    const endY = nandRect.y + nandH * 0.44;
+
+    const connectorPoints: PipelinePoint[] =
+      Math.abs(startY - endY) < 2
+        ? [
+            { x: startX, y: startY },
+            { x: endX, y: endY },
+          ]
+        : [
+            { x: startX, y: startY },
+            { x: (startX + endX) * 0.5, y: startY },
+            { x: (startX + endX) * 0.5, y: endY },
+            { x: endX, y: endY },
+          ];
+
+    nandBay = {
+      nand: graph.nandArray,
+      hostStageId: hostStageLayout.id,
+      rect: nandRect,
+      connectorPoints,
+      connectorPath: buildRoundedPipelinePath(connectorPoints, 8),
+      connectorLabel: deriveNandConnectorLabel(graph.nandArray),
+      connectorLabelPoint: {
+        x: (startX + endX) * 0.5,
+        y: (startY + endY) * 0.5,
+      },
+      busId: graph.nandArray.busFromController?.id ?? null,
+    };
+  }
+
+  const mainStagesMaxY =
     mainStages.length > 0
       ? Math.max(...mainStages.map((s) => s.rect.y + s.rect.height))
       : mainTopY + 180;
-  const mainRightX =
-    mainStages.length > 0
+  const mainMaxY = nandBay
+    ? Math.max(mainStagesMaxY, nandBay.rect.y + nandBay.rect.height)
+    : mainStagesMaxY;
+  const mainRightX = nandBay
+    ? nandBay.rect.x + nandBay.rect.width
+    : mainStages.length > 0
       ? mainStages[mainStages.length - 1].rect.x +
         mainStages[mainStages.length - 1].rect.width
       : CANVAS_MARGIN + collapsedWidth;
@@ -922,10 +1037,12 @@ function layoutHorizontalPipeline(
   const sidebandTopY =
     sidebandDividerY !== null ? sidebandDividerY + sidebandBusHeight : mainMaxY + 28;
 
-  // 3. Place sideband stages centered directly beneath the main pipeline
-  const sidebandStages: PipelineStageLayout[] = sidebandMetrics.map((m) =>
-    layoutSingleStage(m.stage, m.x, sidebandTopY, m.width, m.cols),
-  );
+  // 3. Place sideband stages centered directly beneath the main pipeline (omitted when sidebandCollapsed=true)
+  const sidebandStages: PipelineStageLayout[] = sidebandCollapsed
+    ? []
+    : sidebandMetrics.map((m) =>
+        layoutSingleStage(m.stage, m.x, sidebandTopY, m.width, m.cols),
+      );
 
   const sidebandCenterX =
     sidebandStages.length > 0
@@ -933,7 +1050,9 @@ function layoutHorizontalPipeline(
           (sidebandStages[sidebandStages.length - 1].rect.x +
             sidebandStages[sidebandStages.length - 1].rect.width)) *
         0.5
-      : null;
+      : graph.sidebandStages.length > 0
+        ? (CANVAS_MARGIN + mainRightX) * 0.5
+        : null;
 
   const allStageLayouts = [...mainStages, ...sidebandStages];
   const stagesById: Record<string, PipelineStageLayout> = {};
@@ -1160,18 +1279,21 @@ function layoutHorizontalPipeline(
     orientation: 'horizontal',
     mainStages,
     sidebandStages,
+    nandBay,
     stagesById,
     nodesById,
     edges,
     sidebandDividerY,
     sidebandCenterX,
-    bounds: computeBounds(allStageLayouts, edges),
+    bounds: computeBounds(allStageLayouts, edges, nandBay),
   };
 }
 
 function layoutVerticalPipeline(
   graph: PipelineGraph,
   compactWidth: number,
+  nandBayFolded = false,
+  sidebandCollapsed = false,
 ): PipelineLayoutResult {
   const stageWidth = Math.max(MIN_COLLAPSED_STAGE_WIDTH, compactWidth);
   const startX = 16;
@@ -1184,21 +1306,57 @@ function layoutVerticalPipeline(
     cursorY += layout.rect.height + VERTICAL_STAGE_GAP_Y;
   }
 
+  let nandBay: PipelineNandBayLayout | null = null;
+  if (graph.nandArray && mainStages.length > 0) {
+    const hostStageLayout =
+      mainStages.find((s) => s.id === graph.nandArray!.hostChassisRootId) ??
+      mainStages[mainStages.length - 1];
+    const nandH = nandBayFolded
+      ? NAND_BAY_FOLDED_HEIGHT
+      : Math.round(stageWidth * NAND_BAY_ASPECT_H_OVER_W) + NAND_BAY_HEADER_CHROME_H;
+    const nandRect: PipelineRect = {
+      x: startX,
+      y: cursorY,
+      width: stageWidth,
+      height: nandH,
+    };
+    const cx = startX + stageWidth * 0.5;
+    const startY = hostStageLayout.rect.y + hostStageLayout.rect.height;
+    const endY = nandRect.y;
+    const connectorPoints: PipelinePoint[] = [
+      { x: cx, y: startY },
+      { x: cx, y: endY },
+    ];
+    nandBay = {
+      nand: graph.nandArray,
+      hostStageId: hostStageLayout.id,
+      rect: nandRect,
+      connectorPoints,
+      connectorPath: buildRoundedPipelinePath(connectorPoints, 6),
+      connectorLabel: deriveNandConnectorLabel(graph.nandArray),
+      connectorLabelPoint: { x: cx, y: (startY + endY) * 0.5 },
+      busId: graph.nandArray.busFromController?.id ?? null,
+    };
+    cursorY += nandH + VERTICAL_STAGE_GAP_Y;
+  }
+
   let sidebandDividerY: number | null = null;
   const sidebandStages: PipelineStageLayout[] = [];
 
   if (graph.sidebandStages.length > 0) {
     sidebandDividerY = cursorY - VERTICAL_STAGE_GAP_Y * 0.5 + 8;
-    cursorY += 20;
-    for (let i = 0; i < graph.sidebandStages.length; i += 1) {
-      const layout = layoutSingleStage(
-        graph.sidebandStages[i],
-        startX,
-        cursorY,
-        stageWidth,
-      );
-      sidebandStages.push(layout);
-      cursorY += layout.rect.height + VERTICAL_STAGE_GAP_Y;
+    if (!sidebandCollapsed) {
+      cursorY += 20;
+      for (let i = 0; i < graph.sidebandStages.length; i += 1) {
+        const layout = layoutSingleStage(
+          graph.sidebandStages[i],
+          startX,
+          cursorY,
+          stageWidth,
+        );
+        sidebandStages.push(layout);
+        cursorY += layout.rect.height + VERTICAL_STAGE_GAP_Y;
+      }
     }
   }
 
@@ -1290,12 +1448,13 @@ function layoutVerticalPipeline(
     orientation: 'vertical',
     mainStages,
     sidebandStages,
+    nandBay,
     stagesById,
     nodesById,
     edges,
     sidebandDividerY,
     sidebandCenterX: startX + stageWidth * 0.5,
-    bounds: computeBounds(allStageLayouts, edges),
+    bounds: computeBounds(allStageLayouts, edges, nandBay),
   };
 }
 
@@ -1310,10 +1469,14 @@ export function computeStackPipelineLayout(
   options: ComputeStackPipelineLayoutOptions = {},
 ): PipelineLayoutResult {
   const orientation = options.orientation ?? 'horizontal';
+  const nandBayFolded = options.nandBayFolded ?? false;
+  const sidebandCollapsed = options.sidebandCollapsed ?? false;
   if (orientation === 'vertical') {
     return layoutVerticalPipeline(
       graph,
       options.compactWidth ?? DEFAULT_COMPACT_WIDTH,
+      nandBayFolded,
+      sidebandCollapsed,
     );
   }
 
@@ -1337,5 +1500,7 @@ export function computeStackPipelineLayout(
     expandedWidth,
     expandedGridWidth,
     stageGapX,
+    nandBayFolded,
+    sidebandCollapsed,
   );
 }

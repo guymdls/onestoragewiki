@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
+  ChevronDown,
+  ChevronUp,
   ChevronsDownUp,
   ChevronsUpDown,
-  Layers,
   Maximize2,
   Minus,
   Plus,
   RotateCcw,
+  Sliders,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
@@ -15,8 +17,14 @@ import {
   computeStackPipelineLayout,
   type PipelineEdgeLayout,
   type PipelineLayoutBounds,
+  type PipelineRect,
   type PipelineStageLayout,
 } from '../../layout/stackPipelineLayout';
+import {
+  deriveNandArraySpecPill,
+  getTierDisplayMetrics,
+  type DetectedNandArray,
+} from '../../lib/nandHierarchy';
 import {
   buildStackPipelineGraph,
   type PipelineConnection,
@@ -44,7 +52,9 @@ import {
   resolveWireStyleFamily,
   type WireStyleFamily,
 } from '../iso/isoMath';
+import { NandHierarchy3DCutawayCard } from '../nand';
 import { SpecRichText } from '../shell/SpecRichText';
+import { usePopover } from '../shell/usePopover';
 import { PipelineEdgeLayer } from './PipelineEdgeLayer';
 import { PipelineStageColumn } from './PipelineStageColumn';
 
@@ -65,6 +75,9 @@ export interface StackPipelineCanvasProps {
   specCatalog: SpecCatalog;
   showLegend: boolean;
   livePacketsActive: boolean;
+  showSpecGovernanceLinks?: boolean;
+  cameraFocusRegionId?: string | null;
+  cameraFocusNonce?: number;
   theme: 'light' | 'dark';
   leftPanelWidth: number;
   fitAllNonce: number;
@@ -76,6 +89,9 @@ export interface StackPipelineCanvasProps {
   onOpenStageInIso: (entityId: string) => void;
   onOpenStackBuilder: (layerId?: string) => void;
   onSetShowLegend: (show: boolean) => void;
+  onTogglePlane?: (plane: PlaneId) => void;
+  onSetShowSpecGovernanceLinks?: (show: boolean) => void;
+  onFocusRegion?: (entityId: string | null) => void;
   onResetView: () => void;
 }
 
@@ -203,6 +219,171 @@ const PipelineWireLegendPopover: React.FC<{
   );
 };
 
+const SignalsMenuSwitchRow: React.FC<{
+  glyph: React.ReactNode;
+  label: string;
+  checked: boolean;
+  disabled?: boolean;
+  dataFilter: string;
+  onToggle: () => void;
+}> = ({ glyph, label, checked, disabled = false, dataFilter, onToggle }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    disabled={disabled}
+    data-channel-filter={dataFilter}
+    onClick={onToggle}
+    className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] font-medium text-slate-700 transition-colors hover:bg-slate-100/90 hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-50 dark:text-slate-200 dark:hover:bg-slate-800/80 dark:hover:text-white"
+  >
+    <span className="flex min-w-0 items-center gap-2">
+      <span aria-hidden="true" className="w-3.5 shrink-0 text-center text-[11px] leading-none">
+        {glyph}
+      </span>
+      <span className="truncate">{label}</span>
+    </span>
+    <span
+      aria-hidden="true"
+      className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+        checked ? 'bg-blue-600 dark:bg-blue-500' : 'bg-slate-300 dark:bg-slate-700'
+      }`}
+    >
+      <span
+        className={`inline-block h-3 w-3 transform rounded-full bg-white shadow-xs transition-transform ${
+          checked ? 'translate-x-3.5' : 'translate-x-0.5'
+        }`}
+      />
+    </span>
+  </button>
+);
+
+const FoldableNandBayCard: React.FC<{
+  nand: DetectedNandArray;
+  folded: boolean;
+  onToggleFold: () => void;
+  theme: 'light' | 'dark';
+  selectedEntityId: string | null;
+  hoveredEntityId: string | null;
+  activeEntityIds: Set<string>;
+  focusEntityId: string | null;
+  mutatedEntityIds: Set<string>;
+  onSelectEntity: (entityId: string) => void;
+  onHoverEntity: (entityId: string | null) => void;
+}> = ({
+  nand,
+  folded,
+  onToggleFold,
+  theme,
+  selectedEntityId,
+  hoveredEntityId,
+  activeEntityIds,
+  focusEntityId,
+  mutatedEntityIds,
+  onSelectEntity,
+  onHoverEntity,
+}) => {
+  const isDark = theme === 'dark';
+  const specPill = useMemo(() => deriveNandArraySpecPill(nand), [nand]);
+
+  return (
+    <div
+      data-pipeline-nand-shell="true"
+      data-pipeline-nand-folded={folded ? 'true' : 'false'}
+      className={`overflow-hidden rounded-2xl border shadow-sm transition-colors ${
+        isDark
+          ? 'border-emerald-500/40 bg-slate-900/95'
+          : 'border-emerald-500/35 bg-white/95'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 bg-emerald-50/60 px-2.5 py-1.5 dark:border-slate-800 dark:bg-emerald-950/35">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span
+            aria-hidden="true"
+            className="h-2 w-2 shrink-0 rounded-full bg-emerald-500 dark:bg-emerald-400"
+          />
+          <span className="truncate font-display text-[11.5px] font-bold text-slate-900 dark:text-slate-100">
+            3D NAND Flash Array
+          </span>
+          <span className="hidden truncate rounded border border-emerald-500/30 bg-white/80 px-1.5 py-0.2 font-mono text-[8.5px] font-semibold text-emerald-800 dark:border-emerald-400/30 dark:bg-slate-900/70 dark:text-emerald-300 sm:inline">
+            {specPill}
+          </span>
+        </div>
+        <button
+          type="button"
+          data-pipeline-nand-toggle="true"
+          aria-expanded={!folded}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleFold();
+          }}
+          className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-md border border-slate-200/90 bg-white/90 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700/80 dark:bg-slate-800/80 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
+        >
+          <span>{folded ? 'Expand' : 'Fold'}</span>
+          {folded ? <ChevronDown size={11} /> : <ChevronUp size={11} />}
+        </button>
+      </div>
+
+      {folded ? (
+        <div className="space-y-1.5 p-2.5">
+          <div className="grid grid-cols-2 gap-1">
+            {nand.tiers.map((tier) => {
+              const isSel = selectedEntityId === tier.entity.id;
+              const isAct =
+                activeEntityIds.has(tier.entity.id) ||
+                focusEntityId === tier.entity.id;
+              const metric = getTierDisplayMetrics(tier.entity, 1)[0];
+              return (
+                <button
+                  key={tier.entity.id}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectEntity(tier.entity.id);
+                  }}
+                  onMouseEnter={() => onHoverEntity(tier.entity.id)}
+                  onMouseLeave={() => onHoverEntity(null)}
+                  className={`flex min-w-0 cursor-pointer flex-col rounded-lg border px-2 py-1 text-left transition ${
+                    isSel
+                      ? 'border-blue-500 bg-blue-50/80 dark:border-sky-400 dark:bg-sky-950/40'
+                      : isAct
+                        ? 'border-emerald-500/60 bg-emerald-50/60 dark:border-emerald-400/50 dark:bg-emerald-950/30'
+                        : 'border-slate-200/90 bg-slate-50/80 hover:border-emerald-400 dark:border-slate-800 dark:bg-slate-950/60'
+                  }`}
+                >
+                  <span className="truncate font-mono text-[9px] font-bold uppercase text-emerald-700 dark:text-emerald-300">
+                    {tier.role}
+                  </span>
+                  <span className="truncate text-[10px] font-semibold text-slate-800 dark:text-slate-100">
+                    {tier.label}
+                  </span>
+                  {metric && (
+                    <span className="truncate font-mono text-[8.5px] text-slate-500 dark:text-slate-400">
+                      {metric}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        <NandHierarchy3DCutawayCard
+          nand={nand}
+          theme={theme}
+          selectedEntityId={selectedEntityId}
+          hoveredEntityId={hoveredEntityId}
+          activeEntityIds={activeEntityIds}
+          focusEntityId={focusEntityId}
+          mutatedEntityIds={mutatedEntityIds}
+          onSelectEntity={onSelectEntity}
+          onHoverEntity={onHoverEntity}
+          className="rounded-none rounded-b-2xl border-0 shadow-none"
+        />
+      )}
+    </div>
+  );
+};
+
 export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
   dataset,
   stackProfile,
@@ -220,6 +401,9 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
   specCatalog,
   showLegend,
   livePacketsActive,
+  showSpecGovernanceLinks,
+  cameraFocusRegionId = null,
+  cameraFocusNonce = 0,
   theme,
   leftPanelWidth,
   fitAllNonce,
@@ -231,11 +415,28 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
   onOpenStageInIso,
   onOpenStackBuilder,
   onSetShowLegend,
+  onTogglePlane,
+  onSetShowSpecGovernanceLinks,
   onResetView,
 }) => {
   const isDark = theme === 'dark';
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mobileScrollRef = useRef<HTMLDivElement | null>(null);
+  const signalsMenu = usePopover<HTMLDivElement>();
+  const [localShowSpecGovernance, setLocalShowSpecGovernance] = useState(false);
+  const [nandBayFolded, setNandBayFolded] = useState(false);
+  const [sidebandCollapsed, setSidebandCollapsed] = useState(true);
+  const effectiveShowSpecGovernance =
+    showSpecGovernanceLinks !== undefined
+      ? showSpecGovernanceLinks
+      : localShowSpecGovernance;
+  const handleToggleSpecGovernance = useCallback(() => {
+    if (onSetShowSpecGovernanceLinks) {
+      onSetShowSpecGovernanceLinks(!effectiveShowSpecGovernance);
+    } else {
+      setLocalShowSpecGovernance((v) => !v);
+    }
+  }, [onSetShowSpecGovernanceLinks, effectiveShowSpecGovernance]);
 
   const [viewport, setViewport] = useState<{ width: number; height: number }>(() => ({
     width: typeof window !== 'undefined' ? window.innerWidth : 1280,
@@ -259,6 +460,7 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
   const userHasAdjustedCameraRef = useRef<boolean>(false);
   const lastFitTriggerRef = useRef<string>('');
   const lastFitNonceRef = useRef<number>(fitAllNonce);
+  const lastCameraFocusNonceRef = useRef<number>(cameraFocusNonce);
   const prevExpandedStageIdsRef = useRef<string[]>(expandedStageIds);
   const focusedExpandedStageIdRef = useRef<string | null>(null);
   const suppressNextClickRef = useRef<boolean>(false);
@@ -333,6 +535,31 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
     [activePlanes],
   );
 
+  const flowActiveEntitySet = useMemo(
+    () => new Set<string>(activeStep?.activeEntityIds ?? []),
+    [activeStep],
+  );
+  const mutatedEntitySet = useMemo(
+    () => new Set<string>(mutatedEntityIds),
+    [mutatedEntityIds],
+  );
+
+  const dataChannelActive = activePlanesSet.has('in-band-data');
+  const controlChannelActive = activePlanesSet.has('control-admin');
+  const oobSecChannelActive =
+    activePlanesSet.has('oob-management') || activePlanesSet.has('security-crypto');
+
+  const handleToggleOobSec = useCallback(() => {
+    if (!onTogglePlane) return;
+    if (oobSecChannelActive) {
+      if (activePlanesSet.has('oob-management')) onTogglePlane('oob-management');
+      if (activePlanesSet.has('security-crypto')) onTogglePlane('security-crypto');
+    } else {
+      if (!activePlanesSet.has('oob-management')) onTogglePlane('oob-management');
+      if (!activePlanesSet.has('security-crypto')) onTogglePlane('security-crypto');
+    }
+  }, [onTogglePlane, oobSecChannelActive, activePlanesSet]);
+
   // Build domain-agnostic 2D pipeline graph
   const graph = useMemo(
     () =>
@@ -372,9 +599,40 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
         expandedGridStageWidth: 468,
         stageGapX: 56,
         compactWidth: Math.max(224, Math.min(360, Math.floor(viewport.width - 32))),
+        nandBayFolded,
+        sidebandCollapsed,
       }),
-    [graph, isMobile, viewport.width],
+    [graph, isMobile, viewport.width, nandBayFolded, sidebandCollapsed],
   );
+
+  // Auto-unfold Sideband rail cleanly whenever an expanded stage, active flow step, or selected entity lives in sideband
+  useEffect(() => {
+    if (graph.sidebandStages.length === 0) return;
+    const sbIds = new Set(graph.sidebandStages.map((s) => s.id));
+    const sbNodeIds = new Set(
+      graph.sidebandStages.flatMap((s) => [
+        s.id,
+        s.entity.id,
+        ...s.allActiveNodes.map((n) => n.id),
+      ]),
+    );
+    const touchedByExpand = expandedStageIds.some((id) => sbIds.has(id));
+    const touchedBySelection = Boolean(selectedEntityId && sbNodeIds.has(selectedEntityId));
+    const touchedByFlow = Boolean(
+      activeStep &&
+        ((activeStep.focusEntityId && sbNodeIds.has(activeStep.focusEntityId)) ||
+          activeStep.activeEntityIds.some((id) => sbNodeIds.has(id))),
+    );
+    if (touchedByExpand || touchedBySelection || touchedByFlow || effectiveShowSpecGovernance) {
+      setSidebandCollapsed(false);
+    }
+  }, [
+    graph.sidebandStages,
+    expandedStageIds,
+    selectedEntityId,
+    activeStep,
+    effectiveShowSpecGovernance,
+  ]);
 
   // Build entity lookup & owning stage map for spotlighting and tooltips
   const { entityById, stageIdByEntityId } = useMemo(() => {
@@ -387,6 +645,12 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
       stgMap.set(stage.entity.id, stage.id);
       for (const node of stage.allActiveNodes) {
         stgMap.set(node.id, stage.id);
+      }
+    }
+
+    if (graph.nandArray) {
+      for (const mediaId of graph.nandArray.mediaEntityIds) {
+        stgMap.set(mediaId, graph.nandArray.hostChassisRootId);
       }
     }
 
@@ -406,7 +670,7 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
     }
 
     return { entityById: entMap, stageIdByEntityId: stgMap };
-  }, [dataset.entities, graph.mainStages, graph.sidebandStages]);
+  }, [dataset.entities, graph.mainStages, graph.sidebandStages, graph.nandArray]);
 
   // Compute In -> Out spotlight sets for hovered/selected block, bus, or active flow step
   const { hasSpotlight, spotlightEdgeIds, spotlightEntityIds, spotlightStageIds } =
@@ -848,6 +1112,78 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
     animateCameraTo,
   ]);
 
+  // Smooth focus camera for an arbitrary world rect (used for cameraFocusRegionId & NAND bay)
+  const computeRectFocusCamera = useCallback(
+    (rect: PipelineRect): CameraState => {
+      const safeLeft = effectiveLeftPanelWidth + (showLegend ? 240 : 18);
+      const safeRight = 18;
+      const safeTop = 58;
+      const safeBottom = 56;
+      const availW = Math.max(220, viewport.width - safeLeft - safeRight);
+      const availH = Math.max(180, viewport.height - safeTop - safeBottom);
+
+      const fitScale = Math.min(
+        (availW * 0.88) / Math.max(1, rect.width),
+        (availH * 0.88) / Math.max(1, rect.height),
+      );
+      const targetScale = Math.max(0.72, Math.min(1.05, fitScale));
+      const cx = rect.x + rect.width * 0.5;
+      const cy = rect.y + rect.height * 0.5;
+      return {
+        x: safeLeft + availW * 0.5 - cx * targetScale,
+        y: safeTop + availH * 0.5 - cy * targetScale,
+        scale: targetScale,
+      };
+    },
+    [effectiveLeftPanelWidth, showLegend, viewport.width, viewport.height],
+  );
+
+  // Focus camera cleanly when cameraFocusNonce bumps (e.g. jump-to-region or search focus)
+  useEffect(() => {
+    if (isMobile || !viewportMeasured) return;
+    if (cameraFocusNonce === lastCameraFocusNonceRef.current) return;
+    lastCameraFocusNonceRef.current = cameraFocusNonce;
+
+    if (!cameraFocusRegionId) {
+      userHasAdjustedCameraRef.current = false;
+      animateCameraTo(computeFitCamera(layout.bounds), 240);
+      return;
+    }
+
+    if (
+      layout.nandBay &&
+      (cameraFocusRegionId === layout.nandBay.nand.mediaRootId ||
+        layout.nandBay.nand.mediaEntityIds.has(cameraFocusRegionId))
+    ) {
+      userHasAdjustedCameraRef.current = true;
+      animateCameraTo(computeRectFocusCamera(layout.nandBay.rect), 240);
+      return;
+    }
+
+    const stageId =
+      layout.stagesById[cameraFocusRegionId]?.id ??
+      stageIdByEntityId.get(cameraFocusRegionId) ??
+      null;
+    const stageLayout = stageId ? layout.stagesById[stageId] : undefined;
+    if (stageLayout) {
+      userHasAdjustedCameraRef.current = true;
+      animateCameraTo(computeStageFocusCamera(stageLayout), 240);
+    }
+  }, [
+    isMobile,
+    viewportMeasured,
+    cameraFocusNonce,
+    cameraFocusRegionId,
+    layout.bounds,
+    layout.nandBay,
+    layout.stagesById,
+    stageIdByEntityId,
+    computeFitCamera,
+    computeRectFocusCamera,
+    computeStageFocusCamera,
+    animateCameraTo,
+  ]);
+
   // Wheel zoom around cursor (desktop)
   useEffect(() => {
     if (isMobile) return;
@@ -1011,6 +1347,9 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
   const handleResetViewClick = useCallback(() => {
     userHasAdjustedCameraRef.current = false;
     focusedExpandedStageIdRef.current = null;
+    setSidebandCollapsed(true);
+    setNandBayFolded(false);
+    signalsMenu.close();
     if (isMobile && mobileScrollRef.current) {
       mobileScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' });
     } else if (expandedStageIds.length === 0) {
@@ -1024,9 +1363,10 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
     computeFitCamera,
     layout.bounds,
     onResetView,
+    signalsMenu,
   ]);
 
-  // Expand all / Collapse all helper state
+  // Expand all / Fold all helper state
   const allStages: PipelineStage[] = useMemo(
     () => [...graph.mainStages, ...graph.sidebandStages],
     [graph.mainStages, graph.sidebandStages],
@@ -1038,19 +1378,30 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
         .map((s) => s.id),
     [allStages],
   );
-  const expandedSet = useMemo(() => new Set(expandedStageIds), [expandedStageIds]);
-  const allExpandableAreExpanded =
-    expandableStageIds.length > 0 &&
-    expandableStageIds.every((id) => expandedSet.has(id));
+  const anyExpanded =
+    expandedStageIds.length > 0 ||
+    (graph.sidebandStages.length > 0 && !sidebandCollapsed);
+  const signalsHasCustomState =
+    !dataChannelActive ||
+    !controlChannelActive ||
+    !oobSecChannelActive ||
+    effectiveShowSpecGovernance ||
+    showLegend;
 
-  // Divider horizontal span for sideband rail
+  // Divider horizontal span for sideband rail (spans main stages + embedded NAND cutaway + sideband stages)
   const dividerSpanX = useMemo(() => {
-    const allLayouts = [...layout.mainStages, ...layout.sidebandStages];
-    if (allLayouts.length === 0) return null;
-    const minX = Math.min(...allLayouts.map((s) => s.rect.x));
-    const maxX = Math.max(...allLayouts.map((s) => s.rect.x + s.rect.width));
+    const rects: PipelineRect[] = [
+      ...layout.mainStages.map((s) => s.rect),
+      ...layout.sidebandStages.map((s) => s.rect),
+    ];
+    if (layout.nandBay) {
+      rects.push(layout.nandBay.rect);
+    }
+    if (rects.length === 0) return null;
+    const minX = Math.min(...rects.map((r) => r.x));
+    const maxX = Math.max(...rects.map((r) => r.x + r.width));
     return { minX, maxX };
-  }, [layout.mainStages, layout.sidebandStages]);
+  }, [layout.mainStages, layout.sidebandStages, layout.nandBay]);
 
   const hoveredEdge = useMemo(
     () =>
@@ -1069,8 +1420,6 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
     backgroundSize: '24px 24px',
   };
 
-  const stageWord = graph.mainStages.length === 1 ? 'stage' : 'stages';
-  const blockWord = graph.activeBlockCount === 1 ? 'active block' : 'active blocks';
   const zoomPercent = Math.round(camera.scale * 100);
 
   const mainStageIndexById = useMemo(
@@ -1086,117 +1435,237 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
     toStage: PipelineStage,
     toIndex: number,
   ): PipelineConnection[] => {
+    const isVisibleConn = (c: PipelineConnection): boolean => {
+      if (!c.isSpecGovernance || effectiveShowSpecGovernance) return true;
+      if (c.isFlowActive) return true;
+      if (
+        selectedLinkId &&
+        (c.primaryBus.id === selectedLinkId ||
+          c.buses.some((b) => b.id === selectedLinkId))
+      ) {
+        return true;
+      }
+      return false;
+    };
+
     const forwardDirect = graph.connections.filter(
-      (c) => c.fromStageId === fromStage.id && c.toStageId === toStage.id,
+      (c) =>
+        isVisibleConn(c) &&
+        c.fromStageId === fromStage.id &&
+        c.toStageId === toStage.id,
     );
     const reverseDirect = graph.connections.filter(
-      (c) => c.fromStageId === toStage.id && c.toStageId === fromStage.id,
+      (c) =>
+        isVisibleConn(c) &&
+        c.fromStageId === toStage.id &&
+        c.toStageId === fromStage.id,
     );
     const direct = [...forwardDirect, ...reverseDirect];
     if (direct.length > 0) return direct.slice(0, 2);
 
     const downstreamSkip = graph.connections.filter((c) => {
-      if (c.fromStageId !== fromStage.id) return false;
+      if (!isVisibleConn(c) || c.fromStageId !== fromStage.id) return false;
       const targetIdx = mainStageIndexById.get(c.toStageId);
       return targetIdx !== undefined && targetIdx >= toIndex;
     });
     return downstreamSkip.slice(0, 2);
   };
 
-  // Top-of-canvas slim context strip (shared cleanly between desktop overlay and mobile header)
+  const isNandBusSpotlighted = useMemo(() => {
+    if (!layout.nandBay) return false;
+    const busId = layout.nandBay.busId;
+    if (busId && selectedLinkId === busId) return true;
+    if (busId && activeStep?.activeLinkIds.includes(busId)) return true;
+    const mediaIds = layout.nandBay.nand.mediaEntityIds;
+    const channelId = layout.nandBay.nand.channelEntity?.id ?? null;
+    const touchesNand = (id: string | null | undefined): boolean =>
+      Boolean(id && (mediaIds.has(id) || id === channelId));
+    if (touchesNand(hoveredEntityId) || touchesNand(selectedEntityId)) return true;
+    if (
+      activeStep &&
+      (touchesNand(activeStep.focusEntityId) ||
+        activeStep.activeEntityIds.some((id) => touchesNand(id)))
+    ) {
+      return true;
+    }
+    return false;
+  }, [layout.nandBay, selectedLinkId, activeStep, hoveredEntityId, selectedEntityId]);
+
+  // Ultra-calm Top-of-Canvas Strip: ONLY 3 controls on desktop (+ single compact Reset on mobile)
   const contextStrip = (
     <div
       data-pipeline-ui="context-strip"
       data-pipeline-no-pan="true"
-      className="pointer-events-auto inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-slate-200/90 bg-white/92 px-3 py-1.5 text-[11px] shadow-sm backdrop-blur-md dark:border-slate-700/80 dark:bg-slate-900/90"
+      className={`pointer-events-auto inline-flex h-[34px] max-w-full flex-nowrap items-center gap-1 rounded-xl border border-slate-200/90 bg-white/95 text-[11px] shadow-sm backdrop-blur-md dark:border-slate-700/80 dark:bg-slate-900/95 ${
+        isMobile ? 'px-1.5 py-1' : 'px-1.5'
+      }`}
     >
-      <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
-        <Layers size={13} className="shrink-0 text-sky-600 dark:text-sky-400" />
-        <span>My Stack Pipeline</span>
-      </span>
-
-      <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
-        ·
-      </span>
-
-      <span className="font-mono text-[10.5px] font-medium text-slate-600 dark:text-slate-300">
-        {graph.mainStages.length} {stageWord} · {graph.activeBlockCount} {blockWord}
-      </span>
-
-      {activeFlow && (
-        <>
-          <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
-            ·
-          </span>
-          <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-sky-700 dark:text-sky-300">
-            Tracing: {activeFlow.title}
-          </span>
-        </>
-      )}
-
-      {expandableStageIds.length > 0 && (
-        <>
-          <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
-            ·
-          </span>
-          <button
-            type="button"
-            data-pipeline-ui="expand-collapse-all"
-            onClick={() =>
-              allExpandableAreExpanded
-                ? onCollapseAllStages()
-                : onExpandAllStages(expandableStageIds)
+      {/* 1. Fold All / Expand All */}
+      {(expandableStageIds.length > 0 || graph.sidebandStages.length > 0) && (
+        <button
+          type="button"
+          data-pipeline-ui="expand-collapse-all"
+          aria-label={anyExpanded ? 'Fold all' : 'Expand all'}
+          onClick={() => {
+            if (anyExpanded) {
+              onCollapseAllStages();
+              setSidebandCollapsed(true);
+            } else {
+              onExpandAllStages(expandableStageIds);
+              setSidebandCollapsed(false);
+              setNandBayFolded(false);
             }
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
-          >
-            {allExpandableAreExpanded ? (
-              <>
-                <ChevronsDownUp size={12} className="shrink-0" />
-                <span>Collapse all</span>
-              </>
-            ) : (
-              <>
-                <ChevronsUpDown size={12} className="shrink-0" />
-                <span>Expand all</span>
-              </>
-            )}
-          </button>
-        </>
+          }}
+          className={`inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white ${
+            isMobile ? 'px-1.5' : 'px-2'
+          }`}
+        >
+          {anyExpanded ? (
+            <>
+              <ChevronsDownUp size={12} className="shrink-0" />
+              <span>{isMobile ? 'Fold' : 'Fold all'}</span>
+            </>
+          ) : (
+            <>
+              <ChevronsUpDown size={12} className="shrink-0" />
+              <span>{isMobile ? 'Expand' : 'Expand all'}</span>
+            </>
+          )}
+        </button>
       )}
 
+      <span className="h-3.5 w-px shrink-0 bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
+
+      {/* 2. Signals ▾ Single Compact Popover */}
+      <div ref={signalsMenu.ref} className="relative shrink-0">
+        <button
+          type="button"
+          data-pipeline-ui="signals-menu"
+          aria-haspopup="menu"
+          aria-expanded={signalsMenu.open}
+          onClick={signalsMenu.toggle}
+          className={`inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg text-[11px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
+            isMobile ? 'px-1.5' : 'px-2'
+          } ${
+            signalsMenu.open
+              ? 'bg-blue-50 text-blue-800 dark:bg-blue-950/60 dark:text-blue-200'
+              : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white'
+          }`}
+        >
+          <Sliders size={12} className="shrink-0" />
+          <span>Signals</span>
+          {signalsHasCustomState && !signalsMenu.open && (
+            <span
+              aria-hidden="true"
+              className="h-1.5 w-1.5 shrink-0 rounded-full bg-blue-600 dark:bg-blue-400"
+            />
+          )}
+          <ChevronDown
+            size={11}
+            className={`shrink-0 opacity-75 transition-transform ${
+              signalsMenu.open ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
+
+        {signalsMenu.open && (
+          <div
+            role="menu"
+            aria-label="Signal channels and overlays"
+            data-pipeline-ui="signals-popover"
+            data-pipeline-no-pan="true"
+            className="absolute left-0 top-full z-50 mt-1.5 w-[224px] rounded-xl border border-slate-200/95 bg-white p-1.5 shadow-2xl dark:border-slate-700 dark:bg-[#0F172A]"
+          >
+            <div className="px-2 pt-0.5 pb-1 font-mono text-[9px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              Signal Channels
+            </div>
+            <SignalsMenuSwitchRow
+              glyph={<span className="text-blue-600 dark:text-sky-400">●</span>}
+              label="Data Path"
+              checked={dataChannelActive}
+              disabled={!onTogglePlane}
+              dataFilter="data"
+              onToggle={() => onTogglePlane?.('in-band-data')}
+            />
+            <SignalsMenuSwitchRow
+              glyph={<span className="text-pink-600 dark:text-pink-400">┄</span>}
+              label="Control"
+              checked={controlChannelActive}
+              disabled={!onTogglePlane}
+              dataFilter="control"
+              onToggle={() => onTogglePlane?.('control-admin')}
+            />
+            <SignalsMenuSwitchRow
+              glyph={<span className="text-amber-600 dark:text-amber-400">⋯</span>}
+              label="OOB / Sec"
+              checked={oobSecChannelActive}
+              disabled={!onTogglePlane}
+              dataFilter="oob-sec"
+              onToggle={handleToggleOobSec}
+            />
+            <SignalsMenuSwitchRow
+              glyph={<span className="text-violet-600 dark:text-violet-400">◇</span>}
+              label="Spec Links"
+              checked={effectiveShowSpecGovernance}
+              dataFilter="spec-links"
+              onToggle={handleToggleSpecGovernance}
+            />
+            <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+            <SignalsMenuSwitchRow
+              glyph={<span className="text-slate-500 dark:text-slate-400">≡</span>}
+              label="Wire Legend"
+              checked={showLegend}
+              dataFilter="wire-legend"
+              onToggle={() => onSetShowLegend(!showLegend)}
+            />
+          </div>
+        )}
+      </div>
+
+      {/* 3. Edit Setup */}
       {stackConfigurator && stackProfile && stackProfile.decidedCount > 0 && (
         <>
-          <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
-            ·
-          </span>
+          <span className="h-3.5 w-px shrink-0 bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
           <button
             type="button"
             data-pipeline-ui="edit-setup"
+            aria-label="Edit Setup"
             onClick={() => onOpenStackBuilder()}
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-sky-700 transition hover:bg-sky-50 hover:text-sky-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:text-sky-300 dark:hover:bg-sky-950/60 dark:hover:text-sky-200"
+            className={`inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg text-[11px] font-semibold text-sky-700 transition hover:bg-sky-50 hover:text-sky-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:text-sky-300 dark:hover:bg-sky-950/60 dark:hover:text-sky-200 ${
+              isMobile ? 'px-1.5' : 'px-2'
+            }`}
           >
             <SlidersHorizontal size={11.5} className="shrink-0" />
-            <span>Edit Setup</span>
+            <span>{isMobile ? 'Setup' : 'Edit Setup'}</span>
           </button>
         </>
       )}
 
-      {/* Single Reset View button on Mobile (< 768px): cleanly inside top context bar with zero overlap */}
+      {/* Active flow indicator only when tracing a flow (desktop) */}
+      {activeFlow && !isMobile && (
+        <>
+          <span className="h-3.5 w-px shrink-0 bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
+          <span className="inline-flex max-w-[160px] items-center gap-1 truncate rounded-full border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-sky-700 dark:text-sky-300">
+            {activeFlow.title}
+          </span>
+        </>
+      )}
+
+      {/* Single Reset View button on Mobile (< 768px): cleanly inside top bar with zero overlap */}
       {isMobile && (
         <>
-          <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
-            ·
-          </span>
+          <span className="h-3.5 w-px shrink-0 bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
           <button
             type="button"
             data-reset-view-button="true"
             data-iso-ui="reset-view"
+            aria-label="Reset View"
             title="Reset View (R)"
             onClick={handleResetViewClick}
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white"
+            className="inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-1.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white"
           >
             <RotateCcw size={11.5} className="shrink-0" />
-            <span>Reset View</span>
+            <span>Reset</span>
           </button>
         </>
       )}
@@ -1338,36 +1807,107 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
                       </React.Fragment>
                     );
                   })}
+
+                  {/* Embedded 3D NAND Flash Array Cutaway Card (Mobile vertical stack right after SSD SoC) */}
+                  {graph.nandArray && (
+                    <div
+                      data-pipeline-nand-bay="true"
+                      className="flex w-full min-w-0 flex-col"
+                    >
+                      <div
+                        data-pipeline-mobile-nand-connector="true"
+                        className="flex flex-col items-center py-2"
+                      >
+                        <div
+                          aria-hidden="true"
+                          className="h-3 w-[2px] bg-emerald-500/70 dark:bg-emerald-400/70"
+                        />
+                        <button
+                          type="button"
+                          data-pipeline-nand-bus-pill="true"
+                          onClick={() => {
+                            if (graph.nandArray?.busFromController?.id) {
+                              onSelectLink(graph.nandArray.busFromController.id);
+                            }
+                          }}
+                          className="my-1 inline-flex max-w-full items-center gap-1.5 rounded-full border border-emerald-500/60 bg-white px-2.5 py-0.5 font-mono text-[10px] font-bold leading-tight text-emerald-800 shadow-xs transition hover:bg-emerald-50 dark:border-emerald-400/50 dark:bg-slate-900/95 dark:text-emerald-200 dark:hover:bg-emerald-950/60"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500 dark:bg-emerald-400"
+                          />
+                          <span>ONFI / Toggle Flash Channels</span>
+                        </button>
+                        <ArrowDown
+                          size={15}
+                          aria-hidden="true"
+                          className="text-emerald-600 dark:text-emerald-400"
+                        />
+                      </div>
+
+                      <FoldableNandBayCard
+                        nand={graph.nandArray}
+                        folded={nandBayFolded}
+                        onToggleFold={() => setNandBayFolded((v) => !v)}
+                        theme={theme}
+                        selectedEntityId={selectedEntityId}
+                        hoveredEntityId={hoveredEntityId}
+                        activeEntityIds={flowActiveEntitySet}
+                        focusEntityId={activeStep?.focusEntityId ?? null}
+                        mutatedEntityIds={mutatedEntitySet}
+                        onSelectEntity={onSelectEntity}
+                        onHoverEntity={setHoveredEntityId}
+                      />
+                    </div>
+                  )}
                 </div>
 
-                {/* Sideband Stages below main pipeline */}
+                {/* Collapsible Sideband Stages below main pipeline */}
                 {graph.sidebandStages.length > 0 && (
-                  <div className="mt-5 border-t border-dashed border-slate-300/90 pt-4 dark:border-slate-700">
-                    <div className="mb-3 font-mono text-[10px] font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400">
-                      Sideband · Management &amp; Compliance
-                    </div>
-                    <div className="flex w-full min-w-0 flex-col gap-3">
-                      {graph.sidebandStages.map((stage) => (
-                        <PipelineStageColumn
-                          key={stage.id}
-                          stage={stage}
-                          mode="mobile"
-                          theme={theme}
-                          selectedEntityId={selectedEntityId}
-                          hoveredEntityId={hoveredEntityId}
-                          spotlightEntityIds={spotlightEntityIds}
-                          spotlightStageIds={spotlightStageIds}
-                          hasSpotlight={hasSpotlight}
-                          activeSpecLensId={activeSpecLensId}
-                          specCatalog={specCatalog}
-                          onToggleStage={onToggleStage}
-                          onSelectEntity={onSelectEntity}
-                          onHoverEntity={setHoveredEntityId}
-                          onHoverStage={setHoveredStageId}
-                          onOpenStageInIso={onOpenStageInIso}
-                        />
-                      ))}
-                    </div>
+                  <div className="mt-5 border-t border-dashed border-slate-300/90 pt-3 dark:border-slate-700">
+                    <button
+                      type="button"
+                      data-pipeline-sideband-toggle="true"
+                      aria-expanded={!sidebandCollapsed}
+                      onClick={() => setSidebandCollapsed((v) => !v)}
+                      className="mb-3 flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-slate-200/90 bg-white/90 px-3 py-2 text-left font-mono text-[10px] font-bold uppercase tracking-wider text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-900/85 dark:text-slate-300 dark:hover:bg-slate-800"
+                    >
+                      <span>
+                        Sideband · Mgmt &amp; Compliance ({graph.sidebandStages.length})
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold normal-case tracking-normal text-sky-700 dark:text-sky-300">
+                        <span>{sidebandCollapsed ? 'Expand' : 'Fold'}</span>
+                        {sidebandCollapsed ? (
+                          <ChevronDown size={13} />
+                        ) : (
+                          <ChevronUp size={13} />
+                        )}
+                      </span>
+                    </button>
+                    {!sidebandCollapsed && (
+                      <div className="flex w-full min-w-0 flex-col gap-3">
+                        {graph.sidebandStages.map((stage) => (
+                          <PipelineStageColumn
+                            key={stage.id}
+                            stage={stage}
+                            mode="mobile"
+                            theme={theme}
+                            selectedEntityId={selectedEntityId}
+                            hoveredEntityId={hoveredEntityId}
+                            spotlightEntityIds={spotlightEntityIds}
+                            spotlightStageIds={spotlightStageIds}
+                            hasSpotlight={hasSpotlight}
+                            activeSpecLensId={activeSpecLensId}
+                            specCatalog={specCatalog}
+                            onToggleStage={onToggleStage}
+                            onSelectEntity={onSelectEntity}
+                            onHoverEntity={setHoveredEntityId}
+                            onHoverStage={setHoveredStageId}
+                            onOpenStageInIso={onOpenStageInIso}
+                          />
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
               </>
@@ -1417,7 +1957,7 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
               )}px, 0) scale(${camera.scale.toFixed(4)})`,
             }}
           >
-            {/* Orthogonal SVG Edges + Spotlight-Only Bus Label Pills */}
+            {/* Orthogonal SVG Edges + Spotlight-Only Bus Label Pills + ONFI Flash Channel Bus */}
             <PipelineEdgeLayer
               edges={layout.edges}
               bounds={layout.bounds}
@@ -1429,12 +1969,51 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
               activeSpecLensId={activeSpecLensId}
               specCatalog={specCatalog}
               livePacketsActive={livePacketsActive}
+              showSpecGovernanceLinks={effectiveShowSpecGovernance}
+              nandBay={layout.nandBay}
+              isNandBusSpotlighted={isNandBusSpotlighted}
+              hideStaticSidebandBadge={graph.sidebandStages.length > 0}
               sidebandDividerY={layout.sidebandDividerY}
               sidebandCenterX={layout.sidebandCenterX}
               dividerSpanX={dividerSpanX}
               onSelectLink={onSelectLink}
               onHoverEdge={setHoveredEdgeId}
             />
+
+            {/* Interactive Foldable Sideband Divider Pill (Desktop) */}
+            {graph.sidebandStages.length > 0 && layout.sidebandDividerY !== null && (
+              <button
+                type="button"
+                data-pipeline-sideband-toggle="true"
+                data-pipeline-no-pan="true"
+                aria-expanded={!sidebandCollapsed}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSidebandCollapsed((v) => !v);
+                }}
+                className="absolute inline-flex -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-300/90 bg-white/98 px-3 py-1 font-mono text-[9.5px] font-bold uppercase tracking-wider text-slate-600 shadow-xs transition hover:border-sky-500/60 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-900/98 dark:text-slate-300 dark:hover:border-sky-400/60 dark:hover:text-sky-300"
+                style={{
+                  left: `${
+                    layout.sidebandCenterX ??
+                    (dividerSpanX ? (dividerSpanX.minX + dividerSpanX.maxX) * 0.5 : 400)
+                  }px`,
+                  top: `${layout.sidebandDividerY}px`,
+                  zIndex: 28,
+                }}
+              >
+                <span>
+                  Sideband · Mgmt &amp; Compliance ({graph.sidebandStages.length})
+                </span>
+                <span className="inline-flex items-center gap-0.5 text-sky-700 dark:text-sky-300">
+                  <span>{sidebandCollapsed ? 'Expand' : 'Fold'}</span>
+                  {sidebandCollapsed ? (
+                    <ChevronDown size={11} />
+                  ) : (
+                    <ChevronUp size={11} />
+                  )}
+                </span>
+              </button>
+            )}
 
             {/* Main Pipeline Stage Columns (Left-to-Right) */}
             <div data-pipeline-layer="main-stages" className="relative" style={{ zIndex: 10 }}>
@@ -1459,6 +2038,35 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
                   onOpenStageInIso={onOpenStageInIso}
                 />
               ))}
+
+              {/* Dedicated Split-Out 3D NAND Flash Array Cutaway Bay (Desktop Right-End Foldable Bay) */}
+              {layout.nandBay && (
+                <div
+                  data-pipeline-layer="nand-cutaway-bay"
+                  data-pipeline-nand-bay="true"
+                  className="absolute"
+                  style={{
+                    left: `${layout.nandBay.rect.x}px`,
+                    top: `${layout.nandBay.rect.y}px`,
+                    width: `${layout.nandBay.rect.width}px`,
+                    zIndex: 12,
+                  }}
+                >
+                  <FoldableNandBayCard
+                    nand={layout.nandBay.nand}
+                    folded={nandBayFolded}
+                    onToggleFold={() => setNandBayFolded((v) => !v)}
+                    theme={theme}
+                    selectedEntityId={selectedEntityId}
+                    hoveredEntityId={hoveredEntityId}
+                    activeEntityIds={flowActiveEntitySet}
+                    focusEntityId={activeStep?.focusEntityId ?? null}
+                    mutatedEntityIds={mutatedEntitySet}
+                    onSelectEntity={onSelectEntity}
+                    onHoverEntity={setHoveredEntityId}
+                  />
+                </div>
+              )}
             </div>
 
             {/* Sideband Stage Columns (Below Main Pipeline) */}

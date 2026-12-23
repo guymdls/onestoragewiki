@@ -540,83 +540,36 @@ export function buildSpecCatalog(
 }
 
 /**
- * Mirrors `elkIsoLayout.ts` 3-tier visibility rules (`macro` L1 / `overview` L2 / `detailed` L3)
+ * Returns all visible entity IDs for the Unified High-Resolution Single-Page view
+ * (all non-bypassed entities when `zoomEntityId === null`, or the subtree if scoped)
  * so Inspector (`Spec Lens` numbering, `Ports` numbering, `Matrix` rows) and `IsoCanvas`
- * operate on the exact same visible entity set at every zoom level.
+ * operate on the exact same visible entity set.
  */
 export function getVisibleEntityIdsForView(
   entities: Entity[],
   zoomEntityId: string | null,
-  layoutMode: IsoLayoutMode = 'auto',
+  layoutMode: IsoLayoutMode = 'unified',
 ): Set<string> {
   const { entityById, childrenByParent } = buildHierarchyIndex(entities);
+  void resolveEffectiveLayoutMode(layoutMode, zoomEntityId, entityById);
 
-  let topLevel = childrenByParent.get(zoomEntityId) ?? [];
-  if (topLevel.length === 0 && zoomEntityId !== null) {
-    const self = entityById.get(zoomEntityId);
-    if (self) topLevel = [self];
+  if (zoomEntityId === null) {
+    return new Set(entities.map((e) => e.id));
   }
-  if (topLevel.length === 0) return new Set();
 
-  const resolved = resolveEffectiveLayoutMode(layoutMode, zoomEntityId, entityById);
+  if (!entityById.has(zoomEntityId)) {
+    return new Set(entities.map((e) => e.id));
+  }
+
   const visible = new Set<string>();
-
-  if (resolved === 'macro' && zoomEntityId === null) {
-    for (const ent of topLevel) visible.add(ent.id);
-    return visible;
-  }
-
-  if (resolved === 'overview' && zoomEntityId === null) {
-    for (const ent of topLevel) {
-      visible.add(ent.id);
-      let kids = childrenByParent.get(ent.id) ?? [];
-      let hops = 0;
-      while (kids.length === 1 && hops < 2) {
-        const grand = childrenByParent.get(kids[0].id) ?? [];
-        if (grand.length === 0) break;
-        kids = grand;
-        hops += 1;
-      }
-      for (const kid of kids) visible.add(kid.id);
-    }
-    return visible;
-  }
-
-  if (resolved === 'overview' || resolved === 'macro') {
-    let l2 = topLevel;
-    let hops = 0;
-    while (l2.length === 1 && hops < 2) {
-      const grand = childrenByParent.get(l2[0].id) ?? [];
-      if (grand.length === 0) break;
-      l2 = grand;
-      hops += 1;
-    }
-    for (const ent of l2) visible.add(ent.id);
-    return visible;
-  }
-
-  // `detailed` (`L3 · Silicon`)
-  let maxDepth = zoomEntityId === null ? 3 : 2;
-  if (zoomEntityId !== null) {
-    let cursorIds = topLevel.map((e) => e.id);
-    while (cursorIds.length === 1 && maxDepth < 4) {
-      const nextKids = childrenByParent.get(cursorIds[0]) ?? [];
-      if (nextKids.length === 0) break;
-      maxDepth += 1;
-      cursorIds = nextKids.map((k) => k.id);
-    }
-  }
-
-  const queue: Array<{ id: string; depth: number }> = topLevel.map((e) => ({
-    id: e.id,
-    depth: 1,
-  }));
+  const queue: string[] = [zoomEntityId];
   while (queue.length > 0) {
     const current = queue.shift()!;
-    visible.add(current.id);
-    if (current.depth < maxDepth) {
-      for (const child of childrenByParent.get(current.id) ?? []) {
-        queue.push({ id: child.id, depth: current.depth + 1 });
+    if (visible.has(current)) continue;
+    visible.add(current);
+    for (const child of childrenByParent.get(current) ?? []) {
+      if (!visible.has(child.id)) {
+        queue.push(child.id);
       }
     }
   }

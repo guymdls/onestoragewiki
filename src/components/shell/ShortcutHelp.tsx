@@ -23,9 +23,9 @@ const NAVIGATION_SHORTCUTS: readonly ShortcutItem[] = [
     label: 'Back / Forward',
     note: 'retrace navigation history',
   },
-  { keys: [['F']], label: 'Focus selection', note: 'center selected block in 3D CAD' },
-  { keys: [['0']], label: 'Fit all', note: 'frame entire topology in 3D CAD' },
-  { keys: [['R']], label: 'Reset entire view', note: 'L1 overview, clear lens/trace/flow & camera' },
+  { keys: [['F']], label: 'Focus selection', note: 'center selected block in viewport' },
+  { keys: [['0']], label: 'Fit unified architecture', note: 'frame complete architecture sheet' },
+  { keys: [['R']], label: 'Reset view', note: 'fit unified architecture, clear lens/trace/flow & camera' },
   { keys: [['L']], label: 'Toggle Legend', note: 'expand or collapse canvas legend' },
   { keys: [['Backspace']], label: 'Up one level', note: 'return to parent assembly' },
   {
@@ -142,7 +142,7 @@ export function ShortcutHelpPopover({ className = '' }: { className?: string }) 
           </div>
 
           <p className="mt-3 border-t border-slate-200 pt-2 text-[11px] leading-snug text-slate-600 dark:border-slate-800 dark:text-slate-300">
-            Mouse: click a block to trace I/O &amp; inspect, double-click a zone to drill in,
+            Mouse: click a block to trace I/O &amp; inspect, click a region jump pill to focus,
             scroll/drag to pan &amp; zoom the canvas.
           </p>
         </div>

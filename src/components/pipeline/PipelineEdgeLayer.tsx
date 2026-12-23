@@ -1,7 +1,8 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import type {
   PipelineEdgeLayout,
   PipelineLayoutBounds,
+  PipelineNandBayLayout,
   PipelinePoint,
 } from '../../layout/stackPipelineLayout';
 import type { SpecCatalog } from '../../lib/specTrace';
@@ -19,6 +20,10 @@ export interface PipelineEdgeLayerProps {
   activeSpecLensId: string | null;
   specCatalog: SpecCatalog;
   livePacketsActive: boolean;
+  showSpecGovernanceLinks?: boolean;
+  nandBay?: PipelineNandBayLayout | null;
+  isNandBusSpotlighted?: boolean;
+  hideStaticSidebandBadge?: boolean;
   sidebandDividerY: number | null;
   sidebandCenterX?: number | null;
   dividerSpanX: { minX: number; maxX: number } | null;
@@ -54,6 +59,10 @@ export const PipelineEdgeLayer: React.FC<PipelineEdgeLayerProps> = React.memo(
     activeSpecLensId,
     specCatalog,
     livePacketsActive,
+    showSpecGovernanceLinks = false,
+    nandBay = null,
+    isNandBusSpotlighted = false,
+    hideStaticSidebandBadge = false,
     sidebandDividerY,
     sidebandCenterX = null,
     dividerSpanX,
@@ -61,56 +70,70 @@ export const PipelineEdgeLayer: React.FC<PipelineEdgeLayerProps> = React.memo(
     onHoverEdge,
   }) => {
     const isDark = theme === 'dark';
+    const [isNandBusHovered, setIsNandBusHovered] = useState(false);
     const activeSpecEntry = activeSpecLensId
       ? specCatalog.byId.get(activeSpecLensId) ?? null
       : null;
 
     const classifiedEdges = useMemo(() => {
-      const items = edges.map((edge) => {
-        const conn = edge.connection;
-        const wireStyle = resolveWireStyleFamily(conn.primaryBus, theme);
-        const isSelected =
-          selectedLinkId !== null &&
-          (conn.primaryBus.id === selectedLinkId ||
-            conn.buses.some((b) => b.id === selectedLinkId));
-        const isHovered = hoveredEdgeId === edge.id;
-        const isSpotlight =
-          isSelected ||
-          isHovered ||
-          conn.isFlowActive ||
-          (hasSpotlight && spotlightEdgeIds.has(edge.id));
-        const isSpecLit =
-          !hasSpotlight &&
-          Boolean(activeSpecEntry) &&
-          conn.buses.some((b) => activeSpecEntry!.directBusIds.has(b.id));
+      const items = edges
+        .map((edge) => {
+          const conn = edge.connection;
+          const wireStyle = resolveWireStyleFamily(conn.primaryBus, theme);
+          const isSelected =
+            selectedLinkId !== null &&
+            (conn.primaryBus.id === selectedLinkId ||
+              conn.buses.some((b) => b.id === selectedLinkId));
+          const isHovered = hoveredEdgeId === edge.id;
+          const isSpotlight =
+            isSelected ||
+            isHovered ||
+            conn.isFlowActive ||
+            (hasSpotlight && spotlightEdgeIds.has(edge.id));
+          const isSpecLit =
+            !hasSpotlight &&
+            Boolean(activeSpecEntry) &&
+            conn.buses.some((b) => activeSpecEntry!.directBusIds.has(b.id));
 
-        let state: EdgeVisualState;
-        if (isSpotlight) {
-          state = 'spotlight';
-        } else if (hasSpotlight) {
-          state = 'dim';
-        } else if (activeSpecEntry) {
-          state = isSpecLit ? 'spec-lit' : 'dim';
-        } else {
-          state = 'rest';
-        }
+          // Keep spec/compliance governance lines completely hidden unless explicitly toggled ON
+          // OR spotlighted by hover/selection/active flow/Spec Lens!
+          if (
+            conn.isSpecGovernance &&
+            !showSpecGovernanceLinks &&
+            !isSpotlight &&
+            !isSpecLit
+          ) {
+            return null;
+          }
 
-        const color =
-          state === 'spec-lit' && activeSpecEntry
-            ? activeSpecEntry.color
-            : wireStyle.color || conn.color;
-        const dashArray =
-          wireStyle.dashArray ?? (conn.isDashed ? '6 4' : undefined);
+          let state: EdgeVisualState;
+          if (isSpotlight) {
+            state = 'spotlight';
+          } else if (hasSpotlight) {
+            state = 'dim';
+          } else if (activeSpecEntry) {
+            state = isSpecLit ? 'spec-lit' : 'dim';
+          } else {
+            state = 'rest';
+          }
 
-        return {
-          edge,
-          state,
-          isSelected,
-          isHovered,
-          color,
-          dashArray,
-        };
-      });
+          const color =
+            state === 'spec-lit' && activeSpecEntry
+              ? activeSpecEntry.color
+              : wireStyle.color || conn.color;
+          const dashArray =
+            wireStyle.dashArray ?? (conn.isDashed ? '6 4' : undefined);
+
+          return {
+            edge,
+            state,
+            isSelected,
+            isHovered,
+            color,
+            dashArray,
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null);
 
       // Draw order: dimmed -> resting skip/sideband -> resting adjacent -> spec-lit -> spotlight -> hovered/selected on top
       const rank = (item: (typeof items)[number]): number => {
@@ -131,7 +154,20 @@ export const PipelineEdgeLayer: React.FC<PipelineEdgeLayerProps> = React.memo(
       spotlightEdgeIds,
       hasSpotlight,
       activeSpecEntry,
+      showSpecGovernanceLinks,
     ]);
+
+    const nandBusColor = isDark ? '#34D399' : '#059669';
+    const isNandBusSelected = Boolean(
+      nandBay?.busId && selectedLinkId === nandBay.busId,
+    );
+    const isNandBusSpotlight =
+      isNandBusSelected || isNandBusHovered || isNandBusSpotlighted;
+    const showNandAnimatedPackets =
+      livePacketsActive && isNandBusSpotlight && Boolean(nandBay?.connectorPath);
+    const nandArrowTransform = nandBay
+      ? computeArrowTransform(nandBay.connectorPoints, isNandBusSpotlight ? 1.15 : 1.0)
+      : null;
 
     const spotlightPills = useMemo(
       () =>
@@ -315,8 +351,78 @@ export const PipelineEdgeLayer: React.FC<PipelineEdgeLayerProps> = React.memo(
             },
           )}
 
-          {/* Centered Sideband Rail Divider Badge (directly centered above sideband stages) */}
-          {sidebandDividerY !== null && dividerSpanX && (
+          {/* Dedicated Flash Channel Ribbon: SSD Controller SoC -> Embedded 3D NAND Cutaway */}
+          {nandBay && nandBay.connectorPath && (
+            <g
+              data-pipeline-nand-connector="true"
+              className={nandBay.busId ? 'pointer-events-auto cursor-pointer' : undefined}
+              onClick={(e) => {
+                if (!nandBay.busId) return;
+                e.stopPropagation();
+                onSelectLink(nandBay.busId);
+              }}
+              onMouseEnter={() => setIsNandBusHovered(true)}
+              onMouseLeave={() => setIsNandBusHovered(false)}
+            >
+              <path
+                d={nandBay.connectorPath}
+                fill="none"
+                stroke="transparent"
+                strokeWidth={16}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <path
+                d={nandBay.connectorPath}
+                fill="none"
+                stroke={hexToRgba(nandBusColor, isDark ? 0.25 : 0.16)}
+                strokeWidth={isNandBusSpotlight ? 8 : 6.5}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                pointerEvents="none"
+              />
+              <path
+                d={nandBay.connectorPath}
+                fill="none"
+                stroke={nandBusColor}
+                strokeWidth={isNandBusSpotlight ? 3.2 : 2.6}
+                strokeOpacity={isNandBusSpotlight ? 1 : 0.9}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              {nandArrowTransform && (
+                <polygon
+                  points="-8,-3.8 0,0 -8,3.8"
+                  fill={nandBusColor}
+                  transform={nandArrowTransform}
+                  pointerEvents="none"
+                />
+              )}
+              {showNandAnimatedPackets && (
+                <g pointerEvents="none">
+                  {[0, 0.9].map((beginSec) => (
+                    <circle
+                      key={`nand-pulse-${beginSec}`}
+                      r={3.2}
+                      fill={nandBusColor}
+                      stroke={isDark ? '#0B1120' : '#FFFFFF'}
+                      strokeWidth={1.1}
+                    >
+                      <animateMotion
+                        path={nandBay.connectorPath}
+                        dur="1.8s"
+                        begin={`${beginSec}s`}
+                        repeatCount="indefinite"
+                      />
+                    </circle>
+                  ))}
+                </g>
+              )}
+            </g>
+          )}
+
+          {/* Centered Sideband Rail Divider Badge (omitted when interactive canvas toggle button renders on the divider) */}
+          {!hideStaticSidebandBadge && sidebandDividerY !== null && dividerSpanX && (
             <g data-pipeline-ui="sideband-divider" pointerEvents="none">
               <rect
                 x={dividerLabelCenterX - 118}
@@ -344,12 +450,55 @@ export const PipelineEdgeLayer: React.FC<PipelineEdgeLayerProps> = React.memo(
           )}
         </svg>
 
-        {/* Layer B: Crisp Bus Label Pills — rendered ONLY on spotlighted/hovered/selected edges (0 pills at rest) */}
+        {/* Layer B: Crisp Bus Label Pills — spotlighted edges + dedicated ONFI/Toggle Flash Channel pill */}
         <div
           data-pipeline-layer="edge-pills"
           className="pointer-events-none absolute top-0 left-0"
           style={{ zIndex: 25 }}
         >
+          {nandBay && (
+            <button
+              type="button"
+              data-pipeline-nand-bus-pill="true"
+              title={nandBay.connectorLabel}
+              onClick={(e) => {
+                if (!nandBay.busId) return;
+                e.stopPropagation();
+                onSelectLink(nandBay.busId);
+              }}
+              onMouseEnter={() => setIsNandBusHovered(true)}
+              onMouseLeave={() => setIsNandBusHovered(false)}
+              onFocus={() => setIsNandBusHovered(true)}
+              onBlur={() => setIsNandBusHovered(false)}
+              className="pointer-events-auto absolute flex max-w-[118px] -translate-x-1/2 -translate-y-1/2 flex-col items-center rounded-xl border px-2 py-1 text-center font-mono leading-tight transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+              style={{
+                left: `${nandBay.connectorLabelPoint.x}px`,
+                top: `${nandBay.connectorLabelPoint.y}px`,
+                backgroundColor: isDark
+                  ? 'rgba(15, 23, 42, 0.98)'
+                  : 'rgba(255, 255, 255, 0.99)',
+                borderColor: nandBusColor,
+                color: isDark ? '#A7F3D0' : '#065F46',
+                boxShadow: isDark
+                  ? `0 3px 12px -2px ${hexToRgba(nandBusColor, 0.55)}`
+                  : `0 3px 10px -2px ${hexToRgba(nandBusColor, 0.3)}`,
+                zIndex: isNandBusSelected ? 40 : 28,
+              }}
+            >
+              <span className="inline-flex items-center gap-1 text-[9px] font-bold">
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: nandBusColor }}
+                />
+                <span>ONFI / Toggle</span>
+              </span>
+              <span className="text-[8.5px] font-semibold opacity-85">
+                Flash Channels
+              </span>
+            </button>
+          )}
+
           {spotlightPills.map(({ edge, isSelected, isHovered, color }) => (
             <button
               key={`pill-${edge.id}`}

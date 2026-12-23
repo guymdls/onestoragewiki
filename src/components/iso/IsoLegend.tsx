@@ -127,6 +127,8 @@ export interface IsoLegendProps {
   onOpenChange: (open: boolean) => void;
   showSpecLayers?: boolean;
   onToggleSpecLayers?: () => void;
+  showSpecGovernanceLinks?: boolean;
+  onToggleSpecGovernanceLinks?: () => void;
 }
 
 const WireSwatchSvg: React.FC<{
@@ -283,8 +285,8 @@ export const IsoLegend: React.FC<IsoLegendProps> = ({
   theme,
   isOpen,
   onOpenChange,
-  showSpecLayers = true,
-  onToggleSpecLayers,
+  showSpecGovernanceLinks = false,
+  onToggleSpecGovernanceLinks,
 }) => {
   const isDark = theme === 'dark';
   const palette = CANVAS_PALETTE[theme];
@@ -501,48 +503,64 @@ export const IsoLegend: React.FC<IsoLegendProps> = ({
         </div>
       </div>
 
-      {/* Section 4: 3D Layers */}
+      {/* Section 4: Unified Architectural Bands */}
       <div className="border-t pt-1" style={{ borderColor: dividerColor }}>
         <div
           className="mb-0.5 px-0.5 font-mono text-[8px] font-bold uppercase tracking-wider"
           style={{ color: palette.mutedText }}
         >
-          3D Layers
+          Schematic Bands
         </div>
-        <div className="flex items-center justify-between gap-1 px-0.5 text-[9px] font-medium leading-tight">
-          <span className="inline-flex min-w-0 items-center gap-1">
-            <span
-              aria-hidden="true"
-              className="inline-block h-2.5 w-2.5 shrink-0 rounded-[2px] border"
-              style={{
-                backgroundColor: isDark ? '#1E3A2F' : '#D1FAE5',
-                borderColor: isDark ? '#34D399' : '#059669',
-              }}
-            />
-            <span className="truncate">Solid PCB (Z=0)</span>
-          </span>
-          <button
-            type="button"
-            disabled={!onToggleSpecLayers}
-            onClick={onToggleSpecLayers}
-            title={onToggleSpecLayers ? 'Toggle SW & Spec Glass planes' : undefined}
-            className="inline-flex min-w-0 items-center gap-1 transition-opacity disabled:cursor-default"
-            style={{ opacity: showSpecLayers ? 1 : 0.5 }}
-          >
-            <span
-              aria-hidden="true"
-              className="inline-block h-2.5 w-2.5 shrink-0 rounded-[2px] border border-dashed"
-              style={{
-                backgroundColor: showSpecLayers
-                  ? isDark
-                    ? 'rgba(56, 189, 248, 0.24)'
-                    : 'rgba(14, 165, 233, 0.18)'
-                  : 'transparent',
-                borderColor: '#0284C7',
-              }}
-            />
-            <span className="truncate">Glass (Z+1/2)</span>
-          </button>
+        <div className="flex flex-col gap-1 px-0.5 text-[9px] font-medium leading-tight">
+          <div className="flex items-center justify-between gap-1">
+            <span className="inline-flex min-w-0 items-center gap-1">
+              <span
+                aria-hidden="true"
+                className="inline-block h-2.5 w-2.5 shrink-0 rounded-[2px] border"
+                style={{
+                  backgroundColor: isDark ? '#1E3A2F' : '#D1FAE5',
+                  borderColor: isDark ? '#34D399' : '#059669',
+                }}
+              />
+              <span className="truncate">Physical Spine</span>
+            </span>
+            <span className="inline-flex min-w-0 items-center gap-1">
+              <span
+                aria-hidden="true"
+                className="inline-block h-2.5 w-2.5 shrink-0 rounded-[2px] border border-dashed"
+                style={{
+                  backgroundColor: isDark
+                    ? 'rgba(56, 189, 248, 0.2)'
+                    : 'rgba(14, 165, 233, 0.14)',
+                  borderColor: '#0284C7',
+                }}
+              />
+              <span className="truncate">Models &amp; Specs</span>
+            </span>
+          </div>
+          {onToggleSpecGovernanceLinks && (
+            <button
+              type="button"
+              onClick={onToggleSpecGovernanceLinks}
+              title="Toggle Spec Governance anchor links"
+              className="inline-flex min-w-0 items-center gap-1 text-left transition-opacity"
+              style={{ opacity: showSpecGovernanceLinks ? 1 : 0.65 }}
+            >
+              <span
+                aria-hidden="true"
+                className="inline-block h-2 w-2 shrink-0 rotate-45 border"
+                style={{
+                  backgroundColor: showSpecGovernanceLinks
+                    ? 'rgba(124, 58, 237, 0.35)'
+                    : 'transparent',
+                  borderColor: '#7C3AED',
+                }}
+              />
+              <span className="truncate">
+                Spec Links ({showSpecGovernanceLinks ? 'On' : 'Off'})
+              </span>
+            </button>
+          )}
         </div>
       </div>
     </div>

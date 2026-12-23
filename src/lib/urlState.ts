@@ -104,12 +104,18 @@ function isFlowViewMode(value: unknown): value is FlowViewMode {
 function parseLayoutModeParam(value: string | undefined): IsoLayoutMode | undefined {
   if (!value) return undefined;
   const norm = value.trim().toLowerCase();
-  if (norm === 'auto' || norm === 'macro' || norm === 'overview' || norm === 'detailed') {
-    return norm;
+  if (
+    norm === 'unified' ||
+    norm === 'auto' ||
+    norm === 'macro' ||
+    norm === 'overview' ||
+    norm === 'detailed' ||
+    norm === 'l1' ||
+    norm === 'l2' ||
+    norm === 'l3'
+  ) {
+    return 'unified';
   }
-  if (norm === 'l1') return 'macro';
-  if (norm === 'l2') return 'overview';
-  if (norm === 'l3') return 'detailed';
   return undefined;
 }
 
@@ -166,6 +172,7 @@ export function parseHash(hash: string): UrlState {
 type SerializableSlice = Pick<
   AtlasState,
   | 'zoomEntityId'
+  | 'cameraFocusRegionId'
   | 'layoutMode'
   | 'selectedEntityId'
   | 'selectedBusId'
@@ -186,10 +193,8 @@ type SerializableSlice = Pick<
 
 export function serializeState(state: SerializableSlice): string {
   const params = new URLSearchParams();
-  if (state.zoomEntityId) params.set(KEYS.zoom, state.zoomEntityId);
-  if (state.layoutMode && state.layoutMode !== 'auto') {
-    params.set(KEYS.lvl, state.layoutMode);
-  }
+  const focusOrZoom = state.zoomEntityId ?? state.cameraFocusRegionId ?? null;
+  if (focusOrZoom) params.set(KEYS.zoom, focusOrZoom);
   if (state.selectedEntityId) params.set(KEYS.sel, state.selectedEntityId);
   else if (state.selectedBusId) params.set(KEYS.bus, state.selectedBusId);
   if (state.activeFlowId) {
@@ -200,7 +205,7 @@ export function serializeState(state: SerializableSlice): string {
     if (state.triggerPath) params.set(KEYS.trig, state.triggerPath);
     params.set(KEYS.step, String(state.stepIndex));
   }
-  if (state.viewMode !== 'pipeline') {
+  if (state.viewMode !== 'iso') {
     params.set(KEYS.view, state.viewMode);
   } else if (state.activeFlowId) {
     params.set(KEYS.view, state.flowViewMode);
@@ -315,24 +320,23 @@ export function applyUrlState(url: UrlState): void {
     }
   }
 
-  // The link's zoom / selection / spec are restored exactly (absent = root / nothing, except Map-mode flow auto-focus).
-  // An unknown ID keeps whatever the flow auto-focus chose (or root without a flow).
+  // Unified single-page schematic: always keep zoomEntityId=null and layoutMode='unified',
+  // mapping legacy #zoom=<id> cleanly to smooth camera focus (`cameraFocusRegionId`).
   const patch: Partial<AtlasState> = {};
   const current = store.getState();
-  const isMapFlowAutoView = Boolean(
-    flow && current.flowViewMode === 'map' && url.zoomEntityId === undefined && url.layoutMode === undefined,
-  );
-  if (!isMapFlowAutoView) {
-    let zoom: string | null = current.zoomEntityId;
-    if (url.zoomEntityId === undefined) zoom = null;
-    else if (entityIds.has(url.zoomEntityId ?? '')) zoom = url.zoomEntityId ?? null;
-    else if (!flow) zoom = null;
-    if (current.zoomEntityId !== zoom) patch.zoomEntityId = zoom;
+  if (current.zoomEntityId !== null) patch.zoomEntityId = null;
+  if (current.layoutMode !== 'unified') patch.layoutMode = 'unified';
 
-    const nextLayoutMode: IsoLayoutMode = url.layoutMode ?? 'auto';
-    if (current.layoutMode !== nextLayoutMode) {
-      patch.layoutMode = nextLayoutMode;
+  const hasValidZoom =
+    url.zoomEntityId !== undefined && entityIds.has(url.zoomEntityId ?? '');
+  if (hasValidZoom) {
+    const focusId = url.zoomEntityId ?? null;
+    if (current.cameraFocusRegionId !== focusId) {
+      patch.cameraFocusRegionId = focusId;
+      patch.cameraFocusNonce = current.cameraFocusNonce + 1;
     }
+  } else if (url.zoomEntityId === undefined && current.cameraFocusRegionId !== null) {
+    patch.cameraFocusRegionId = null;
   }
 
   const selValid = url.selectedEntityId ? entityIds.has(url.selectedEntityId) : false;
@@ -371,10 +375,7 @@ export function applyUrlState(url: UrlState): void {
     patch.activeSpecLensId = null;
   }
 
-  const hasValidZoom =
-    url.zoomEntityId !== undefined && entityIds.has(url.zoomEntityId ?? '');
-  const hasIsoDeepLink = hasValidZoom || url.layoutMode !== undefined;
-  const view: ViewMode = url.viewMode ?? (hasIsoDeepLink ? 'iso' : 'pipeline');
+  const view: ViewMode = url.viewMode ?? 'iso';
   if (current.viewMode !== view) patch.viewMode = view;
 
   if (view === 'pipeline' && selValid && url.selectedEntityId) {

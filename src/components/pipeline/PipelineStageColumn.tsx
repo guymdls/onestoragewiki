@@ -2,6 +2,10 @@ import React, { useMemo } from 'react';
 import { ArrowUpRight, ChevronDown, ChevronUp } from 'lucide-react';
 import type { PipelineStageLayout } from '../../layout/stackPipelineLayout';
 import type { PipelineNodeItem, PipelineStage } from '../../lib/pipelineModel';
+import {
+  formatCompactMetricChip,
+  METRIC_CATEGORY_COLORS,
+} from '../../lib/specBadges';
 import type { SpecCatalog } from '../../lib/specTrace';
 import { hexToRgba } from '../iso/isoMath';
 import { PipelineNodeCard, type PipelineNodeSpecDot } from './PipelineNodeCard';
@@ -203,14 +207,14 @@ export const PipelineStageColumn: React.FC<PipelineStageColumnProps> = React.mem
               <button
                 type="button"
                 data-pipeline-open-iso={stage.entity.id}
-                title={`Open ${stage.title} in 3D Isometric view`}
+                title={`Focus ${stage.title} in 3D Schematic`}
                 onClick={(e) => {
                   e.stopPropagation();
                   onOpenStageInIso(stage.entity.id);
                 }}
                 className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-sky-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-sky-300"
               >
-                <span>3D Iso</span>
+                <span>3D View</span>
                 <ArrowUpRight size={11} className="shrink-0" />
               </button>
 
@@ -270,6 +274,77 @@ export const PipelineStageColumn: React.FC<PipelineStageColumnProps> = React.mem
             >
               {stage.subtitle}
             </p>
+          )}
+
+          {/* Source-of-Truth Governing Spec Pill(s): calm 1 primary pill when folded, up to 3 when expanded */}
+          {stage.specBadges.length > 0 && (
+            <div
+              data-pipeline-stage-spec-badges="true"
+              className="mt-1 flex flex-wrap gap-1"
+            >
+              {stage.specBadges.slice(0, stage.isExpanded ? 3 : 1).map((badge) => (
+                <span
+                  key={badge.shortTag}
+                  data-pipeline-spec-badge={badge.shortTag}
+                  title={`${badge.specName}${
+                    badge.sectionRef ? ` · ${badge.sectionRef}` : ''
+                  } — ${badge.sourceCitation}`}
+                  className="inline-flex items-center gap-1 rounded-md border px-1.5 py-[1px] font-mono text-[8.5px] font-semibold leading-tight"
+                  style={{
+                    borderColor: hexToRgba(badge.color, isDark ? 0.44 : 0.34),
+                    backgroundColor: hexToRgba(badge.color, isDark ? 0.16 : 0.08),
+                    color: isDark ? '#E2E8F0' : badge.color,
+                  }}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: badge.color }}
+                  />
+                  <span>{badge.shortTag}</span>
+                </span>
+              ))}
+            </div>
+          )}
+
+          {/* 1–2 Stage Headline KPI Chips */}
+          {stage.headlineMetrics.length > 0 && (
+            <div
+              data-pipeline-stage-kpi-chips="true"
+              className="mt-1 flex flex-wrap gap-1"
+            >
+              {stage.headlineMetrics.slice(0, 2).map((metric, idx) => {
+                const catColor = METRIC_CATEGORY_COLORS[metric.category] ?? '#0284C7';
+                const chipText = formatCompactMetricChip(metric);
+                const tip = [
+                  `${metric.label}: ${metric.value}`,
+                  metric.benchmarkNote ?? null,
+                  `Source: ${metric.sourceCitation}`,
+                ]
+                  .filter(Boolean)
+                  .join('\n');
+                return (
+                  <span
+                    key={`${metric.label}-${idx}`}
+                    data-pipeline-stage-kpi="true"
+                    title={tip}
+                    className="inline-flex max-w-full items-center gap-1 rounded-md border px-1.5 py-[1px] font-mono text-[8.5px] font-semibold leading-tight tabular-nums"
+                    style={{
+                      borderColor: hexToRgba(catColor, isDark ? 0.4 : 0.3),
+                      backgroundColor: hexToRgba(catColor, isDark ? 0.14 : 0.07),
+                      color: isDark ? '#E2E8F0' : '#0F172A',
+                    }}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="h-1.5 w-1.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: catColor }}
+                    />
+                    <span className="truncate">{chipText}</span>
+                  </span>
+                );
+              })}
+            </div>
           )}
 
           {/* Subtle stack-choice tags touching this stage */}
@@ -395,10 +470,7 @@ export const PipelineStageColumn: React.FC<PipelineStageColumnProps> = React.mem
                 }}
                 className="flex min-h-[28px] w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200/90 bg-slate-50/90 px-2.5 py-1 text-[10.5px] font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:border-slate-700/80 dark:bg-slate-800/70 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:bg-slate-800 dark:hover:text-white"
               >
-                <span className="break-words">
-                  Expand (+{stage.hiddenActiveNodeCount}{' '}
-                  {stage.hiddenActiveNodeCount === 1 ? 'block' : 'blocks'})
-                </span>
+                <span>Expand</span>
                 <ChevronDown size={12.5} className="shrink-0" />
               </button>
             )}
@@ -474,7 +546,7 @@ export const PipelineStageColumn: React.FC<PipelineStageColumnProps> = React.mem
               })}
             </div>
 
-            {/* Expand / Collapse Footer Row */}
+            {/* Expand / Fold Footer Row */}
             {isExpandable && (
               <button
                 type="button"
@@ -488,15 +560,12 @@ export const PipelineStageColumn: React.FC<PipelineStageColumnProps> = React.mem
               >
                 {stage.isExpanded ? (
                   <>
-                    <span>Collapse stage</span>
+                    <span>Fold</span>
                     <ChevronUp size={12.5} className="shrink-0" />
                   </>
                 ) : (
                   <>
-                    <span className="break-words">
-                      Expand stage (+{stage.hiddenActiveNodeCount} more{' '}
-                      {stage.hiddenActiveNodeCount === 1 ? 'block' : 'blocks'})
-                    </span>
+                    <span>Expand</span>
                     <ChevronDown size={12.5} className="shrink-0" />
                   </>
                 )}

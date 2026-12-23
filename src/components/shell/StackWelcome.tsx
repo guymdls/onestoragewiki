@@ -856,7 +856,7 @@ export function StackWelcome({
                 data-welcome-display-mode="hide-bypassed"
                 aria-pressed={displayMode === 'hide-bypassed'}
                 onClick={() => onSetDisplayMode('hide-bypassed')}
-                title="Hide bypassed blocks on pipeline"
+                title="Hide bypassed blocks on schematic"
                 className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-semibold transition-colors ${
                   displayMode === 'hide-bypassed'
                     ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-white'
@@ -871,7 +871,7 @@ export function StackWelcome({
                 data-welcome-display-mode="dim-bypassed"
                 aria-pressed={displayMode === 'dim-bypassed'}
                 onClick={() => onSetDisplayMode('dim-bypassed')}
-                title="Dim bypassed blocks on pipeline"
+                title="Dim bypassed blocks on schematic"
                 className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-semibold transition-colors ${
                   displayMode === 'dim-bypassed'
                     ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-white'
@@ -925,8 +925,8 @@ export function StackWelcome({
             <span
               title={
                 canShowLayout
-                  ? 'Open your customized 2D stack pipeline'
-                  : 'Pick at least 1 layer to build your pipeline'
+                  ? 'Open your customized 3D architecture schematic'
+                  : 'Pick at least 1 layer to build your architecture'
               }
               className="inline-flex"
             >
@@ -937,13 +937,13 @@ export function StackWelcome({
                 data-welcome-show-layout="true"
                 title={
                   canShowLayout
-                    ? 'Open your customized 2D stack pipeline'
-                    : 'Pick at least 1 layer to build your pipeline'
+                    ? 'Open your customized 3D architecture schematic'
+                    : 'Pick at least 1 layer to build your architecture'
                 }
                 className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none dark:bg-blue-500 dark:hover:bg-blue-400 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
               >
                 <span>
-                  {canShowLayout ? 'Show My Pipeline' : 'Build My Pipeline'}
+                  {canShowLayout ? 'Show My Architecture' : 'Build My Architecture'}
                 </span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>

@@ -283,16 +283,18 @@ export const LOD_ICON_MIN_SCALE = 0.14;
 
 /**
  * Factor by which a label drawn at `baseFontPx` world units must be enlarged so it
- * renders at least `minScreenPx` on screen at `zoomScale`. Clamped to [1, maxFactor].
+ * renders at least `minScreenPx` on screen at `zoomScale`. Strictly capped `<= 1.45`
+ * so zooming out or zooming in to 320% never blows up text awkwardly.
  */
 export function lodLabelFactor(
   zoomScale: number,
   baseFontPx: number,
-  maxFactor = 2.6,
+  maxFactor = 1.45,
   minScreenPx = LOD_MIN_LABEL_PX,
 ): number {
   const safeScale = Math.max(0.05, zoomScale);
-  return Math.max(1, Math.min(maxFactor, minScreenPx / (baseFontPx * safeScale)));
+  const cappedMax = Math.min(1.45, Math.max(1, maxFactor));
+  return Math.max(1, Math.min(cappedMax, minScreenPx / (baseFontPx * safeScale)));
 }
 
 /** Quantize a camera scale so LOD-dependent rendering does not churn every frame. */

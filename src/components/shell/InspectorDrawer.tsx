@@ -27,10 +27,7 @@ import {
   X,
   ZoomIn,
 } from 'lucide-react';
-import {
-  resolveEffectiveLayoutMode,
-  type IsoLayoutMode,
-} from '../../layout/elkIsoLayout';
+import type { IsoLayoutMode } from '../../layout/elkIsoLayout';
 import {
   buildAtlasGraphIndex,
   getEntityConnections,
@@ -39,6 +36,10 @@ import {
   type EntityPlaneBadge,
 } from '../../lib/flowPath';
 import { extractEntityRoleSentence } from '../../lib/pipelineModel';
+import {
+  METRIC_CATEGORY_COLORS,
+  METRIC_CATEGORY_LABELS,
+} from '../../lib/specBadges';
 import {
   buildSpecCatalog,
   computeDirectionalPorts,
@@ -158,6 +159,10 @@ const PLANE_KIND_BADGE_STYLE: Record<EntityPlaneBadge, string> = {
   LOGICAL: 'border-violet-500/35 bg-violet-500/10 text-violet-700 dark:border-violet-400/35 dark:bg-violet-500/15 dark:text-violet-300',
   SPEC: 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:bg-amber-500/15 dark:text-amber-300',
 };
+
+function formatPlaneBadgeTag(badge: EntityPlaneBadge): string {
+  return badge === 'PROTO' ? 'PROTOCOL' : badge;
+}
 
 const STACK_LAYER_GROUP_DOT: Record<StackLayerGroup, string> = {
   'host-sw': '#0284C7',
@@ -534,70 +539,96 @@ function KeyFieldsTable({
   fallbackTitle = 'Key Specifications',
   contextEntityId,
   resetKey,
+  defaultOpen = false,
 }: {
   rows: StructuredFieldRow[];
   fallbackKvRows?: Array<{ label: string; value: string }>;
   fallbackTitle?: string;
   contextEntityId?: string | null;
   resetKey?: string | null;
+  defaultOpen?: boolean;
 }) {
+  const [sectionOpen, setSectionOpen] = useState(defaultOpen);
   const [showAll, setShowAll] = useState(false);
 
   useEffect(() => {
+    setSectionOpen(defaultOpen);
     setShowAll(false);
-  }, [resetKey]);
+  }, [resetKey, defaultOpen]);
 
   if (rows.length > 0) {
     const visibleRows = showAll ? rows : rows.slice(0, 5);
     return (
-      <div data-inspector-fields-table="true" className="space-y-1">
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-            Key Fields / Registers
+      <div
+        data-inspector-fields-table="true"
+        data-inspector-fields-open={sectionOpen ? 'true' : 'false'}
+        className="border-t border-slate-200/80 pt-2 dark:border-slate-800"
+      >
+        <button
+          type="button"
+          data-inspector-fields-header-toggle="true"
+          aria-expanded={sectionOpen}
+          onClick={() => setSectionOpen((v) => !v)}
+          className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-1 py-1 text-left transition-colors hover:bg-slate-200/60 dark:hover:bg-slate-800/70"
+        >
+          <span className="flex min-w-0 items-center gap-1">
+            {sectionOpen ? (
+              <ChevronDown className="h-3 w-3 shrink-0 text-slate-400 dark:text-slate-500" />
+            ) : (
+              <ChevronRight className="h-3 w-3 shrink-0 text-slate-400 dark:text-slate-500" />
+            )}
+            <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Key Fields / Registers ({rows.length})
+            </span>
           </span>
-          <span className="font-mono text-[9.5px] tabular-nums text-slate-400 dark:text-slate-500">
-            {rows.length}
+          <span className="font-mono text-[9px] font-semibold text-slate-400 dark:text-slate-500">
+            {sectionOpen ? 'Fold ▴' : 'Expand ▾'}
           </span>
-        </div>
-        <div className="overflow-x-auto rounded-lg border border-slate-200/90 bg-white dark:border-slate-800 dark:bg-slate-950/65">
-          <table className="w-full border-collapse text-left text-[10.5px]">
-            <thead>
-              <tr className="border-b border-slate-200/90 bg-slate-50/90 font-mono text-[9px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-400">
-                <th className="px-2 py-1">Field</th>
-                <th className="px-2 py-1">Bits / Hex</th>
-                <th className="px-2 py-1">Rule</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-              {visibleRows.map((row) => (
-                <tr
-                  key={row.key}
-                  className="align-top transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-900/50"
-                >
-                  <td className="max-w-[96px] break-words px-2 py-1 font-mono text-[10px] font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                    <SpecRichText text={row.field} contextEntityId={contextEntityId} hoverOnly />
-                  </td>
-                  <td className="max-w-[84px] break-words px-2 py-1 font-mono text-[9.5px] tabular-nums text-blue-700 dark:text-sky-300">
-                    {row.bitsOrHex}
-                  </td>
-                  <td className="min-w-[110px] px-2 py-1 text-[10.5px] leading-snug text-slate-600 dark:text-slate-300">
-                    <SpecRichText text={row.rule} contextEntityId={contextEntityId} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {rows.length > 5 && (
-          <button
-            type="button"
-            data-inspector-fields-toggle="true"
-            aria-expanded={showAll}
-            onClick={() => setShowAll((v) => !v)}
-            className="inline-flex cursor-pointer items-center gap-0.5 text-[10.5px] font-semibold text-blue-600 transition hover:text-blue-700 hover:underline dark:text-sky-400 dark:hover:text-sky-300"
-          >
-            <span>{showAll ? 'Show top 5 ▴' : `Show all ${rows.length} fields ▾`}</span>
-          </button>
+        </button>
+
+        {sectionOpen && (
+          <div className="mt-1.5 space-y-1">
+            <div className="overflow-x-auto rounded-lg border border-slate-200/90 bg-white dark:border-slate-800 dark:bg-slate-950/65">
+              <table className="w-full border-collapse text-left text-[10.5px]">
+                <thead>
+                  <tr className="border-b border-slate-200/90 bg-slate-50/90 font-mono text-[9px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-400">
+                    <th className="px-2 py-1">Field</th>
+                    <th className="px-2 py-1">Bits / Hex</th>
+                    <th className="px-2 py-1">Rule</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                  {visibleRows.map((row) => (
+                    <tr
+                      key={row.key}
+                      className="align-top transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-900/50"
+                    >
+                      <td className="max-w-[96px] break-words px-2 py-1 font-mono text-[10px] font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                        <SpecRichText text={row.field} contextEntityId={contextEntityId} hoverOnly />
+                      </td>
+                      <td className="max-w-[84px] break-words px-2 py-1 font-mono text-[9.5px] tabular-nums text-blue-700 dark:text-sky-300">
+                        {row.bitsOrHex}
+                      </td>
+                      <td className="min-w-[110px] px-2 py-1 text-[10.5px] leading-snug text-slate-600 dark:text-slate-300">
+                        <SpecRichText text={row.rule} contextEntityId={contextEntityId} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {rows.length > 5 && (
+              <button
+                type="button"
+                data-inspector-fields-toggle="true"
+                aria-expanded={showAll}
+                onClick={() => setShowAll((v) => !v)}
+                className="inline-flex cursor-pointer items-center gap-0.5 text-[10.5px] font-semibold text-blue-600 transition hover:text-blue-700 hover:underline dark:text-sky-400 dark:hover:text-sky-300"
+              >
+                <span>{showAll ? 'Show top 5 ▴' : `Show all ${rows.length} fields ▾`}</span>
+              </button>
+            )}
+          </div>
         )}
       </div>
     );
@@ -606,50 +637,72 @@ function KeyFieldsTable({
   if (fallbackKvRows && fallbackKvRows.length > 0) {
     const visibleKv = showAll ? fallbackKvRows : fallbackKvRows.slice(0, 5);
     return (
-      <div data-inspector-fields-table="true" className="space-y-1">
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-            {fallbackTitle}
+      <div
+        data-inspector-fields-table="true"
+        data-inspector-fields-open={sectionOpen ? 'true' : 'false'}
+        className="border-t border-slate-200/80 pt-2 dark:border-slate-800"
+      >
+        <button
+          type="button"
+          data-inspector-fields-header-toggle="true"
+          aria-expanded={sectionOpen}
+          onClick={() => setSectionOpen((v) => !v)}
+          className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-1 py-1 text-left transition-colors hover:bg-slate-200/60 dark:hover:bg-slate-800/70"
+        >
+          <span className="flex min-w-0 items-center gap-1">
+            {sectionOpen ? (
+              <ChevronDown className="h-3 w-3 shrink-0 text-slate-400 dark:text-slate-500" />
+            ) : (
+              <ChevronRight className="h-3 w-3 shrink-0 text-slate-400 dark:text-slate-500" />
+            )}
+            <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              {fallbackTitle} ({fallbackKvRows.length})
+            </span>
           </span>
-          <span className="font-mono text-[9.5px] tabular-nums text-slate-400 dark:text-slate-500">
-            {fallbackKvRows.length}
+          <span className="font-mono text-[9px] font-semibold text-slate-400 dark:text-slate-500">
+            {sectionOpen ? 'Fold ▴' : 'Expand ▾'}
           </span>
-        </div>
-        <div className="overflow-x-auto rounded-lg border border-slate-200/90 bg-white dark:border-slate-800 dark:bg-slate-950/65">
-          <table className="w-full border-collapse text-left text-[10.5px]">
-            <thead>
-              <tr className="border-b border-slate-200/90 bg-slate-50/90 font-mono text-[9px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-400">
-                <th className="px-2 py-1">Parameter</th>
-                <th className="px-2 py-1">Value</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-              {visibleKv.map((item, idx) => (
-                <tr
-                  key={`${item.label}-${idx}`}
-                  className="align-top transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-900/50"
-                >
-                  <td className="w-[38%] break-words px-2 py-1 font-mono text-[10px] font-semibold text-slate-700 dark:text-slate-300">
-                    {item.label}
-                  </td>
-                  <td className="break-words px-2 py-1 font-mono text-[10px] tabular-nums text-slate-900 dark:text-slate-100">
-                    <SpecRichText text={item.value} contextEntityId={contextEntityId} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {fallbackKvRows.length > 5 && (
-          <button
-            type="button"
-            data-inspector-fields-toggle="true"
-            aria-expanded={showAll}
-            onClick={() => setShowAll((v) => !v)}
-            className="inline-flex cursor-pointer items-center gap-0.5 text-[10.5px] font-semibold text-blue-600 transition hover:text-blue-700 hover:underline dark:text-sky-400 dark:hover:text-sky-300"
-          >
-            <span>{showAll ? 'Show top 5 ▴' : `Show all ${fallbackKvRows.length} fields ▾`}</span>
-          </button>
+        </button>
+
+        {sectionOpen && (
+          <div className="mt-1.5 space-y-1">
+            <div className="overflow-x-auto rounded-lg border border-slate-200/90 bg-white dark:border-slate-800 dark:bg-slate-950/65">
+              <table className="w-full border-collapse text-left text-[10.5px]">
+                <thead>
+                  <tr className="border-b border-slate-200/90 bg-slate-50/90 font-mono text-[9px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-400">
+                    <th className="px-2 py-1">Parameter</th>
+                    <th className="px-2 py-1">Value</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                  {visibleKv.map((item, idx) => (
+                    <tr
+                      key={`${item.label}-${idx}`}
+                      className="align-top transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-900/50"
+                    >
+                      <td className="w-[38%] break-words px-2 py-1 font-mono text-[10px] font-semibold text-slate-700 dark:text-slate-300">
+                        {item.label}
+                      </td>
+                      <td className="break-words px-2 py-1 font-mono text-[10px] tabular-nums text-slate-900 dark:text-slate-100">
+                        <SpecRichText text={item.value} contextEntityId={contextEntityId} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {fallbackKvRows.length > 5 && (
+              <button
+                type="button"
+                data-inspector-fields-toggle="true"
+                aria-expanded={showAll}
+                onClick={() => setShowAll((v) => !v)}
+                className="inline-flex cursor-pointer items-center gap-0.5 text-[10.5px] font-semibold text-blue-600 transition hover:text-blue-700 hover:underline dark:text-sky-400 dark:hover:text-sky-300"
+              >
+                <span>{showAll ? 'Show top 5 ▴' : `Show all ${fallbackKvRows.length} fields ▾`}</span>
+              </button>
+            )}
+          </div>
         )}
       </div>
     );
@@ -830,6 +883,7 @@ export function InspectorDrawer({
   const [internalLinksOpen, setInternalLinksOpen] = useState(false);
   const [miniTreeOpen, setMiniTreeOpen] = useState(true);
   const [showAllSiblings, setShowAllSiblings] = useState(false);
+  const [showAllMetrics, setShowAllMetrics] = useState(false);
   const [showAllTopFlows, setShowAllTopFlows] = useState(false);
   const [connDirFilter, setConnDirFilter] = useState<'all' | 'outbound' | 'inbound'>('all');
   const [collapsedConnDomains, setCollapsedConnDomains] = useState<Record<string, boolean>>({});
@@ -915,6 +969,7 @@ export function InspectorDrawer({
   useEffect(() => {
     setInternalLinksOpen(false);
     setShowAllSiblings(false);
+    setShowAllMetrics(false);
     setConnDirFilter('all');
     setCollapsedConnDomains({});
   }, [selectedEntityId]);
@@ -1074,7 +1129,7 @@ export function InspectorDrawer({
     return 'empty';
   }, [currentStep, contextMode, selectedEntity, selectedBus]);
 
-  // Exact visible entity set mirroring elkIsoLayout (L1 / L2 / L3)
+  // Exact visible entity set mirroring elkIsoLayout
   const visibleEntityIds = useMemo(() => {
     const base = getVisibleEntityIdsForView(entities, zoomEntityId, layoutMode);
     if (!isStackHideMode || !stackProfile) return base;
@@ -1409,7 +1464,7 @@ export function InspectorDrawer({
     }
     selectedBus.protocolLayers.forEach((layer, idx) => {
       const layerNum = selectedBus.protocolLayers.length - idx;
-      rows.push({ label: `Layer L${layerNum}`, value: layer });
+      rows.push({ label: `Layer ${layerNum}`, value: layer });
     });
     return rows;
   }, [selectedBus]);
@@ -1475,17 +1530,16 @@ export function InspectorDrawer({
     return buses.filter((b) => activeSpecEntry.directBusIds.has(b.id));
   }, [activeSpecEntry, buses]);
 
-  // Matrix tab derived rows & columns for current zoom level (L1, L2, AND L3)
+  // Matrix tab derived rows & columns for current view
   const matrixData = useMemo(() => {
-    const resolvedMode = resolveEffectiveLayoutMode(layoutMode, zoomEntityId, entityById);
     const visibleList: Entity[] = [];
     for (const vid of visibleEntityIds) {
       const ent = entityById.get(vid);
       if (ent) visibleList.push(ent);
     }
 
-    // Prefer leaf-most visible blocks at this zoom level so parent zones and their visible
-    // children aren't duplicated in the matrix (at L1 macro, all roots are leaf-most visible).
+    // Prefer leaf-most visible blocks in this view so parent zones and their visible
+    // children aren't duplicated in the matrix.
     let rows = visibleList.filter((ent) => {
       const kids = hierarchy.childrenByParent.get(ent.id) ?? [];
       return !kids.some((k) => visibleEntityIds.has(k.id));
@@ -1517,17 +1571,13 @@ export function InspectorDrawer({
 
     const levelLabel =
       zoomEntityId === null
-        ? resolvedMode === 'macro'
-          ? 'L1 System'
-          : resolvedMode === 'overview'
-            ? 'L2 Subsystems'
-            : 'L3 Deep View'
+        ? 'Unified View'
         : entityById.get(zoomEntityId)?.shortLabel ??
           entityById.get(zoomEntityId)?.name ??
           'Current View';
 
     return { rows, columns, levelLabel };
-  }, [layoutMode, zoomEntityId, entityById, visibleEntityIds, hierarchy, entityIndexById, specCatalog]);
+  }, [zoomEntityId, entityById, visibleEntityIds, hierarchy, entityIndexById, specCatalog]);
 
   // Determine which entity's StateVisual to render live (only in step / entity modes).
   const visualTargetEntity = useMemo(() => {
@@ -1688,14 +1738,40 @@ export function InspectorDrawer({
     [groupedSpecTabs],
   );
 
+  const getSegmentPlaneTag = useCallback(
+    (seg: { id: string; layerKind?: Entity['layerKind'] }): string => {
+      const loc = getEntityLocation(graphIndex, seg.id);
+      if (loc) {
+        return formatPlaneBadgeTag(loc.planeBadge);
+      }
+      switch (seg.layerKind) {
+        case 'physical-chassis':
+          return 'PHYSICAL';
+        case 'physical-interconnect':
+          return 'FABRIC';
+        case 'software-plane':
+          return 'SW';
+        case 'protocol-plane':
+          return 'PROTOCOL';
+        case 'logical-plane':
+          return 'LOGICAL';
+        case 'compliance-plane':
+          return 'SPEC';
+        default:
+          return 'HW';
+      }
+    },
+    [graphIndex],
+  );
+
   const whereItLivesSummaryBadge = useMemo(() => {
     if (!selectedEntityLocation) return undefined;
     if (selectedEntityLocation.parentPath.length === 0) {
-      return `L${selectedEntityLocation.level} Root`;
+      return `${formatPlaneBadgeTag(selectedEntityLocation.planeBadge)} · Domain`;
     }
     return selectedEntityLocation.parentPath
       .slice(-2)
-      .map((seg) => `L${seg.level} ${seg.shortLabel || seg.name}`)
+      .map((seg) => seg.shortLabel || seg.name)
       .join(' › ');
   }, [selectedEntityLocation]);
 
@@ -2646,10 +2722,12 @@ export function InspectorDrawer({
                             <button
                               type="button"
                               onClick={() => handleFollowPeer(seg.id)}
-                              title={`Jump to L${seg.level} ${seg.name}`}
+                              title={`Jump to ${seg.name}`}
                               className="cursor-pointer rounded px-1 py-0.2 transition hover:bg-blue-500/10 hover:text-blue-700 dark:hover:text-blue-300"
                             >
-                              <span className="mr-0.5 font-bold opacity-75">L{seg.level}</span>
+                              <span className="mr-0.5 font-bold opacity-75">
+                                {getSegmentPlaneTag(seg)}
+                              </span>
                               <span>{seg.shortLabel}</span>
                             </button>
                           </Fragment>
@@ -2769,10 +2847,10 @@ export function InspectorDrawer({
                               data-inspector-plane-kind={selectedEntityLocation.planeBadge}
                               className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-bold ${PLANE_KIND_BADGE_STYLE[selectedEntityLocation.planeBadge]}`}
                             >
-                              <span>{selectedEntityLocation.planeBadge}</span>
+                              <span>{formatPlaneBadgeTag(selectedEntityLocation.planeBadge)}</span>
                               <span className="opacity-60">·</span>
                               <span className="font-semibold">
-                                L{selectedEntityLocation.level} {selectedEntityLocation.planeLabel}
+                                {selectedEntityLocation.planeLabel}
                               </span>
                             </span>
                           </div>
@@ -2898,6 +2976,117 @@ export function InspectorDrawer({
                     )}
                   </div>
 
+                  {/* 2b. Performance & Key Parameters (top 2–4 headline KPI tiles visible at a glance) */}
+                  {selectedEntity.metrics && selectedEntity.metrics.length > 0 && (() => {
+                    const orderedMetrics = [
+                      ...selectedEntity.metrics.filter((m) => m.highlight === true),
+                      ...selectedEntity.metrics.filter((m) => m.highlight !== true),
+                    ];
+                    const visibleMetrics = showAllMetrics
+                      ? orderedMetrics
+                      : orderedMetrics.slice(0, 4);
+                    return (
+                      <div
+                        data-inspector-metrics-section="true"
+                        className="space-y-1.5 border-t border-slate-200/80 pt-2 dark:border-slate-800"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                            Performance &amp; Key Parameters
+                          </span>
+                          <span className="font-mono text-[9.5px] tabular-nums text-slate-400 dark:text-slate-500">
+                            {orderedMetrics.length}
+                          </span>
+                        </div>
+
+                        <div
+                          className={`grid gap-1.5 ${
+                            visibleMetrics.length === 1
+                              ? 'grid-cols-1'
+                              : 'grid-cols-1 sm:grid-cols-2'
+                          }`}
+                        >
+                          {visibleMetrics.map((metric, idx) => {
+                            const catColor =
+                              METRIC_CATEGORY_COLORS[metric.category] ?? '#0284C7';
+                            const catLabel =
+                              METRIC_CATEGORY_LABELS[metric.category] ?? metric.category;
+                            return (
+                              <div
+                                key={`${metric.label}-${idx}`}
+                                data-inspector-metric-tile="true"
+                                data-metric-category={metric.category}
+                                title={`${metric.label} (${catLabel}) — ${metric.sourceCitation}`}
+                                className={`flex min-w-0 flex-col justify-between gap-1 rounded-lg border px-2 py-1.5 transition-colors ${
+                                  metric.highlight
+                                    ? 'border-slate-300/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:border-slate-700/90 dark:bg-slate-950/75'
+                                    : 'border-slate-200/85 bg-white/85 dark:border-slate-800 dark:bg-slate-950/55'
+                                }`}
+                                style={{
+                                  borderTopWidth: '2px',
+                                  borderTopColor: hexToRgba(
+                                    catColor,
+                                    metric.highlight ? 0.85 : 0.45,
+                                  ),
+                                }}
+                              >
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="flex items-center gap-1.5">
+                                    <span
+                                      aria-hidden="true"
+                                      className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                      style={{ backgroundColor: catColor }}
+                                      title={catLabel}
+                                    />
+                                    <span className="truncate font-mono text-[9px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                                      {metric.label}
+                                    </span>
+                                  </div>
+                                  <div className="break-words font-mono text-[11px] font-bold leading-snug tabular-nums text-slate-900 dark:text-slate-50">
+                                    {metric.value}
+                                  </div>
+                                  {metric.benchmarkNote && (
+                                    <div className="break-words text-[9.5px] leading-snug text-slate-500 dark:text-slate-400">
+                                      <SpecRichText
+                                        text={metric.benchmarkNote}
+                                        contextEntityId={selectedEntity.id}
+                                        hoverOnly
+                                      />
+                                    </div>
+                                  )}
+                                </div>
+                                {metric.sourceCitation && (
+                                  <div
+                                    className="truncate border-t border-slate-100 pt-1 font-mono text-[8.5px] text-slate-400 dark:border-slate-800/80 dark:text-slate-500"
+                                    title={metric.sourceCitation}
+                                  >
+                                    {metric.sourceCitation}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {orderedMetrics.length > 4 && (
+                          <button
+                            type="button"
+                            data-inspector-metrics-toggle="true"
+                            aria-expanded={showAllMetrics}
+                            onClick={() => setShowAllMetrics((v) => !v)}
+                            className="inline-flex cursor-pointer items-center gap-0.5 text-[10.5px] font-semibold text-blue-600 transition hover:text-blue-700 hover:underline dark:text-sky-400 dark:hover:text-sky-300"
+                          >
+                            <span>
+                              {showAllMetrics
+                                ? 'Show top 4 ▴'
+                                : `Show all ${orderedMetrics.length} metrics ▾`}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
+
                   {/* 3. Key Fields / Registers / Status Codes Table */}
                   <KeyFieldsTable
                     rows={selectedEntityFieldRows}
@@ -2980,7 +3169,7 @@ export function InspectorDrawer({
                     resetKey={selectedEntity.id}
                     dataCard="where-it-lives"
                   >
-                    {/* Clickable Ancestor Chain with L1..Ln Badges */}
+                    {/* Clickable Ancestor Chain with Semantic Plane Tags */}
                     <nav
                       aria-label="Entity location ancestor chain"
                       data-inspector-ui="location-breadcrumbs"
@@ -2988,6 +3177,7 @@ export function InspectorDrawer({
                     >
                       {selectedEntityLocation.locationPath.map((seg, idx) => {
                         const isSelf = seg.id === selectedEntity.id;
+                        const planeTag = getSegmentPlaneTag(seg);
                         return (
                           <Fragment key={seg.id}>
                             {idx > 0 && (
@@ -3000,7 +3190,7 @@ export function InspectorDrawer({
                               type="button"
                               data-location-chip={seg.id}
                               onClick={() => handleFollowPeer(seg.id)}
-                              title={`Navigate to L${seg.level} ${seg.name}`}
+                              title={`Navigate to ${seg.name}`}
                               className={`inline-flex max-w-full cursor-pointer items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
                                 isSelf
                                   ? 'border-blue-500/60 bg-blue-600 text-white shadow-xs hover:bg-blue-700'
@@ -3008,13 +3198,13 @@ export function InspectorDrawer({
                               }`}
                             >
                               <span
-                                className={`shrink-0 rounded px-1 py-0.2 font-mono text-[8.5px] font-bold ${
+                                className={`shrink-0 rounded px-1 py-0.2 font-mono text-[8px] font-bold uppercase ${
                                   isSelf
                                     ? 'bg-white/20 text-white'
                                     : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-sky-300'
                                 }`}
                               >
-                                L{seg.level}
+                                {planeTag}
                               </span>
                               <span
                                 aria-hidden="true"
@@ -3158,8 +3348,8 @@ export function InspectorDrawer({
                                 className="h-1.5 w-1.5 shrink-0 rounded-full"
                                 style={{ backgroundColor: seg.zoneColor }}
                               />
-                              <span className="shrink-0 text-[9px] font-bold opacity-65">
-                                L{seg.level}
+                              <span className="shrink-0 text-[8.5px] font-bold uppercase opacity-65">
+                                {getSegmentPlaneTag(seg)}
                               </span>
                               <span className="truncate">{seg.shortLabel || seg.name}</span>
                             </button>
@@ -3179,8 +3369,8 @@ export function InspectorDrawer({
                               className="h-2 w-2 shrink-0 rounded-full ring-2 ring-blue-500/35"
                               style={{ backgroundColor: selectedEntity.zoneColor }}
                             />
-                            <span className="shrink-0 text-[9px] font-bold">
-                              L{selectedEntityLocation.level}
+                            <span className="shrink-0 text-[8.5px] font-bold uppercase">
+                              {formatPlaneBadgeTag(selectedEntityLocation.planeBadge)}
                             </span>
                             <span className="min-w-0 flex-1 truncate">
                               {selectedEntity.shortLabel || selectedEntity.name}
@@ -3549,8 +3739,8 @@ export function InspectorDrawer({
                                               {item.remoteEntity.shortLabel ||
                                                 item.remoteEntity.name}
                                             </span>
-                                            <span className="shrink-0 rounded bg-slate-100 px-1 py-0.2 font-mono text-[8.5px] font-bold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                                              L{item.remoteLocation.level}
+                                            <span className="shrink-0 rounded bg-slate-100 px-1 py-0.2 font-mono text-[8px] font-bold uppercase text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                                              {formatPlaneBadgeTag(item.remoteLocation.planeBadge)}
                                             </span>
                                           </div>
                                           <div className="flex flex-wrap items-center gap-1 font-mono text-[9.5px] text-slate-500 dark:text-slate-400">
@@ -3849,7 +4039,8 @@ export function InspectorDrawer({
                               className="flex min-w-0 cursor-pointer flex-col gap-0.5 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-left transition-colors hover:border-blue-400 hover:bg-blue-50/40 dark:border-slate-700 dark:bg-slate-900 dark:hover:border-blue-500"
                             >
                               <span className="font-mono text-[8.5px] font-semibold uppercase tracking-wider text-slate-400">
-                                {ep.role} {epLoc ? `· L${epLoc.level}` : ''}
+                                {ep.role}{' '}
+                                {epLoc ? `· ${formatPlaneBadgeTag(epLoc.planeBadge)}` : ''}
                               </span>
                               <span className="flex min-w-0 items-center gap-1">
                                 {ent && (
@@ -3966,7 +4157,7 @@ export function InspectorDrawer({
                                 color: planeColor(selectedBus.plane),
                               }}
                             >
-                              L{layerNum}
+                              #{layerNum}
                             </span>
                             <span className="min-w-0 flex-1 break-words font-mono text-[10.5px] font-medium text-slate-800 dark:text-slate-200">
                               <SpecRichText text={layer} />

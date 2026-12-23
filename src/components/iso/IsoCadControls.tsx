@@ -12,6 +12,8 @@ export interface IsoCadControlsProps {
   onToggleExplode: () => void;
   showSpecLayers?: boolean;
   onShowSpecLayersChange?: (show: boolean) => void;
+  showSpecGovernanceLinks?: boolean;
+  onShowSpecGovernanceLinksChange?: (show: boolean) => void;
   showHeatsink: boolean;
   onShowHeatsinkChange: (show: boolean) => void;
   xrayMode: boolean;
@@ -89,8 +91,8 @@ export const IsoCadControls: React.FC<IsoCadControlsProps> = ({
   explodeFactor,
   onExplodeFactorChange,
   onToggleExplode,
-  showSpecLayers = true,
-  onShowSpecLayersChange,
+  showSpecGovernanceLinks = false,
+  onShowSpecGovernanceLinksChange,
   xrayMode,
   onXrayModeChange,
   showCalloutLabels,
@@ -223,22 +225,22 @@ export const IsoCadControls: React.FC<IsoCadControlsProps> = ({
               aria-hidden
               className="inline-block h-2.5 w-2.5 shrink-0 rounded-[3px] border border-dashed"
               style={{
-                backgroundColor: showSpecLayers
+                backgroundColor: showSpecGovernanceLinks
                   ? isDark
-                    ? 'rgba(56, 189, 248, 0.24)'
-                    : 'rgba(14, 165, 233, 0.18)'
+                    ? 'rgba(139, 92, 246, 0.28)'
+                    : 'rgba(124, 58, 237, 0.16)'
                   : 'transparent',
-                borderColor: '#0284C7',
+                borderColor: '#7C3AED',
               }}
             />
-            <span className="truncate">SW &amp; Spec Glass</span>
+            <span className="truncate">Spec Governance Links</span>
           </span>
           <PillSwitch
-            checked={showSpecLayers}
-            onChange={() => onShowSpecLayersChange?.(!showSpecLayers)}
-            activeColor="#0284C7"
+            checked={showSpecGovernanceLinks}
+            onChange={() => onShowSpecGovernanceLinksChange?.(!showSpecGovernanceLinks)}
+            activeColor="#7C3AED"
             isDark={isDark}
-            ariaLabel="Toggle SW & Spec Glass layers"
+            ariaLabel="Toggle Spec Governance Links"
           />
         </div>
         <div className="flex items-center justify-between gap-2">

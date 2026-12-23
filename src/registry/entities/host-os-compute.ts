@@ -20,6 +20,26 @@ export const entities: Entity[] = [
       { label: 'Memory Subsystem', value: '8-Ch DDR5-6400 + 8-Hi HBM3e' },
       { label: 'I/O Root Fabric', value: 'PCIe 6.0 x16 Flit · IOMMU Stage-2 · BMC' },
     ],
+    metrics: [
+      {
+        label: 'DDR5 Bandwidth',
+        shortLabel: '8Ch DDR5-6400',
+        value: '409.6 GB/s (8-Ch DDR5-6400)',
+        category: 'throughput',
+        highlight: true,
+        benchmarkNote: '8 channels × 6400 MT/s × 8 B per socket feeding coherent LLC and PCIe DMA',
+        sourceCitation: 'book-hennessy-patterson-5e Ch. 2 Sec. 2.3 (pp. 98-105)',
+      },
+      {
+        label: 'PCIe Root Fabric',
+        shortLabel: 'PCIe 6.0 x16',
+        value: '128 GB/s/dir (PCIe 6.0 x16 Flit)',
+        category: 'throughput',
+        highlight: true,
+        benchmarkNote: '64.0 GT/s PAM4 full-duplex root hierarchy bridging CPU/GPU and NVMe endpoints',
+        sourceCitation: 'PCI Express Base Specification, Revision 6.0, Sec. 4.2.3 (pp. 340-352)',
+      },
+    ],
     summary:
       'Top-level datacenter server platform structured into four architectural tiers: Application & Runtime, Virtualization & Tenancy (bare metal, KVM/QEMU VMs, OCI containers, GPU partitioning), OS Kernel, and Physical Silicon (CPU/VMX, GPU/MIG, PCIe 6.0 Root Complex/IOMMU, BMC).',
     deepDetails:
@@ -126,6 +146,34 @@ export const entities: Entity[] = [
       { label: 'Direct I/O Modes', value: 'O_DIRECT / URING_CMD / GDS' },
       { label: 'Submission Model', value: 'io_uring_enter(2) / SQPOLL' },
       { label: 'Zero-Copy Path', value: 'Fixed Buffers & BAR1 P2P' },
+    ],
+    metrics: [
+      {
+        label: 'Queue Depth',
+        shortLabel: 'QD 1–1024+',
+        value: 'QD1–1024+ batched async rings',
+        category: 'iops',
+        highlight: true,
+        benchmarkNote: 'Shared mmap SQ/CQ amortizes io_uring_enter(2) syscalls across batched SQEs',
+        sourceCitation: 'book-systems-perf-2e Ch. 5 Sec. 5.2.6 (pp. 217-220), Ch. 8 Sec. 8.3.9 (p. 406)',
+      },
+      {
+        label: 'Transfer Size',
+        shortLabel: '4K–256K+ IO',
+        value: '4 KiB – MDTS ≥ 256 KiB',
+        category: 'throughput',
+        highlight: true,
+        benchmarkNote: '4 KiB random IOPS up to OCP-mandated MDTS ≥ 256 KiB sequential transfers',
+        sourceCitation: 'OCP Datacenter NVMe SSD Specification v2.8, Sec. 4.3 (pp. 8-10)',
+      },
+      {
+        label: 'Direct I/O',
+        shortLabel: 'O_DIRECT',
+        value: 'O_DIRECT zero page-cache copy',
+        category: 'efficiency',
+        benchmarkNote: 'Bypasses Linux unified Page Cache while retaining filesystem extent mapping',
+        sourceCitation: 'book-systems-perf-2e Ch. 8 Sec. 8.3.8 (p. 366)',
+      },
     ],
     summary:
       'User-space workload submitting buffered POSIX I/O, lockless async I/O via shared io_uring rings, or GPUDirect Storage cuFile P2P reads.',
@@ -270,6 +318,25 @@ export const entities: Entity[] = [
       { label: 'Zero-Copy GDS', value: 'torch.cuda.gds GdsFile / cuFile' },
       { label: 'Alignment Rule', value: '4 KiB O_DIRECT & BAR1 P2P Chunking' },
     ],
+    metrics: [
+      {
+        label: 'GDS P2P Path',
+        shortLabel: '128 GB/s GDS',
+        value: 'Up to 128 GB/s PCIe 6.0 x16 BAR1 P2P',
+        category: 'throughput',
+        highlight: true,
+        benchmarkNote: 'cuFile zero-copy DMA directly between NVMe SSD and GPU HBM3e without CPU bounce',
+        sourceCitation: 'NVIDIA Magnum IO GPUDirect Storage Documentation, "cuFile API & BAR1 P2P Design Guide"',
+      },
+      {
+        label: 'Transfer Align',
+        shortLabel: '4 KiB Align',
+        value: '4 KiB O_DIRECT aligned tensors',
+        category: 'efficiency',
+        benchmarkNote: 'Required for direct BAR1 P2P DMA path without host DDR5 compatibility fallback',
+        sourceCitation: 'PyTorch Distributed Checkpoint (DCP) & torch.cuda.gds Documentation',
+      },
+    ],
     summary:
       'AI/ML user-space runtime running PyTorch DataLoader workers, Distributed Checkpoint (DCP) async_save staging, and GPUDirect Storage cuFile zero-copy tensor reads/writes directly to GPU HBM.',
     deepDetails:
@@ -339,6 +406,34 @@ export const entities: Entity[] = [
       { label: 'Kernel Bypass', value: 'Unbind nvme.ko -> vfio-pci / UIO' },
       { label: 'Completion Mode', value: 'Continuous CQ Phase-Tag Polling' },
       { label: 'DMA Buffers', value: 'Pinned Hugepages (spdk_dma_malloc)' },
+    ],
+    metrics: [
+      {
+        label: 'IOPS / Core',
+        shortLabel: '1–2M IOPS/c',
+        value: '1–2M+ IOPS/core (polled)',
+        category: 'iops',
+        highlight: true,
+        benchmarkNote: 'Lockless per-core reactor polling DDIO-warmed CQEs with zero syscalls or IRQs',
+        sourceCitation: 'SPDK NVMe Driver Documentation (spdk.io/doc/nvme.html); book-systems-perf-2e Ch. 5 Sec. 5.2.4 (p. 177)',
+      },
+      {
+        label: 'SW Latency',
+        shortLabel: '0.5–2 µs SW',
+        value: '~0.5–2 µs (zero-syscall)',
+        category: 'latency',
+        highlight: true,
+        benchmarkNote: 'Direct VFIO-mmapped BAR0 doorbell write avoids Ring-3→Ring-0 trap & IRQ dispatch',
+        sourceCitation: 'book-systems-perf-2e Ch. 3 Sec. 3.2.1 (p. 94), Ch. 10 Sec. 10.4.3 (p. 523)',
+      },
+      {
+        label: 'Interrupt Load',
+        shortLabel: '0 IRQ Polled',
+        value: '0 IRQs/s (CQ Phase-Tag poll)',
+        category: 'efficiency',
+        benchmarkNote: 'Dedicated polling core trades CPU cycles for deterministic microsecond tail latency',
+        sourceCitation: 'book-systems-perf-2e Ch. 5 Sec. 5.2.4 (p. 177); SPDK NVMe Driver Documentation',
+      },
     ],
     summary:
       'Storage Performance Development Kit (SPDK) user-space polled-mode NVMe driver bypassing the OS kernel via VFIO/UIO to mmap BAR0 doorbells and poll CQs directly with zero syscalls or interrupts.',
@@ -425,6 +520,25 @@ export const entities: Entity[] = [
       { label: 'Durability', value: 'Write-Ahead Log (WAL) + fsync(2)' },
       { label: 'Alignment', value: 'Block-Aligned Buffers (No Double Cache)' },
       { label: 'Crash Recovery', value: 'Atomic TxE Commit & Redo Replay' },
+    ],
+    metrics: [
+      {
+        label: 'Direct I/O',
+        shortLabel: 'No Dbl-Cache',
+        value: 'O_DIRECT zero OS double-caching',
+        category: 'efficiency',
+        highlight: true,
+        benchmarkNote: 'Bypasses Linux Page Cache so DBMS private buffer pool owns page replacement',
+        sourceCitation: 'book-systems-perf-2e Ch. 8 Sec. 8.3.8 & 8.5.6 (pp. 366, 389)',
+      },
+      {
+        label: 'WAL Durability',
+        shortLabel: 'WAL fsync/FUA',
+        value: 'fsync(2) / FUA synchronous commit',
+        category: 'reliability',
+        benchmarkNote: 'Eliminates 5–30 s Page Cache write-back lag for crash-consistent TxE redo logs',
+        sourceCitation: 'book-ostep Ch. 39 Sec. 39.6 (pp. 463-464), Ch. 42 Sec. 42.3 (pp. 513-522)',
+      },
     ],
     summary:
       'Transactional DBMS / LSM-tree KV engine managing its own user-space buffer pool with O_DIRECT to prevent double caching and fsync(2) / FUA barriers for Write-Ahead Log crash consistency.',
@@ -515,6 +629,26 @@ export const entities: Entity[] = [
       { label: 'DMA Subsystem', value: 'DMA-API (dma_map_sg) & P2PDMA' },
       { label: 'Interrupt Model', value: 'SMP IRQ Affinity & Posted IRQs' },
     ],
+    metrics: [
+      {
+        label: 'HW Queue Map',
+        shortLabel: '1:1 Core→SQ',
+        value: '1:1 Core → hctx → NVMe SQ/CQ',
+        category: 'efficiency',
+        highlight: true,
+        benchmarkNote: 'Lockless per-CPU blk-mq submission queues aligned 1:1 with NVMe queue pairs',
+        sourceCitation: 'book-systems-perf-2e Ch. 9 Sec. 9.4.3 (pp. 488-489)',
+      },
+      {
+        label: 'Syscall Cost',
+        shortLabel: '8–15 µs POSIX',
+        value: '~8–15 µs POSIX vs batched io_uring',
+        category: 'latency',
+        highlight: true,
+        benchmarkNote: 'Per-I/O Ring-3→Ring-0 syscall + IRQ overhead amortized via io_uring batching or iopoll',
+        sourceCitation: 'book-systems-perf-2e Ch. 3 Sec. 3.3 (p. 158), Ch. 5 Sec. 5.2.6 (pp. 217-220)',
+      },
+    ],
     summary:
       'Linux kernel tier integrating VFS/Page Cache, blk-mq multi-queue block layer, NVMe PCIe driver, VFIO passthrough framework, DMA mapping / IOMMU domains, and IRQ/MSI-X affinity + posted interrupts.',
     deepDetails:
@@ -555,6 +689,25 @@ export const entities: Entity[] = [
       { label: 'Direct Bypass', value: 'O_DIRECT (Extent-Mapped)' },
       { label: 'Persistence Sync', value: 'fsync(2) / O_SYNC / FUA' },
       { label: 'Writeback Policy', value: 'Dirty Ratio / Background Flush' },
+    ],
+    metrics: [
+      {
+        label: 'Cache Frame',
+        shortLabel: '4 KiB Frames',
+        value: '4 KiB unified page granularity',
+        category: 'capacity',
+        highlight: true,
+        benchmarkNote: 'Unified Linux Page Cache caches file data in 4 KiB frames unless bypassed by O_DIRECT',
+        sourceCitation: 'book-systems-perf-2e Ch. 3 Sec. 3.2.13 (p. 149), Ch. 8 Sec. 8.3.8 (p. 406)',
+      },
+      {
+        label: 'Writeback Window',
+        shortLabel: '5–30s DirtyWB',
+        value: '5–30 s deferred vs fsync(2) sync',
+        category: 'latency',
+        benchmarkNote: 'Dirty buffered pages flush asynchronously unless committed via fsync(2) / O_SYNC',
+        sourceCitation: 'book-ostep Ch. 40 Sec. 40.7 (p. 490); book-systems-perf-2e Ch. 8 Sec. 8.3.7 (p. 365)',
+      },
     ],
     summary:
       'Virtual File System, inode/extent/journal metadata, and unified Page Cache bypassed by O_DIRECT and GPUDirect Storage.',
@@ -637,6 +790,26 @@ export const entities: Entity[] = [
       { label: 'Tag Allocation', value: 'sbitmap Hardware Tag Ring' },
       { label: 'I/O Schedulers', value: 'none / kyber / mq-deadline' },
     ],
+    metrics: [
+      {
+        label: 'HW Queue Map',
+        shortLabel: '1:1 Core→SQ',
+        value: '1:1 Core → hctx → NVMe SQ/CQ',
+        category: 'efficiency',
+        highlight: true,
+        benchmarkNote: 'Per-CPU lockless staging eliminates single request_queue spinlock contention',
+        sourceCitation: 'book-systems-perf-2e Ch. 9 Sec. 9.4.3 (pp. 488-489)',
+      },
+      {
+        label: 'Syscall Cost',
+        shortLabel: '8–15 µs POSIX',
+        value: '~8–15 µs POSIX vs batched io_uring',
+        category: 'latency',
+        highlight: true,
+        benchmarkNote: 'With scheduler=none, blk-mq dispatches directly to nvme.ko scaling to multi-million IOPS',
+        sourceCitation: 'book-systems-perf-2e Ch. 9 Sec. 9.4.3 (pp. 488-489)',
+      },
+    ],
     summary:
       'Per-CPU software staging queues mapped to hardware dispatch queues with tag allocation and I/O merging.',
     deepDetails:
@@ -713,6 +886,25 @@ export const entities: Entity[] = [
       { label: 'DMA Descriptors', value: 'PRP1/PRP2 Lists & 16B SGLs' },
       { label: 'Doorbell Aperture', value: 'BAR0 + 1000h (4B Stride)' },
       { label: 'P2P DMA Support', value: 'PCI P2PDMA & GPU BAR1 SGL' },
+    ],
+    metrics: [
+      {
+        label: 'SQE / CQE',
+        shortLabel: '64B SQE/16B CQ',
+        value: '64 B SQE / 16 B CQE',
+        category: 'efficiency',
+        highlight: true,
+        benchmarkNote: 'Common Command Format fits one 64B CPU cache line; 4 CQEs pack per 64B cache line',
+        sourceCitation: 'NVM Express Base Specification, Revision 2.4, Sec. 4.1.1 & 4.2.1 (pp. 165-171)',
+      },
+      {
+        label: 'Doorbell Write',
+        shortLabel: '4B BAR0 DB',
+        value: '4 B uncacheable MMIO (DSTRD=0)',
+        category: 'latency',
+        benchmarkNote: 'Single posted MWr32 to BAR0+1000h triggers controller SQE fetch (or Shadow Doorbell elision)',
+        sourceCitation: 'NVMe over PCIe Transport Specification, Rev 1.4, Sec. 3.1.2 (pp. 9-11)',
+      },
     ],
     summary:
       'Builds 64B SQEs, PRP/SGL descriptor chains (Host DRAM or GPU BAR1 P2P), writes SQ tail / Shadow Doorbells, and handles MSI-X IRQs or iopoll.',
@@ -1207,6 +1399,25 @@ export const entities: Entity[] = [
       { label: 'Store Buffer', value: 'FIFO Write-Buffer (wmb Drain)' },
       { label: 'Interrupt Target', value: 'Local x2APIC Vector ISR' },
     ],
+    metrics: [
+      {
+        label: 'Cache Line',
+        shortLabel: '64B = 1 SQE',
+        value: '64 B (= 1 SQE / 4 CQEs)',
+        category: 'efficiency',
+        highlight: true,
+        benchmarkNote: 'All L1/L2/L3 cache blocks are 64 B; wmb/sfence drains Store Buffer before BAR0 doorbell',
+        sourceCitation: 'book-csapp-3e Ch. 9 Sec. 9.7 (p. 862); book-hennessy-patterson-5e Ch. 3 (pp. 202-204)',
+      },
+      {
+        label: 'Private L2',
+        shortLabel: '2 MiB L2/Core',
+        value: '32 KiB L1i · 48 KiB L1d · 2 MiB L2',
+        category: 'capacity',
+        benchmarkNote: 'Coherent per-core hierarchy holding hot SQ/CQ pointers and nvme.ko descriptors',
+        sourceCitation: 'book-hennessy-patterson-5e Ch. 5 Sec. 5.2 (pp. 381-382)',
+      },
+    ],
     summary:
       'Execution pipeline, FIFO store buffer, Local x2APIC, and coherent L1/L2 cache hierarchy interacting with LLC and PCIe DMA.',
     deepDetails:
@@ -1276,6 +1487,26 @@ export const entities: Entity[] = [
       { label: 'Directory Protocol', value: 'MESIF / MOESI Sharer Vector' },
       { label: 'DDIO / DCA Ways', value: '2 Ways + PCIe TPH Steering' },
       { label: 'Mesh Bandwidth', value: '512 GB/s Non-Blocking Ring/2D' },
+    ],
+    metrics: [
+      {
+        label: 'Cache Line',
+        shortLabel: '64B Line/DDIO',
+        value: '64 B = 1 SQE / 4 CQEs (2 DDIO ways)',
+        category: 'efficiency',
+        highlight: true,
+        benchmarkNote: 'PCIe TPH (PH=10b DWHR) + DDIO lands inbound CQEs directly in LLC without DDR5 hop',
+        sourceCitation: 'pcie-base-6.0 Sec. 6.17 (pp. 778-780); book-csapp-3e Ch. 9 Sec. 9.7 (p. 862)',
+      },
+      {
+        label: 'Mesh Bandwidth',
+        shortLabel: '512 GB/s Mesh',
+        value: '512 GB/s coherent ring/mesh',
+        category: 'throughput',
+        highlight: true,
+        benchmarkNote: 'Distributed MESIF/MOESI directory slices eliminate broadcast snoop bottlenecks',
+        sourceCitation: 'book-hennessy-patterson-5e Ch. 5 Sec. 5.4 (pp. 378-385)',
+      },
     ],
     summary:
       'Distributed shared Last-Level Cache (LLC) slices with MESIF/MOESI directory bit-vectors and PCIe DDIO/DCA direct cache-way injection.',
@@ -1365,6 +1596,25 @@ export const entities: Entity[] = [
       { label: 'TLB Hierarchy', value: '64-Ent L1 d-TLB · 2K L2 sTLB' },
       { label: 'Page Granularity', value: '4 KiB / 2 MiB / 1 GiB' },
       { label: 'Hardware Walker', value: 'CR3 4/5-Level Radix Walk' },
+    ],
+    metrics: [
+      {
+        label: 'Page Size',
+        shortLabel: '4K / 2M Pages',
+        value: '4 KiB vs 2 MiB / 1 GiB HugePage',
+        category: 'efficiency',
+        highlight: true,
+        benchmarkNote: '2 MiB HugePages expand TLB reach 512× over 4 KiB pages, cutting page-walk latency',
+        sourceCitation: 'book-csapp-3e Ch. 9 Sec. 9.7.1 Fig. 9.22 (pp. 862-863); book-ostep Ch. 19-20 (pp. 209-226)',
+      },
+      {
+        label: 'TLB Entries',
+        shortLabel: '2K L2 sTLB',
+        value: '64-ent L1 dTLB · 2K-ent L2 sTLB',
+        category: 'latency',
+        benchmarkNote: 'Hardware 4/5-level CR3 radix walk resolves TLB misses without OS trap when P=1',
+        sourceCitation: 'book-csapp-3e Ch. 9 Sec. 9.7.1 (pp. 862-863)',
+      },
     ],
     summary:
       'Translates user/kernel virtual addresses (VA) to host physical addresses (HPA) via TLB lookups and multi-level page table walks.',
@@ -1699,6 +1949,25 @@ export const entities: Entity[] = [
       { label: 'Sub-Channels', value: '2× 40-bit (BL16 = 64B Line)' },
       { label: 'Aggregate BW', value: '409.6 GB/s (8-Channel)' },
       { label: 'Resident Rings', value: 'ASQ/IOSQ, IOCQ, PRP/SGL, HMB' },
+    ],
+    metrics: [
+      {
+        label: 'DDR5 Bandwidth',
+        shortLabel: '8Ch DDR5-6400',
+        value: '8-Ch DDR5-6400 (409.6 GB/s)',
+        category: 'throughput',
+        highlight: true,
+        benchmarkNote: '8-channel dual 40-bit sub-channels (BL16 = 64B cache line) with <5% Same-Bank Refresh overhead',
+        sourceCitation: 'book-hennessy-patterson-5e Ch. 2 Sec. 2.3 (pp. 98-105)',
+      },
+      {
+        label: 'ECC Protection',
+        shortLabel: 'SECDED BL16',
+        value: 'SECDED / Chipkill (8b ECC / 32b)',
+        category: 'reliability',
+        benchmarkNote: 'Protects resident NVMe SQ/CQ rings, PRP/SGL descriptors, DMA payloads, and HMB',
+        sourceCitation: 'book-hennessy-patterson-5e Ch. 2 Sec. 2.3 (pp. 98-105); nvme-base-2.4 Sec. 5.2.30.2.3 (pp. 541-544)',
+      },
     ],
     summary:
       '8-channel DDR5-6400 ECC RDIMMs hosting NVMe SQ/CQ ring buffers, Shadow Doorbell/EventIdx buffers, PRP/SGL lists, DMA payload buffers, and HMB.',
@@ -2365,6 +2634,25 @@ export const entities: Entity[] = [
       { label: 'PASID & ATS', value: '20-bit PASID + AT[1:0] TA' },
       { label: 'IOTLB Geometry', value: '4K / 2M / 1G Multi-Context' },
       { label: 'Protection Scope', value: 'Per-BDF Domain Isolation' },
+    ],
+    metrics: [
+      {
+        label: 'Page Size',
+        shortLabel: '4K/2M IOTLB',
+        value: '4 KiB vs 2 MiB / 1 GiB IOTLB reach',
+        category: 'efficiency',
+        highlight: true,
+        benchmarkNote: '2 MiB HugePage DMA mappings + endpoint ATS ATC cut IOMMU radix table walk stalls',
+        sourceCitation: 'pcie-base-6.0 Sec. 10.1 (p. 1469), Sec. 6.20 (pp. 791-793)',
+      },
+      {
+        label: 'PASID Width',
+        shortLabel: '20-bit PASID',
+        value: '20-bit PASID (1M address spaces)',
+        category: 'capacity',
+        benchmarkNote: 'Pairs with PCIe Requester BDF to isolate multi-tenant DMA and block rogue memory access',
+        sourceCitation: 'pcie-base-6.0 Sec. 6.20 (pp. 791-793)',
+      },
     ],
     summary:
       'Translates device IOVA/PASID DMA requests to HPA, services ATS Translation Requests, caches mappings in IOTLB, and blocks rogue DMA.',

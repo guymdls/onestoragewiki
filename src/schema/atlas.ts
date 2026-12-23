@@ -432,6 +432,40 @@ export const EntitySpecItemSchema: z.ZodType<EntitySpecItem> = z.object({
   value: nonEmptyString,
 });
 
+export const EntityMetricCategoryValues = [
+  'throughput',
+  'iops',
+  'latency',
+  'endurance',
+  'efficiency',
+  'reliability',
+  'capacity',
+  'power',
+] as const;
+
+export type EntityMetricCategory = (typeof EntityMetricCategoryValues)[number];
+export const EntityMetricCategorySchema = z.enum(EntityMetricCategoryValues);
+
+export interface EntityMetricItem {
+  label: string;
+  shortLabel?: string;
+  value: string;
+  category: EntityMetricCategory;
+  highlight?: boolean;
+  benchmarkNote?: string;
+  sourceCitation: string;
+}
+
+export const EntityMetricItemSchema: z.ZodType<EntityMetricItem> = z.object({
+  label: nonEmptyString,
+  shortLabel: nonEmptyString.optional(),
+  value: nonEmptyString,
+  category: EntityMetricCategorySchema,
+  highlight: z.boolean().optional(),
+  benchmarkNote: nonEmptyString.optional(),
+  sourceCitation: nonEmptyString,
+});
+
 export const ArchitecturalLayerKindValues = [
   'physical-chassis',
   'physical-interconnect',
@@ -456,6 +490,7 @@ export interface Entity {
   summary: string;
   deepDetails: string;
   specs?: EntitySpecItem[];
+  metrics?: EntityMetricItem[];
   layoutTier?: number;
   layerKind?: ArchitecturalLayerKind;
   elevationTier?: 0 | 1 | 2;
@@ -484,6 +519,7 @@ export const EntitySchema: z.ZodType<Entity> = z.object({
   summary: z.string(),
   deepDetails: z.string(),
   specs: z.array(EntitySpecItemSchema).optional(),
+  metrics: z.array(EntityMetricItemSchema).optional(),
   layoutTier: z.number().int().min(0).max(8).optional(),
   layerKind: ArchitecturalLayerKindSchema.optional(),
   elevationTier: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
