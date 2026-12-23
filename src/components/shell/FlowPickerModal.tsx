@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Check, GitBranch, Layers, Search, Sliders, X } from 'lucide-react';
+import { BookOpen, Check, GitBranch, Layers, Search, Sliders, Sparkles, X } from 'lucide-react';
 import type { Entity, Flow } from '../../schema/atlas';
 import { SpecRichText } from './SpecRichText';
 
@@ -202,6 +202,10 @@ export interface FlowPickerModalProps {
   activeFlowId: string | null;
   compareFlowId?: string | null;
   mode?: 'primary' | 'compare';
+  /** Flow IDs recommended for the currently active stack configuration. */
+  recommendedFlowIds?: string[];
+  /** Display label of the currently active stack (when stack filter is enabled). */
+  activeStackLabel?: string | null;
   onSelectFlow: (flowId: string | null) => void;
 }
 
@@ -213,6 +217,8 @@ export function FlowPickerModal({
   activeFlowId,
   compareFlowId,
   mode = 'primary',
+  recommendedFlowIds,
+  activeStackLabel = null,
   onSelectFlow,
 }: FlowPickerModalProps) {
   const [filterText, setFilterText] = useState('');
@@ -300,8 +306,18 @@ export function FlowPickerModal({
     return Array.from(set).sort();
   }, [flows]);
 
-  const groupedFlows = useMemo(() => {
+  const recommendedRankById = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!recommendedFlowIds) return map;
+    recommendedFlowIds.forEach((id, idx) => {
+      if (!map.has(id)) map.set(id, idx);
+    });
+    return map;
+  }, [recommendedFlowIds]);
+
+  const { recommendedFlows, groupedFlows } = useMemo(() => {
     const q = filterText.trim().toLowerCase();
+    const rec: Flow[] = [];
     const groups = new Map<string, Flow[]>();
 
     for (const flow of flows) {
@@ -320,17 +336,140 @@ export function FlowPickerModal({
         if (!match) continue;
       }
 
-      const list = groups.get(flow.domain) ?? [];
-      list.push(flow);
-      groups.set(flow.domain, list);
+      if (recommendedRankById.has(flow.id)) {
+        rec.push(flow);
+      } else {
+        const list = groups.get(flow.domain) ?? [];
+        list.push(flow);
+        groups.set(flow.domain, list);
+      }
     }
 
-    return Array.from(groups.entries()).sort(([a], [b]) => a.localeCompare(b));
-  }, [flows, filterText, selectedDomain, selectedLayer, layersByFlowId, mode, activeFlowId]);
+    rec.sort(
+      (a, b) =>
+        (recommendedRankById.get(a.id) ?? Number.MAX_SAFE_INTEGER) -
+        (recommendedRankById.get(b.id) ?? Number.MAX_SAFE_INTEGER),
+    );
+
+    return {
+      recommendedFlows: rec,
+      groupedFlows: Array.from(groups.entries()).sort(([a], [b]) =>
+        a.localeCompare(b),
+      ),
+    };
+  }, [
+    flows,
+    filterText,
+    selectedDomain,
+    selectedLayer,
+    layersByFlowId,
+    mode,
+    activeFlowId,
+    recommendedRankById,
+  ]);
 
   if (!isOpen) return null;
 
   const selectedId = mode === 'compare' ? compareFlowId : activeFlowId;
+  const hasAnyMatches = recommendedFlows.length > 0 || groupedFlows.length > 0;
+
+  const renderFlowCard = (flow: Flow, isRecommended: boolean) => {
+    const isSelected = selectedId === flow.id;
+    const flowLayers = layersByFlowId.get(flow.id) ?? [];
+    return (
+      <button
+        key={flow.id}
+        type="button"
+        data-flow-card-id={flow.id}
+        data-flow-recommended={isRecommended ? 'true' : 'false'}
+        onClick={() => {
+          onSelectFlow(flow.id);
+          onClose();
+        }}
+        className={`flex flex-col justify-between rounded-xl border p-3 text-left transition-colors ${
+          isSelected
+            ? 'border-blue-500 bg-blue-50/80 ring-1 ring-blue-500/30 dark:border-blue-400 dark:bg-blue-950/40'
+            : isRecommended
+              ? 'border-indigo-400/55 bg-indigo-50/35 hover:border-indigo-500 hover:bg-indigo-50/70 dark:border-indigo-500/45 dark:bg-indigo-950/25 dark:hover:border-indigo-400 dark:hover:bg-indigo-950/45'
+              : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900/70 dark:hover:border-slate-700 dark:hover:bg-slate-900'
+        }`}
+      >
+        <div>
+          {isRecommended && (
+            <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/35 bg-indigo-100/90 px-2 py-0.5 font-mono text-[9.5px] font-semibold text-indigo-800 dark:border-indigo-400/35 dark:bg-indigo-500/20 dark:text-indigo-200">
+                <Sparkles className="h-2.5 w-2.5" />
+                <span>Recommended for your Stack</span>
+              </span>
+              <span className="font-mono text-[9.5px] text-slate-400 dark:text-slate-500">
+                {formatDomainTitle(flow.domain)}
+              </span>
+            </div>
+          )}
+
+          <div className="flex items-start justify-between gap-2">
+            <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+              {flow.title}
+            </h3>
+            {isSelected && (
+              <Check className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
+            )}
+          </div>
+          <p className="mt-1 line-clamp-2 text-xs text-slate-600 dark:text-slate-300">
+            <SpecRichText text={flow.summary} hoverOnly />
+          </p>
+
+          {/* Layer Chips touched by this flow */}
+          {flowLayers.length > 0 && (
+            <div
+              data-flow-layers={flowLayers.join(',')}
+              className="mt-2 flex flex-wrap items-center gap-1"
+            >
+              {flowLayers.map((layer) => {
+                const style = LAYER_CHIP_STYLES[layer];
+                return (
+                  <span
+                    key={layer}
+                    title={style.title}
+                    className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${style.badge}`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{ backgroundColor: style.dot }}
+                    />
+                    <span>{layer}</span>
+                  </span>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 text-[10px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+          <div className="flex items-center gap-2 font-mono tabular-nums">
+            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+              {flow.steps.length} steps
+            </span>
+            {flow.parameters.length > 0 && (
+              <span className="inline-flex items-center gap-1">
+                <Sliders className="h-2.5 w-2.5" />
+                {flow.parameters.length} params
+              </span>
+            )}
+          </div>
+
+          <span
+            className="inline-flex max-w-[175px] items-center gap-1 truncate font-mono"
+            title={flow.sourceCitation}
+          >
+            <BookOpen className="h-2.5 w-2.5 shrink-0" />
+            <span className="truncate">{flow.sourceCitation}</span>
+          </span>
+        </div>
+      </button>
+    );
+  };
 
   return (
     <div
@@ -486,108 +625,55 @@ export function FlowPickerModal({
 
         {/* Grouped Flows List */}
         <div className="max-h-[56vh] space-y-5 overflow-y-auto p-5">
-          {groupedFlows.length === 0 ? (
+          {!hasAnyMatches ? (
             <div className="py-10 text-center text-sm text-slate-500 dark:text-slate-400">
               No flows match the current filter.
             </div>
           ) : (
-            groupedFlows.map(([domain, domainFlows]) => (
-              <div key={domain} className="space-y-2">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-1 dark:border-slate-800">
-                  <span className="font-display text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    {formatDomainTitle(domain)}
-                  </span>
-                  <span className="font-mono text-[11px] tabular-nums text-slate-400">
-                    {domainFlows.length} {domainFlows.length === 1 ? 'flow' : 'flows'}
-                  </span>
+            <>
+              {recommendedFlows.length > 0 && (
+                <div
+                  data-flow-recommended-section="true"
+                  className="space-y-2"
+                >
+                  <div className="flex items-center justify-between border-b border-indigo-200/80 pb-1 dark:border-indigo-900/70">
+                    <span className="inline-flex items-center gap-1.5 font-display text-xs font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>
+                        Recommended for your Stack
+                        {activeStackLabel ? ` · ${activeStackLabel}` : ''}
+                      </span>
+                    </span>
+                    <span className="font-mono text-[11px] tabular-nums text-indigo-600 dark:text-indigo-300">
+                      {recommendedFlows.length}{' '}
+                      {recommendedFlows.length === 1 ? 'flow' : 'flows'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    {recommendedFlows.map((flow) => renderFlowCard(flow, true))}
+                  </div>
                 </div>
+              )}
 
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  {domainFlows.map((flow) => {
-                    const isSelected = selectedId === flow.id;
-                    const flowLayers = layersByFlowId.get(flow.id) ?? [];
-                    return (
-                      <button
-                        key={flow.id}
-                        type="button"
-                        data-flow-card-id={flow.id}
-                        onClick={() => {
-                          onSelectFlow(flow.id);
-                          onClose();
-                        }}
-                        className={`flex flex-col justify-between rounded-xl border p-3 text-left transition-colors ${
-                          isSelected
-                            ? 'border-blue-500 bg-blue-50/80 ring-1 ring-blue-500/30 dark:border-blue-400 dark:bg-blue-950/40'
-                            : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900/70 dark:hover:border-slate-700 dark:hover:bg-slate-900'
-                        }`}
-                      >
-                        <div>
-                          <div className="flex items-start justify-between gap-2">
-                            <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                              {flow.title}
-                            </h3>
-                            {isSelected && (
-                              <Check className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
-                            )}
-                          </div>
-                          <p className="mt-1 line-clamp-2 text-xs text-slate-600 dark:text-slate-300">
-                            <SpecRichText text={flow.summary} hoverOnly />
-                          </p>
+              {groupedFlows.map(([domain, domainFlows]) => (
+                <div key={domain} className="space-y-2">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-1 dark:border-slate-800">
+                    <span className="font-display text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      {formatDomainTitle(domain)}
+                    </span>
+                    <span className="font-mono text-[11px] tabular-nums text-slate-400">
+                      {domainFlows.length}{' '}
+                      {domainFlows.length === 1 ? 'flow' : 'flows'}
+                    </span>
+                  </div>
 
-                          {/* Layer Chips touched by this flow */}
-                          {flowLayers.length > 0 && (
-                            <div
-                              data-flow-layers={flowLayers.join(',')}
-                              className="mt-2 flex flex-wrap items-center gap-1"
-                            >
-                              {flowLayers.map((layer) => {
-                                const style = LAYER_CHIP_STYLES[layer];
-                                return (
-                                  <span
-                                    key={layer}
-                                    title={style.title}
-                                    className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${style.badge}`}
-                                  >
-                                    <span
-                                      aria-hidden="true"
-                                      className="h-1.5 w-1.5 rounded-full"
-                                      style={{ backgroundColor: style.dot }}
-                                    />
-                                    <span>{layer}</span>
-                                  </span>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 text-[10px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                          <div className="flex items-center gap-2 font-mono tabular-nums">
-                            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                              {flow.steps.length} steps
-                            </span>
-                            {flow.parameters.length > 0 && (
-                              <span className="inline-flex items-center gap-1">
-                                <Sliders className="h-2.5 w-2.5" />
-                                {flow.parameters.length} params
-                              </span>
-                            )}
-                          </div>
-
-                          <span
-                            className="inline-flex max-w-[175px] items-center gap-1 truncate font-mono"
-                            title={flow.sourceCitation}
-                          >
-                            <BookOpen className="h-2.5 w-2.5 shrink-0" />
-                            <span className="truncate">{flow.sourceCitation}</span>
-                          </span>
-                        </div>
-                      </button>
-                    );
-                  })}
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    {domainFlows.map((flow) => renderFlowCard(flow, false))}
+                  </div>
                 </div>
-              </div>
-            ))
+              ))}
+            </>
           )}
         </div>
       </div>

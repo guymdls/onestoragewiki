@@ -2,7 +2,7 @@ import React from 'react';
 import { computeStackFloorLiftY, type IsoLayoutEdge } from '../../layout/elkIsoLayout';
 import { DIRECTION_COLORS, type PortDirection } from '../../lib/specTrace';
 import type { BusLink, InterconnectMedium, PlaneId } from '../../schema/atlas';
-import type { CompareRole } from './IsoBlock';
+import type { CompareRole, StackVisualState } from './IsoBlock';
 import {
   CANVAS_PALETTE,
   COMPARE_THEME,
@@ -58,6 +58,8 @@ export interface IsoLinkProps {
   traceFocusEnd?: 'source' | 'target' | null;
   /** Optional subtle resting opacity multiplier (e.g. calm unhovered control wires on dense boards). */
   calmRestingOpacity?: number;
+  /** Dynamic Stack Configurator wire state (`active` keeps 7-family + packets; `bypassed` drops to 0.08 hairline, packets off). */
+  stackLinkState?: StackVisualState;
   renderPart?: 'both' | 'path' | 'label';
   /** Current camera scale; drives level-of-detail for labels and stroke widths. */
   zoomScale?: number;
@@ -605,6 +607,7 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
   portAnchorPoint = null,
   traceFocusEnd = null,
   calmRestingOpacity,
+  stackLinkState = 'none',
   renderPart = 'both',
   zoomScale = 1,
   explodeFactor = 0,
@@ -682,6 +685,9 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
   const effectiveSvgPath = elevated.svgPath;
   const effectiveLabelAnchor = elevated.labelAnchorIso;
 
+  const isStackBypassed = stackLinkState === 'bypassed';
+  const isStackBypassedHairline =
+    isStackBypassed && !isHovered && !isSelected && !isTraceLit && !compareRole;
   const isFlowHairline =
     flowLinkRole === 'inactive' &&
     flowSpotlightMode === 'focus-hairline' &&
@@ -746,7 +752,7 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
         medium === 'die-interposer'));
 
   const showText =
-    isFlowHairline || isFlowPrevGhost || isFlowNextPreview
+    isStackBypassed || isFlowHairline || isFlowPrevGhost || isFlowNextPreview
       ? isHovered || isSelected
       : traceDimmed
         ? isHovered || isSelected
@@ -815,29 +821,33 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
     }
   };
 
-  const groupOpacity = isHovered
-    ? 1
-    : isFlowHairline
-      ? 0.17
-      : isFlowPrevGhost
-        ? 0.34
-        : isFlowNextPreview
-          ? 0.5
-          : traceDimmed
-            ? 0.14
-            : isCrossPlane
-              ? isHighlighted
-                ? 1
+  const groupOpacity = isStackBypassed
+    ? isHovered || isSelected
+      ? 0.72
+      : 0.08
+    : isHovered
+      ? 1
+      : isFlowHairline
+        ? 0.17
+        : isFlowPrevGhost
+          ? 0.34
+          : isFlowNextPreview
+            ? 0.5
+            : traceDimmed
+              ? 0.14
+              : isCrossPlane
+                ? isHighlighted
+                  ? 1
+                  : isDimmed
+                    ? 0.14
+                    : 0.34
                 : isDimmed
-                  ? 0.14
-                  : 0.34
-              : isDimmed
-                ? isTierTrunk
-                  ? 0.16
-                  : 0.32
-                : !isHighlighted && calmRestingOpacity !== undefined
-                  ? calmRestingOpacity
-                  : 1;
+                  ? isTierTrunk
+                    ? 0.16
+                    : 0.32
+                  : !isHighlighted && calmRestingOpacity !== undefined
+                    ? calmRestingOpacity
+                    : 1;
 
   const crossPlaneRestingStroke = 1.25 * Math.min(1.25, screenComp);
   const crossPlaneStrokeWidth = isHovered
@@ -861,6 +871,7 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
       data-cross-plane-link={isCrossPlane ? 'true' : undefined}
       data-edge-active={isActive ? 'true' : undefined}
       data-flow-link-role={flowLinkRole !== 'none' ? flowLinkRole : undefined}
+      data-stack-link-state={stackLinkState !== 'none' ? stackLinkState : undefined}
       data-trace-direction={traceDirection ?? undefined}
       data-trace-port={tracePortNumber != null ? tracePortNumber : undefined}
       style={{
@@ -884,12 +895,35 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
             d={effectiveSvgPath}
             fill="none"
             stroke="transparent"
-            strokeWidth={isFlowHairline ? 8 : Math.max(16, baseWidth * 3.4)}
+            strokeWidth={isFlowHairline || isStackBypassedHairline ? 8 : Math.max(16, baseWidth * 3.4)}
             strokeLinecap="round"
             strokeLinejoin="round"
           />
 
-          {isFlowHairline ? (
+          {isStackBypassed ? (
+            /* Ultra-faint hairline for stack-bypassed wires (packet animations strictly stopped!) */
+            <path
+              d={effectiveSvgPath}
+              fill="none"
+              stroke={
+                isHovered || isSelected
+                  ? isDark
+                    ? '#F59E0B'
+                    : '#D97706'
+                  : isDark
+                    ? '#64748B'
+                    : '#94A3B8'
+              }
+              strokeWidth={
+                isHovered || isSelected
+                  ? Math.max(1.5, 1.35 * screenComp)
+                  : Math.min(1.0, 0.78 * screenComp)
+              }
+              strokeDasharray={isHovered || isSelected ? '5 3' : '3.5 3.5'}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          ) : isFlowHairline ? (
             /* Collapsed thin faint hairline for non-active wires during Step Focus */
             <path
               d={effectiveSvgPath}
@@ -1016,8 +1050,12 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
                 />
               ))}
 
-              {/* Animated packet dot along cross-plane link when actively highlighted */}
-              {!suppressDefaultPackets && (isActive || isSelected || isHovered) && (
+              {/* Animated packet dot along cross-plane link when actively highlighted or on active stack path */}
+              {!suppressDefaultPackets &&
+                (isActive ||
+                  isSelected ||
+                  isHovered ||
+                  (stackLinkState === 'active' && livePacketsActive && !traceDimmed)) && (
                 <g pointerEvents="none">
                   <g>
                     <circle cx={0} cy={0} r={4.4 * screenComp} fill={strokeColor} opacity={0.32} />
@@ -1059,7 +1097,7 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
                   livePacketsActive &&
                   !traceDimmed &&
                   !isTraceLit &&
-                  (!isTierTrunk || isHighlighted),
+                  (!isTierTrunk || isHighlighted || stackLinkState === 'active'),
                 isDark,
                 screenComp,
                 wireFamily,

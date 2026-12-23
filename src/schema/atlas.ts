@@ -694,11 +694,201 @@ export const GlossaryTermSchema: z.ZodType<GlossaryTerm> = z
     }
   });
 
+export const StackDisplayModeValues = ['all', 'dim-bypassed', 'hide-bypassed'] as const;
+export type StackDisplayMode = (typeof StackDisplayModeValues)[number];
+export const StackDisplayModeSchema = z.enum(StackDisplayModeValues);
+
+export const StackPresetDisplayModeValues = ['dim-bypassed', 'hide-bypassed'] as const;
+export type StackPresetDisplayMode = (typeof StackPresetDisplayModeValues)[number];
+export const StackPresetDisplayModeSchema = z.enum(StackPresetDisplayModeValues);
+
+export const StackLayerGroupValues = [
+  'host-sw',
+  'host-hw',
+  'interconnect',
+  'nvme-protocol',
+  'ssd-media',
+] as const;
+export type StackLayerGroup = (typeof StackLayerGroupValues)[number];
+export const StackLayerGroupSchema = z.enum(StackLayerGroupValues);
+
+export interface StackMetricScores {
+  latency: number;
+  iops: number;
+  cpuEfficiency: number;
+  isolation: number;
+  wafEndurance: number;
+}
+
+const stackMetricScore = z.number().int().min(1).max(5);
+
+export const StackMetricScoresSchema: z.ZodType<StackMetricScores> = z
+  .object({
+    latency: stackMetricScore,
+    iops: stackMetricScore,
+    cpuEfficiency: stackMetricScore,
+    isolation: stackMetricScore,
+    wafEndurance: stackMetricScore,
+  })
+  .strict();
+
+export type StackConstraintClause = Record<string, string[]>;
+
+export const StackConstraintClauseSchema: z.ZodType<StackConstraintClause> = z
+  .record(kebabCaseId, z.array(kebabCaseId).min(1))
+  .refine(
+    (clause) => Object.keys(clause).length > 0,
+    'StackConstraintClause must reference at least one layerId',
+  );
+
+export interface StackConstraintRule {
+  when: StackConstraintClause;
+  reason: string;
+  reconcileTo?: Record<string, string>;
+}
+
+export const StackConstraintRuleSchema: z.ZodType<StackConstraintRule> = z
+  .object({
+    when: StackConstraintClauseSchema,
+    reason: nonEmptyString,
+    reconcileTo: z.record(kebabCaseId, kebabCaseId).optional(),
+  })
+  .strict();
+
+export interface StackOption {
+  id: string;
+  label: string;
+  shortLabel: string;
+  tagline: string;
+  pros: string[];
+  cons: string[];
+  tradeoffNote: string;
+  impactTags: string[];
+  metrics: StackMetricScores;
+  activatesEntityIds: string[];
+  bypassesEntityIds?: string[];
+  bypassReason?: string;
+  activatesBusIds?: string[];
+  bypassesBusIds?: string[];
+  recommendedFlowIds?: string[];
+  flowParamOverrides?: Record<string, Record<string, string | boolean>>;
+  disabledWhen?: StackConstraintRule[];
+  sourceCitation: string;
+}
+
+export const StackOptionSchema: z.ZodType<StackOption> = z
+  .object({
+    id: kebabCaseId,
+    label: nonEmptyString,
+    shortLabel: nonEmptyString,
+    tagline: nonEmptyString,
+    pros: z.array(nonEmptyString).min(1),
+    cons: z.array(nonEmptyString).min(1),
+    tradeoffNote: nonEmptyString,
+    impactTags: z.array(nonEmptyString).min(1),
+    metrics: StackMetricScoresSchema,
+    activatesEntityIds: z.array(nonEmptyString),
+    bypassesEntityIds: z.array(nonEmptyString).optional(),
+    bypassReason: nonEmptyString.optional(),
+    activatesBusIds: z.array(nonEmptyString).optional(),
+    bypassesBusIds: z.array(nonEmptyString).optional(),
+    recommendedFlowIds: z.array(nonEmptyString).optional(),
+    flowParamOverrides: z
+      .record(nonEmptyString, z.record(nonEmptyString, z.union([z.string(), z.boolean()])))
+      .optional(),
+    disabledWhen: z.array(StackConstraintRuleSchema).optional(),
+    sourceCitation: nonEmptyString,
+  })
+  .strict();
+
+export interface StackLayerDefinition {
+  id: string;
+  order: number;
+  title: string;
+  shortTitle: string;
+  layerGroup: StackLayerGroup;
+  summary: string;
+  defaultOptionId: string;
+  options: StackOption[];
+}
+
+export const StackLayerDefinitionSchema: z.ZodType<StackLayerDefinition> = z
+  .object({
+    id: kebabCaseId,
+    order: z.number().int().positive(),
+    title: nonEmptyString,
+    shortTitle: nonEmptyString,
+    layerGroup: StackLayerGroupSchema,
+    summary: nonEmptyString,
+    defaultOptionId: kebabCaseId,
+    options: z.array(StackOptionSchema).min(1),
+  })
+  .strict();
+
+export interface StackPreset {
+  id: string;
+  name: string;
+  shortName: string;
+  badge: string;
+  tagline: string;
+  workloadSummary: string;
+  highlights: string[];
+  selection: Record<string, string>;
+  recommendedFlowIds: string[];
+  defaultDisplayMode: StackPresetDisplayMode;
+}
+
+export const StackPresetSchema: z.ZodType<StackPreset> = z
+  .object({
+    id: kebabCaseId,
+    name: nonEmptyString,
+    shortName: nonEmptyString,
+    badge: nonEmptyString,
+    tagline: nonEmptyString,
+    workloadSummary: nonEmptyString,
+    highlights: z.array(nonEmptyString).min(1),
+    selection: z.record(kebabCaseId, kebabCaseId),
+    recommendedFlowIds: z.array(nonEmptyString),
+    defaultDisplayMode: StackPresetDisplayModeSchema,
+  })
+  .strict();
+
+export interface StackConfiguratorDefinition {
+  layers: StackLayerDefinition[];
+  presets: StackPreset[];
+  baseActiveEntityIds: string[];
+  baseActiveBusIds: string[];
+  excludedEntityIds?: string[];
+}
+
+export const StackConfiguratorDefinitionSchema: z.ZodType<StackConfiguratorDefinition> = z
+  .object({
+    layers: z.array(StackLayerDefinitionSchema).min(1),
+    presets: z.array(StackPresetSchema),
+    baseActiveEntityIds: z.array(nonEmptyString),
+    baseActiveBusIds: z.array(nonEmptyString),
+    excludedEntityIds: z.array(nonEmptyString).optional(),
+  })
+  .strict();
+
+function matchesStackClause(
+  selection: Record<string, string>,
+  clause: StackConstraintClause,
+): boolean {
+  const entries = Object.entries(clause);
+  if (entries.length === 0) return false;
+  return entries.every(([layerId, allowedOptions]) => {
+    const selected = selection[layerId];
+    return selected !== undefined && allowedOptions.includes(selected);
+  });
+}
+
 export interface AtlasDataset {
   entities: Entity[];
   buses: BusLink[];
   flows: Flow[];
   glossary?: GlossaryTerm[];
+  stackConfigurator?: StackConfiguratorDefinition;
 }
 
 export const AtlasDatasetSchema: z.ZodType<AtlasDataset> = z
@@ -707,9 +897,13 @@ export const AtlasDatasetSchema: z.ZodType<AtlasDataset> = z
     buses: z.array(BusLinkSchema),
     flows: z.array(FlowSchema),
     glossary: z.array(GlossaryTermSchema).optional(),
+    stackConfigurator: StackConfiguratorDefinitionSchema.optional(),
   })
   .superRefine((dataset, ctx) => {
     const entityIds = new Set(dataset.entities.map((entity) => entity.id));
+    const busIds = new Set(dataset.buses.map((bus) => bus.id));
+    const flowMap = new Map(dataset.flows.map((flow) => [flow.id, flow]));
+
     dataset.entities.forEach((entity, entityIdx) => {
       if (!entity.physicalAnchorIds) return;
       entity.physicalAnchorIds.forEach((anchorId, anchorIdx) => {
@@ -760,6 +954,329 @@ export const AtlasDatasetSchema: z.ZodType<AtlasDataset> = z
               });
             }
           });
+        }
+      });
+    }
+
+    if (dataset.stackConfigurator) {
+      const cfg = dataset.stackConfigurator;
+      const layerMap = new Map<string, StackLayerDefinition>();
+      const optionMapByLayer = new Map<string, Map<string, StackOption>>();
+      const seenOrders = new Set<number>();
+
+      // Pass 1: unique layers, orders, options, and defaultOptionId checks
+      cfg.layers.forEach((layer, layerIdx) => {
+        if (layerMap.has(layer.id)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['stackConfigurator', 'layers', layerIdx, 'id'],
+            message: `Duplicate stackConfigurator layer ID "${layer.id}"`,
+          });
+        } else {
+          layerMap.set(layer.id, layer);
+        }
+
+        if (seenOrders.has(layer.order)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['stackConfigurator', 'layers', layerIdx, 'order'],
+            message: `Duplicate stackConfigurator layer order ${layer.order} on layer "${layer.id}"`,
+          });
+        } else {
+          seenOrders.add(layer.order);
+        }
+
+        const optMap = new Map<string, StackOption>();
+        layer.options.forEach((opt, optIdx) => {
+          if (optMap.has(opt.id)) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ['stackConfigurator', 'layers', layerIdx, 'options', optIdx, 'id'],
+              message: `Duplicate stackConfigurator option ID "${opt.id}" in layer "${layer.id}"`,
+            });
+          } else {
+            optMap.set(opt.id, opt);
+          }
+
+          if (opt.sourceCitation.trim().length === 0) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ['stackConfigurator', 'layers', layerIdx, 'options', optIdx, 'sourceCitation'],
+              message: `Stack option "${layer.id}.${opt.id}" has empty sourceCitation`,
+            });
+          }
+        });
+        optionMapByLayer.set(layer.id, optMap);
+
+        if (!optMap.has(layer.defaultOptionId)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['stackConfigurator', 'layers', layerIdx, 'defaultOptionId'],
+            message: `Stack layer "${layer.id}" defaultOptionId "${layer.defaultOptionId}" does not exist in layer options`,
+          });
+        }
+      });
+
+      // Base and excluded IDs
+      cfg.baseActiveEntityIds.forEach((id, idx) => {
+        if (!entityIds.has(id)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['stackConfigurator', 'baseActiveEntityIds', idx],
+            message: `stackConfigurator.baseActiveEntityIds references dangling entity ID "${id}"`,
+          });
+        }
+      });
+
+      cfg.baseActiveBusIds.forEach((id, idx) => {
+        if (!busIds.has(id)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['stackConfigurator', 'baseActiveBusIds', idx],
+            message: `stackConfigurator.baseActiveBusIds references dangling bus ID "${id}"`,
+          });
+        }
+      });
+
+      cfg.excludedEntityIds?.forEach((id, idx) => {
+        if (!entityIds.has(id)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['stackConfigurator', 'excludedEntityIds', idx],
+            message: `stackConfigurator.excludedEntityIds references dangling entity ID "${id}"`,
+          });
+        }
+      });
+
+      // Pass 2: cross-ref option entity/bus/flow/constraint IDs
+      cfg.layers.forEach((layer, layerIdx) => {
+        layer.options.forEach((opt, optIdx) => {
+          const optBasePath = ['stackConfigurator', 'layers', layerIdx, 'options', optIdx];
+
+          opt.activatesEntityIds.forEach((id, idx) => {
+            if (!entityIds.has(id)) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: [...optBasePath, 'activatesEntityIds', idx],
+                message: `Stack option "${layer.id}.${opt.id}" references dangling activatesEntityId "${id}"`,
+              });
+            }
+          });
+
+          opt.bypassesEntityIds?.forEach((id, idx) => {
+            if (!entityIds.has(id)) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: [...optBasePath, 'bypassesEntityIds', idx],
+                message: `Stack option "${layer.id}.${opt.id}" references dangling bypassesEntityId "${id}"`,
+              });
+            }
+          });
+
+          opt.activatesBusIds?.forEach((id, idx) => {
+            if (!busIds.has(id)) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: [...optBasePath, 'activatesBusIds', idx],
+                message: `Stack option "${layer.id}.${opt.id}" references dangling activatesBusId "${id}"`,
+              });
+            }
+          });
+
+          opt.bypassesBusIds?.forEach((id, idx) => {
+            if (!busIds.has(id)) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: [...optBasePath, 'bypassesBusIds', idx],
+                message: `Stack option "${layer.id}.${opt.id}" references dangling bypassesBusId "${id}"`,
+              });
+            }
+          });
+
+          opt.recommendedFlowIds?.forEach((flowId, idx) => {
+            if (!flowMap.has(flowId)) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: [...optBasePath, 'recommendedFlowIds', idx],
+                message: `Stack option "${layer.id}.${opt.id}" references dangling recommendedFlowId "${flowId}"`,
+              });
+            }
+          });
+
+          if (opt.flowParamOverrides) {
+            for (const [flowId, paramOverrides] of Object.entries(opt.flowParamOverrides)) {
+              const flow = flowMap.get(flowId);
+              if (!flow) {
+                ctx.addIssue({
+                  code: z.ZodIssueCode.custom,
+                  path: [...optBasePath, 'flowParamOverrides', flowId],
+                  message: `Stack option "${layer.id}.${opt.id}" flowParamOverrides references dangling flowId "${flowId}"`,
+                });
+                continue;
+              }
+              const paramMap = new Map(flow.parameters.map((p) => [p.id, p]));
+              for (const [paramKey, paramValue] of Object.entries(paramOverrides)) {
+                const paramDef = paramMap.get(paramKey);
+                if (!paramDef) {
+                  ctx.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    path: [...optBasePath, 'flowParamOverrides', flowId, paramKey],
+                    message: `Stack option "${layer.id}.${opt.id}" flowParamOverrides["${flowId}"] references unknown parameter "${paramKey}"`,
+                  });
+                } else if (paramDef.type === 'boolean' && typeof paramValue !== 'boolean') {
+                  ctx.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    path: [...optBasePath, 'flowParamOverrides', flowId, paramKey],
+                    message: `Stack option "${layer.id}.${opt.id}" flowParamOverrides["${flowId}"]["${paramKey}"] must be boolean`,
+                  });
+                } else if (paramDef.type === 'enum') {
+                  if (typeof paramValue !== 'string') {
+                    ctx.addIssue({
+                      code: z.ZodIssueCode.custom,
+                      path: [...optBasePath, 'flowParamOverrides', flowId, paramKey],
+                      message: `Stack option "${layer.id}.${opt.id}" flowParamOverrides["${flowId}"]["${paramKey}"] must be string for enum parameter`,
+                    });
+                  } else if (
+                    paramDef.options &&
+                    paramDef.options.length > 0 &&
+                    !paramDef.options.some((o) => o.value === paramValue)
+                  ) {
+                    ctx.addIssue({
+                      code: z.ZodIssueCode.custom,
+                      path: [...optBasePath, 'flowParamOverrides', flowId, paramKey],
+                      message: `Stack option "${layer.id}.${opt.id}" flowParamOverrides["${flowId}"]["${paramKey}"] value "${paramValue}" is not in parameter options`,
+                    });
+                  }
+                }
+              }
+            }
+          }
+
+          opt.disabledWhen?.forEach((rule, ruleIdx) => {
+            for (const [refLayerId, refOptionIds] of Object.entries(rule.when)) {
+              const refOptMap = optionMapByLayer.get(refLayerId);
+              if (!refOptMap) {
+                ctx.addIssue({
+                  code: z.ZodIssueCode.custom,
+                  path: [...optBasePath, 'disabledWhen', ruleIdx, 'when', refLayerId],
+                  message: `Stack option "${layer.id}.${opt.id}" disabledWhen references unknown layerId "${refLayerId}"`,
+                });
+                continue;
+              }
+              refOptionIds.forEach((refOptId, refOptIdx) => {
+                if (!refOptMap.has(refOptId)) {
+                  ctx.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    path: [...optBasePath, 'disabledWhen', ruleIdx, 'when', refLayerId, refOptIdx],
+                    message: `Stack option "${layer.id}.${opt.id}" disabledWhen references unknown option "${refLayerId}.${refOptId}"`,
+                  });
+                }
+              });
+            }
+
+            if (rule.reconcileTo) {
+              for (const [patchLayerId, patchOptId] of Object.entries(rule.reconcileTo)) {
+                const patchOptMap = optionMapByLayer.get(patchLayerId);
+                if (!patchOptMap) {
+                  ctx.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    path: [...optBasePath, 'disabledWhen', ruleIdx, 'reconcileTo', patchLayerId],
+                    message: `Stack option "${layer.id}.${opt.id}" reconcileTo references unknown layerId "${patchLayerId}"`,
+                  });
+                } else if (!patchOptMap.has(patchOptId)) {
+                  ctx.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    path: [...optBasePath, 'disabledWhen', ruleIdx, 'reconcileTo', patchLayerId],
+                    message: `Stack option "${layer.id}.${opt.id}" reconcileTo references unknown option "${patchLayerId}.${patchOptId}"`,
+                  });
+                }
+              }
+            }
+          });
+        });
+      });
+
+      // Validate default selection has zero constraint violations
+      const defaultSelection: Record<string, string> = {};
+      for (const layer of cfg.layers) {
+        defaultSelection[layer.id] = layer.defaultOptionId;
+      }
+      cfg.layers.forEach((layer, layerIdx) => {
+        const defaultOpt = optionMapByLayer.get(layer.id)?.get(layer.defaultOptionId);
+        if (!defaultOpt?.disabledWhen) return;
+        for (const rule of defaultOpt.disabledWhen) {
+          if (matchesStackClause(defaultSelection, rule.when)) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ['stackConfigurator', 'layers', layerIdx, 'defaultOptionId'],
+              message: `Default stack selection violates constraint on "${layer.id}.${layer.defaultOptionId}": ${rule.reason}`,
+            });
+          }
+        }
+      });
+
+      // Pass 3: presets uniqueness, completeness, references, and zero constraint violations
+      const seenPresetIds = new Set<string>();
+      cfg.presets.forEach((preset, presetIdx) => {
+        if (seenPresetIds.has(preset.id)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['stackConfigurator', 'presets', presetIdx, 'id'],
+            message: `Duplicate stackConfigurator preset ID "${preset.id}"`,
+          });
+        } else {
+          seenPresetIds.add(preset.id);
+        }
+
+        preset.recommendedFlowIds.forEach((flowId, flowIdx) => {
+          if (!flowMap.has(flowId)) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ['stackConfigurator', 'presets', presetIdx, 'recommendedFlowIds', flowIdx],
+              message: `Stack preset "${preset.id}" references dangling recommendedFlowId "${flowId}"`,
+            });
+          }
+        });
+
+        for (const [selLayerId, selOptId] of Object.entries(preset.selection)) {
+          const selOptMap = optionMapByLayer.get(selLayerId);
+          if (!selOptMap) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ['stackConfigurator', 'presets', presetIdx, 'selection', selLayerId],
+              message: `Stack preset "${preset.id}" references unknown layerId "${selLayerId}"`,
+            });
+          } else if (!selOptMap.has(selOptId)) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ['stackConfigurator', 'presets', presetIdx, 'selection', selLayerId],
+              message: `Stack preset "${preset.id}" references unknown option "${selLayerId}.${selOptId}"`,
+            });
+          }
+        }
+
+        for (const layer of cfg.layers) {
+          if (!(layer.id in preset.selection)) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ['stackConfigurator', 'presets', presetIdx, 'selection'],
+              message: `Stack preset "${preset.id}" is missing a selection for layer "${layer.id}"`,
+            });
+          }
+        }
+
+        for (const [selLayerId, selOptId] of Object.entries(preset.selection)) {
+          const opt = optionMapByLayer.get(selLayerId)?.get(selOptId);
+          if (!opt?.disabledWhen) continue;
+          for (const rule of opt.disabledWhen) {
+            if (matchesStackClause(preset.selection, rule.when)) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ['stackConfigurator', 'presets', presetIdx, 'selection', selLayerId],
+                message: `Stack preset "${preset.id}" violates constraint on "${selLayerId}.${selOptId}": ${rule.reason}`,
+              });
+            }
+          }
         }
       });
     }

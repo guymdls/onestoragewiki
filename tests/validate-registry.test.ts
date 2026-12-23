@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   loadAtlasRegistry,
+  mergeStackConfiguratorModules,
   validateAtlasDataset,
   validateManifest,
 } from '../src/registry/loader';
-import type { AtlasDataset, AtlasManifest, GlossaryTerm } from '../src/schema/atlas';
+import type {
+  AtlasDataset,
+  AtlasManifest,
+  GlossaryTerm,
+  StackConfiguratorDefinition,
+} from '../src/schema/atlas';
 
 function makeValidDataset(): AtlasDataset {
   return {
@@ -572,6 +578,262 @@ describe('validateAtlasDataset', () => {
     ];
     expect(validateAtlasDataset(familyWildcardDataset)).toEqual({ ok: true, errors: [] });
   });
+
+  it('accepts valid stackConfigurator definitions and rejects duplicate IDs, dangling refs, unknown keys, and preset constraint violations', () => {
+    const makeValidStackConfigurator = (): StackConfiguratorDefinition => ({
+      baseActiveEntityIds: ['nvme-controller'],
+      baseActiveBusIds: ['bus-sq-fetch'],
+      excludedEntityIds: ['nand-die-0'],
+      layers: [
+        {
+          id: 'layer-io-path',
+          order: 1,
+          title: 'I/O Submission Path',
+          shortTitle: 'I/O Path',
+          layerGroup: 'host-sw',
+          summary: 'Controls how commands are submitted to queues.',
+          defaultOptionId: 'opt-standard',
+          options: [
+            {
+              id: 'opt-standard',
+              label: 'Standard Queue Path',
+              shortLabel: 'Standard',
+              tagline: 'Uses submission queue ring.',
+              pros: ['Simple'],
+              cons: ['Baseline overhead'],
+              tradeoffNote: 'Routes writes through SQ1.',
+              impactTags: ['Baseline'],
+              metrics: {
+                latency: 3,
+                iops: 3,
+                cpuEfficiency: 4,
+                isolation: 4,
+                wafEndurance: 3,
+              },
+              activatesEntityIds: ['nvme-sq-1'],
+              activatesBusIds: ['bus-sq-fetch'],
+              recommendedFlowIds: ['flow-nvme-write'],
+              flowParamOverrides: {
+                'flow-nvme-write': { fua: false, dtype: 'none' },
+              },
+              sourceCitation: 'NVMe Base 2.4, Section 3.3, p. 91',
+            },
+            {
+              id: 'opt-direct',
+              label: 'Direct Placement Path',
+              shortLabel: 'Direct',
+              tagline: 'High-efficiency placement write.',
+              pros: ['Low WAF'],
+              cons: ['Requires placement awareness'],
+              tradeoffNote: 'Enables FDP directive parameter.',
+              impactTags: ['WAF ~1.0x'],
+              metrics: {
+                latency: 5,
+                iops: 5,
+                cpuEfficiency: 4,
+                isolation: 4,
+                wafEndurance: 5,
+              },
+              activatesEntityIds: ['nvme-sq-1', 'ftl-l2p'],
+              bypassesEntityIds: ['nand-die-0'],
+              bypassReason: 'Simulated bypass for validation test.',
+              bypassesBusIds: ['bus-sq-fetch'],
+              flowParamOverrides: {
+                'flow-nvme-write': { fua: true, dtype: 'fdp' },
+              },
+              sourceCitation: 'NVM Command Set 1.3, Section 3.2.4, p. 42',
+            },
+          ],
+        },
+        {
+          id: 'layer-mapping',
+          order: 2,
+          title: 'Mapping Mode',
+          shortTitle: 'Mapping',
+          layerGroup: 'ssd-media',
+          summary: 'Selects FTL mapping granularity.',
+          defaultOptionId: 'map-default',
+          options: [
+            {
+              id: 'map-default',
+              label: 'Default L2P',
+              shortLabel: 'Default',
+              tagline: 'Standard 4 KiB L2P table.',
+              pros: ['General purpose'],
+              cons: ['Higher DRAM usage'],
+              tradeoffNote: 'Maintains fine-grained L2P mapping.',
+              impactTags: ['4 KiB IU'],
+              metrics: {
+                latency: 4,
+                iops: 4,
+                cpuEfficiency: 4,
+                isolation: 4,
+                wafEndurance: 4,
+              },
+              activatesEntityIds: ['ftl-l2p'],
+              sourceCitation: 'Inside Solid State Drives, Ch. 5, p. 112',
+            },
+            {
+              id: 'map-direct-only',
+              label: 'Direct-Only Mapping',
+              shortLabel: 'Direct Map',
+              tagline: 'Requires direct I/O path.',
+              pros: ['Streamlined mapping'],
+              cons: ['Incompatible with standard path'],
+              tradeoffNote: 'Only valid alongside direct path.',
+              impactTags: ['Direct Only'],
+              metrics: {
+                latency: 5,
+                iops: 5,
+                cpuEfficiency: 5,
+                isolation: 4,
+                wafEndurance: 5,
+              },
+              activatesEntityIds: ['ftl-l2p'],
+              disabledWhen: [
+                {
+                  when: { 'layer-io-path': ['opt-standard'] },
+                  reason: 'Direct-Only Mapping requires Direct Placement Path.',
+                  reconcileTo: { 'layer-io-path': 'opt-direct' },
+                },
+              ],
+              sourceCitation: 'Inside Solid State Drives, Ch. 5, p. 118',
+            },
+          ],
+        },
+      ],
+      presets: [
+        {
+          id: 'preset-baseline',
+          name: 'Baseline Stack',
+          shortName: 'Baseline',
+          badge: 'Standard',
+          tagline: 'Standard queue + default L2P.',
+          workloadSummary: 'Balanced baseline workload.',
+          highlights: ['Full compatibility'],
+          selection: {
+            'layer-io-path': 'opt-standard',
+            'layer-mapping': 'map-default',
+          },
+          recommendedFlowIds: ['flow-nvme-write'],
+          defaultDisplayMode: 'dim-bypassed',
+        },
+      ],
+    });
+
+    // Valid dataset passes
+    const validDs = makeValidDataset();
+    validDs.stackConfigurator = makeValidStackConfigurator();
+    expect(validateAtlasDataset(validDs)).toEqual({ ok: true, errors: [] });
+
+    // Strict schema rejects unknown keys
+    const extraKeyDs = makeValidDataset();
+    extraKeyDs.stackConfigurator = {
+      ...makeValidStackConfigurator(),
+      unexpectedKey: true,
+    } as unknown as StackConfiguratorDefinition;
+    expect(validateAtlasDataset(extraKeyDs).ok).toBe(false);
+
+    // Invalid metric score out of 1..5 rejected
+    const badMetricDs = makeValidDataset();
+    badMetricDs.stackConfigurator = makeValidStackConfigurator();
+    badMetricDs.stackConfigurator.layers[0].options[0].metrics.latency = 6;
+    expect(validateAtlasDataset(badMetricDs).ok).toBe(false);
+
+    // Duplicate layer ID, duplicate option ID, duplicate preset ID rejected
+    const dupDs = makeValidDataset();
+    dupDs.stackConfigurator = makeValidStackConfigurator();
+    dupDs.stackConfigurator.layers.push({ ...dupDs.stackConfigurator.layers[0] });
+    dupDs.stackConfigurator.layers[0].options.push({
+      ...dupDs.stackConfigurator.layers[0].options[0],
+    });
+    dupDs.stackConfigurator.presets.push({ ...dupDs.stackConfigurator.presets[0] });
+    const dupRes = validateAtlasDataset(dupDs);
+    expect(dupRes.ok).toBe(false);
+    expect(dupRes.errors.some((e) => e.includes('Duplicate stackConfigurator layer ID'))).toBe(true);
+    expect(dupRes.errors.some((e) => e.includes('Duplicate stackConfigurator option ID'))).toBe(true);
+    expect(dupRes.errors.some((e) => e.includes('Duplicate stackConfigurator preset ID'))).toBe(true);
+
+    // Dangling entity/bus/flow/constraint/reconcile/param references rejected
+    const danglingDs = makeValidDataset();
+    danglingDs.stackConfigurator = makeValidStackConfigurator();
+    danglingDs.stackConfigurator.baseActiveEntityIds.push('missing-entity');
+    danglingDs.stackConfigurator.baseActiveBusIds.push('missing-bus');
+    danglingDs.stackConfigurator.excludedEntityIds = ['missing-excluded'];
+    danglingDs.stackConfigurator.layers[0].options[0].activatesEntityIds.push('missing-act');
+    danglingDs.stackConfigurator.layers[0].options[0].bypassesEntityIds = ['missing-byp'];
+    danglingDs.stackConfigurator.layers[0].options[0].activatesBusIds = ['missing-act-bus'];
+    danglingDs.stackConfigurator.layers[0].options[0].bypassesBusIds = ['missing-byp-bus'];
+    danglingDs.stackConfigurator.layers[0].options[0].recommendedFlowIds = ['missing-flow'];
+    danglingDs.stackConfigurator.layers[0].options[0].flowParamOverrides = {
+      'flow-nvme-write': { unknownParam: true },
+    };
+    danglingDs.stackConfigurator.layers[1].options[1].disabledWhen = [
+      {
+        when: { 'layer-io-path': ['non-existent-opt'] },
+        reason: 'Invalid option ref',
+        reconcileTo: { 'non-existent-layer': 'opt-direct' },
+      },
+    ];
+    const danglingRes = validateAtlasDataset(danglingDs);
+    expect(danglingRes.ok).toBe(false);
+    expect(danglingRes.errors.some((e) => e.includes('baseActiveEntityIds'))).toBe(true);
+    expect(danglingRes.errors.some((e) => e.includes('baseActiveBusIds'))).toBe(true);
+    expect(danglingRes.errors.some((e) => e.includes('excludedEntityIds'))).toBe(true);
+    expect(danglingRes.errors.some((e) => e.includes('activatesEntityId'))).toBe(true);
+    expect(danglingRes.errors.some((e) => e.includes('bypassesEntityId'))).toBe(true);
+    expect(danglingRes.errors.some((e) => e.includes('activatesBusId'))).toBe(true);
+    expect(danglingRes.errors.some((e) => e.includes('bypassesBusId'))).toBe(true);
+    expect(danglingRes.errors.some((e) => e.includes('recommendedFlowId'))).toBe(true);
+    expect(danglingRes.errors.some((e) => e.includes('unknown parameter'))).toBe(true);
+    expect(danglingRes.errors.some((e) => e.includes('disabledWhen references unknown option'))).toBe(
+      true,
+    );
+    expect(danglingRes.errors.some((e) => e.includes('reconcileTo references unknown layerId'))).toBe(
+      true,
+    );
+
+    // Preset violating a disabledWhen constraint is rejected
+    const violatedPresetDs = makeValidDataset();
+    violatedPresetDs.stackConfigurator = makeValidStackConfigurator();
+    violatedPresetDs.stackConfigurator.presets[0].selection['layer-mapping'] = 'map-direct-only';
+    const violatedPresetRes = validateAtlasDataset(violatedPresetDs);
+    expect(violatedPresetRes.ok).toBe(false);
+    expect(violatedPresetRes.errors.some((e) => e.includes('violates constraint'))).toBe(true);
+
+    // Default selection violating a disabledWhen constraint is rejected
+    const violatedDefaultDs = makeValidDataset();
+    violatedDefaultDs.stackConfigurator = makeValidStackConfigurator();
+    violatedDefaultDs.stackConfigurator.layers[1].defaultOptionId = 'map-direct-only';
+    const violatedDefaultRes = validateAtlasDataset(violatedDefaultDs);
+    expect(violatedDefaultRes.ok).toBe(false);
+    expect(violatedDefaultRes.errors.some((e) => e.includes('Default stack selection violates'))).toBe(
+      true,
+    );
+
+    // mergeStackConfiguratorModules merges multiple modules, sorts layers by order, and deduplicates IDs
+    const cfg = makeValidStackConfigurator();
+    expect(mergeStackConfiguratorModules({})).toBeUndefined();
+    const merged = mergeStackConfiguratorModules({
+      './configurator/b.ts': {
+        layers: [cfg.layers[1]],
+        presets: cfg.presets,
+        baseActiveEntityIds: ['nvme-controller'],
+        baseActiveBusIds: ['bus-sq-fetch'],
+        excludedEntityIds: ['nand-die-0'],
+      },
+      './configurator/a.ts': {
+        layers: [cfg.layers[0]],
+        baseActiveEntityIds: ['nvme-controller', 'nvme-sq-1'],
+        excludedEntityIds: ['nand-die-0'],
+      },
+    });
+    expect(merged).toBeDefined();
+    expect(merged?.layers.map((l) => l.order)).toEqual([1, 2]);
+    expect(merged?.baseActiveEntityIds).toEqual(['nvme-controller', 'nvme-sq-1']);
+    expect(merged?.excludedEntityIds).toEqual(['nand-die-0']);
+    expect(merged?.presets).toHaveLength(1);
+  });
 });
 
 describe('validateManifest', () => {
@@ -642,6 +904,21 @@ describe('live registry and manifest on disk', () => {
         for (const relId of term.relatedEntityIds) {
           expect(entityIds.has(relId)).toBe(true);
         }
+      }
+    }
+  });
+
+  it('validates live stackConfigurator ordering, citations, and references when present on disk', () => {
+    const liveDataset = loadAtlasRegistry();
+    const cfg = liveDataset.stackConfigurator;
+    if (!cfg) return;
+
+    const orders = cfg.layers.map((l) => l.order);
+    expect(orders).toEqual([...orders].sort((a, b) => a - b));
+
+    for (const layer of cfg.layers) {
+      for (const opt of layer.options) {
+        expect(opt.sourceCitation.trim().length).toBeGreaterThan(0);
       }
     }
   });

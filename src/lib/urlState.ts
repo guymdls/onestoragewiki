@@ -15,6 +15,7 @@ import {
   useAtlasStore,
   type AtlasState,
   type FlowViewMode,
+  type StackDisplayMode,
   type ViewMode,
 } from '../store/atlasStore';
 import { applyDocumentTheme, isThemeMode, type ThemeMode } from './theme';
@@ -31,6 +32,8 @@ export interface UrlState {
   viewMode?: ViewMode;
   flowViewMode?: FlowViewMode;
   theme?: ThemeMode;
+  stack?: string;
+  stackDisplayMode?: StackDisplayMode;
 }
 
 const KEYS = {
@@ -44,7 +47,43 @@ const KEYS = {
   step: 'step',
   view: 'view',
   theme: 'theme',
+  stack: 'stack',
+  sm: 'sm',
 } as const;
+
+function parseStackDisplayModeParam(
+  value: string | undefined,
+): StackDisplayMode | undefined {
+  if (!value) return undefined;
+  const norm = value.trim().toLowerCase();
+  if (norm === 'dim' || norm === 'dim-bypassed') return 'dim-bypassed';
+  if (norm === 'hide' || norm === 'hide-bypassed') return 'hide-bypassed';
+  if (norm === 'all') return 'all';
+  return undefined;
+}
+
+/**
+ * Returns true when the URL hash contains a navigation or stack deep-link parameter
+ * (ignoring passive keys like `theme=`). Used to avoid interrupting shared links with
+ * the first-visit stack setup modal.
+ */
+export function hasDeepLinkInHash(hash: string): boolean {
+  const raw = hash.replace(/^#\/?\??/, '');
+  if (!raw) return false;
+  const params = new URLSearchParams(raw);
+  const nonEmpty = (key: string) => {
+    const value = params.get(key);
+    return value !== null && value.trim() !== '';
+  };
+  return (
+    nonEmpty(KEYS.flow) ||
+    nonEmpty(KEYS.zoom) ||
+    nonEmpty(KEYS.sel) ||
+    nonEmpty(KEYS.bus) ||
+    nonEmpty(KEYS.stack) ||
+    nonEmpty(KEYS.lvl)
+  );
+}
 
 function isViewMode(value: unknown): value is ViewMode {
   return value === 'iso' || value === 'micro';
@@ -107,6 +146,11 @@ export function parseHash(hash: string): UrlState {
   const theme = str(KEYS.theme);
   if (isThemeMode(theme)) out.theme = theme;
 
+  const stack = str(KEYS.stack);
+  if (stack !== undefined) out.stack = stack;
+  const sm = parseStackDisplayModeParam(str(KEYS.sm));
+  if (sm !== undefined) out.stackDisplayMode = sm;
+
   return out;
 }
 
@@ -124,6 +168,8 @@ type SerializableSlice = Pick<
   | 'viewMode'
   | 'flowViewMode'
   | 'theme'
+  | 'stackDisplayMode'
+  | 'activeStackPresetId'
 >;
 
 export function serializeState(state: SerializableSlice): string {
@@ -147,6 +193,10 @@ export function serializeState(state: SerializableSlice): string {
   } else if (state.activeFlowId) {
     params.set(KEYS.view, state.flowViewMode);
   }
+  if (state.stackDisplayMode !== 'all') {
+    params.set(KEYS.stack, state.activeStackPresetId ?? 'custom');
+    params.set(KEYS.sm, state.stackDisplayMode === 'hide-bypassed' ? 'hide' : 'dim');
+  }
   params.set(KEYS.theme, state.theme);
   return params.toString();
 }
@@ -162,6 +212,36 @@ export function applyUrlState(url: UrlState): void {
     // Do not persist: a shared link should not overwrite the visitor's saved choice.
     applyDocumentTheme(url.theme);
     store.setState({ theme: url.theme });
+  }
+
+  // Apply stack configurator state BEFORE activating any flow so flowParamOverrides merge cleanly.
+  const stackConfig = store.getState().stackConfigurator;
+  if (stackConfig) {
+    if (url.stack !== undefined) {
+      const matchedPreset = stackConfig.presets.find((p) => p.id === url.stack);
+      if (matchedPreset) {
+        const nextMode: StackDisplayMode =
+          url.stackDisplayMode ?? matchedPreset.defaultDisplayMode;
+        store.setState({
+          stackSelection: { ...matchedPreset.selection },
+          activeStackPresetId: matchedPreset.id,
+          stackDisplayMode: nextMode,
+          stackAutoAdjustedNotices: [],
+        });
+      } else if (url.stack === 'custom') {
+        const nextMode: StackDisplayMode =
+          url.stackDisplayMode && url.stackDisplayMode !== 'all'
+            ? url.stackDisplayMode
+            : 'dim-bypassed';
+        store.setState({
+          stackDisplayMode: nextMode,
+        });
+      }
+    } else if (url.stackDisplayMode !== undefined) {
+      store.setState({ stackDisplayMode: url.stackDisplayMode });
+    } else if (store.getState().stackDisplayMode !== 'all') {
+      store.setState({ stackDisplayMode: 'all' });
+    }
   }
 
   const flow = url.activeFlowId ? flows.find((f) => f.id === url.activeFlowId) : undefined;

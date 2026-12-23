@@ -5,7 +5,7 @@ import {
   resolveStackBandKind,
   type IsoLayoutNode,
 } from '../../layout/elkIsoLayout';
-import type { CompareRole } from './IsoBlock';
+import type { CompareRole, StackVisualState } from './IsoBlock';
 import { IsoHardwareSculpture } from './IsoHardwareSculpture';
 import {
   COMPARE_THEME,
@@ -45,6 +45,9 @@ export interface IsoZoneProps {
   lensGlowColor?: string | null;
   traceDimmed?: boolean;
   isTraceFocus?: boolean;
+  /** Dynamic Stack Configurator visual state (`active` vs `bypassed` in Dim mode). */
+  stackState?: StackVisualState;
+  stackBypassReason?: string | null;
   renderPart?: 'both' | 'mat' | 'pill';
   /** Current camera scale; keeps zone title pills legible >= 11px on screen. */
   zoomScale?: number;
@@ -80,6 +83,8 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
   lensGlowColor = null,
   traceDimmed = false,
   isTraceFocus = false,
+  stackState = 'none',
+  stackBypassReason = null,
   renderPart = 'both',
   zoomScale = 1,
   explodeFactor = 0,
@@ -351,19 +356,46 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
     6;
   const pillHeight = isStackBand ? 22 : 20.5;
 
+  const isStackBypassed = stackState === 'bypassed';
   const showMat = renderPart === 'both' || renderPart === 'mat';
   const showPill =
     (renderPart === 'both' || renderPart === 'pill') &&
     (showCalloutLabels || isHighlighted);
   const showCollapsedChrome = zoomScale >= LOD_SUBTITLE_MIN_SCALE;
-  const matOpacity = traceDimmed ? 0.24 : isDimmed ? 0.62 : 1;
-  const pillOpacity = traceDimmed ? 0.34 : isDimmed ? 0.62 : 1;
+  const matOpacity = isStackBypassed
+    ? isSelected
+      ? 0.48
+      : isHovered
+        ? 0.42
+        : 0.18
+    : traceDimmed
+      ? 0.24
+      : isDimmed
+        ? 0.62
+        : 1;
+  const pillOpacity = isStackBypassed
+    ? isSelected
+      ? 0.86
+      : isHovered
+        ? 0.94
+        : 0.24
+    : traceDimmed
+      ? 0.34
+      : isDimmed
+        ? 0.62
+        : 1;
+  const matFilter = isStackBypassed
+    ? isHovered || isSelected
+      ? 'saturate(0.38)'
+      : 'saturate(0.14)'
+    : undefined;
 
   return (
     <g
       data-zone-id={showMat ? entity.id : undefined}
       data-zone-pill-id={showPill ? entity.id : undefined}
       data-pcb-kind={pcb.kind}
+      data-stack-state={stackState !== 'none' ? stackState : undefined}
       data-stack-band={bandMat ? bandMat.kind : undefined}
       data-stack-band-index={
         bandMat && typeof node.stackBandIndex === 'number' ? node.stackBandIndex : undefined
@@ -397,7 +429,8 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
           }
           style={{
             opacity: matOpacity,
-            transition: 'opacity 220ms ease',
+            filter: matFilter,
+            transition: 'opacity 220ms ease, filter 220ms ease',
           }}
         >
           {/* Soft architectural studio shadows under 3D PCB slab (omitted on translucent upper glass decks) */}
@@ -686,6 +719,26 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
         </g>
       )}
 
+      {/* Soft dashed perimeter silhouette hint on bypassed zones/floors */}
+      {showMat && isStackBypassed && (
+        <path
+          data-iso-ui="bypassed-perimeter"
+          d={topPath}
+          transform={
+            Math.abs(totalMatTranslateY) > 0.05
+              ? `translate(0, ${totalMatTranslateY.toFixed(1)})`
+              : undefined
+          }
+          fill="none"
+          stroke={isHovered || isSelected ? '#F59E0B' : isDark ? '#94A3B8' : '#64748B'}
+          strokeWidth={isHovered || isSelected ? 1.9 : 1.3}
+          strokeDasharray="5 3.5"
+          strokeLinejoin="round"
+          opacity={isHovered || isSelected ? 0.9 : 0.36}
+          pointerEvents="none"
+        />
+      )}
+
       {/* Architectural Left-Wing Floor Header Card (Stacked Floors) OR Floating Top-Edge Zone Callout Pill */}
       {showPill && isStackedFloor && westDeckEdgeIso && bandMat ? (
         <g
@@ -733,15 +786,18 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
                     : '#FFFFFF'
               }
               stroke={
-                lensGlowColor
-                  ? lensGlowColor
-                  : isFocused
-                    ? '#FBBF24'
-                    : isSelected || isHovered
-                      ? bandMat.accent
-                      : hexToRgba(bandMat.accent, isDark ? 0.65 : 0.48)
+                isStackBypassed && (isHovered || isSelected)
+                  ? '#F59E0B'
+                  : lensGlowColor
+                    ? lensGlowColor
+                    : isFocused
+                      ? '#FBBF24'
+                      : isSelected || isHovered
+                        ? bandMat.accent
+                        : hexToRgba(bandMat.accent, isDark ? 0.65 : 0.48)
               }
               strokeWidth={lensGlowColor || isHovered || isSelected || isFocused ? 2.0 : 1.35}
+              strokeDasharray={isStackBypassed ? '4 2.5' : undefined}
               style={{
                 filter: isDark
                   ? 'drop-shadow(0 4px 10px rgba(2, 6, 23, 0.68))'
@@ -812,6 +868,37 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
                 <ZoomIn size={12} color={bandMat.accent} strokeWidth={2.4} />
               </g>
             )}
+            {isStackBypassed && (isHovered || isSelected) && (
+              <g
+                data-iso-ui="bypassed-badge"
+                transform={`translate(${(floorCardW * 0.5 - 29).toFixed(1)}, -15.5)`}
+                pointerEvents="none"
+              >
+                {stackBypassReason && <title>{stackBypassReason}</title>}
+                <rect
+                  x={0}
+                  y={0}
+                  width={58}
+                  height={13}
+                  rx={6.5}
+                  fill="#D97706"
+                  stroke={isDark ? '#0F172A' : '#FFFFFF'}
+                  strokeWidth={1.1}
+                />
+                <text
+                  x={29}
+                  y={9.2}
+                  textAnchor="middle"
+                  fill="#FFFFFF"
+                  fontSize={7.3}
+                  fontWeight={800}
+                  letterSpacing="0.06em"
+                  fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                >
+                  BYPASSED
+                </text>
+              </g>
+            )}
           </g>
         </g>
       ) : showPill ? (
@@ -869,19 +956,22 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
                   : '#FFFFFF'
             }
             stroke={
-              lensGlowColor
-                ? lensGlowColor
-                : isFocused
-                  ? '#FBBF24'
-                  : isSelected || isHovered
-                    ? baseColor
-                    : isDark
-                      ? '#334155'
-                      : '#CBD5E1'
+              isStackBypassed && (isHovered || isSelected)
+                ? '#F59E0B'
+                : lensGlowColor
+                  ? lensGlowColor
+                  : isFocused
+                    ? '#FBBF24'
+                    : isSelected || isHovered
+                      ? baseColor
+                      : isDark
+                        ? '#334155'
+                        : '#CBD5E1'
             }
             strokeWidth={
               lensGlowColor || isHovered || isSelected || isFocused ? 1.8 : 1.1
             }
+            strokeDasharray={isStackBypassed ? '3.5 2.5' : undefined}
             style={{
               filter: lensGlowColor
                 ? `drop-shadow(0 3px 9px ${hexToRgba(lensGlowColor, 0.38)})`
@@ -1038,6 +1128,38 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
                   strokeWidth={1.1}
                 />
               ))}
+            </g>
+          )}
+          {/* Crisp amber BYPASSED badge when hovering or selecting a bypassed zone */}
+          {isStackBypassed && (isHovered || isSelected) && (
+            <g
+              data-iso-ui="bypassed-badge"
+              transform={`translate(${(totalPillWidth * 0.5 - 29).toFixed(1)}, -15.5)`}
+              pointerEvents="none"
+            >
+              {stackBypassReason && <title>{stackBypassReason}</title>}
+              <rect
+                x={0}
+                y={0}
+                width={58}
+                height={13}
+                rx={6.5}
+                fill="#D97706"
+                stroke={isDark ? '#0F172A' : '#FFFFFF'}
+                strokeWidth={1.1}
+              />
+              <text
+                x={29}
+                y={9.2}
+                textAnchor="middle"
+                fill="#FFFFFF"
+                fontSize={7.3}
+                fontWeight={800}
+                letterSpacing="0.06em"
+                fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+              >
+                BYPASSED
+              </text>
             </g>
           )}
         </g>

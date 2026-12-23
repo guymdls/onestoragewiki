@@ -7,6 +7,9 @@ import {
   Entity,
   Flow,
   GlossaryTerm,
+  StackConfiguratorDefinition,
+  StackLayerDefinition,
+  StackPreset,
 } from '../schema/atlas';
 
 export interface ValidationResult {
@@ -40,17 +43,95 @@ function extractModuleArray<T>(modules: Record<string, RegistryModule>, primaryK
   return items;
 }
 
+export function mergeStackConfiguratorModules(
+  modules: Record<string, RegistryModule>,
+): StackConfiguratorDefinition | undefined {
+  const sortedPaths = Object.keys(modules).sort();
+  if (sortedPaths.length === 0) {
+    return undefined;
+  }
+
+  const layers: StackLayerDefinition[] = [];
+  const presets: StackPreset[] = [];
+  const baseActiveEntityIds: string[] = [];
+  const baseActiveBusIds: string[] = [];
+  const excludedEntityIds: string[] = [];
+  const seenBaseEntities = new Set<string>();
+  const seenBaseBuses = new Set<string>();
+  const seenExcludedEntities = new Set<string>();
+
+  for (const filePath of sortedPaths) {
+    const mod = modules[filePath];
+    if (!mod || typeof mod !== 'object') continue;
+
+    const source: RegistryModule =
+      mod.default && typeof mod.default === 'object' && !Array.isArray(mod.default)
+        ? { ...(mod.default as RegistryModule), ...mod }
+        : mod;
+
+    if (Array.isArray(source.layers)) {
+      layers.push(...(source.layers as StackLayerDefinition[]));
+    }
+    if (Array.isArray(source.presets)) {
+      presets.push(...(source.presets as StackPreset[]));
+    }
+    if (Array.isArray(source.baseActiveEntityIds)) {
+      for (const id of source.baseActiveEntityIds as string[]) {
+        if (!seenBaseEntities.has(id)) {
+          seenBaseEntities.add(id);
+          baseActiveEntityIds.push(id);
+        }
+      }
+    }
+    if (Array.isArray(source.baseActiveBusIds)) {
+      for (const id of source.baseActiveBusIds as string[]) {
+        if (!seenBaseBuses.has(id)) {
+          seenBaseBuses.add(id);
+          baseActiveBusIds.push(id);
+        }
+      }
+    }
+    if (Array.isArray(source.excludedEntityIds)) {
+      for (const id of source.excludedEntityIds as string[]) {
+        if (!seenExcludedEntities.has(id)) {
+          seenExcludedEntities.add(id);
+          excludedEntityIds.push(id);
+        }
+      }
+    }
+  }
+
+  if (layers.length === 0 && presets.length === 0) {
+    return undefined;
+  }
+
+  layers.sort((a, b) => a.order - b.order);
+
+  return {
+    layers,
+    presets,
+    baseActiveEntityIds,
+    baseActiveBusIds,
+    ...(excludedEntityIds.length > 0 ? { excludedEntityIds } : {}),
+  };
+}
+
 const entityModules = import.meta.glob<RegistryModule>('./entities/*.ts', { eager: true });
 const busModules = import.meta.glob<RegistryModule>('./buses/*.ts', { eager: true });
 const flowModules = import.meta.glob<RegistryModule>('./flows/*.ts', { eager: true });
 const glossaryModules = import.meta.glob<RegistryModule>('./glossary/*.ts', { eager: true });
+const configuratorModules = import.meta.glob<RegistryModule>('./configurator/*.ts', {
+  eager: true,
+});
 
 export function loadAtlasRegistry(): AtlasDataset {
+  const stackConfigurator = mergeStackConfiguratorModules(configuratorModules);
   return {
     entities: extractModuleArray<Entity>(entityModules, 'entities'),
     buses: extractModuleArray<BusLink>(busModules, 'buses'),
     flows: extractModuleArray<Flow>(flowModules, 'flows'),
     glossary: extractModuleArray<GlossaryTerm>(glossaryModules, 'glossary'),
+    ...(stackConfigurator ? { stackConfigurator } : {}),
   };
 }
 

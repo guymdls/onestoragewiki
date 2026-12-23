@@ -15,6 +15,14 @@ import {
   type ThemeMode,
 } from '../lib/theme';
 import {
+  applyStackSelectionChange,
+  findMatchingPresetId,
+  getDefaultStackSelection,
+  reconcileAndSelectOption,
+  resolveActiveStackProfile,
+  type AutoAdjustedNotice,
+} from '../lib/stackConfigurator';
+import {
   loadAtlasRegistry,
   validateAtlasDataset,
   type ValidationResult,
@@ -26,6 +34,8 @@ import {
   type Flow,
   type FlowStep,
   type PlaneId,
+  type StackConfiguratorDefinition,
+  type StackDisplayMode,
 } from '../schema/atlas';
 
 export type PlaybackSpeed = 0.5 | 1 | 2;
@@ -35,6 +45,28 @@ export type CadViewPreset = 'isometric' | 'top-down' | 'side-stack';
 export type InspectorTab = 'io' | 'spec' | 'matrix';
 export type FlowContextMode = 'focus' | 'full';
 export type { ThemeMode };
+export type { StackDisplayMode } from '../schema/atlas';
+export type { AutoAdjustedNotice } from '../lib/stackConfigurator';
+
+export const SETUP_DISMISSED_STORAGE_KEY = 'onestoragewiki:setupDismissed';
+
+function readSetupDismissed(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(SETUP_DISMISSED_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function persistSetupDismissed(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(SETUP_DISMISSED_STORAGE_KEY, '1');
+  } catch {
+    // Ignore storage quota or private-mode restrictions
+  }
+}
 
 export interface NavSnapshot {
   zoomEntityId: string | null;
@@ -165,6 +197,14 @@ export interface AtlasState {
   inspectorOpen: boolean;
   autoFocusEnabled: boolean;
 
+  stackConfigurator: StackConfiguratorDefinition | null;
+  stackDisplayMode: StackDisplayMode;
+  stackSelection: Record<string, string>;
+  activeStackPresetId: string | null;
+  stackAutoAdjustedNotices: AutoAdjustedNotice[];
+  stackModalOpen: boolean;
+  hasSeenSetupPicker: boolean;
+
   setZoomEntityId: (
     entityId: string | null,
     options?: { preserveLayoutMode?: boolean },
@@ -235,6 +275,18 @@ export interface AtlasState {
   setComparePickerOpen: (open: boolean) => void;
   setInspectorOpen: (open: boolean) => void;
   setAutoFocusEnabled: (enabled: boolean) => void;
+
+  openStackModal: () => void;
+  closeStackModal: (markSeen?: boolean) => void;
+  applyStackPreset: (presetId: string, displayMode?: StackDisplayMode) => void;
+  previewStackPreset: (presetId: string) => void;
+  selectStackLayerOption: (
+    layerId: string,
+    optionId: string,
+    reconcile?: boolean,
+  ) => void;
+  setStackDisplayMode: (mode: StackDisplayMode) => void;
+  resetToShowAll: () => void;
 }
 
 export function getDefaultParamValues(
@@ -876,6 +928,16 @@ const initialValidation = validateAtlasDataset(initialDataset);
 const initialTheme: ThemeMode = getInitialTheme();
 applyDocumentTheme(initialTheme);
 
+const initialStackConfigurator: StackConfiguratorDefinition | null =
+  initialDataset.stackConfigurator ?? null;
+const initialStackSelection: Record<string, string> = initialStackConfigurator
+  ? getDefaultStackSelection(initialStackConfigurator)
+  : {};
+const initialActiveStackPresetId: string | null = initialStackConfigurator
+  ? findMatchingPresetId(initialStackConfigurator, initialStackSelection)
+  : null;
+const initialHasSeenSetupPicker = readSetupDismissed();
+
 export const useAtlasStore = create<AtlasState>((set, get) => ({
   entities: initialDataset.entities,
   buses: initialDataset.buses,
@@ -931,6 +993,14 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   comparePickerOpen: false,
   inspectorOpen: true,
   autoFocusEnabled: true,
+
+  stackConfigurator: initialStackConfigurator,
+  stackDisplayMode: 'all',
+  stackSelection: initialStackSelection,
+  activeStackPresetId: initialActiveStackPresetId,
+  stackAutoAdjustedNotices: [],
+  stackModalOpen: false,
+  hasSeenSetupPicker: initialHasSeenSetupPicker,
 
   setZoomEntityId: (entityId, options) =>
     set((state) => {
@@ -1422,17 +1492,49 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       return;
     }
     const {
+      entities,
+      buses,
       flows,
       zoomEntityId,
       layoutMode,
       compareFlowId,
       activeFlowId,
       preFlowView,
+      stackConfigurator,
+      stackDisplayMode,
+      stackSelection,
     } = get();
     const flow = flows.find((f) => f.id === flowId);
     if (!flow) return;
 
     const seededParams = getDefaultParamValues(flow);
+    if (stackDisplayMode !== 'all' && stackConfigurator) {
+      const resolvedStack = resolveActiveStackProfile(
+        { entities, buses, flows, stackConfigurator },
+        stackConfigurator,
+        stackSelection,
+        stackDisplayMode,
+      );
+      const overrides = resolvedStack.flowParamOverrides[flow.id];
+      if (overrides) {
+        const paramById = new Map(flow.parameters.map((p) => [p.id, p]));
+        for (const [paramKey, paramValue] of Object.entries(overrides)) {
+          const paramDef = paramById.get(paramKey);
+          if (!paramDef) continue;
+          if (paramDef.type === 'boolean' && typeof paramValue === 'boolean') {
+            seededParams[paramKey] = paramValue;
+          } else if (
+            paramDef.type === 'enum' &&
+            typeof paramValue === 'string' &&
+            (!paramDef.options ||
+              paramDef.options.length === 0 ||
+              paramDef.options.some((opt) => opt.value === paramValue))
+          ) {
+            seededParams[paramKey] = paramValue;
+          }
+        }
+      }
+    }
     const initialTrigger = flow.triggerPaths[0] ?? null;
     const visible = getVisibleStepIndices(flow, initialTrigger, seededParams);
     const initialStepIdx = visible[0] ?? 0;
@@ -1931,4 +2033,81 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   setComparePickerOpen: (open) => set({ comparePickerOpen: open }),
   setInspectorOpen: (open) => set({ inspectorOpen: open }),
   setAutoFocusEnabled: (enabled) => set({ autoFocusEnabled: enabled }),
+
+  openStackModal: () =>
+    set({
+      stackModalOpen: true,
+      searchOpen: false,
+      flowPickerOpen: false,
+      comparePickerOpen: false,
+    }),
+
+  closeStackModal: (markSeen = true) => {
+    if (markSeen) {
+      persistSetupDismissed();
+    }
+    set((state) => ({
+      stackModalOpen: false,
+      hasSeenSetupPicker: markSeen ? true : state.hasSeenSetupPicker,
+    }));
+  },
+
+  applyStackPreset: (presetId, displayMode) => {
+    const { stackConfigurator } = get();
+    if (!stackConfigurator) return;
+    const preset = stackConfigurator.presets.find((p) => p.id === presetId);
+    if (!preset) return;
+    const nextMode: StackDisplayMode = displayMode ?? preset.defaultDisplayMode;
+    persistSetupDismissed();
+    set({
+      stackSelection: { ...preset.selection },
+      activeStackPresetId: preset.id,
+      stackDisplayMode: nextMode,
+      stackAutoAdjustedNotices: [],
+      stackModalOpen: false,
+      hasSeenSetupPicker: true,
+    });
+  },
+
+  previewStackPreset: (presetId) => {
+    const { stackConfigurator } = get();
+    if (!stackConfigurator) return;
+    const preset = stackConfigurator.presets.find((p) => p.id === presetId);
+    if (!preset) return;
+    set({
+      stackSelection: { ...preset.selection },
+      activeStackPresetId: preset.id,
+      stackAutoAdjustedNotices: [],
+    });
+  },
+
+  selectStackLayerOption: (layerId, optionId, reconcile = false) => {
+    const { stackConfigurator, stackSelection } = get();
+    if (!stackConfigurator) return;
+    const result = reconcile
+      ? reconcileAndSelectOption(stackConfigurator, stackSelection, layerId, optionId)
+      : applyStackSelectionChange(stackConfigurator, stackSelection, layerId, optionId);
+    set({
+      stackSelection: result.selection,
+      activeStackPresetId: result.matchedPresetId,
+      stackAutoAdjustedNotices: result.autoAdjusted,
+    });
+  },
+
+  setStackDisplayMode: (mode) => {
+    persistSetupDismissed();
+    set({
+      stackDisplayMode: mode,
+      hasSeenSetupPicker: true,
+    });
+  },
+
+  resetToShowAll: () => {
+    persistSetupDismissed();
+    set({
+      stackDisplayMode: 'all',
+      stackModalOpen: false,
+      hasSeenSetupPicker: true,
+    });
+  },
 }));

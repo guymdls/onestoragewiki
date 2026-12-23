@@ -25,8 +25,14 @@ import {
   type SpecCatalog,
   type TraceHighlightState,
 } from '../../lib/specTrace';
+import type { ResolvedStackProfile, StackDisplayMode } from '../../lib/stackConfigurator';
 import type { BusLink, Entity, Flow, FlowStep, PlaneId } from '../../schema/atlas';
-import { IsoBlock, resolveEntityVisualKind, type CompareRole } from './IsoBlock';
+import {
+  IsoBlock,
+  resolveEntityVisualKind,
+  type CompareRole,
+  type StackVisualState,
+} from './IsoBlock';
 import { IsoCadControls } from './IsoCadControls';
 import { IsoDrilledChassis, computeDecollidedBoundaryPortTabs } from './IsoDrilledChassis';
 import { resolveSculptureArchetype } from './IsoHardwareSculpture';
@@ -165,6 +171,12 @@ export interface IsoCanvasProps {
   onResetCadView?: () => void;
   onStartFlow?: (flowId: string) => void;
   onLocateEntity?: (entityId: string) => void;
+  /** Live Dynamic Stack Configurator props (100% domain-agnostic; Flow Step Focus takes priority during flows). */
+  stackProfile?: ResolvedStackProfile | null;
+  stackDisplayMode?: StackDisplayMode;
+  onOpenStackModal?: () => void;
+  onSetStackDisplayMode?: (mode: StackDisplayMode) => void;
+  onResetToShowAll?: () => void;
   className?: string;
 }
 
@@ -490,6 +502,11 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   onResetCadView,
   onStartFlow,
   onLocateEntity,
+  stackProfile = null,
+  stackDisplayMode,
+  onOpenStackModal,
+  onSetStackDisplayMode,
+  onResetToShowAll,
   className = '',
 }) => {
   const patternId = useId().replace(/:/g, '-');
@@ -667,6 +684,82 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     [entities, buses],
   );
 
+  // Dynamic Stack Configurator mode resolution (Flow Step Focus / Compare always takes priority!)
+  const effectiveStackDisplayMode: StackDisplayMode =
+    stackDisplayMode ?? stackProfile?.displayMode ?? 'all';
+  const isStackModeActive = Boolean(
+    stackProfile && effectiveStackDisplayMode !== 'all' && !activeFlow && !compareHighlight,
+  );
+  const isStackDimMode = isStackModeActive && effectiveStackDisplayMode === 'dim-bypassed';
+  const isStackHideMode = isStackModeActive && effectiveStackDisplayMode === 'hide-bypassed';
+
+  // In Hide mode, pass pruned active entities & buses (preserving ancestors and stepping up if zoomEntityId is bypassed)
+  const { layoutEntities, layoutBuses, effectiveZoomEntityId } = useMemo(() => {
+    if (!isStackHideMode || !stackProfile) {
+      return {
+        layoutEntities: entities,
+        layoutBuses: buses,
+        effectiveZoomEntityId: zoomEntityId,
+      };
+    }
+
+    const keepEntityIds = new Set<string>(stackProfile.activeEntityIds);
+    for (const id of Array.from(keepEntityIds)) {
+      let cur = entityById.get(id)?.parentId ?? null;
+      const seen = new Set<string>([id]);
+      while (cur !== null && !seen.has(cur) && entityById.has(cur)) {
+        seen.add(cur);
+        keepEntityIds.add(cur);
+        cur = entityById.get(cur)?.parentId ?? null;
+      }
+    }
+
+    let safeZoomId: string | null = zoomEntityId;
+    if (safeZoomId !== null && !keepEntityIds.has(safeZoomId)) {
+      let cur: string | null = entityById.get(safeZoomId)?.parentId ?? null;
+      const seen = new Set<string>([safeZoomId]);
+      safeZoomId = null;
+      while (cur !== null && !seen.has(cur) && entityById.has(cur)) {
+        seen.add(cur);
+        if (keepEntityIds.has(cur)) {
+          safeZoomId = cur;
+          break;
+        }
+        cur = entityById.get(cur)?.parentId ?? null;
+      }
+    }
+
+    const filteredEntities = entities.filter((e) => keepEntityIds.has(e.id));
+    if (filteredEntities.length === 0) {
+      return {
+        layoutEntities: entities,
+        layoutBuses: buses,
+        effectiveZoomEntityId: zoomEntityId,
+      };
+    }
+
+    const filteredBuses = buses.filter(
+      (b) =>
+        stackProfile.activeBusIds.has(b.id) &&
+        keepEntityIds.has(b.fromEntityId) &&
+        keepEntityIds.has(b.toEntityId),
+    );
+
+    return {
+      layoutEntities: filteredEntities,
+      layoutBuses: filteredBuses,
+      effectiveZoomEntityId: safeZoomId,
+    };
+  }, [isStackHideMode, stackProfile, entities, buses, zoomEntityId, entityById]);
+
+  // If current zoomEntityId became bypassed while entering Hide mode, step store navigation up to its active ancestor / L1
+  useEffect(() => {
+    if (!isStackHideMode) return;
+    if (zoomEntityId !== null && effectiveZoomEntityId !== zoomEntityId) {
+      onNavigateToZoom?.(effectiveZoomEntityId);
+    }
+  }, [isStackHideMode, zoomEntityId, effectiveZoomEntityId, onNavigateToZoom]);
+
   const drilledChassisSubtreeIds = useMemo(() => {
     const set = new Set<string>();
     const cid = layout?.chassis?.entity.id;
@@ -681,8 +774,8 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   const effectiveMode: ResolvedIsoLayoutMode = useMemo(
     () =>
       layout?.mode ??
-      resolveEffectiveLayoutMode(activeLayoutMode, zoomEntityId, entityById),
-    [layout?.mode, activeLayoutMode, zoomEntityId, entityById],
+      resolveEffectiveLayoutMode(activeLayoutMode, effectiveZoomEntityId, entityById),
+    [layout?.mode, activeLayoutMode, effectiveZoomEntityId, entityById],
   );
 
   // Flow Map mode helpers: ordered entities spanned by the current step + "Return to step" drift detection
@@ -794,6 +887,8 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   const hasFlowHelperRow = Boolean(
     activeFlow && activeStep && !compareHighlight && (showStepSpansChip || showReturnToStep),
   );
+  const hasStackStatusStrip = Boolean(isStackModeActive);
+  const hasSecondTopHudRow = hasFlowHelperRow || hasStackStatusStrip;
 
   // Watch document dark mode class/attribute if theme prop is omitted
   useEffect(() => {
@@ -880,7 +975,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     const reserveLeftCadCard = (cadControlsOpen || activeLegendOpen) && viewport.width >= 720;
     const leftPad = reserveLeftCadCard ? 236 : 20;
     const rightPad = 24;
-    const topPad = hasFlowHelperRow ? 98 : 48;
+    const topPad = hasSecondTopHudRow ? 98 : 48;
     const bottomPad = viewport.width >= 720 ? 76 : 64;
     const availW = Math.max(200, viewport.width - leftPad - rightPad);
     const availH = Math.max(200, viewport.height - topPad - bottomPad);
@@ -890,7 +985,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       screenCenterX: leftPad + availW * 0.5,
       screenCenterY: topPad + availH * 0.5,
     };
-  }, [cadControlsOpen, activeLegendOpen, hasFlowHelperRow, viewport.width, viewport.height]);
+  }, [cadControlsOpen, activeLegendOpen, hasSecondTopHudRow, viewport.width, viewport.height]);
 
   const computeFitCamera = useCallback(
     (bounds: IsoLayoutResult['bounds']): CameraState => {
@@ -965,9 +1060,9 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     setIsLayouting(true);
 
     computeIsoLayout({
-      entities,
-      buses,
-      zoomEntityId,
+      entities: layoutEntities,
+      buses: layoutBuses,
+      zoomEntityId: effectiveZoomEntityId,
       activePlanes,
       mode: activeLayoutMode,
       stackedTierFloors: wantStackedTierFloors,
@@ -977,7 +1072,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         setLayout(res);
         setIsLayouting(false);
 
-        const zoomKey = `${zoomEntityId ?? '__root__'}::${res.mode}::${res.isStackedFloorLayout ? 'stack' : 'flat'}::${entities.length}`;
+        const zoomKey = `${effectiveZoomEntityId ?? '__root__'}::${res.mode}::${res.isStackedFloorLayout ? 'stack' : 'flat'}::${layoutEntities.length}::${layoutBuses.length}::${isStackHideMode ? 'hide' : 'full'}`;
         if (lastZoomKeyRef.current !== zoomKey) {
           lastZoomKeyRef.current = zoomKey;
           cancelAnimation();
@@ -1008,7 +1103,15 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [entities, buses, zoomEntityId, activePlanes, activeLayoutMode, wantStackedTierFloors]);
+  }, [
+    layoutEntities,
+    layoutBuses,
+    effectiveZoomEntityId,
+    activePlanes,
+    activeLayoutMode,
+    wantStackedTierFloors,
+    isStackHideMode,
+  ]);
 
   const projectedBounds = useMemo(
     () =>
@@ -1323,9 +1426,23 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     if (hasCompareMode && !activeSpecLensId && !hoverSpecLensId) {
       return EMPTY_TRACE_HIGHLIGHT;
     }
+    const effectiveTraceEntityId =
+      isStackModeActive &&
+      stackProfile &&
+      selectedEntityId &&
+      stackProfile.bypassedEntityIds.has(selectedEntityId)
+        ? null
+        : selectedEntityId;
+    const effectiveTraceBusId =
+      isStackModeActive &&
+      stackProfile &&
+      selectedLinkId &&
+      stackProfile.bypassedBusIds.has(selectedLinkId)
+        ? null
+        : selectedLinkId;
     return computeTraceHighlight({
-      entities,
-      buses,
+      entities: layoutEntities,
+      buses: layoutBuses,
       specCatalog: resolvedSpecCatalog,
       visibleEntityIds,
       visibleEdges: layout.edges,
@@ -1333,16 +1450,18 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       activeSpecLensId,
       hoverSpecLensId,
       hoverMatrixEntityId,
-      selectedEntityId,
-      selectedBusId: selectedLinkId,
+      selectedEntityId: effectiveTraceEntityId,
+      selectedBusId: effectiveTraceBusId,
     });
   }, [
     layout,
     hasCompareMode,
     activeSpecLensId,
     hoverSpecLensId,
-    entities,
-    buses,
+    isStackModeActive,
+    stackProfile,
+    layoutEntities,
+    layoutBuses,
     resolvedSpecCatalog,
     visibleEntityIds,
     activeFlow?.id,
@@ -1697,13 +1816,16 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   const connectedHoverEdgeIds = useMemo(() => {
     const set = new Set<string>();
     if (!hoveredEntityId || !layout) return set;
+    if (isStackModeActive && stackProfile && stackProfile.bypassedEntityIds.has(hoveredEntityId)) {
+      return set;
+    }
     for (const edge of layout.edges) {
       if (edge.endpointNodeIds.includes(hoveredEntityId)) {
         set.add(edge.id);
       }
     }
     return set;
-  }, [hoveredEntityId, layout]);
+  }, [hoveredEntityId, layout, isStackModeActive, stackProfile]);
 
   const edgesById = useMemo(() => {
     const map = new Map<string, IsoLayoutEdge>();
@@ -2999,6 +3121,14 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       const isFlowHairline =
         flowRole === 'inactive' &&
         (flowSpotlightWireMode === 'focus-hairline' || flowSpotlightWireMode === 'focus-hidden');
+      const isStackBypassedEdge =
+        isStackModeActive &&
+        stackProfile !== null &&
+        !hasActiveFlowStep &&
+        !hasCompareMode &&
+        (isTrunk
+          ? true
+          : !edge.busIds.some((bid) => stackProfile.activeBusIds.has(bid)));
 
       const lifted = resolveEdgeLiftedGeometry(edge, effectiveExplodeFactor, activeViewPreset);
       let traceLen = 0;
@@ -3018,7 +3148,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
             edge.medium === 'die-interposer'));
 
       const willShowPill =
-        isFlowHairline || flowRole === 'prev-ghost' || flowRole === 'next-preview'
+        isStackBypassedEdge || isFlowHairline || flowRole === 'prev-ghost' || flowRole === 'next-preview'
           ? isHovered || isSelected
           : traceDimmed
             ? isHovered || isSelected
@@ -3179,6 +3309,8 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     lodScale,
     activeLinkSet,
     theme,
+    isStackModeActive,
+    stackProfile,
   ]);
 
   // Build ordered hops (1 -> 2 -> 3...) along activeLinkIds in step order for numbered hop badges,
@@ -3788,7 +3920,12 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       pillAnchorIso: IsoPoint;
     }
 
-    if (!selectedEntityId || !layout || hasCompareMode) {
+    if (
+      !selectedEntityId ||
+      !layout ||
+      hasCompareMode ||
+      (isStackModeActive && stackProfile && stackProfile.bypassedEntityIds.has(selectedEntityId))
+    ) {
       return [] as OffscreenLinkStub[];
     }
     const selVisId =
@@ -3820,7 +3957,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     const selLoc = getEntityLocation(graphIndex, selectedEntityId);
     const selTier = selLoc?.rootEntity.layoutTier ?? 4;
 
-    const topSafeY = hasFlowHelperRow ? 98 : 52;
+    const topSafeY = hasSecondTopHudRow ? 98 : 52;
     const offItems = conns.all.filter((item) => {
       // Skip strict ancestors of the selected block (e.g. unwrapped wrapper parent on the same board)
       if (isAncestorOf(graphIndex, item.remoteEntityId, selectedEntityId)) return false;
@@ -4176,12 +4313,14 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     viewport.width,
     viewport.height,
     graphIndex,
-    hasFlowHelperRow,
+    hasSecondTopHudRow,
     lodScale,
     theme,
     canvasPillObstacleModel,
     decollidedEdgeLabels,
     orderedFlowHops,
+    isStackModeActive,
+    stackProfile,
   ]);
 
   // Partition blocks & edges into ground vs floating planes, and compute layered-tier wire de-clutter sets
@@ -4218,9 +4357,16 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       const traceLitActive = traceHighlight.mode !== 'none';
       const hoveredTrunkId =
         hoveredEdgeId && trunks.some((t) => t.id === hoveredEdgeId) ? hoveredEdgeId : null;
-      const focusInspectEntity =
+      const rawFocusInspectEntity =
         hoveredEntityId ??
         (visibleSelectedId && !hoveredTrunkId ? visibleSelectedId : null);
+      const focusInspectEntity =
+        isStackModeActive &&
+        stackProfile &&
+        rawFocusInspectEntity &&
+        stackProfile.bypassedEntityIds.has(rawFocusInspectEntity)
+          ? null
+          : rawFocusInspectEntity;
 
       for (const e of layout.edges) {
         const isDirectEdgeHoverOrSel =
@@ -4267,6 +4413,17 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
 
         if (focusInspectEntity) {
           if (e.endpointNodeIds.includes(focusInspectEntity) || isDirectEdgeHoverOrSel) {
+            revealedIndividual.push(e);
+          }
+          continue;
+        }
+
+        // In Stack Configurator mode (Dim or Hide), reveal the exact active stack routes
+        // on layered-tier boards (plus faint bypassed intra/inter-tier ghosts in Dim mode)
+        // so routing clearly reflects the chosen stack (e.g. SPDK -> VFIO -> PCIe)!
+        if (isStackModeActive && stackProfile) {
+          const hasActiveBus = e.busIds.some((bid) => stackProfile.activeBusIds.has(bid));
+          if (hasActiveBus || isStackDimMode || isDirectEdgeHoverOrSel) {
             revealedIndividual.push(e);
           }
           continue;
@@ -4331,6 +4488,9 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     prevStepLinkSet,
     prevStepVisibleFocusId,
     visibleFocusId,
+    isStackModeActive,
+    isStackDimMode,
+    stackProfile,
   ]);
 
   const studioBgColor = theme === 'light' ? '#F4F6F9' : palette.background;
@@ -4367,6 +4527,20 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     const spotlightDimmed = isStepFocusActive && !isActive && !isFocused && !isLitByTrace;
     const spotlightLit = isStepFocusActive && (isActive || isFocused);
 
+    const isStackBypassedNode =
+      isStackDimMode &&
+      stackProfile !== null &&
+      stackProfile.bypassedEntityIds.has(block.entity.id);
+    const nodeStackState: StackVisualState = isStackModeActive
+      ? isStackBypassedNode
+        ? 'bypassed'
+        : 'active'
+      : 'none';
+    const nodeBypassReason =
+      isStackBypassedNode && stackProfile
+        ? (stackProfile.bypassReasonByEntityId[block.entity.id] ?? null)
+        : null;
+
     const blockEl = (
       <IsoBlock
         key={`${renderPart}-${block.entity.id}`}
@@ -4386,6 +4560,8 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         lensGlowColor={lensGlowColor}
         traceDimmed={traceDimmed}
         isTraceFocus={isTraceFocus}
+        stackState={nodeStackState}
+        stackBypassReason={nodeBypassReason}
         renderPart={renderPart}
         zoomScale={lodScale}
         explodeFactor={effectiveExplodeFactor}
@@ -4472,6 +4648,20 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     const spotlightAncestor =
       isStepFocusActive && !isActive && !isFocused && hasHighlightedChild;
 
+    const isStackBypassedZone =
+      isStackDimMode &&
+      stackProfile !== null &&
+      stackProfile.bypassedEntityIds.has(zone.entity.id);
+    const zoneStackState: StackVisualState = isStackModeActive
+      ? isStackBypassedZone
+        ? 'bypassed'
+        : 'active'
+      : 'none';
+    const zoneBypassReason =
+      isStackBypassedZone && stackProfile
+        ? (stackProfile.bypassReasonByEntityId[zone.entity.id] ?? null)
+        : null;
+
     const zoneEl = (
       <IsoZone
         key={`${renderPart}-${zone.entity.id}`}
@@ -4491,6 +4681,8 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         lensGlowColor={lensGlowColor}
         traceDimmed={traceDimmed}
         isTraceFocus={isTraceFocus}
+        stackState={zoneStackState}
+        stackBypassReason={zoneBypassReason}
         renderPart={renderPart}
         zoomScale={lodScale}
         explodeFactor={effectiveExplodeFactor}
@@ -4623,10 +4815,31 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       state.flowLinkRole === 'next-preview';
     const suppressDefaultPackets =
       state.flowLinkRole === 'active' && orderedHopEdgeIdSet.has(edge.id);
+
+    // Resolve active vs. bypassed routing in Stack Configurator mode (Flow / Compare takes full priority)
+    let stackLinkState: StackVisualState = 'none';
+    let stackActiveBusOverride: BusLink | null = null;
+    if (isStackModeActive && stackProfile && !hasActiveFlowStep && !hasCompareMode) {
+      if (isTrunk && hasRevealedIndividualEdges && !rawState.isHovered && bundlePopover?.edgeId !== edge.id) {
+        // Yield trunks to faint hairlines whenever individual stack routes are revealed on layered boards
+        stackLinkState = 'bypassed';
+      } else {
+        const activeBusesOnEdge = edge.buses.filter((b) => stackProfile.activeBusIds.has(b.id));
+        if (activeBusesOnEdge.length > 0) {
+          stackLinkState = 'active';
+          if (!stackProfile.activeBusIds.has(edge.bus.id)) {
+            stackActiveBusOverride = activeBusesOnEdge[0];
+          }
+        } else {
+          stackLinkState = 'bypassed';
+        }
+      }
+    }
+
     const activeBusOverride =
       state.flowLinkRole === 'active'
         ? (edge.buses.find((b) => activeLinkSet.has(b.id)) ?? null)
-        : null;
+        : stackActiveBusOverride;
 
     const overriddenLabelAnchor = decollidedEdgeLabels.anchorByEdgeId.get(edge.id);
     const resolvedEdge = overriddenLabelAnchor
@@ -4655,13 +4868,14 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         traceDimmed={traceDimmed}
         portAnchorPoint={portAnchorPoint}
         traceFocusEnd={traceFocusEnd}
-        calmRestingOpacity={calmRestingOpacity}
+        calmRestingOpacity={stackLinkState === 'active' ? undefined : calmRestingOpacity}
+        stackLinkState={stackLinkState}
         renderPart={renderPart}
         zoomScale={lodScale}
         explodeFactor={effectiveExplodeFactor}
         showSpecLayers={edgeShowSpecLayers}
         showCalloutLabels={activeShowCalloutLabels}
-        livePacketsActive={edgeLivePackets}
+        livePacketsActive={stackLinkState === 'bypassed' ? false : edgeLivePackets}
         cadViewPreset={activeViewPreset}
         onSelect={handleSelectLink}
         onEdgeClick={handleEdgeClick}
@@ -5462,13 +5676,13 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         />
       )}
 
-      {/* Top HUD Bar: L1/L2/L3 Switcher + Quick-Jump / Sibling Switcher + Flow Map Helpers */}
-      <div className="pointer-events-none absolute top-3 left-3 right-16 z-20 flex items-start">
+      {/* Top HUD Bar: L1/L2/L3 Switcher + Quick-Jump / Sibling Switcher + Flow Map Helpers / Stack Status Strip */}
+      <div className="pointer-events-none absolute top-3 left-3 right-3 z-20 flex items-start sm:right-16">
         <IsoLevelBar
-          entities={entities}
-          buses={buses}
+          entities={layoutEntities}
+          buses={layoutBuses}
           flows={flows}
-          zoomEntityId={zoomEntityId}
+          zoomEntityId={effectiveZoomEntityId}
           selectedEntityId={selectedEntityId}
           layoutMode={activeLayoutMode}
           effectiveMode={effectiveMode}
@@ -5480,6 +5694,11 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
           stepSpanItems={stepSpanItems}
           showStepSpansChip={showStepSpansChip}
           showReturnToStep={showReturnToStep}
+          stackProfile={stackProfile}
+          stackDisplayMode={effectiveStackDisplayMode}
+          onOpenStackModal={onOpenStackModal}
+          onSetStackDisplayMode={onSetStackDisplayMode}
+          onResetToShowAll={onResetToShowAll}
           theme={theme}
           onSelectLevel={handleSelectLevel}
           onZoomOut={onZoomOut}
@@ -5497,7 +5716,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       <div
         data-iso-ui="left-rail"
         className={`pointer-events-none absolute left-3 z-20 flex flex-col items-start gap-1.5 overflow-y-auto pr-0.5 transition-[top] duration-150 ${
-          hasFlowHelperRow
+          hasSecondTopHudRow
             ? 'top-[96px] max-h-[calc(100%-152px)]'
             : 'top-[52px] max-h-[calc(100%-108px)]'
         }`}
@@ -5636,49 +5855,76 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
                 ? resolveFloatingGlassMaterial(hoveredNode.layerKind, ent.planeTags, theme).tag
                 : resolveEntityVisualKind(ent).compactBadge;
               const isDrillable = hoveredNode.totalDescendantCount > 0;
+              const isHoveredBypassed = Boolean(
+                isStackDimMode && stackProfile?.bypassedEntityIds.has(ent.id),
+              );
+              const hoveredBypassReason = isHoveredBypassed
+                ? (stackProfile?.bypassReasonByEntityId[ent.id] ??
+                  'Bypassed in the current stack configuration')
+                : null;
               return (
                 <>
-                  <span
-                    aria-hidden="true"
-                    className="inline-block h-2 w-2 shrink-0 rounded-full"
-                    style={{ backgroundColor: accent }}
-                  />
-                  <span className="max-w-[200px] truncate font-semibold sm:max-w-[260px]">
+                  {isHoveredBypassed ? (
+                    <span
+                      data-bypassed-readout="true"
+                      className="inline-flex shrink-0 items-center rounded-md bg-amber-600 px-1.5 py-0.5 font-mono text-[9.5px] font-extrabold uppercase tracking-wider text-white"
+                    >
+                      BYPASSED
+                    </span>
+                  ) : (
+                    <span
+                      aria-hidden="true"
+                      className="inline-block h-2 w-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: accent }}
+                    />
+                  )}
+                  <span className="max-w-[180px] truncate font-semibold sm:max-w-[230px]">
                     {ent.name}
                   </span>
-                  {hoveredNodeLocation && (
+                  {hoveredBypassReason ? (
                     <span
-                      className="hidden shrink-0 items-center gap-1 font-mono text-[9.5px] md:inline-flex"
-                      style={{ color: palette.mutedText }}
+                      className="max-w-[340px] truncate text-[10.5px] font-medium text-amber-700 dark:text-amber-300 md:max-w-[460px]"
+                      title={hoveredBypassReason}
                     >
-                      <span className="rounded bg-slate-500/15 px-1 py-0.2 font-bold">
-                        L{hoveredNodeLocation.level}
-                      </span>
-                      {hoveredNodeLocation.parentBreadcrumb && (
-                        <span className="max-w-[180px] truncate">
-                          {hoveredNodeLocation.parentBreadcrumb}
+                      · {hoveredBypassReason}
+                    </span>
+                  ) : (
+                    <>
+                      {hoveredNodeLocation && (
+                        <span
+                          className="hidden shrink-0 items-center gap-1 font-mono text-[9.5px] md:inline-flex"
+                          style={{ color: palette.mutedText }}
+                        >
+                          <span className="rounded bg-slate-500/15 px-1 py-0.2 font-bold">
+                            L{hoveredNodeLocation.level}
+                          </span>
+                          {hoveredNodeLocation.parentBreadcrumb && (
+                            <span className="max-w-[180px] truncate">
+                              {hoveredNodeLocation.parentBreadcrumb}
+                            </span>
+                          )}
                         </span>
                       )}
-                    </span>
+                      <span
+                        className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[9.5px] font-bold uppercase tracking-wide"
+                        style={{
+                          backgroundColor: hexToRgba(accent, theme === 'dark' ? 0.22 : 0.12),
+                          color: theme === 'dark' ? '#E2E8F0' : accent,
+                        }}
+                      >
+                        {tagLabel}
+                      </span>
+                      <span
+                        className="hidden shrink-0 font-mono text-[10px] sm:inline"
+                        style={{ color: palette.mutedText }}
+                      >
+                        ·{' '}
+                        {isDrillable
+                          ? `Click: trace I/O · Double-click: drill (+${hoveredNode.totalDescendantCount})`
+                          : 'Click: trace I/O & inspect'}
+                      </span>
+                    </>
                   )}
-                  <span
-                    className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[9.5px] font-bold uppercase tracking-wide"
-                    style={{
-                      backgroundColor: hexToRgba(accent, theme === 'dark' ? 0.22 : 0.12),
-                      color: theme === 'dark' ? '#E2E8F0' : accent,
-                    }}
-                  >
-                    {tagLabel}
-                  </span>
-                  <span
-                    className="hidden shrink-0 font-mono text-[10px] sm:inline"
-                    style={{ color: palette.mutedText }}
-                  >
-                    ·{' '}
-                    {isDrillable
-                      ? `Click: trace I/O · Double-click: drill (+${hoveredNode.totalDescendantCount})`
-                      : 'Click: trace I/O & inspect'}
-                  </span>
                 </>
               );
             })()
@@ -5686,13 +5932,25 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
             (() => {
               const fam = resolveWireStyleFamily(hoveredReadoutBus, theme);
               const bw = hoveredReadoutBus.bandwidth ?? hoveredReadoutBus.lanesOrWidth;
+              const isBusBypassed = Boolean(
+                isStackDimMode && stackProfile?.bypassedBusIds.has(hoveredReadoutBus.id),
+              );
               return (
                 <>
-                  <span
-                    aria-hidden="true"
-                    className="inline-block h-2 w-2 shrink-0 rounded-full"
-                    style={{ backgroundColor: fam.color }}
-                  />
+                  {isBusBypassed ? (
+                    <span
+                      data-bypassed-readout="true"
+                      className="inline-flex shrink-0 items-center rounded-md bg-amber-600 px-1.5 py-0.5 font-mono text-[9.5px] font-extrabold uppercase tracking-wider text-white"
+                    >
+                      BYPASSED
+                    </span>
+                  ) : (
+                    <span
+                      aria-hidden="true"
+                      className="inline-block h-2 w-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: fam.color }}
+                    />
+                  )}
                   <span className="max-w-[220px] truncate font-semibold sm:max-w-[300px]">
                     {hoveredReadoutBus.label}
                   </span>
@@ -5718,7 +5976,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
                     className="hidden shrink-0 font-mono text-[10px] sm:inline"
                     style={{ color: palette.mutedText }}
                   >
-                    · Click: inspect bus
+                    · {isBusBypassed ? 'Bypassed in active stack · Click: inspect bus' : 'Click: inspect bus'}
                   </span>
                 </>
               );

@@ -14,9 +14,10 @@ import {
   LayoutGrid,
   Moon,
   Search,
+  SlidersHorizontal,
   Sun,
 } from 'lucide-react';
-import { Entity, Flow, PlaneId } from '../../schema/atlas';
+import { Entity, Flow, PlaneId, StackDisplayMode } from '../../schema/atlas';
 import { buildEntityHierarchy } from './interconnectMeta';
 import { PlaneLegendList, WireAndTraceLegend } from './PlaneLegend';
 import { ShortcutHelpPopover } from './ShortcutHelp';
@@ -53,6 +54,11 @@ export interface TopBarProps {
   canGoForward?: boolean;
   onGoBack?: () => void;
   onGoForward?: () => void;
+  /** Optional Stack Configurator pill next to Flows. */
+  hasStackConfigurator?: boolean;
+  stackDisplayMode?: StackDisplayMode;
+  activeStackLabel?: string | null;
+  onOpenStackModal?: () => void;
 }
 
 /** Compact right-aligned Visual Legend icon + popover, matching ShortcutHelpPopover. */
@@ -132,6 +138,10 @@ export function TopBar({
   canGoForward = false,
   onGoBack,
   onGoForward,
+  hasStackConfigurator = false,
+  stackDisplayMode = 'all',
+  activeStackLabel = null,
+  onOpenStackModal,
 }: TopBarProps) {
   const domainMenu = usePopover<HTMLDivElement>();
   const backEnabled = Boolean(canGoBack && onGoBack);
@@ -483,10 +493,10 @@ export function TopBar({
             className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200/90 bg-slate-50/90 px-2.5 py-1 text-xs text-slate-600 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] transition-colors hover:border-blue-300 hover:bg-white hover:text-slate-900 dark:border-slate-700/80 dark:bg-[#0F172A] dark:text-slate-300 dark:shadow-none dark:hover:border-blue-500/60 dark:hover:bg-slate-800 dark:hover:text-white xl:gap-2"
           >
             <Search className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-slate-400" />
-            <span className="hidden whitespace-nowrap font-medium sm:inline xl:hidden">
+            <span className="hidden whitespace-nowrap font-medium sm:inline 2xl:hidden">
               Search
             </span>
-            <span className="hidden whitespace-nowrap text-slate-500 dark:text-slate-400 xl:inline">
+            <span className="hidden whitespace-nowrap text-slate-500 dark:text-slate-400 2xl:inline">
               Search blocks, buses, specs…
             </span>
             <kbd className="hidden shrink-0 rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-medium leading-none text-slate-500 shadow-[0_1px_0_rgba(15,23,42,0.08)] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 sm:inline">
@@ -494,19 +504,52 @@ export function TopBar({
             </kbd>
           </button>
 
+          {/* Storage Stack Configurator Pill */}
+          {hasStackConfigurator && onOpenStackModal && (
+            <button
+              type="button"
+              onClick={onOpenStackModal}
+              data-topbar-stack-button="true"
+              title={
+                stackDisplayMode !== 'all'
+                  ? `Active stack: ${activeStackLabel ?? 'Custom'} (${
+                      stackDisplayMode === 'hide-bypassed'
+                        ? 'Hide Bypassed'
+                        : 'Dim Bypassed'
+                    }) — click to configure`
+                  : 'Configure Storage Stack (Presets & Layer Builder)'
+              }
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 py-1 text-xs font-medium transition-colors ${
+                stackDisplayMode !== 'all'
+                  ? 'border-indigo-500/50 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-400/50 dark:bg-indigo-950/50 dark:text-indigo-200 dark:hover:bg-indigo-950/80'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#0F172A] dark:text-slate-200 dark:hover:bg-slate-800'
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+              <span className="max-w-[92px] truncate sm:max-w-[125px] xl:max-w-[155px]">
+                <span className="hidden sm:inline">Stack: </span>
+                <span>
+                  {stackDisplayMode !== 'all'
+                    ? activeStackLabel || 'Custom'
+                    : 'All'}
+                </span>
+              </span>
+            </button>
+          )}
+
           {/* Flow Picker */}
           <button
             type="button"
             onClick={onOpenFlowPicker}
             title={activeFlow ? `Active flow: ${activeFlow.title}` : 'Browse guided protocol flows'}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
               activeFlow
                 ? 'border-blue-500/50 bg-blue-50 text-blue-700 hover:bg-blue-100 dark:border-blue-400/50 dark:bg-blue-950/50 dark:text-blue-300'
                 : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#0F172A] dark:text-slate-200 dark:hover:bg-slate-800'
             }`}
           >
             <GitBranch className="h-3.5 w-3.5 shrink-0" />
-            <span className="max-w-[120px] truncate sm:max-w-[145px] xl:max-w-[185px]">
+            <span className="max-w-[105px] truncate sm:max-w-[130px] xl:max-w-[160px]">
               {activeFlow ? activeFlow.title : 'Flows'}
             </span>
           </button>

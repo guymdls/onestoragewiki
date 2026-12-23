@@ -155,6 +155,7 @@ export function resolveEntityIcon(iconType: string): LucideIcon {
 }
 
 export type CompareRole = 'flowAOnly' | 'flowBOnly' | 'shared';
+export type StackVisualState = 'none' | 'active' | 'bypassed';
 
 /* ------------------------------------------------------------------------- */
 /* Domain-Agnostic Entity Visual Kind Taxonomy                               */
@@ -2815,6 +2816,9 @@ export interface IsoBlockProps {
   lensGlowColor?: string | null;
   traceDimmed?: boolean;
   isTraceFocus?: boolean;
+  /** Dynamic Stack Configurator visual state (`active` vs `bypassed` in Dim mode). */
+  stackState?: StackVisualState;
+  stackBypassReason?: string | null;
   /** Split body geometry from topmost callout pills so floating glass never washes out Z=0 pills. */
   renderPart?: 'both' | 'body' | 'pill';
   /** Current camera scale; drives level-of-detail for labels, specs, and cutaway sub-trays. */
@@ -2849,6 +2853,8 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
   lensGlowColor = null,
   traceDimmed = false,
   isTraceFocus = false,
+  stackState = 'none',
+  stackBypassReason = null,
   renderPart = 'both',
   zoomScale = 1,
   explodeFactor = 0,
@@ -2896,6 +2902,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
 
   const canDrill = isCollapsed && totalDescendantCount > 0;
   const hasCutawayChildren = canDrill && previewChildren.length > 0;
+  const isStackBypassed = stackState === 'bypassed';
   const isElevated =
     isActive || isFocused || isSelected || isHovered || Boolean(lensGlowColor) || isTraceFocus;
   const visibleSpecDots = showSpecDots ? (specDotColors ?? []).slice(0, 4) : [];
@@ -2933,7 +2940,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
       explodeFactor,
       cadViewPreset,
     );
-    const hoverLiftY = isFocused ? -5 : isElevated ? -3 : 0;
+    const hoverLiftY = isStackBypassed ? 0 : isFocused ? -5 : isElevated ? -3 : 0;
     const sheetLiftY = totalLiftY + hoverLiftY;
     const glassThickness = 4;
 
@@ -3024,8 +3031,33 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
           ? COMPARE_THEME[compareRole]
           : glass.stroke;
 
-    const glassBodyOpacity = traceDimmed ? 0.24 : isDimmed ? 0.36 : 1;
-    const glassPillOpacity = traceDimmed ? 0.34 : isDimmed ? 0.36 : 1;
+    const glassBodyOpacity = isStackBypassed
+      ? isSelected
+        ? 0.52
+        : isHovered
+          ? 0.44
+          : 0.18
+      : traceDimmed
+        ? 0.24
+        : isDimmed
+          ? 0.36
+          : 1;
+    const glassPillOpacity = isStackBypassed
+      ? isSelected
+        ? 0.88
+        : isHovered
+          ? 0.96
+          : 0.22
+      : traceDimmed
+        ? 0.34
+        : isDimmed
+          ? 0.36
+          : 1;
+    const glassBodyFilter = isStackBypassed
+      ? isHovered || isSelected
+        ? 'saturate(0.38)'
+        : 'saturate(0.14)'
+      : undefined;
 
     return (
       <g
@@ -3036,6 +3068,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
         data-floating-glass={showBody ? 'true' : undefined}
         data-elevation-tier={activeTier}
         data-layer-kind={layerKind}
+        data-stack-state={stackState !== 'none' ? stackState : undefined}
         data-io-focused={showBody && isFocused ? 'true' : undefined}
         data-io-active={showBody && isActive ? 'true' : undefined}
         data-lens-badge={lensBadgeNumber != null ? lensBadgeNumber : undefined}
@@ -3145,7 +3178,13 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
           }
         >
           {showBody && (
-            <g style={{ opacity: glassBodyOpacity, transition: 'opacity 220ms ease' }}>
+            <g
+              style={{
+                opacity: glassBodyOpacity,
+                filter: glassBodyFilter,
+                transition: 'opacity 220ms ease, filter 220ms ease',
+              }}
+            >
               {/* Thin 4px frosted glass prism rim */}
               <path
                 d={glassLeftRim}
@@ -3274,6 +3313,21 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
             </g>
           )}
 
+          {/* Soft dashed perimeter hint for bypassed floating glass planes */}
+          {showBody && isStackBypassed && (
+            <path
+              data-iso-ui="bypassed-perimeter"
+              d={glassTopFace}
+              fill="none"
+              stroke={isHovered || isSelected ? '#F59E0B' : isDark ? '#94A3B8' : '#64748B'}
+              strokeWidth={isHovered || isSelected ? 1.85 : 1.25}
+              strokeDasharray="4.5 3.5"
+              strokeLinejoin="round"
+              opacity={isHovered || isSelected ? 0.92 : 0.38}
+              pointerEvents="none"
+            />
+          )}
+
           {/* Sleek Counter-Transformed Floating `[TAG · SHORT LABEL +N 🔍]` Callout Pill */}
           {showPill && showGlassCallout && (
             <g
@@ -3330,12 +3384,16 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
                         ? 'rgba(15, 23, 42, 0.94)'
                         : 'rgba(255, 255, 255, 0.96)'
                 }
-                stroke={activeStrokeColor}
+                stroke={isStackBypassed && (isHovered || isSelected) ? '#F59E0B' : activeStrokeColor}
                 strokeWidth={
                   lensGlowColor ? 2.0 : isFocused ? 2.0 : isSelected || isHovered ? 1.7 : 1.3
                 }
                 strokeDasharray={
-                  isFocused || isSelected || lensGlowColor || isTraceFocus ? undefined : '4 2'
+                  isStackBypassed
+                    ? '3.5 2.5'
+                    : isFocused || isSelected || lensGlowColor || isTraceFocus
+                      ? undefined
+                      : '4 2'
                 }
                 style={{
                   filter: lensGlowColor
@@ -3479,6 +3537,38 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
                       strokeWidth={1.1}
                     />
                   ))}
+                </g>
+              )}
+              {/* Crisp amber BYPASSED badge on hover/selection of bypassed floating plane */}
+              {isStackBypassed && (isHovered || isSelected) && (
+                <g
+                  data-iso-ui="bypassed-badge"
+                  transform={`translate(${(glassPillW * 0.5 - 29).toFixed(1)}, -15.5)`}
+                  pointerEvents="none"
+                >
+                  {stackBypassReason && <title>{stackBypassReason}</title>}
+                  <rect
+                    x={0}
+                    y={0}
+                    width={58}
+                    height={13}
+                    rx={6.5}
+                    fill="#D97706"
+                    stroke={isDark ? '#0F172A' : '#FFFFFF'}
+                    strokeWidth={1.1}
+                  />
+                  <text
+                    x={29}
+                    y={9.2}
+                    textAnchor="middle"
+                    fill="#FFFFFF"
+                    fontSize={7.3}
+                    fontWeight={800}
+                    letterSpacing="0.06em"
+                    fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                  >
+                    BYPASSED
+                  </text>
                 </g>
               )}
             </g>
@@ -3749,8 +3839,33 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
     return null;
   }
 
-  const groundBodyOpacity = traceDimmed ? 0.24 : isDimmed ? 0.58 : 1;
-  const groundPillOpacity = traceDimmed ? 0.34 : isDimmed ? 0.58 : 1;
+  const groundBodyOpacity = isStackBypassed
+    ? isSelected
+      ? 0.52
+      : isHovered
+        ? 0.44
+        : 0.18
+    : traceDimmed
+      ? 0.24
+      : isDimmed
+        ? 0.58
+        : 1;
+  const groundPillOpacity = isStackBypassed
+    ? isSelected
+      ? 0.88
+      : isHovered
+        ? 0.96
+        : 0.22
+    : traceDimmed
+      ? 0.34
+      : isDimmed
+        ? 0.58
+        : 1;
+  const groundBodyFilter = isStackBypassed
+    ? isHovered || isSelected
+      ? 'saturate(0.38)'
+      : 'saturate(0.14)'
+    : undefined;
 
   return (
     <g
@@ -3762,6 +3877,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
       data-elevation-tier={elevationTier}
       data-layer-kind={layerKind}
       data-pcb-kind={showBody && isMacroAssembly ? pcb.kind : undefined}
+      data-stack-state={stackState !== 'none' ? stackState : undefined}
       data-io-focused={showBody && isFocused ? 'true' : undefined}
       data-io-active={showBody && isActive ? 'true' : undefined}
       data-lens-badge={lensBadgeNumber != null ? lensBadgeNumber : undefined}
@@ -3793,28 +3909,37 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
     >
       <g
         style={{
-          transform: isFocused
-            ? 'translateY(-6px)'
-            : isElevated
-              ? 'translateY(-4px)'
-              : 'translateY(0px)',
+          transform: isStackBypassed
+            ? 'translateY(0px)'
+            : isFocused
+              ? 'translateY(-6px)'
+              : isElevated
+                ? 'translateY(-4px)'
+                : 'translateY(0px)',
           transition: 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
-          filter: showBody
-            ? lensGlowColor
-              ? `drop-shadow(0 0 12px ${hexToRgba(lensGlowColor, 0.52)})`
-              : isFocused
-                ? 'drop-shadow(0 8px 16px rgba(245, 158, 11, 0.5))'
-                : isSelected
-                  ? `drop-shadow(0 7px 14px ${hexToRgba(baseColor, 0.42)})`
-                  : undefined
-            : undefined,
+          filter:
+            showBody && !isStackBypassed
+              ? lensGlowColor
+                ? `drop-shadow(0 0 12px ${hexToRgba(lensGlowColor, 0.52)})`
+                : isFocused
+                  ? 'drop-shadow(0 8px 16px rgba(245, 158, 11, 0.5))'
+                  : isSelected
+                    ? `drop-shadow(0 7px 14px ${hexToRgba(baseColor, 0.42)})`
+                    : undefined
+              : undefined,
         }}
       >
         {/* ================================================================= */}
         {/* L1 SPECIAL PHYSICAL-INTERCONNECT BRIDGE (Switch + Reinforced Slot) */}
         {/* ================================================================= */}
         {showBody && (
-          <g style={{ opacity: groundBodyOpacity, transition: 'opacity 220ms ease' }}>
+          <g
+            style={{
+              opacity: groundBodyOpacity,
+              filter: groundBodyFilter,
+              transition: 'opacity 220ms ease, filter 220ms ease',
+            }}
+          >
             {isPhysicalInterconnect ? (
           <>
             {/* Soft studio shadow beneath the interconnect bridge */}
@@ -4677,6 +4802,21 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
           </g>
         )}
 
+        {/* Soft dashed perimeter silhouette hint on bypassed blocks */}
+        {showBody && isStackBypassed && (
+          <path
+            data-iso-ui="bypassed-perimeter"
+            d={footprintOutlinePath}
+            fill="none"
+            stroke={isHovered || isSelected ? '#F59E0B' : isDark ? '#94A3B8' : '#64748B'}
+            strokeWidth={isHovered || isSelected ? 1.85 : 1.25}
+            strokeDasharray="4.5 3.5"
+            strokeLinejoin="round"
+            opacity={isHovered || isSelected ? 0.92 : 0.38}
+            pointerEvents="none"
+          />
+        )}
+
         {/* ================================================================= */}
         {/* TOPMOST FLOATING `SW · OS & APP STACK` PILL OVER PHYSICAL HOST    */}
         {/* ================================================================= */}
@@ -4831,19 +4971,22 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
                       : '#FFFFFF'
               }
               stroke={
-                lensGlowColor
-                  ? lensGlowColor
-                  : isFocused
-                    ? '#FBBF24'
-                    : isSelected || isHovered || isActive
-                      ? baseColor
-                      : isDark
-                        ? '#334155'
-                        : '#CBD5E1'
+                isStackBypassed && (isHovered || isSelected)
+                  ? '#F59E0B'
+                  : lensGlowColor
+                    ? lensGlowColor
+                    : isFocused
+                      ? '#FBBF24'
+                      : isSelected || isHovered || isActive
+                        ? baseColor
+                        : isDark
+                          ? '#334155'
+                          : '#CBD5E1'
               }
               strokeWidth={
                 lensGlowColor ? 2.0 : isFocused ? 2.0 : isSelected || isHovered ? 1.65 : 1.1
               }
+              strokeDasharray={isStackBypassed ? '3.5 2.5' : undefined}
               style={{
                 filter: lensGlowColor
                   ? `drop-shadow(0 3px 10px ${hexToRgba(lensGlowColor, 0.42)})`
@@ -5010,6 +5153,38 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
                     strokeWidth={1.1}
                   />
                 ))}
+              </g>
+            )}
+            {/* Crisp amber BYPASSED badge when hovering or selecting a bypassed block */}
+            {isStackBypassed && (isHovered || isSelected) && (
+              <g
+                data-iso-ui="bypassed-badge"
+                transform={`translate(${(calloutW * 0.5 - 29).toFixed(1)}, -15.5)`}
+                pointerEvents="none"
+              >
+                {stackBypassReason && <title>{stackBypassReason}</title>}
+                <rect
+                  x={0}
+                  y={0}
+                  width={58}
+                  height={13}
+                  rx={6.5}
+                  fill="#D97706"
+                  stroke={isDark ? '#0F172A' : '#FFFFFF'}
+                  strokeWidth={1.1}
+                />
+                <text
+                  x={29}
+                  y={9.2}
+                  textAnchor="middle"
+                  fill="#FFFFFF"
+                  fontSize={7.3}
+                  fontWeight={800}
+                  letterSpacing="0.06em"
+                  fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                >
+                  BYPASSED
+                </text>
               </g>
             )}
           </g>

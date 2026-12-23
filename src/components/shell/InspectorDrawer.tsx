@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   BookOpen,
@@ -13,12 +14,14 @@ import {
   Cpu,
   ExternalLink,
   Eye,
+  EyeOff,
   GitBranch,
   Layers,
   LayoutGrid,
   Link2,
   MapPin,
   Play,
+  SlidersHorizontal,
   Sparkles,
   Table2,
   X,
@@ -45,12 +48,14 @@ import {
   type SpecCatalog,
   type SpecCatalogEntry,
 } from '../../lib/specTrace';
+import type { ResolvedStackProfile, StackDisplayMode } from '../../lib/stackConfigurator';
 import {
   BusLink,
   Entity,
   Flow,
   RequirementLevel,
   SpecOverlay,
+  type StackLayerGroup,
 } from '../../schema/atlas';
 import {
   resolveActiveStepNumbering,
@@ -59,7 +64,7 @@ import {
 } from '../../store/atlasStore';
 import { resolveWireStyleFamily } from '../iso/isoMath';
 import { resolveEntityStateVisual, StateVisualRenderer } from '../micro';
-import { OverviewPanel } from '../overview';
+import { deriveOverview, OverviewPanel } from '../overview';
 import { CopyButton } from './CopyButton';
 import { SpecRichText } from './SpecRichText';
 import { buildEntityHierarchy, getInterconnectMediumMeta } from './interconnectMeta';
@@ -110,6 +115,12 @@ export interface InspectorDrawerProps {
   onHoverMatrixEntity?: (entityId: string | null) => void;
   /** Selects a peer block and triggers zoom-to-selection on the 3D canvas. */
   onFollowPeerEntity?: (entityId: string) => void;
+  /** Live Dynamic Stack Configurator profile & controls (domain-agnostic). */
+  stackProfile?: ResolvedStackProfile | null;
+  stackDisplayMode?: StackDisplayMode;
+  onOpenStackModal?: () => void;
+  onSetStackDisplayMode?: (mode: StackDisplayMode) => void;
+  onResetToShowAll?: () => void;
 }
 
 const REQ_BADGE_STYLE: Record<RequirementLevel, string> = {
@@ -137,6 +148,77 @@ const PLANE_KIND_BADGE_STYLE: Record<EntityPlaneBadge, string> = {
   LOGICAL: 'border-violet-500/35 bg-violet-500/10 text-violet-700 dark:border-violet-400/35 dark:bg-violet-500/15 dark:text-violet-300',
   SPEC: 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:bg-amber-500/15 dark:text-amber-300',
 };
+
+const STACK_LAYER_GROUP_DOT: Record<StackLayerGroup, string> = {
+  'host-sw': '#0284C7',
+  'host-hw': '#6366F1',
+  interconnect: '#D97706',
+  'nvme-protocol': '#7C3AED',
+  'ssd-media': '#059669',
+};
+
+const STACK_SCORECARD_BARS: Array<{
+  key: keyof ResolvedStackProfile['scorecard'];
+  label: string;
+  color: string;
+}> = [
+  { key: 'latency', label: 'Latency', color: '#0284C7' },
+  { key: 'iops', label: 'IOPS', color: '#10B981' },
+  { key: 'cpuEfficiency', label: 'CPU Eff.', color: '#6366F1' },
+  { key: 'isolation', label: 'Isolation', color: '#8B5CF6' },
+  { key: 'wafEndurance', label: 'WAF', color: '#F59E0B' },
+];
+
+function getDirectoryLayerBadgeMeta(entity: Entity): { label: string; className: string } {
+  switch (entity.layerKind) {
+    case 'physical-chassis':
+      return {
+        label: 'PHYSICAL',
+        className:
+          'border border-slate-300/80 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200',
+      };
+    case 'physical-interconnect':
+      return {
+        label: 'FABRIC',
+        className:
+          'border border-amber-300/80 bg-amber-50 text-amber-800 dark:border-amber-700/70 dark:bg-amber-950/50 dark:text-amber-300',
+      };
+    case 'software-plane':
+      return {
+        label: 'SOFTWARE',
+        className:
+          'border border-dashed border-sky-400/80 bg-sky-50 text-sky-700 dark:border-sky-500/60 dark:bg-sky-950/40 dark:text-sky-300',
+      };
+    case 'protocol-plane':
+      return {
+        label: 'PROTOCOL',
+        className:
+          'border border-dashed border-blue-400/80 bg-blue-50 text-blue-700 dark:border-blue-500/60 dark:bg-blue-950/40 dark:text-blue-300',
+      };
+    case 'logical-plane':
+      return {
+        label: 'LOGICAL',
+        className:
+          'border border-dashed border-emerald-400/80 bg-emerald-50 text-emerald-700 dark:border-emerald-500/60 dark:bg-emerald-950/40 dark:text-emerald-300',
+      };
+    case 'compliance-plane':
+      return {
+        label: 'SPEC',
+        className:
+          'border border-dashed border-violet-400/80 bg-violet-50 text-violet-700 dark:border-violet-500/60 dark:bg-violet-950/40 dark:text-violet-300',
+      };
+    default: {
+      const cleaned = entity.category
+        .replace(/[-_]?root$/i, '')
+        .replace(/[-_]+/g, ' ')
+        .trim();
+      return {
+        label: (cleaned || entity.category).toUpperCase(),
+        className: 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400',
+      };
+    }
+  }
+}
 
 function hexToRgba(hex: string, alpha: number): string {
   const clean = hex.replace('#', '');
@@ -260,6 +342,11 @@ export function InspectorDrawer({
   onHoverSpecLens,
   onHoverMatrixEntity,
   onFollowPeerEntity,
+  stackProfile = null,
+  stackDisplayMode,
+  onOpenStackModal,
+  onSetStackDisplayMode,
+  onResetToShowAll,
 }: InspectorDrawerProps) {
   const [contextMode, setContextMode] = useState<'step' | 'entity'>('step');
   const [activeSpecTab, setActiveSpecTab] = useState<string>('');
@@ -279,6 +366,22 @@ export function InspectorDrawer({
   const effectiveTab: InspectorTab = inspectorTabProp ?? localTab;
   const effectiveSpecLensId: string | null =
     activeSpecLensIdProp !== undefined ? activeSpecLensIdProp : localSpecLensId;
+
+  const effectiveStackDisplayMode: StackDisplayMode =
+    stackDisplayMode ?? stackProfile?.displayMode ?? 'all';
+  const isStackFilteringActive = Boolean(
+    stackProfile && effectiveStackDisplayMode !== 'all' && !activeFlow,
+  );
+  const isStackDimMode = isStackFilteringActive && effectiveStackDisplayMode === 'dim-bypassed';
+  const isStackHideMode = isStackFilteringActive && effectiveStackDisplayMode === 'hide-bypassed';
+
+  const handleShowAll = useCallback(() => {
+    if (onResetToShowAll) {
+      onResetToShowAll();
+    } else {
+      onSetStackDisplayMode?.('all');
+    }
+  }, [onResetToShowAll, onSetStackDisplayMode]);
 
   const specCatalog = useMemo(
     () => specCatalogProp ?? buildSpecCatalog(entities, buses),
@@ -456,10 +559,137 @@ export function InspectorDrawer({
   }, [currentStep, contextMode, selectedEntity, selectedBus]);
 
   // Exact visible entity set mirroring elkIsoLayout (L1 / L2 / L3)
-  const visibleEntityIds = useMemo(
-    () => getVisibleEntityIdsForView(entities, zoomEntityId, layoutMode),
-    [entities, zoomEntityId, layoutMode],
-  );
+  const visibleEntityIds = useMemo(() => {
+    const base = getVisibleEntityIdsForView(entities, zoomEntityId, layoutMode);
+    if (!isStackHideMode || !stackProfile) return base;
+    const filtered = new Set<string>();
+    for (const id of base) {
+      if (stackProfile.activeEntityIds.has(id)) filtered.add(id);
+    }
+    return filtered;
+  }, [entities, zoomEntityId, layoutMode, isStackHideMode, stackProfile]);
+
+  // Stack-synced Overview data (Subsystem Directory + badge-highlighted Recommended Flows)
+  const stackOverviewData = useMemo(() => {
+    if (!isStackFilteringActive || !stackProfile) return null;
+
+    const overview = deriveOverview(entities, buses, flows, 5);
+    const orderedDomains = [...overview.domains]
+      .sort(
+        (a, b) =>
+          (a.entity.elevationTier ?? 0) - (b.entity.elevationTier ?? 0) ||
+          (a.entity.layoutTier ?? 99) - (b.entity.layoutTier ?? 99) ||
+          a.entity.name.localeCompare(b.entity.name),
+      )
+      .map((domain) => {
+        const subtreeIds = hierarchy.getSubtreeIds(domain.entity.id);
+        let activeDescendantCount = 0;
+        for (const id of subtreeIds) {
+          if (id === domain.entity.id) continue;
+          if (stackProfile.activeEntityIds.has(id)) activeDescendantCount += 1;
+        }
+        const isBypassed = stackProfile.bypassedEntityIds.has(domain.entity.id);
+        const bypassReason = isBypassed
+          ? (stackProfile.bypassReasonByEntityId[domain.entity.id] ??
+            'Bypassed in the current stack configuration')
+          : null;
+        return {
+          ...domain,
+          activeDescendantCount,
+          isBypassed,
+          bypassReason,
+        };
+      });
+
+    const visibleDomains = isStackHideMode
+      ? orderedDomains.filter((d) => !d.isBypassed)
+      : orderedDomains;
+
+    const physicalDomains = visibleDomains.filter((d) => (d.entity.elevationTier ?? 0) === 0);
+    const elevatedDomains = visibleDomains.filter((d) => (d.entity.elevationTier ?? 0) >= 1);
+
+    const flowById = new Map(flows.map((f) => [f.id, f]));
+    const recommendedIdSet = new Set(stackProfile.recommendedFlowIds);
+    const recommendedFlows: Array<{
+      flow: Flow;
+      stepCount: number;
+      domainIds: string[];
+      isRecommended: boolean;
+    }> = [];
+    const seenFlowIds = new Set<string>();
+
+    const collectFlowDomainIds = (flow: Flow): string[] => {
+      const roots = new Set<string>();
+      for (const s of flow.steps) {
+        for (const eid of [s.focusEntityId, ...s.activeEntityIds]) {
+          let cur = entityById.get(eid);
+          const visited = new Set<string>();
+          while (cur && !visited.has(cur.id)) {
+            visited.add(cur.id);
+            if (cur.parentId === null) {
+              roots.add(cur.id);
+              break;
+            }
+            cur = entityById.get(cur.parentId);
+          }
+        }
+      }
+      return Array.from(roots);
+    };
+
+    for (const fid of stackProfile.recommendedFlowIds) {
+      const f = flowById.get(fid);
+      if (!f || f.steps.length === 0 || seenFlowIds.has(f.id)) continue;
+      seenFlowIds.add(f.id);
+      recommendedFlows.push({
+        flow: f,
+        stepCount: f.steps.length,
+        domainIds: collectFlowDomainIds(f),
+        isRecommended: true,
+      });
+    }
+
+    // Top up with general quick-start flows if fewer than 5 recommended flows
+    for (const st of overview.starters) {
+      if (recommendedFlows.length >= 6) break;
+      if (seenFlowIds.has(st.flow.id)) continue;
+      seenFlowIds.add(st.flow.id);
+      recommendedFlows.push({
+        flow: st.flow,
+        stepCount: st.stepCount,
+        domainIds: st.domainIds,
+        isRecommended: recommendedIdSet.has(st.flow.id),
+      });
+    }
+
+    return {
+      visibleDomains,
+      physicalDomains,
+      elevatedDomains,
+      hasElevationGroups: physicalDomains.length > 0 && elevatedDomains.length > 0,
+      recommendedFlows,
+      totalFlows: overview.totals.flows,
+    };
+  }, [isStackFilteringActive, isStackHideMode, stackProfile, entities, buses, flows, hierarchy, entityById]);
+
+  const selectedEntityBypassReason = useMemo(() => {
+    if (!isStackFilteringActive || !stackProfile || !selectedEntity) return null;
+    if (!stackProfile.bypassedEntityIds.has(selectedEntity.id)) return null;
+    return (
+      stackProfile.bypassReasonByEntityId[selectedEntity.id] ??
+      'This component is bypassed in the currently selected storage stack.'
+    );
+  }, [isStackFilteringActive, stackProfile, selectedEntity]);
+
+  const selectedBusBypassReason = useMemo(() => {
+    if (!isStackFilteringActive || !stackProfile || !selectedBus) return null;
+    if (!stackProfile.bypassedBusIds.has(selectedBus.id)) return null;
+    return (
+      stackProfile.bypassReasonByEntityId[selectedBus.fromEntityId] ??
+      stackProfile.bypassReasonByEntityId[selectedBus.toEntityId] ??
+      'This interconnect is not traversed by the currently selected storage stack.'
+    );
+  }, [isStackFilteringActive, stackProfile, selectedBus]);
 
   // Directional I/O ports for selectedEntity matching 3D canvas port numbers 1-to-1
   const directionalPorts = useMemo(() => {
@@ -986,20 +1216,444 @@ export function InspectorDrawer({
         {/* ==================== TAB 1: I/O & INSPECT ==================== */}
         {effectiveTab === 'io' && (
           <>
-            {/* Empty State → Overview / Subsystem Directory */}
-            {effectiveMode === 'empty' && (
-              <OverviewPanel
-                entities={entities}
-                buses={buses}
-                flows={flows}
-                title={appTitle}
-                description={appDescription}
-                onSelectEntity={handleInspectEntity}
-                onDrillIn={onDrillDown}
-                onSelectBus={(busId) => handleInspectBus(busId, true)}
-                onStartFlow={onStartFlow}
-              />
-            )}
+            {/* Empty State → Overview / Active Stack Profile + Synced Subsystem Directory */}
+            {effectiveMode === 'empty' &&
+              (isStackFilteringActive && stackProfile && stackOverviewData ? (
+                <div className="space-y-4">
+                  {/* Active Stack Profile Educational Summary Card */}
+                  <section
+                    data-inspector-card="active-stack-profile"
+                    className="space-y-3 rounded-xl border border-sky-500/30 bg-gradient-to-b from-sky-50/85 to-slate-50/85 p-3 dark:border-sky-400/30 dark:from-sky-950/35 dark:to-slate-900/80"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 font-mono text-[9.5px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300">
+                          <SlidersHorizontal className="h-3 w-3 shrink-0" />
+                          <span>Active Stack Profile</span>
+                        </div>
+                        <h2 className="mt-0.5 truncate font-display text-sm font-bold text-slate-900 dark:text-slate-100">
+                          {stackProfile.matchedPreset?.name ?? 'Custom Storage Stack'}
+                        </h2>
+                        {stackProfile.matchedPreset?.tagline && (
+                          <p className="mt-0.5 text-[11px] leading-snug text-slate-600 dark:text-slate-300">
+                            {stackProfile.matchedPreset.tagline}
+                          </p>
+                        )}
+                      </div>
+                      <span className="shrink-0 rounded-full border border-sky-500/35 bg-sky-500/12 px-2 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-sky-800 dark:border-sky-400/40 dark:text-sky-200">
+                        {stackProfile.matchedPreset?.badge ?? 'Custom'}
+                      </span>
+                    </div>
+
+                    {/* Active vs Bypassed Counters */}
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <div className="rounded-lg border border-slate-200/90 bg-white px-2 py-1 text-center dark:border-slate-800 dark:bg-slate-950/60">
+                        <div className="font-mono text-xs font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                          {stackProfile.activeEntityCount}
+                        </div>
+                        <div className="text-[9px] font-medium text-slate-500 dark:text-slate-400">
+                          active blocks
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-slate-200/90 bg-white px-2 py-1 text-center dark:border-slate-800 dark:bg-slate-950/60">
+                        <div className="font-mono text-xs font-bold tabular-nums text-amber-700 dark:text-amber-400">
+                          {stackProfile.bypassedEntityCount}
+                        </div>
+                        <div className="text-[9px] font-medium text-slate-500 dark:text-slate-400">
+                          bypassed
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-slate-200/90 bg-white px-2 py-1 text-center dark:border-slate-800 dark:bg-slate-950/60">
+                        <div className="font-mono text-xs font-bold tabular-nums text-sky-700 dark:text-sky-400">
+                          {stackProfile.activeBusCount}
+                        </div>
+                        <div className="text-[9px] font-medium text-slate-500 dark:text-slate-400">
+                          active links
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 5 Mini Trade-off Bars (Latency, IOPS, CPU Eff., Isolation, WAF) */}
+                    <div
+                      data-inspector-ui="stack-tradeoff-bars"
+                      className="space-y-1.5 rounded-lg border border-slate-200/80 bg-white/90 p-2 dark:border-slate-800 dark:bg-slate-950/55"
+                    >
+                      {STACK_SCORECARD_BARS.map((metric) => {
+                        const raw = stackProfile.scorecard[metric.key];
+                        const clamped = Math.max(0, Math.min(5, raw));
+                        const pct = (clamped / 5) * 100;
+                        return (
+                          <div
+                            key={metric.key}
+                            className="grid grid-cols-[62px_1fr_26px] items-center gap-2 text-[10px]"
+                          >
+                            <span className="truncate font-mono font-semibold text-slate-600 dark:text-slate-300">
+                              {metric.label}
+                            </span>
+                            <div className="h-1.5 overflow-hidden rounded-full bg-slate-200/90 dark:bg-slate-800">
+                              <div
+                                className="h-full rounded-full transition-all duration-300"
+                                style={{
+                                  width: `${pct.toFixed(1)}%`,
+                                  backgroundColor: metric.color,
+                                }}
+                              />
+                            </div>
+                            <span className="text-right font-mono text-[9.5px] font-bold tabular-nums text-slate-700 dark:text-slate-200">
+                              {clamped.toFixed(1)}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Active Layer Choices as Scannable Pills */}
+                    {stackProfile.selectedOptions.length > 0 && (
+                      <div className="space-y-1">
+                        <div className="font-mono text-[9px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          Selected Stack Layers ({stackProfile.selectedOptions.length})
+                        </div>
+                        <div
+                          data-inspector-ui="stack-choice-pills"
+                          className="flex flex-wrap gap-1"
+                        >
+                          {stackProfile.selectedOptions.map(({ layer, option }) => {
+                            const dotColor = STACK_LAYER_GROUP_DOT[layer.layerGroup] ?? '#0284C7';
+                            return (
+                              <button
+                                key={layer.id}
+                                type="button"
+                                onClick={() => onOpenStackModal?.()}
+                                title={`${layer.title}: ${option.label} — ${option.tagline}`}
+                                className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-md border border-slate-200/90 bg-white px-1.5 py-0.5 text-[10px] transition hover:border-sky-400 hover:bg-sky-50/70 dark:border-slate-700/90 dark:bg-slate-900 dark:hover:border-sky-500/70 dark:hover:bg-sky-950/35"
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                  style={{ backgroundColor: dotColor }}
+                                />
+                                <span className="shrink-0 font-mono text-[9px] font-semibold text-slate-500 dark:text-slate-400">
+                                  {layer.shortTitle}:
+                                </span>
+                                <span className="truncate font-semibold text-slate-800 dark:text-slate-100">
+                                  {option.shortLabel}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Controls: Dim/Hide + Customize Stack + Show All (single-line crisp buttons) */}
+                    <div className="space-y-1.5 border-t border-slate-200/80 pt-2 dark:border-slate-800">
+                      {onSetStackDisplayMode && (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[9.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            Bypassed Blocks
+                          </span>
+                          <div
+                            role="group"
+                            aria-label="Bypassed display mode"
+                            className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 font-mono text-[10px] font-semibold dark:border-slate-700 dark:bg-slate-950"
+                          >
+                            <button
+                              type="button"
+                              aria-pressed={effectiveStackDisplayMode === 'dim-bypassed'}
+                              onClick={() => onSetStackDisplayMode('dim-bypassed')}
+                              className={`inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 transition ${
+                                effectiveStackDisplayMode === 'dim-bypassed'
+                                  ? 'bg-[#0284C7] text-white shadow-2xs'
+                                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                              }`}
+                            >
+                              <Eye className="h-2.5 w-2.5" />
+                              <span>Dim</span>
+                            </button>
+                            <button
+                              type="button"
+                              aria-pressed={effectiveStackDisplayMode === 'hide-bypassed'}
+                              onClick={() => onSetStackDisplayMode('hide-bypassed')}
+                              className={`inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 transition ${
+                                effectiveStackDisplayMode === 'hide-bypassed'
+                                  ? 'bg-[#0284C7] text-white shadow-2xs'
+                                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                              }`}
+                            >
+                              <EyeOff className="h-2.5 w-2.5" />
+                              <span>Hide</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex items-center gap-1.5">
+                        {onOpenStackModal && (
+                          <button
+                            type="button"
+                            data-inspector-ui="customize-stack-btn"
+                            onClick={onOpenStackModal}
+                            className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0284C7] px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-xs transition hover:bg-sky-700"
+                          >
+                            <SlidersHorizontal className="h-3 w-3 shrink-0" />
+                            <span>Customize Stack</span>
+                          </button>
+                        )}
+
+                        {(onResetToShowAll || onSetStackDisplayMode) && (
+                          <button
+                            type="button"
+                            data-inspector-ui="inspector-show-all-btn"
+                            onClick={handleShowAll}
+                            className="inline-flex shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:border-sky-400 hover:bg-sky-50 hover:text-sky-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-sky-500 dark:hover:bg-slate-800"
+                          >
+                            Show All
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </section>
+
+                  {/* Badge-Highlighted Recommended Flows for this Stack */}
+                  {onStartFlow && stackOverviewData.recommendedFlows.length > 0 && (
+                    <section
+                      data-inspector-card="stack-recommended-flows"
+                      className="space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 px-0.5">
+                        <h3 className="flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          <Play className="h-3 w-3 shrink-0" />
+                          <span>Recommended Flows</span>
+                        </h3>
+                        <span className="font-mono text-[9.5px] tabular-nums text-slate-400 dark:text-slate-500">
+                          {stackOverviewData.recommendedFlows.filter((f) => f.isRecommended).length} matched · {stackOverviewData.totalFlows} total
+                        </span>
+                      </div>
+
+                      <div className="space-y-1">
+                        {stackOverviewData.recommendedFlows.map((item) => {
+                          const touchedDots = item.domainIds
+                            .map((id) => entityById.get(id))
+                            .filter((e): e is Entity => Boolean(e))
+                            .slice(0, 4);
+                          return (
+                            <button
+                              key={item.flow.id}
+                              type="button"
+                              data-recommended-flow={item.isRecommended ? 'true' : undefined}
+                              onClick={() => onStartFlow(item.flow.id)}
+                              title={item.flow.summary || item.flow.title}
+                              className={`group flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                                item.isRecommended
+                                  ? 'border-sky-300/80 bg-sky-50/45 hover:border-sky-500 hover:bg-sky-50 dark:border-sky-500/40 dark:bg-sky-950/25 dark:hover:border-sky-400 dark:hover:bg-sky-950/45'
+                                  : 'border-slate-200/90 bg-white hover:border-blue-400/80 hover:bg-blue-50/45 dark:border-slate-800 dark:bg-slate-900/75 dark:hover:border-blue-500/70 dark:hover:bg-blue-950/30'
+                              }`}
+                            >
+                              <span
+                                className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-colors ${
+                                  item.isRecommended
+                                    ? 'bg-sky-600 text-white group-hover:bg-sky-700'
+                                    : 'bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white dark:bg-blue-950/60 dark:text-blue-400 dark:group-hover:bg-blue-500 dark:group-hover:text-white'
+                                }`}
+                              >
+                                <Play className="h-3 w-3 translate-x-[0.5px] fill-current" />
+                              </span>
+
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="truncate font-display text-xs font-semibold text-slate-900 transition-colors group-hover:text-blue-700 dark:text-slate-100 dark:group-hover:text-blue-300">
+                                    {item.flow.title}
+                                  </span>
+                                </div>
+                                <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                                  {item.isRecommended && (
+                                    <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1 py-0.2 font-mono text-[8.5px] font-bold uppercase tracking-wider text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
+                                      <Sparkles className="h-2.5 w-2.5" />
+                                      <span>Recommended</span>
+                                    </span>
+                                  )}
+                                  {touchedDots.length > 0 && (
+                                    <span className="flex items-center gap-0.5" aria-hidden>
+                                      {touchedDots.map((ent) => (
+                                        <span
+                                          key={ent.id}
+                                          className="h-1.5 w-1.5 rounded-full"
+                                          style={{ backgroundColor: ent.zoneColor }}
+                                        />
+                                      ))}
+                                    </span>
+                                  )}
+                                  {item.flow.domain && (
+                                    <span className="truncate font-mono text-[9.5px] text-slate-500 dark:text-slate-400">
+                                      {item.flow.domain}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <span className="shrink-0 rounded-full border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                                {item.stepCount} {item.stepCount === 1 ? 'step' : 'steps'}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  )}
+
+                  {/* Synced Subsystem Directory (mutes bypassed domains in Dim; hides bypassed root domains in Hide) */}
+                  {stackOverviewData.visibleDomains.length > 0 && (
+                    <section
+                      data-inspector-card="stack-subsystem-directory"
+                      className="space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2 px-0.5">
+                        <h3 className="flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          <Layers className="h-3 w-3 shrink-0" />
+                          <span>Subsystem Directory</span>
+                        </h3>
+                        <span className="font-mono text-[9.5px] text-slate-400 dark:text-slate-500">
+                          {isStackHideMode ? 'Active only' : 'Synced with stack'}
+                        </span>
+                      </div>
+
+                      {(() => {
+                        const renderDomainRow = (
+                          d: (typeof stackOverviewData.visibleDomains)[number],
+                        ) => {
+                          const badge = getDirectoryLayerBadgeMeta(d.entity);
+                          const label = d.entity.shortLabel || d.entity.name;
+                          const isFloatingLayer = (d.entity.elevationTier ?? 0) >= 1;
+                          const countDisplay = isStackHideMode
+                            ? `${d.activeDescendantCount}`
+                            : d.isBypassed
+                              ? `0/${d.descendantCount}`
+                              : d.activeDescendantCount < d.descendantCount
+                                ? `${d.activeDescendantCount}/${d.descendantCount}`
+                                : `${d.descendantCount}`;
+                          return (
+                            <div
+                              key={d.entity.id}
+                              data-directory-domain={d.entity.id}
+                              data-directory-bypassed={d.isBypassed ? 'true' : undefined}
+                              className={`group flex items-center gap-1 rounded-lg border transition-colors ${
+                                d.isBypassed
+                                  ? 'border-dashed border-slate-300/80 bg-slate-50/50 opacity-55 hover:border-amber-400/80 hover:opacity-90 dark:border-slate-700/80 dark:bg-slate-900/40'
+                                  : isFloatingLayer
+                                    ? 'border-dashed border-slate-300/90 bg-slate-50/60 hover:border-blue-400/80 hover:bg-blue-50/35 dark:border-slate-700/90 dark:bg-slate-900/50 dark:hover:border-blue-500/70 dark:hover:bg-blue-950/25'
+                                    : 'border-slate-200/90 bg-white hover:border-blue-400/80 hover:bg-blue-50/35 dark:border-slate-800 dark:bg-slate-900/75 dark:hover:border-blue-500/70 dark:hover:bg-blue-950/25'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => handleInspectEntity(d.entity.id)}
+                                title={
+                                  d.bypassReason
+                                    ? `${d.entity.name} — Bypassed: ${d.bypassReason}`
+                                    : `${d.entity.name} — click to select & inspect`
+                                }
+                                className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-l-lg px-2.5 py-2 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
+                              >
+                                <span
+                                  aria-hidden
+                                  className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-black/10 dark:ring-white/15"
+                                  style={{
+                                    backgroundColor: d.isBypassed ? '#94A3B8' : d.entity.zoneColor,
+                                  }}
+                                />
+                                <span
+                                  className={`min-w-0 flex-1 truncate font-display text-xs font-semibold transition-colors ${
+                                    d.isBypassed
+                                      ? 'text-slate-500 dark:text-slate-400'
+                                      : 'text-slate-900 group-hover:text-blue-700 dark:text-slate-100 dark:group-hover:text-blue-300'
+                                  }`}
+                                >
+                                  {label}
+                                </span>
+                                {d.isBypassed ? (
+                                  <span className="shrink-0 rounded border border-amber-500/40 bg-amber-500/12 px-1.5 py-0.5 font-mono text-[8.5px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                                    BYPASSED
+                                  </span>
+                                ) : (
+                                  <span
+                                    className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[8.5px] font-semibold uppercase tracking-wider ${badge.className}`}
+                                  >
+                                    {badge.label}
+                                  </span>
+                                )}
+                                <span
+                                  className="shrink-0 font-mono text-[10px] font-medium tabular-nums text-slate-400 dark:text-slate-500"
+                                  title={`${d.activeDescendantCount} active of ${d.descendantCount} sub-components`}
+                                >
+                                  {countDisplay}
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => onDrillDown(d.entity.id)}
+                                aria-label={`Drill into ${d.entity.name}`}
+                                title={`Drill into ${label}`}
+                                className="mr-1 flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent text-slate-400 transition-all hover:border-blue-600 hover:bg-blue-600 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 group-hover:border-slate-200/90 group-hover:text-blue-600 dark:text-slate-500 dark:group-hover:border-slate-700 dark:group-hover:text-blue-400 dark:hover:border-blue-500 dark:hover:bg-blue-500 dark:hover:text-white"
+                              >
+                                <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                              </button>
+                            </div>
+                          );
+                        };
+
+                        if (!stackOverviewData.hasElevationGroups) {
+                          return (
+                            <div className="space-y-1">
+                              {stackOverviewData.visibleDomains.map(renderDomainRow)}
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div className="space-y-2.5">
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between px-0.5">
+                                <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                                  PHYSICAL HARDWARE (Z=0)
+                                </span>
+                                <span className="font-mono text-[9px] tabular-nums text-slate-400 dark:text-slate-500">
+                                  {stackOverviewData.physicalDomains.length}
+                                </span>
+                              </div>
+                              {stackOverviewData.physicalDomains.map(renderDomainRow)}
+                            </div>
+
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between px-0.5">
+                                <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-400">
+                                  PROTOCOL, LOGICAL &amp; SPEC LAYERS (Z+1 / Z+2)
+                                </span>
+                                <span className="font-mono text-[9px] tabular-nums text-slate-400 dark:text-slate-500">
+                                  {stackOverviewData.elevatedDomains.length}
+                                </span>
+                              </div>
+                              {stackOverviewData.elevatedDomains.map(renderDomainRow)}
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </section>
+                  )}
+                </div>
+              ) : (
+                <OverviewPanel
+                  entities={entities}
+                  buses={buses}
+                  flows={flows}
+                  title={appTitle}
+                  description={appDescription}
+                  onSelectEntity={handleInspectEntity}
+                  onDrillIn={onDrillDown}
+                  onSelectBus={(busId) => handleInspectBus(busId, true)}
+                  onStartFlow={onStartFlow}
+                />
+              ))}
 
             {/* Step Narrative Mode */}
             {effectiveMode === 'step' && activeFlow && currentStep && (
@@ -1177,6 +1831,53 @@ export function InspectorDrawer({
             {/* Entity Detail Mode */}
             {effectiveMode === 'entity' && selectedEntity && (
               <>
+                {/* Bypassed in Current Stack Educational Callout Banner */}
+                {selectedEntityBypassReason && stackProfile && (
+                  <section
+                    data-inspector-card="stack-bypass-banner"
+                    role="status"
+                    className="space-y-2 rounded-xl border border-amber-500/45 bg-amber-50/90 p-3 dark:border-amber-400/40 dark:bg-amber-950/35"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                        <span>Bypassed in Current Stack</span>
+                      </div>
+                      <span className="rounded-full border border-amber-500/40 bg-amber-500/12 px-2 py-0.5 font-mono text-[9px] font-bold text-amber-900 dark:text-amber-200">
+                        {stackProfile.matchedPreset?.shortName ?? 'Custom Stack'}
+                      </span>
+                    </div>
+                    <p className="text-[11.5px] leading-relaxed text-amber-950 dark:text-amber-100">
+                      <SpecRichText
+                        text={selectedEntityBypassReason}
+                        contextEntityId={selectedEntity.id}
+                        hoverOnly
+                      />
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      {onOpenStackModal && (
+                        <button
+                          type="button"
+                          onClick={onOpenStackModal}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-amber-500/50 bg-white px-2 py-1 text-[10.5px] font-semibold text-amber-900 transition hover:bg-amber-100 dark:border-amber-400/40 dark:bg-slate-900 dark:text-amber-200 dark:hover:bg-amber-900/40"
+                        >
+                          <SlidersHorizontal className="h-3 w-3" />
+                          <span>Edit Stack</span>
+                        </button>
+                      )}
+                      {(onResetToShowAll || onSetStackDisplayMode) && (
+                        <button
+                          type="button"
+                          onClick={handleShowAll}
+                          className="inline-flex cursor-pointer items-center rounded-lg bg-amber-600 px-2.5 py-1 text-[10.5px] font-semibold text-white transition hover:bg-amber-700"
+                        >
+                          Show All
+                        </button>
+                      )}
+                    </div>
+                  </section>
+                )}
+
                 {/* 1. "WHERE IT LIVES" CARD — Ancestor Chain + Level Badges + Plane/Kind + Physical Anchors + Mini-Tree */}
                 {selectedEntityLocation && (
                   <section
@@ -1992,11 +2693,18 @@ export function InspectorDrawer({
                         const childTotalDescendants =
                           hierarchy.descendantCountById.get(child.id) ?? 0;
                         const childSpecs = child.specs?.slice(0, 2) ?? [];
+                        const isChildBypassed = Boolean(
+                          isStackFilteringActive && stackProfile?.bypassedEntityIds.has(child.id),
+                        );
 
                         return (
                           <div
                             key={child.id}
-                            className="rounded-xl border border-slate-200 bg-white p-2.5 shadow-sm transition-colors hover:border-blue-400/80 dark:border-slate-800 dark:bg-slate-900/85 dark:hover:border-blue-500/70"
+                            className={`rounded-xl border p-2.5 shadow-sm transition-colors ${
+                              isChildBypassed && isStackDimMode
+                                ? 'border-dashed border-slate-300/80 bg-slate-50/60 opacity-65 hover:border-amber-400/80 hover:opacity-95 dark:border-slate-700 dark:bg-slate-900/50'
+                                : 'border-slate-200 bg-white hover:border-blue-400/80 dark:border-slate-800 dark:bg-slate-900/85 dark:hover:border-blue-500/70'
+                            }`}
                           >
                             <div className="flex items-start justify-between gap-2">
                               <button
@@ -2013,6 +2721,11 @@ export function InspectorDrawer({
                                     <span className="font-display text-xs font-semibold text-slate-900 group-hover:text-blue-700 dark:text-slate-100 dark:group-hover:text-blue-300">
                                       {child.name}
                                     </span>
+                                    {isChildBypassed && (
+                                      <span className="rounded border border-amber-500/40 bg-amber-500/12 px-1 py-0.2 font-mono text-[8.5px] font-bold uppercase text-amber-700 dark:text-amber-300">
+                                        Bypassed
+                                      </span>
+                                    )}
                                   </div>
                                   <div className="mt-0.5 flex flex-wrap items-center gap-1">
                                     <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
@@ -2098,6 +2811,48 @@ export function InspectorDrawer({
             {/* Rich Interconnect / Bus Architecture Sheet */}
             {effectiveMode === 'bus' && selectedBus && (
               <>
+                {selectedBusBypassReason && stackProfile && (
+                  <section
+                    data-inspector-card="stack-bypass-banner"
+                    role="status"
+                    className="space-y-2 rounded-xl border border-amber-500/45 bg-amber-50/90 p-3 dark:border-amber-400/40 dark:bg-amber-950/35"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                        <span>Bypassed in Current Stack</span>
+                      </div>
+                      <span className="rounded-full border border-amber-500/40 bg-amber-500/12 px-2 py-0.5 font-mono text-[9px] font-bold text-amber-900 dark:text-amber-200">
+                        {stackProfile.matchedPreset?.shortName ?? 'Custom Stack'}
+                      </span>
+                    </div>
+                    <p className="text-[11.5px] leading-relaxed text-amber-950 dark:text-amber-100">
+                      <SpecRichText text={selectedBusBypassReason} hoverOnly />
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      {onOpenStackModal && (
+                        <button
+                          type="button"
+                          onClick={onOpenStackModal}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-amber-500/50 bg-white px-2 py-1 text-[10.5px] font-semibold text-amber-900 transition hover:bg-amber-100 dark:border-amber-400/40 dark:bg-slate-900 dark:text-amber-200 dark:hover:bg-amber-900/40"
+                        >
+                          <SlidersHorizontal className="h-3 w-3" />
+                          <span>Edit Stack</span>
+                        </button>
+                      )}
+                      {(onResetToShowAll || onSetStackDisplayMode) && (
+                        <button
+                          type="button"
+                          onClick={handleShowAll}
+                          className="inline-flex cursor-pointer items-center rounded-lg bg-amber-600 px-2.5 py-1 text-[10.5px] font-semibold text-white transition hover:bg-amber-700"
+                        >
+                          Show All
+                        </button>
+                      )}
+                    </div>
+                  </section>
+                )}
+
                 <section className="space-y-3.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-900/70">
                   {/* Header */}
                   <div className="flex flex-wrap items-start justify-between gap-2">
