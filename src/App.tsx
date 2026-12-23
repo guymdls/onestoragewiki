@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, PanelRightOpen } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 import { FlowPathCanvas } from './components/flow';
 import { IsoCanvas } from './components/iso';
 import {
@@ -22,7 +22,7 @@ import {
   resolveActiveStackProfile,
   type ResolvedStackProfile,
 } from './lib/stackConfigurator';
-import { hasDeepLinkInHash, serializeState } from './lib/urlState';
+import { serializeState } from './lib/urlState';
 import { loadAtlasRegistry } from './registry/loader';
 import type { AtlasDataset, StackDisplayMode } from './schema/atlas';
 import {
@@ -30,16 +30,12 @@ import {
   getMutatedEntityIdsForStep,
   getVisibleStepIndices,
   useAtlasStore,
-  type CustomStackDisplayMode,
 } from './store/atlasStore';
 
-// Heavy secondary views: loaded on demand the first time the user opens them.
+// Heavy secondary view: loaded on demand the first time the user opens it.
 const MicroWorkspace = lazy(() =>
-  import('./components/micro/MicroWorkspace').then((m) => ({ default: m.MicroWorkspace })),
-);
-const WorkbenchShell = lazy(() =>
-  import('./components/workbench/WorkbenchShell').then((m) => ({
-    default: m.WorkbenchShell,
+  import('./components/micro/MicroWorkspace').then((m) => ({
+    default: m.MicroWorkspace,
   })),
 );
 
@@ -65,7 +61,6 @@ export function App() {
   const entities = useAtlasStore((s) => s.entities);
   const buses = useAtlasStore((s) => s.buses);
   const flows = useAtlasStore((s) => s.flows);
-  const workbenches = useAtlasStore((s) => s.workbenches);
   const validation = useAtlasStore((s) => s.validation);
 
   const zoomEntityId = useAtlasStore((s) => s.zoomEntityId);
@@ -94,7 +89,6 @@ export function App() {
 
   const activePlanes = useAtlasStore((s) => s.activePlanes);
   const viewMode = useAtlasStore((s) => s.viewMode);
-  const activeWorkbenchId = useAtlasStore((s) => s.activeWorkbenchId);
   const theme = useAtlasStore((s) => s.theme);
 
   const explodeFactor = useAtlasStore((s) => s.explodeFactor);
@@ -109,6 +103,7 @@ export function App() {
   const hoverSpecLensId = useAtlasStore((s) => s.hoverSpecLensId);
   const hoverMatrixEntityId = useAtlasStore((s) => s.hoverMatrixEntityId);
   const showSpecDots = useAtlasStore((s) => s.showSpecDots);
+  const showSpecBar = useAtlasStore((s) => s.showSpecBar);
   const inspectorTab = useAtlasStore((s) => s.inspectorTab);
   const zoomToFocusNonce = useAtlasStore((s) => s.zoomToFocusNonce);
 
@@ -118,17 +113,14 @@ export function App() {
   const inspectorOpen = useAtlasStore((s) => s.inspectorOpen);
 
   const stackConfigurator = useAtlasStore((s) => s.stackConfigurator);
-  const stackMode = useAtlasStore((s) => s.stackMode);
   const stackDisplayMode = useAtlasStore((s) => s.stackDisplayMode);
-  const lastCustomDisplayMode = useAtlasStore((s) => s.lastCustomDisplayMode);
   const stackSelection = useAtlasStore((s) => s.stackSelection);
   const stackAutoAdjustedNotices = useAtlasStore(
     (s) => s.stackAutoAdjustedNotices,
   );
+  const stackSetupGateOpen = useAtlasStore((s) => s.stackSetupGateOpen);
   const stackBuilderOpen = useAtlasStore((s) => s.stackBuilderOpen);
-  const stackBuilderCollapsed = useAtlasStore((s) => s.stackBuilderCollapsed);
   const stackBuilderLayerId = useAtlasStore((s) => s.stackBuilderLayerId);
-  const stackWelcomeOpen = useAtlasStore((s) => s.stackWelcomeOpen);
   const stackPreview = useAtlasStore((s) => s.stackPreview);
   const savedStacks = useAtlasStore((s) => s.savedStacks);
 
@@ -160,13 +152,14 @@ export function App() {
   const setPlaybackSpeed = useAtlasStore((s) => s.setPlaybackSpeed);
   const setFlowViewMode = useAtlasStore((s) => s.setFlowViewMode);
   const setFlowContextMode = useAtlasStore((s) => s.setFlowContextMode);
-  const setHideInactiveFlowWires = useAtlasStore((s) => s.setHideInactiveFlowWires);
+  const setHideInactiveFlowWires = useAtlasStore(
+    (s) => s.setHideInactiveFlowWires,
+  );
   const setFlowAutoFramePaused = useAtlasStore((s) => s.setFlowAutoFramePaused);
   const triggerRecenterFlow = useAtlasStore((s) => s.triggerRecenterFlow);
 
   const togglePlane = useAtlasStore((s) => s.togglePlane);
   const setViewMode = useAtlasStore((s) => s.setViewMode);
-  const openWorkbench = useAtlasStore((s) => s.openWorkbench);
   const toggleTheme = useAtlasStore((s) => s.toggleTheme);
 
   const setExplodeFactor = useAtlasStore((s) => s.setExplodeFactor);
@@ -183,6 +176,7 @@ export function App() {
   const setHoverSpecLensId = useAtlasStore((s) => s.setHoverSpecLensId);
   const setHoverMatrixEntityId = useAtlasStore((s) => s.setHoverMatrixEntityId);
   const setShowSpecDots = useAtlasStore((s) => s.setShowSpecDots);
+  const setShowSpecBar = useAtlasStore((s) => s.setShowSpecBar);
   const setInspectorTab = useAtlasStore((s) => s.setInspectorTab);
   const triggerZoomToSelection = useAtlasStore((s) => s.triggerZoomToSelection);
   const clearTraceAndLens = useAtlasStore((s) => s.clearTraceAndLens);
@@ -192,9 +186,12 @@ export function App() {
   const setComparePickerOpen = useAtlasStore((s) => s.setComparePickerOpen);
   const setInspectorOpen = useAtlasStore((s) => s.setInspectorOpen);
 
+  const openSetupGate = useAtlasStore((s) => s.openSetupGate);
+  const confirmSetupAndShowLayout = useAtlasStore(
+    (s) => s.confirmSetupAndShowLayout,
+  );
   const openBuilder = useAtlasStore((s) => s.openBuilder);
   const closeBuilder = useAtlasStore((s) => s.closeBuilder);
-  const setBuilderCollapsed = useAtlasStore((s) => s.setBuilderCollapsed);
   const setBuilderLayerId = useAtlasStore((s) => s.setBuilderLayerId);
   const selectOption = useAtlasStore((s) => s.selectOption);
   const clearLayer = useAtlasStore((s) => s.clearLayer);
@@ -208,7 +205,6 @@ export function App() {
   const loadSavedStack = useAtlasStore((s) => s.loadSavedStack);
   const renameSavedStack = useAtlasStore((s) => s.renameSavedStack);
   const deleteSavedStack = useAtlasStore((s) => s.deleteSavedStack);
-  const goFullAtlas = useAtlasStore((s) => s.goFullAtlas);
 
   const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
     typeof window !== 'undefined'
@@ -245,17 +241,9 @@ export function App() {
       flows,
       glossary: registryGlossary,
       ...(stackConfigurator ? { stackConfigurator } : {}),
-      ...(workbenches.length > 0 ? { workbenches } : {}),
     }),
-    [entities, buses, flows, registryGlossary, stackConfigurator, workbenches],
+    [entities, buses, flows, registryGlossary, stackConfigurator],
   );
-
-  const effectiveStackDisplayMode: StackDisplayMode =
-    stackMode === 'atlas'
-      ? 'all'
-      : stackDisplayMode === 'all'
-        ? lastCustomDisplayMode
-        : stackDisplayMode;
 
   const resolvedStack = useMemo<ResolvedStackProfile | null>(() => {
     if (!stackConfigurator) return null;
@@ -263,70 +251,72 @@ export function App() {
       glossaryDataset,
       stackConfigurator,
       stackSelection,
-      effectiveStackDisplayMode,
+      stackDisplayMode,
     );
-  }, [
-    glossaryDataset,
-    stackConfigurator,
-    stackSelection,
-    effectiveStackDisplayMode,
-  ]);
+  }, [glossaryDataset, stackConfigurator, stackSelection, stackDisplayMode]);
 
   const leftPanelWidth =
-    stackConfigurator && stackBuilderOpen && isDesktopViewport
-      ? stackBuilderCollapsed
-        ? 48
-        : 400
+    stackConfigurator &&
+    stackBuilderOpen &&
+    !stackSetupGateOpen &&
+    isDesktopViewport
+      ? 390
       : 0;
-
-  const firstStackLayerId = useMemo(() => {
-    if (!stackConfigurator || stackConfigurator.layers.length === 0) return undefined;
-    return [...stackConfigurator.layers].sort((a, b) => a.order - b.order)[0]?.id;
-  }, [stackConfigurator]);
 
   const handleToggleStackBuilder = useCallback(() => {
     const state = useAtlasStore.getState();
-    if (state.stackBuilderOpen && !state.stackBuilderCollapsed) {
+    if (state.stackBuilderOpen) {
       state.closeBuilder();
     } else {
       state.openBuilder();
     }
   }, []);
 
-  const handleWelcomeBuildCustom = useCallback(() => {
-    openBuilder(firstStackLayerId);
-  }, [openBuilder, firstStackLayerId]);
+  const handleToggleSpecBar = useCallback(() => {
+    const state = useAtlasStore.getState();
+    if (state.viewMode !== 'iso') {
+      state.setViewMode('iso');
+      state.setShowSpecBar(true);
+    } else {
+      state.toggleSpecBar();
+    }
+  }, []);
+
+  const handleToggleInspector = useCallback(() => {
+    const state = useAtlasStore.getState();
+    state.setInspectorOpen(!state.inspectorOpen);
+  }, []);
+
+  const handleLoadSavedStackFromWelcome = useCallback(
+    (id: string) => {
+      loadSavedStack(id);
+      confirmSetupAndShowLayout();
+    },
+    [loadSavedStack, confirmSetupAndShowLayout],
+  );
 
   const buildShareUrl = useCallback(
-    (stackCode: string, mode: CustomStackDisplayMode) => {
+    (stackCode: string, mode: StackDisplayMode) => {
       const state = useAtlasStore.getState();
       const params = new URLSearchParams(
         serializeState({
           ...state,
-          stackMode: 'custom',
+          stackSetupGateOpen: false,
           stackDisplayMode: mode,
         }),
       );
       params.set('stack', stackCode);
-      params.set('sm', mode === 'hide-bypassed' ? 'hide' : 'dim');
+      if (mode === 'dim-bypassed') {
+        params.set('sm', 'dim');
+      } else {
+        params.delete('sm');
+      }
       if (typeof window === 'undefined') return `#${params.toString()}`;
       const { origin, pathname, search } = window.location;
       return `${origin}${pathname}${search}#${params.toString()}`;
     },
     [],
   );
-
-  // First-visit behavior: show lightweight welcome card (Full Atlas vs Build My Own Stack)
-  // unless visitor arrived via a shared deep link or previously dismissed it.
-  useEffect(() => {
-    const state = useAtlasStore.getState();
-    if (!state.stackConfigurator) return;
-    if (state.hasSeenSetupPicker) return;
-    if (typeof window !== 'undefined' && hasDeepLinkInHash(window.location.hash)) {
-      return;
-    }
-    state.openWelcome();
-  }, []);
 
   const handleGlossaryNavigateToEntity = useCallback(
     (entityId: string) => {
@@ -347,7 +337,10 @@ export function App() {
 
   const currentStep = useMemo(() => {
     if (!activeFlow || activeFlow.steps.length === 0) return null;
-    const clamped = Math.max(0, Math.min(stepIndex, activeFlow.steps.length - 1));
+    const clamped = Math.max(
+      0,
+      Math.min(stepIndex, activeFlow.steps.length - 1),
+    );
     return activeFlow.steps[clamped] ?? null;
   }, [activeFlow, stepIndex]);
 
@@ -394,13 +387,21 @@ export function App() {
 
   const compareHighlight = useMemo(() => {
     if (!compareEnabled || !activeFlow || !compareFlow) return null;
-    return computeCompareHighlight(activeFlow, compareFlow, triggerPath, paramValues);
+    return computeCompareHighlight(
+      activeFlow,
+      compareFlow,
+      triggerPath,
+      paramValues,
+    );
   }, [compareEnabled, activeFlow, compareFlow, triggerPath, paramValues]);
 
   // Playback interval scaled by playbackSpeed
   useEffect(() => {
     if (!isPlaying || !activeFlow) return;
-    const intervalMs = Math.max(300, Math.round(BASE_PLAYBACK_INTERVAL_MS / playbackSpeed));
+    const intervalMs = Math.max(
+      300,
+      Math.round(BASE_PLAYBACK_INTERVAL_MS / playbackSpeed),
+    );
     const timer = window.setInterval(() => {
       useAtlasStore.getState().nextStep();
     }, intervalMs);
@@ -418,12 +419,14 @@ export function App() {
           target.tagName === 'SELECT' ||
           target.isContentEditable);
 
+      const state = useAtlasStore.getState();
+
+      // Keep the custom setup wizard calm and focused until the user confirms their setup
+      if (state.stackSetupGateOpen) {
+        return;
+      }
+
       if (e.key === 'Escape') {
-        const state = useAtlasStore.getState();
-        if (state.stackWelcomeOpen) {
-          state.dismissWelcome();
-          return;
-        }
         if (state.searchOpen) {
           state.setSearchOpen(false);
           return;
@@ -462,9 +465,7 @@ export function App() {
 
       if (isTyping) return;
 
-      const state = useAtlasStore.getState();
       if (
-        state.stackWelcomeOpen ||
         state.searchOpen ||
         state.flowPickerOpen ||
         state.comparePickerOpen
@@ -548,396 +549,381 @@ export function App() {
       onNavigateToEntity={handleGlossaryNavigateToEntity}
     >
       <div className="flex h-screen w-screen flex-col overflow-hidden bg-canvas text-ink">
-      {/* Top Toolbar */}
-      <TopBar
-        title={APP_NAME}
-        homeHref={HOME_HREF}
-        homeLabel={HOME_LABEL}
-        entities={entities}
-        flows={flows}
-        zoomEntityId={zoomEntityId}
-        onZoomChange={setZoomEntityId}
-        activePlanes={activePlanes}
-        onTogglePlane={togglePlane}
-        activeFlowId={activeFlowId}
-        compareFlowId={compareFlowId}
-        compareEnabled={compareEnabled}
-        onOpenFlowPicker={() => setFlowPickerOpen(true)}
-        onToggleCompare={toggleCompare}
-        onOpenComparePicker={() => setComparePickerOpen(true)}
-        onSelectCompareFlow={setCompareFlowId}
-        viewMode={viewMode}
-        onViewModeChange={setViewMode}
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        onOpenSearch={() => setSearchOpen(true)}
-        canGoBack={canGoBack}
-        canGoForward={canGoForward}
-        onGoBack={goBack}
-        onGoForward={goForward}
-        hasStackConfigurator={Boolean(stackConfigurator)}
-        stackMode={stackMode}
-        stackDecidedCount={resolvedStack?.decidedCount ?? 0}
-        stackTotalLayers={
-          resolvedStack?.totalLayers ?? stackConfigurator?.layers.length ?? 0
-        }
-        stackBuilderOpen={stackBuilderOpen && !stackBuilderCollapsed}
-        onOpenStackBuilder={handleToggleStackBuilder}
-      />
-
-      {/* Spec Lens Bar & I/O Trace Legend (below TopBar in 3D Map view; hidden in Flow Path View for clean swimlane canvas) */}
-      {viewMode === 'iso' && !(activeFlow && flowViewMode === 'path') && (
-        <SpecLensBar
-          specCatalog={specCatalog}
+        {/* Top Toolbar */}
+        <TopBar
+          title={APP_NAME}
+          homeHref={HOME_HREF}
+          homeLabel={HOME_LABEL}
+          entities={entities}
+          flows={flows}
+          zoomEntityId={zoomEntityId}
+          onZoomChange={setZoomEntityId}
+          activeFlowId={activeFlowId}
+          compareFlowId={compareFlowId}
+          compareEnabled={compareEnabled}
+          onOpenFlowPicker={() => setFlowPickerOpen(true)}
+          onToggleCompare={toggleCompare}
+          onOpenComparePicker={() => setComparePickerOpen(true)}
+          onSelectCompareFlow={setCompareFlowId}
+          viewMode={viewMode}
+          onViewModeChange={setViewMode}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onOpenSearch={() => setSearchOpen(true)}
+          canGoBack={canGoBack}
+          canGoForward={canGoForward}
+          onGoBack={goBack}
+          onGoForward={goForward}
+          hasStackConfigurator={Boolean(stackConfigurator)}
+          stackDecidedCount={resolvedStack?.decidedCount ?? 0}
+          stackTotalLayers={
+            resolvedStack?.totalLayers ?? stackConfigurator?.layers.length ?? 0
+          }
+          stackBuilderOpen={stackBuilderOpen}
+          hasStackConflicts={stackAutoAdjustedNotices.length > 0}
+          onOpenStackBuilder={handleToggleStackBuilder}
+          showSpecBar={showSpecBar}
           activeSpecLensId={activeSpecLensId}
-          hoverSpecLensId={hoverSpecLensId}
-          hasActiveTraceOrSelection={Boolean(
-            activeSpecLensId || selectedEntityId || selectedBusId,
-          )}
-          onSelectSpecLens={setActiveSpecLensId}
-          onHoverSpecLens={setHoverSpecLensId}
-          onReset={clearTraceAndLens}
+          onToggleSpecBar={handleToggleSpecBar}
+          inspectorOpen={inspectorOpen}
+          onToggleInspector={handleToggleInspector}
         />
-      )}
 
-      {/* Validation Warning Banner (if dynamic registry ever reports schema issues) */}
-      {!validation.ok && (
-        <div
-          role="alert"
-          className="flex items-center gap-2 border-b border-amber-500/40 bg-amber-50 px-4 py-1.5 text-xs text-amber-900 dark:bg-amber-950/60 dark:text-amber-200"
-        >
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-          <span className="truncate font-mono">
-            Registry validation reported {validation.errors.length} issue(s):{' '}
-            {validation.errors[0]}
-          </span>
-        </div>
-      )}
-
-      {/* Middle Workspace Split: Left 65% Canvas/Micro, Right 35% Inspector */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
-        <main className="relative min-h-0 flex-1 overflow-hidden">
-          {viewMode === 'iso' && activeFlow && flowViewMode === 'path' ? (
-            <FlowPathCanvas
-              entities={entities}
-              buses={buses}
-              flow={activeFlow}
-              activeStep={currentStep}
-              stepIndex={stepIndex}
-              triggerPath={triggerPath}
-              paramValues={paramValues}
-              selectedEntityId={selectedEntityId}
-              selectedLinkId={selectedBusId}
-              mutatedEntityIds={mutatedEntityIds}
-              theme={theme}
-              livePacketsActive={livePacketsActive}
-              showLegend={showLegend}
-              flowAutoFramePaused={flowAutoFramePaused}
-              recenterFlowNonce={recenterFlowNonce}
-              fitAllNonce={fitAllNonce}
-              zoomToFocusNonce={zoomToFocusNonce}
-              onSetShowLegend={setShowLegend}
-              onSelectEntity={selectEntity}
-              onSelectLink={selectBus}
-              onShowInMap={showEntityInMap}
-              onManualPanPause={handleManualPanPause}
-              onResetCadView={resetCadView}
-            />
-          ) : viewMode === 'iso' ? (
-            <IsoCanvas
-              entities={entities}
-              buses={buses}
-              flows={flows}
-              activePlanes={activePlanes}
-              zoomEntityId={zoomEntityId}
-              layoutMode={layoutMode}
-              selectedEntityId={selectedEntityId}
-              selectedLinkId={selectedBusId}
-              activeFlow={activeFlow}
-              activeStep={currentStep}
-              activeStepIndex={stepIndex}
-              visibleStepIndices={visibleStepIndices}
-              focusEntityId={currentStep?.focusEntityId ?? null}
-              activeEntityIds={currentStep?.activeEntityIds ?? EMPTY_IDS}
-              activeLinkIds={currentStep?.activeLinkIds ?? EMPTY_IDS}
-              mutatedEntityIds={mutatedEntityIds}
-              compareHighlight={compareHighlight}
-              theme={theme}
-              explodeFactor={explodeFactor}
-              showSpecLayers={showSpecLayers}
-              showHeatsink={showHeatsink}
-              xrayMode={xrayMode}
-              showCalloutLabels={showCalloutLabels}
-              livePacketsActive={livePacketsActive}
-              cadViewPreset={cadViewPreset}
-              onSelectEntity={selectEntity}
-              onSelectLink={selectBus}
-              onDrillDown={setZoomEntityId}
-              onZoomOut={zoomOut}
-              onSelectLevel={setLayoutLevel}
-              onLayoutModeChange={setLayoutMode}
-              onNavigateToZoom={setZoomEntityId}
-              onTogglePlane={togglePlane}
-              onExplodeFactorChange={setExplodeFactor}
-              onToggleExplode={toggleExplode}
-              onShowSpecLayersChange={setShowSpecLayers}
-              onShowHeatsinkChange={setShowHeatsink}
-              onXrayModeChange={setXrayMode}
-              onShowCalloutLabelsChange={setShowCalloutLabels}
-              onLivePacketsActiveChange={setLivePacketsActive}
-              onCadViewPresetChange={setCadViewPreset}
-              onResetCadView={resetCadView}
-              onStartFlow={handleQuickStartLiveFlow}
-              onLocateEntity={locateEntityOnCanvas}
+        {/* Spec Lens Bar (hidden by default; shown when toggled via TopBar "Specs" or active spec deep-link) */}
+        {viewMode === 'iso' &&
+          showSpecBar &&
+          !stackSetupGateOpen &&
+          !(activeFlow && flowViewMode === 'path') && (
+            <SpecLensBar
               specCatalog={specCatalog}
               activeSpecLensId={activeSpecLensId}
               hoverSpecLensId={hoverSpecLensId}
-              hoverMatrixEntityId={hoverMatrixEntityId}
-              showSpecDots={showSpecDots}
-              zoomToFocusNonce={zoomToFocusNonce}
-              fitAllNonce={fitAllNonce}
+              hasActiveTraceOrSelection={Boolean(
+                activeSpecLensId || selectedEntityId || selectedBusId,
+              )}
+              onSelectSpecLens={setActiveSpecLensId}
+              onHoverSpecLens={setHoverSpecLensId}
+              onReset={clearTraceAndLens}
+              onClose={() => setShowSpecBar(false)}
+            />
+          )}
+
+        {/* Validation Warning Banner (if dynamic registry ever reports schema issues) */}
+        {!validation.ok && (
+          <div
+            role="alert"
+            className="flex items-center gap-2 border-b border-amber-500/40 bg-amber-50 px-4 py-1.5 text-xs text-amber-900 dark:bg-amber-950/60 dark:text-amber-200"
+          >
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+            <span className="truncate font-mono">
+              Registry validation reported {validation.errors.length} issue(s):{' '}
+              {validation.errors[0]}
+            </span>
+          </div>
+        )}
+
+        {/* Middle Workspace Split: Main Canvas/Micro + Optional Right Inspector */}
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
+          <main className="relative min-h-0 flex-1 overflow-hidden">
+            {stackSetupGateOpen ? (
+              /* Calm studio/blueprint canvas backdrop behind the Custom Setup Wizard (no competing HUD pills) */
+              <div
+                aria-hidden="true"
+                data-setup-gate-backdrop="true"
+                className="h-full w-full bg-slate-50 dark:bg-[#0B1120]"
+                style={{
+                  backgroundImage:
+                    theme === 'dark'
+                      ? 'radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px)'
+                      : 'radial-gradient(rgba(15, 23, 42, 0.08) 1px, transparent 1px)',
+                  backgroundSize: '24px 24px',
+                }}
+              />
+            ) : viewMode === 'iso' && activeFlow && flowViewMode === 'path' ? (
+              <FlowPathCanvas
+                entities={entities}
+                buses={buses}
+                flow={activeFlow}
+                activeStep={currentStep}
+                stepIndex={stepIndex}
+                triggerPath={triggerPath}
+                paramValues={paramValues}
+                selectedEntityId={selectedEntityId}
+                selectedLinkId={selectedBusId}
+                mutatedEntityIds={mutatedEntityIds}
+                theme={theme}
+                livePacketsActive={livePacketsActive}
+                showLegend={showLegend}
+                flowAutoFramePaused={flowAutoFramePaused}
+                recenterFlowNonce={recenterFlowNonce}
+                fitAllNonce={fitAllNonce}
+                zoomToFocusNonce={zoomToFocusNonce}
+                onSetShowLegend={setShowLegend}
+                onSelectEntity={selectEntity}
+                onSelectLink={selectBus}
+                onShowInMap={showEntityInMap}
+                onManualPanPause={handleManualPanPause}
+                onResetCadView={resetCadView}
+              />
+            ) : viewMode === 'iso' ? (
+              <IsoCanvas
+                entities={entities}
+                buses={buses}
+                flows={flows}
+                activePlanes={activePlanes}
+                zoomEntityId={zoomEntityId}
+                layoutMode={layoutMode}
+                selectedEntityId={selectedEntityId}
+                selectedLinkId={selectedBusId}
+                activeFlow={activeFlow}
+                activeStep={currentStep}
+                activeStepIndex={stepIndex}
+                visibleStepIndices={visibleStepIndices}
+                focusEntityId={currentStep?.focusEntityId ?? null}
+                activeEntityIds={currentStep?.activeEntityIds ?? EMPTY_IDS}
+                activeLinkIds={currentStep?.activeLinkIds ?? EMPTY_IDS}
+                mutatedEntityIds={mutatedEntityIds}
+                compareHighlight={compareHighlight}
+                theme={theme}
+                explodeFactor={explodeFactor}
+                showSpecLayers={showSpecLayers}
+                showHeatsink={showHeatsink}
+                xrayMode={xrayMode}
+                showCalloutLabels={showCalloutLabels}
+                livePacketsActive={livePacketsActive}
+                cadViewPreset={cadViewPreset}
+                onSelectEntity={selectEntity}
+                onSelectLink={selectBus}
+                onDrillDown={setZoomEntityId}
+                onZoomOut={zoomOut}
+                onSelectLevel={setLayoutLevel}
+                onLayoutModeChange={setLayoutMode}
+                onNavigateToZoom={setZoomEntityId}
+                onTogglePlane={togglePlane}
+                onExplodeFactorChange={setExplodeFactor}
+                onToggleExplode={toggleExplode}
+                onShowSpecLayersChange={setShowSpecLayers}
+                onShowHeatsinkChange={setShowHeatsink}
+                onXrayModeChange={setXrayMode}
+                onShowCalloutLabelsChange={setShowCalloutLabels}
+                onLivePacketsActiveChange={setLivePacketsActive}
+                onCadViewPresetChange={setCadViewPreset}
+                onResetCadView={resetCadView}
+                onStartFlow={handleQuickStartLiveFlow}
+                onLocateEntity={locateEntityOnCanvas}
+                specCatalog={specCatalog}
+                activeSpecLensId={activeSpecLensId}
+                hoverSpecLensId={hoverSpecLensId}
+                hoverMatrixEntityId={hoverMatrixEntityId}
+                showSpecDots={showSpecDots}
+                zoomToFocusNonce={zoomToFocusNonce}
+                fitAllNonce={fitAllNonce}
+                flowContextMode={flowContextMode}
+                hideInactiveFlowWires={hideInactiveFlowWires}
+                flowAutoFramePaused={flowAutoFramePaused}
+                recenterFlowNonce={recenterFlowNonce}
+                onManualPanPause={handleManualPanPause}
+                onRecenterFlow={triggerRecenterFlow}
+                showLegend={showLegend}
+                onSetShowLegend={setShowLegend}
+                canGoBack={canGoBack}
+                canGoForward={canGoForward}
+                onGoBack={goBack}
+                onGoForward={goForward}
+                onSetShowSpecDots={setShowSpecDots}
+                onTriggerZoomToSelection={triggerZoomToSelection}
+                onSetActiveSpecLensId={setActiveSpecLensId}
+                onClearTraceAndLens={clearTraceAndLens}
+                stackConfigurator={stackConfigurator}
+                stackProfile={resolvedStack}
+                stackDisplayMode={stackDisplayMode}
+                stackPreview={stackPreview}
+                leftPanelWidth={leftPanelWidth}
+                onOpenStackBuilder={openBuilder}
+                onSetStackDisplayMode={setStackDisplayMode}
+                onOpenSetupGate={openSetupGate}
+              />
+            ) : (
+              <Suspense fallback={<ViewLoading label="Loading micro view…" />}>
+                <MicroWorkspace
+                  entities={entities}
+                  selectedEntityId={selectedEntityId}
+                  activeFlow={activeFlow}
+                  stepIndex={stepIndex}
+                  activeTriggerPath={triggerPath}
+                  paramValues={paramValues}
+                  onParamChange={setParamValue}
+                  onSelectEntity={selectEntity}
+                  onSwitchToIso={() => setViewMode('iso')}
+                />
+              </Suspense>
+            )}
+
+            {/* Left-Docked Live Setup Editor Panel (0px when closed; Mobile Full-Screen Sheet) */}
+            {stackConfigurator && resolvedStack && !stackSetupGateOpen && (
+              <StackBuilderPanel
+                isOpen={stackBuilderOpen}
+                config={stackConfigurator}
+                dataset={glossaryDataset}
+                displayMode={stackDisplayMode}
+                selection={stackSelection}
+                profile={resolvedStack}
+                activeLayerId={stackBuilderLayerId}
+                autoAdjustedNotices={stackAutoAdjustedNotices}
+                savedStacks={savedStacks}
+                onClose={closeBuilder}
+                onSelectLayer={setBuilderLayerId}
+                onSelectOption={selectOption}
+                onClearLayer={clearLayer}
+                onClearAll={clearAll}
+                onDismissNotices={dismissAutoAdjustedNotices}
+                onSetPreview={setPreview}
+                onSetDisplayMode={setStackDisplayMode}
+                onSaveStack={saveStack}
+                onLoadSavedStack={loadSavedStack}
+                onRenameSavedStack={renameSavedStack}
+                onDeleteSavedStack={deleteSavedStack}
+                buildShareUrl={buildShareUrl}
+              />
+            )}
+          </main>
+
+          {inspectorOpen && !stackSetupGateOpen && (
+            <InspectorDrawer
+              entities={entities}
+              buses={buses}
+              flows={flows}
+              appTitle={APP_NAME}
+              selectedEntityId={selectedEntityId}
+              selectedBusId={selectedBusId}
+              activeFlow={activeFlow}
+              stepIndex={stepIndex}
+              activeTriggerPath={triggerPath}
+              paramValues={paramValues}
+              onParamChange={setParamValue}
+              onSelectEntity={selectEntity}
+              onSelectBus={selectBus}
+              onDrillDown={setZoomEntityId}
+              onJumpToStep={jumpToStep}
+              onStartFlow={selectFlow}
+              onOpenMicroView={() => setViewMode('micro')}
+              onClose={() => setInspectorOpen(false)}
+              specCatalog={specCatalog}
+              zoomEntityId={zoomEntityId}
+              layoutMode={layoutMode}
+              activeSpecLensId={activeSpecLensId}
+              inspectorTab={inspectorTab}
+              onInspectorTabChange={setInspectorTab}
+              onSelectSpecLens={setActiveSpecLensId}
+              onHoverSpecLens={setHoverSpecLensId}
+              onHoverMatrixEntity={setHoverMatrixEntityId}
+              onFollowPeerEntity={handleFollowPeerEntity}
+              stackConfigurator={stackConfigurator}
+              stackProfile={resolvedStack}
+              stackDisplayMode={stackDisplayMode}
+              onOpenStackBuilder={openBuilder}
+              onSetStackDisplayMode={setStackDisplayMode}
+              onOpenSetupGate={openSetupGate}
+            />
+          )}
+        </div>
+
+        {/* Bottom Dock: StepScrubber when a flow is active */}
+        {activeFlow && !stackSetupGateOpen && (
+          <div className="shrink-0 border-t border-slate-200/80 bg-canvas/90 pt-1 backdrop-blur-sm dark:border-slate-800/80">
+            <StepScrubber
+              flow={activeFlow}
+              stepIndex={stepIndex}
+              isPlaying={isPlaying}
+              playbackSpeed={playbackSpeed}
+              activeTriggerPath={triggerPath}
+              paramValues={paramValues}
+              entities={entities}
+              buses={buses}
+              selectedEntityId={selectedEntityId}
+              flowViewMode={flowViewMode}
               flowContextMode={flowContextMode}
               hideInactiveFlowWires={hideInactiveFlowWires}
               flowAutoFramePaused={flowAutoFramePaused}
-              recenterFlowNonce={recenterFlowNonce}
-              onManualPanPause={handleManualPanPause}
-              onRecenterFlow={triggerRecenterFlow}
-              showLegend={showLegend}
-              onSetShowLegend={setShowLegend}
-              canGoBack={canGoBack}
-              canGoForward={canGoForward}
-              onGoBack={goBack}
-              onGoForward={goForward}
-              onSetShowSpecDots={setShowSpecDots}
-              onTriggerZoomToSelection={triggerZoomToSelection}
-              onSetActiveSpecLensId={setActiveSpecLensId}
-              onClearTraceAndLens={clearTraceAndLens}
-              stackConfigurator={stackConfigurator}
-              stackMode={stackMode}
-              stackProfile={resolvedStack}
-              stackDisplayMode={effectiveStackDisplayMode}
-              stackPreview={stackPreview}
-              leftPanelWidth={leftPanelWidth}
-              onOpenStackBuilder={openBuilder}
-              onSetStackDisplayMode={setStackDisplayMode}
-              onGoFullAtlas={goFullAtlas}
+              onStepChange={setStepIndex}
+              onTogglePlay={togglePlay}
+              onPrevStep={prevStep}
+              onNextStep={nextStep}
+              onSpeedChange={setPlaybackSpeed}
+              onTriggerPathChange={setTriggerPath}
+              onParamChange={setParamValue}
+              onSelectEntity={selectEntity}
+              onFlowViewModeChange={setFlowViewMode}
+              onFlowContextModeChange={setFlowContextMode}
+              onHideInactiveFlowWiresChange={setHideInactiveFlowWires}
+              onRecenter={triggerRecenterFlow}
+              onExitFlow={exitFlow}
             />
-          ) : viewMode === 'workbench' ? (
-            <Suspense fallback={<ViewLoading label="Loading 3D engineering labs…" />}>
-              <WorkbenchShell
-                workbenches={workbenches}
-                activeWorkbenchId={activeWorkbenchId}
-                theme={theme}
-                stackMode={stackMode}
-                stackProfile={resolvedStack}
-                entities={entities}
-                flows={flows}
-                onSelectWorkbench={openWorkbench}
-                onBackToMap={() => setViewMode('iso')}
-                onNavigateToEntity={locateEntityOnCanvas}
-                onStartFlow={selectFlow}
-                onOpenStackBuilder={() => openBuilder()}
-              />
-            </Suspense>
-          ) : (
-            <Suspense fallback={<ViewLoading label="Loading micro view…" />}>
-              <MicroWorkspace
-                entities={entities}
-                selectedEntityId={selectedEntityId}
-                activeFlow={activeFlow}
-                stepIndex={stepIndex}
-                activeTriggerPath={triggerPath}
-                paramValues={paramValues}
-                onParamChange={setParamValue}
-                onSelectEntity={selectEntity}
-                onSwitchToIso={() => setViewMode('iso')}
-              />
-            </Suspense>
-          )}
+          </div>
+        )}
 
-          {/* Left-Docked Live Custom Stack Builder Panel (Mobile Full-Screen Sheet) */}
-          {stackConfigurator && resolvedStack && (
-            <StackBuilderPanel
-              isOpen={stackBuilderOpen}
-              isCollapsed={stackBuilderCollapsed}
-              config={stackConfigurator}
-              dataset={glossaryDataset}
-              stackMode={stackMode}
-              displayMode={effectiveStackDisplayMode}
-              preferredCustomDisplayMode={lastCustomDisplayMode}
-              selection={stackSelection}
-              profile={resolvedStack}
-              activeLayerId={stackBuilderLayerId}
-              autoAdjustedNotices={stackAutoAdjustedNotices}
-              savedStacks={savedStacks}
-              onClose={closeBuilder}
-              onToggleCollapse={setBuilderCollapsed}
-              onSelectLayer={setBuilderLayerId}
-              onSelectOption={selectOption}
-              onClearLayer={clearLayer}
-              onClearAll={clearAll}
-              onDismissNotices={dismissAutoAdjustedNotices}
-              onSetPreview={setPreview}
-              onSetDisplayMode={setStackDisplayMode}
-              onSaveStack={saveStack}
-              onLoadSavedStack={loadSavedStack}
-              onRenameSavedStack={renameSavedStack}
-              onDeleteSavedStack={deleteSavedStack}
-              onGoFullAtlas={goFullAtlas}
-              buildShareUrl={buildShareUrl}
-            />
-          )}
+        {/* Global Search Modal */}
+        <GlobalSearchModal
+          isOpen={searchOpen}
+          onClose={() => setSearchOpen(false)}
+          entities={entities}
+          buses={buses}
+          flows={flows}
+          onSelectEntity={(entityId, suggestedZoomId) =>
+            selectFromSearch('entity', entityId, suggestedZoomId)
+          }
+          onSelectFlow={(flowId) => selectFlow(flowId)}
+          onSelectBus={(busId, suggestedZoomId) =>
+            selectFromSearch('bus', busId, suggestedZoomId)
+          }
+        />
 
-          {!inspectorOpen && viewMode !== 'workbench' && (
-            <button
-              type="button"
-              onClick={() => setInspectorOpen(true)}
-              className={`absolute right-3 z-20 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white/95 px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-md backdrop-blur-md hover:bg-slate-50 dark:border-slate-700 dark:bg-[#0F172A]/95 dark:text-slate-200 dark:hover:bg-slate-800 ${
-                viewMode === 'iso' && activeFlow && flowViewMode === 'path'
-                  ? 'bottom-2 sm:bottom-auto sm:top-[82px]'
-                  : 'top-3'
-              }`}
-            >
-              <PanelRightOpen className="h-3.5 w-3.5" />
-              <span>Inspector</span>
-            </button>
-          )}
-        </main>
+        {/* Primary Flow Picker Modal */}
+        <FlowPickerModal
+          isOpen={flowPickerOpen}
+          onClose={() => setFlowPickerOpen(false)}
+          flows={flows}
+          entities={entities}
+          activeFlowId={activeFlowId}
+          mode="primary"
+          recommendedFlowIds={
+            (resolvedStack?.decidedCount ?? 0) >= 1
+              ? resolvedStack?.recommendedFlowIds
+              : undefined
+          }
+          onSelectFlow={(flowId) => selectFlow(flowId)}
+        />
 
-        {inspectorOpen && viewMode !== 'workbench' && (
-          <InspectorDrawer
-            entities={entities}
-            buses={buses}
-            flows={flows}
-            appTitle={APP_NAME}
-            selectedEntityId={selectedEntityId}
-            selectedBusId={selectedBusId}
-            activeFlow={activeFlow}
-            stepIndex={stepIndex}
-            activeTriggerPath={triggerPath}
-            paramValues={paramValues}
-            onParamChange={setParamValue}
-            onSelectEntity={selectEntity}
-            onSelectBus={selectBus}
-            onDrillDown={setZoomEntityId}
-            onJumpToStep={jumpToStep}
-            onStartFlow={selectFlow}
-            onOpenMicroView={() => setViewMode('micro')}
-            onClose={() => setInspectorOpen(false)}
-            specCatalog={specCatalog}
-            zoomEntityId={zoomEntityId}
-            layoutMode={layoutMode}
-            activeSpecLensId={activeSpecLensId}
-            inspectorTab={inspectorTab}
-            onInspectorTabChange={setInspectorTab}
-            onSelectSpecLens={setActiveSpecLensId}
-            onHoverSpecLens={setHoverSpecLensId}
-            onHoverMatrixEntity={setHoverMatrixEntityId}
-            onFollowPeerEntity={handleFollowPeerEntity}
-            stackConfigurator={stackConfigurator}
-            stackMode={stackMode}
-            stackProfile={resolvedStack}
-            stackDisplayMode={effectiveStackDisplayMode}
-            onOpenStackBuilder={openBuilder}
-            onSetStackDisplayMode={setStackDisplayMode}
-            onGoFullAtlas={goFullAtlas}
-            workbenches={workbenches}
-            onOpenWorkbench={openWorkbench}
+        {/* Compare Flow B Picker Modal */}
+        <FlowPickerModal
+          isOpen={comparePickerOpen}
+          onClose={() => setComparePickerOpen(false)}
+          flows={flows}
+          entities={entities}
+          activeFlowId={activeFlowId}
+          compareFlowId={compareFlowId}
+          mode="compare"
+          onSelectFlow={(flowId) => setCompareFlowId(flowId)}
+        />
+
+        {/* First-Visit Custom Setup Wizard */}
+        {stackConfigurator && resolvedStack && (
+          <StackWelcome
+            isOpen={stackSetupGateOpen}
+            config={stackConfigurator}
+            selection={stackSelection}
+            profile={resolvedStack}
+            displayMode={stackDisplayMode}
+            autoAdjustedNotices={stackAutoAdjustedNotices}
+            savedStacks={savedStacks}
+            onSelectOption={selectOption}
+            onClearLayer={clearLayer}
+            onDismissNotices={dismissAutoAdjustedNotices}
+            onSetDisplayMode={setStackDisplayMode}
+            onLoadSavedStackAndShow={handleLoadSavedStackFromWelcome}
+            onConfirmLayout={() => confirmSetupAndShowLayout()}
           />
         )}
-      </div>
-
-      {/* Bottom Dock: StepScrubber when a flow is active */}
-      {activeFlow && viewMode !== 'workbench' && (
-        <div className="shrink-0 border-t border-slate-200/80 bg-canvas/90 pt-1 backdrop-blur-sm dark:border-slate-800/80">
-          <StepScrubber
-            flow={activeFlow}
-            stepIndex={stepIndex}
-            isPlaying={isPlaying}
-            playbackSpeed={playbackSpeed}
-            activeTriggerPath={triggerPath}
-            paramValues={paramValues}
-            entities={entities}
-            buses={buses}
-            selectedEntityId={selectedEntityId}
-            flowViewMode={flowViewMode}
-            flowContextMode={flowContextMode}
-            hideInactiveFlowWires={hideInactiveFlowWires}
-            flowAutoFramePaused={flowAutoFramePaused}
-            onStepChange={setStepIndex}
-            onTogglePlay={togglePlay}
-            onPrevStep={prevStep}
-            onNextStep={nextStep}
-            onSpeedChange={setPlaybackSpeed}
-            onTriggerPathChange={setTriggerPath}
-            onParamChange={setParamValue}
-            onSelectEntity={selectEntity}
-            onFlowViewModeChange={setFlowViewMode}
-            onFlowContextModeChange={setFlowContextMode}
-            onHideInactiveFlowWiresChange={setHideInactiveFlowWires}
-            onRecenter={triggerRecenterFlow}
-            onExitFlow={exitFlow}
-          />
-        </div>
-      )}
-
-      {/* Global Search Modal */}
-      <GlobalSearchModal
-        isOpen={searchOpen}
-        onClose={() => setSearchOpen(false)}
-        entities={entities}
-        buses={buses}
-        flows={flows}
-        onSelectEntity={(entityId, suggestedZoomId) =>
-          selectFromSearch('entity', entityId, suggestedZoomId)
-        }
-        onSelectFlow={(flowId) => selectFlow(flowId)}
-        onSelectBus={(busId, suggestedZoomId) =>
-          selectFromSearch('bus', busId, suggestedZoomId)
-        }
-      />
-
-      {/* Primary Flow Picker Modal */}
-      <FlowPickerModal
-        isOpen={flowPickerOpen}
-        onClose={() => setFlowPickerOpen(false)}
-        flows={flows}
-        entities={entities}
-        activeFlowId={activeFlowId}
-        mode="primary"
-        recommendedFlowIds={
-          stackMode === 'custom' && (resolvedStack?.decidedCount ?? 0) >= 1
-            ? resolvedStack?.recommendedFlowIds
-            : undefined
-        }
-        onSelectFlow={(flowId) => selectFlow(flowId)}
-      />
-
-      {/* Compare Flow B Picker Modal */}
-      <FlowPickerModal
-        isOpen={comparePickerOpen}
-        onClose={() => setComparePickerOpen(false)}
-        flows={flows}
-        entities={entities}
-        activeFlowId={activeFlowId}
-        compareFlowId={compareFlowId}
-        mode="compare"
-        onSelectFlow={(flowId) => setCompareFlowId(flowId)}
-      />
-
-      {/* First-Visit Welcome Choice Card (Full Atlas vs Build My Own Stack) */}
-      {stackConfigurator && (
-        <StackWelcome
-          isOpen={stackWelcomeOpen}
-          appTitle={APP_NAME}
-          entityCount={entities.length}
-          busCount={buses.length}
-          flowCount={flows.length}
-          layerCount={stackConfigurator.layers.length}
-          onExploreFullAtlas={goFullAtlas}
-          onBuildCustomStack={handleWelcomeBuildCustom}
-        />
-      )}
       </div>
     </SpecGlossaryProvider>
   );

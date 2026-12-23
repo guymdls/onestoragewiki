@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChevronDown, ChevronUp } from 'lucide-react';
+import { ChevronUp } from 'lucide-react';
 import { DIRECTION_COLORS } from '../../lib/specTrace';
 import { ENTITY_TYPE_BADGE_STYLES, type EntityTypeBadgeCode } from './IsoBlock';
 import {
@@ -302,32 +302,32 @@ export const IsoLegend: React.FC<IsoLegendProps> = ({
       themedFamilies[0].color,
       themedFamilies[2].color,
       themedFamilies[3].color,
-      themedFamilies[4].color,
     ];
     return (
       <button
         type="button"
         data-iso-ui="legend-toggle"
+        aria-expanded={false}
         title="Expand Visual Legend (L)"
         aria-label="Expand Visual Legend"
         onClick={() => onOpenChange(true)}
         onPointerDown={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
-        className="pointer-events-auto inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-semibold shadow-md backdrop-blur-md transition hover:opacity-95"
+        className="pointer-events-auto inline-flex h-[30px] cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-semibold shadow-sm backdrop-blur-md transition hover:opacity-95"
         style={cardSurface}
       >
         <span aria-hidden="true" className="inline-flex items-center gap-0.5">
           {previewSwatches.map((hex, i) => (
             <span
               key={i}
-              className="inline-block h-2 w-2 rounded-full"
+              className="inline-block h-1.5 w-1.5 rounded-full"
               style={{ backgroundColor: hex }}
             />
           ))}
         </span>
         <span>Legend</span>
         <kbd
-          className="rounded border px-1 py-px font-mono text-[8.5px] font-bold leading-none opacity-75"
+          className="hidden rounded border px-1 py-px font-mono text-[8.5px] font-bold leading-none opacity-70 sm:inline"
           style={{
             borderColor: isDark ? '#475569' : '#CBD5E1',
             backgroundColor: isDark ? 'rgba(30, 41, 59, 0.8)' : '#F8FAFC',
@@ -335,7 +335,6 @@ export const IsoLegend: React.FC<IsoLegendProps> = ({
         >
           L
         </kbd>
-        <ChevronDown size={12} className="opacity-70" />
       </button>
     );
   }

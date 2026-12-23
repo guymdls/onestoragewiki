@@ -33,7 +33,6 @@ import {
 import {
   PlaneIdValues,
   type BusLink,
-  type EngineeringWorkbench,
   type Entity,
   type Flow,
   type FlowStep,
@@ -43,13 +42,11 @@ import {
 } from '../schema/atlas';
 
 export type PlaybackSpeed = 0.5 | 1 | 2;
-export type ViewMode = 'iso' | 'workbench' | 'micro';
+export type ViewMode = 'iso' | 'micro';
 export type FlowViewMode = 'path' | 'map';
 export type CadViewPreset = 'isometric' | 'top-down' | 'side-stack';
 export type InspectorTab = 'io' | 'spec' | 'matrix';
 export type FlowContextMode = 'focus' | 'full';
-export type StackMode = 'atlas' | 'custom';
-export type CustomStackDisplayMode = 'dim-bypassed' | 'hide-bypassed';
 
 export interface StackPreviewTarget {
   layerId: string;
@@ -60,7 +57,7 @@ export interface SavedStack {
   id: string;
   name: string;
   selection: StackSelection;
-  displayMode: CustomStackDisplayMode;
+  displayMode: StackDisplayMode;
   createdAt: number;
   updatedAt: number;
 }
@@ -69,25 +66,18 @@ export type { ThemeMode };
 export type { StackDisplayMode } from '../schema/atlas';
 export type { AutoAdjustedNotice, StackSelection } from '../lib/stackConfigurator';
 
-export const SETUP_DISMISSED_STORAGE_KEY = 'onestoragewiki:setupDismissed';
 export const SAVED_STACKS_STORAGE_KEY = 'onestoragewiki:savedStacks';
 
-function readSetupDismissed(): boolean {
+function hasSetupGateBypassHash(): boolean {
   if (typeof window === 'undefined') return false;
-  try {
-    return window.localStorage.getItem(SETUP_DISMISSED_STORAGE_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function persistSetupDismissed(): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(SETUP_DISMISSED_STORAGE_KEY, '1');
-  } catch {
-    // Ignore storage quota or private-mode restrictions
-  }
+  const raw = window.location.hash.replace(/^#\/?\??/, '');
+  if (!raw) return false;
+  const params = new URLSearchParams(raw);
+  const stack = params.get('stack')?.trim() ?? '';
+  if (stack.startsWith('v1.') && stack.length > 3) return true;
+  const flow = params.get('flow')?.trim() ?? '';
+  if (flow.length > 0) return true;
+  return false;
 }
 
 function readSavedStacks(): SavedStack[] {
@@ -112,8 +102,8 @@ function readSavedStacks(): SavedStack[] {
           }
         }
       }
-      const displayMode: CustomStackDisplayMode =
-        rec.displayMode === 'hide-bypassed' ? 'hide-bypassed' : 'dim-bypassed';
+      const displayMode: StackDisplayMode =
+        rec.displayMode === 'dim-bypassed' ? 'dim-bypassed' : 'hide-bypassed';
       const now = Date.now();
       const createdAt =
         typeof rec.createdAt === 'number' && Number.isFinite(rec.createdAt)
@@ -161,8 +151,6 @@ export interface NavSnapshot {
   selectedEntityId: string | null;
   selectedBusId: string | null;
   flowViewMode: FlowViewMode;
-  viewMode: ViewMode;
-  activeWorkbenchId: string | null;
 }
 
 const MAX_NAV_HISTORY = 30;
@@ -173,8 +161,6 @@ const INITIAL_NAV_SNAPSHOT: NavSnapshot = {
   selectedEntityId: null,
   selectedBusId: null,
   flowViewMode: 'path',
-  viewMode: 'iso',
-  activeWorkbenchId: null,
 };
 
 function navSnapshotsEqual(a: NavSnapshot, b: NavSnapshot): boolean {
@@ -183,9 +169,7 @@ function navSnapshotsEqual(a: NavSnapshot, b: NavSnapshot): boolean {
     a.layoutMode === b.layoutMode &&
     a.selectedEntityId === b.selectedEntityId &&
     a.selectedBusId === b.selectedBusId &&
-    a.flowViewMode === b.flowViewMode &&
-    a.viewMode === b.viewMode &&
-    a.activeWorkbenchId === b.activeWorkbenchId
+    a.flowViewMode === b.flowViewMode
   );
 }
 
@@ -197,8 +181,6 @@ function pushNavSnapshot(
     | 'selectedEntityId'
     | 'selectedBusId'
     | 'flowViewMode'
-    | 'viewMode'
-    | 'activeWorkbenchId'
     | 'navHistory'
     | 'navHistoryIndex'
   >,
@@ -210,8 +192,6 @@ function pushNavSnapshot(
     selectedEntityId: state.selectedEntityId,
     selectedBusId: state.selectedBusId,
     flowViewMode: state.flowViewMode,
-    viewMode: state.viewMode,
-    activeWorkbenchId: state.activeWorkbenchId,
   };
 
   if (navSnapshotsEqual(currentSnap, nextSnap)) {
@@ -242,7 +222,6 @@ export interface AtlasState {
   entities: Entity[];
   buses: BusLink[];
   flows: Flow[];
-  workbenches: EngineeringWorkbench[];
   validation: ValidationResult;
 
   zoomEntityId: string | null;
@@ -272,7 +251,6 @@ export interface AtlasState {
 
   activePlanes: PlaneId[];
   viewMode: ViewMode;
-  activeWorkbenchId: string | null;
   theme: ThemeMode;
 
   explodeFactor: number;
@@ -287,6 +265,7 @@ export interface AtlasState {
   hoverSpecLensId: string | null;
   hoverMatrixEntityId: string | null;
   showSpecDots: boolean;
+  showSpecBar: boolean;
   inspectorTab: InspectorTab;
   zoomToFocusNonce: number;
 
@@ -297,16 +276,13 @@ export interface AtlasState {
   autoFocusEnabled: boolean;
 
   stackConfigurator: StackConfiguratorDefinition | null;
-  stackMode: StackMode;
   stackDisplayMode: StackDisplayMode;
-  lastCustomDisplayMode: CustomStackDisplayMode;
   stackSelection: StackSelection;
   stackAutoAdjustedNotices: AutoAdjustedNotice[];
+  stackSetupGateOpen: boolean;
   stackBuilderOpen: boolean;
   stackBuilderCollapsed: boolean;
   stackBuilderLayerId: string | null;
-  stackWelcomeOpen: boolean;
-  hasSeenSetupPicker: boolean;
   stackPreview: StackPreviewTarget | null;
   savedStacks: SavedStack[];
 
@@ -354,7 +330,6 @@ export interface AtlasState {
 
   togglePlane: (plane: PlaneId) => void;
   setViewMode: (mode: ViewMode) => void;
-  openWorkbench: (workbenchId?: string) => void;
   toggleTheme: () => void;
   setTheme: (theme: ThemeMode) => void;
 
@@ -372,6 +347,8 @@ export interface AtlasState {
   setHoverSpecLensId: (specId: string | null) => void;
   setHoverMatrixEntityId: (entityId: string | null) => void;
   setShowSpecDots: (show: boolean) => void;
+  setShowSpecBar: (show: boolean) => void;
+  toggleSpecBar: () => void;
   setInspectorTab: (tab: InspectorTab) => void;
   triggerZoomToSelection: () => void;
   clearTraceAndLens: () => void;
@@ -382,12 +359,12 @@ export interface AtlasState {
   setInspectorOpen: (open: boolean) => void;
   setAutoFocusEnabled: (enabled: boolean) => void;
 
+  openSetupGate: () => void;
+  confirmSetupAndShowLayout: (displayMode?: StackDisplayMode) => void;
   openBuilder: (layerId?: string) => void;
   closeBuilder: () => void;
   setBuilderCollapsed: (collapsed: boolean) => void;
   setBuilderLayerId: (layerId: string) => void;
-  openWelcome: () => void;
-  dismissWelcome: () => void;
   selectOption: (
     layerId: string,
     optionId: string,
@@ -402,7 +379,6 @@ export interface AtlasState {
   loadSavedStack: (id: string) => void;
   renameSavedStack: (id: string, name: string) => void;
   deleteSavedStack: (id: string) => void;
-  goFullAtlas: () => void;
 }
 
 export function getDefaultParamValues(
@@ -1046,18 +1022,15 @@ applyDocumentTheme(initialTheme);
 
 const initialStackConfigurator: StackConfiguratorDefinition | null =
   initialDataset.stackConfigurator ?? null;
-const initialHasSeenSetupPicker = readSetupDismissed();
+const initialStackSetupGateOpen =
+  initialStackConfigurator !== null && !hasSetupGateBypassHash();
 const initialSavedStacks = readSavedStacks();
 const initialStackBuilderLayerId = getFirstStackLayerId(initialStackConfigurator);
-
-const initialWorkbenches: EngineeringWorkbench[] = initialDataset.workbenches ?? [];
-const initialActiveWorkbenchId: string | null = initialWorkbenches[0]?.id ?? null;
 
 export const useAtlasStore = create<AtlasState>((set, get) => ({
   entities: initialDataset.entities,
   buses: initialDataset.buses,
   flows: initialDataset.flows,
-  workbenches: initialWorkbenches,
   validation: initialValidation,
 
   zoomEntityId: null,
@@ -1067,7 +1040,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
 
   navHistory: [INITIAL_NAV_SNAPSHOT],
   navHistoryIndex: 0,
-  showLegend: true,
+  showLegend: false,
   fitAllNonce: 0,
 
   activeFlowId: null,
@@ -1087,7 +1060,6 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
 
   activePlanes: [...PlaneIdValues],
   viewMode: 'iso',
-  activeWorkbenchId: initialActiveWorkbenchId,
   theme: initialTheme,
 
   explodeFactor: 0.35,
@@ -1101,27 +1073,25 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   activeSpecLensId: null,
   hoverSpecLensId: null,
   hoverMatrixEntityId: null,
-  showSpecDots: true,
+  showSpecDots: false,
+  showSpecBar: false,
   inspectorTab: 'io',
   zoomToFocusNonce: 0,
 
   searchOpen: false,
   flowPickerOpen: false,
   comparePickerOpen: false,
-  inspectorOpen: true,
+  inspectorOpen: false,
   autoFocusEnabled: true,
 
   stackConfigurator: initialStackConfigurator,
-  stackMode: 'atlas',
-  stackDisplayMode: 'all',
-  lastCustomDisplayMode: 'dim-bypassed',
+  stackDisplayMode: 'hide-bypassed',
   stackSelection: {},
   stackAutoAdjustedNotices: [],
+  stackSetupGateOpen: initialStackSetupGateOpen,
   stackBuilderOpen: false,
   stackBuilderCollapsed: false,
   stackBuilderLayerId: initialStackBuilderLayerId,
-  stackWelcomeOpen: false,
-  hasSeenSetupPicker: initialHasSeenSetupPicker,
   stackPreview: null,
   savedStacks: initialSavedStacks,
 
@@ -1132,19 +1102,14 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         : 'auto';
       const nextFlowViewMode: FlowViewMode =
         state.activeFlowId !== null ? 'map' : state.flowViewMode;
-      const nextViewMode: ViewMode =
-        state.viewMode === 'workbench' ? 'iso' : state.viewMode;
       const nextSnap: NavSnapshot = {
         zoomEntityId: entityId,
         layoutMode: nextLayoutMode,
         selectedEntityId: state.selectedEntityId,
         selectedBusId: state.selectedBusId,
         flowViewMode: nextFlowViewMode,
-        viewMode: nextViewMode,
-        activeWorkbenchId: state.activeWorkbenchId,
       };
       return {
-        viewMode: nextViewMode,
         zoomEntityId: entityId,
         layoutMode: nextLayoutMode,
         flowViewMode: nextFlowViewMode,
@@ -1163,8 +1128,6 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         selectedEntityId: state.selectedEntityId,
         selectedBusId: state.selectedBusId,
         flowViewMode: nextFlowViewMode,
-        viewMode: state.viewMode,
-        activeWorkbenchId: state.activeWorkbenchId,
       };
       return {
         layoutMode: mode,
@@ -1194,8 +1157,6 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
           selectedEntityId: highlightTopId,
           selectedBusId: state.selectedBusId,
           flowViewMode: nextFlowViewMode,
-          viewMode: state.viewMode,
-          activeWorkbenchId: state.activeWorkbenchId,
         };
         return {
           zoomEntityId: null,
@@ -1220,8 +1181,6 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
             selectedEntityId: state.selectedEntityId,
             selectedBusId: state.selectedBusId,
             flowViewMode: nextFlowViewMode,
-            viewMode: state.viewMode,
-            activeWorkbenchId: state.activeWorkbenchId,
           };
           return {
             layoutMode: 'overview',
@@ -1246,8 +1205,6 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
             selectedEntityId: zoomEntityId,
             selectedBusId: null,
             flowViewMode: nextFlowViewMode,
-            viewMode: state.viewMode,
-            activeWorkbenchId: state.activeWorkbenchId,
           };
           return {
             zoomEntityId: topDomainId,
@@ -1270,8 +1227,6 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
           selectedEntityId: state.selectedEntityId,
           selectedBusId: state.selectedBusId,
           flowViewMode: nextFlowViewMode,
-          viewMode: state.viewMode,
-          activeWorkbenchId: state.activeWorkbenchId,
         };
         return {
           layoutMode: 'overview',
@@ -1293,8 +1248,6 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         selectedEntityId: state.selectedEntityId,
         selectedBusId: state.selectedBusId,
         flowViewMode: nextFlowViewMode,
-        viewMode: state.viewMode,
-        activeWorkbenchId: state.activeWorkbenchId,
       };
       return {
         layoutMode: 'detailed',
@@ -1324,8 +1277,6 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         selectedEntityId: entityId,
         selectedBusId: null,
         flowViewMode: nextFlowViewMode,
-        viewMode: 'iso',
-        activeWorkbenchId: state.activeWorkbenchId,
       };
       return {
         viewMode: 'iso',
@@ -1361,8 +1312,6 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
             selectedEntityId: state.selectedEntityId,
             selectedBusId: state.selectedBusId,
             flowViewMode: nextFlowViewMode,
-            viewMode: state.viewMode,
-            activeWorkbenchId: state.activeWorkbenchId,
           };
           return {
             layoutMode: 'overview',
@@ -1381,8 +1330,6 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
             selectedEntityId: state.selectedEntityId,
             selectedBusId: state.selectedBusId,
             flowViewMode: nextFlowViewMode,
-            viewMode: state.viewMode,
-            activeWorkbenchId: state.activeWorkbenchId,
           };
           return {
             layoutMode: 'auto',
@@ -1405,8 +1352,6 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         selectedEntityId: zoomEntityId,
         selectedBusId: null,
         flowViewMode: nextFlowViewMode,
-        viewMode: state.viewMode,
-        activeWorkbenchId: state.activeWorkbenchId,
       };
       return {
         zoomEntityId: nextZoomId,
@@ -1429,8 +1374,6 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
           selectedEntityId: null,
           selectedBusId: state.selectedBusId,
           flowViewMode: state.flowViewMode,
-          viewMode: state.viewMode,
-          activeWorkbenchId: state.activeWorkbenchId,
         };
         return {
           selectedEntityId: null,
@@ -1444,8 +1387,6 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         selectedEntityId: entityId,
         selectedBusId: null,
         flowViewMode: state.flowViewMode,
-        viewMode: state.viewMode,
-        activeWorkbenchId: state.activeWorkbenchId,
       };
       return {
         selectedEntityId: entityId,
@@ -1466,8 +1407,6 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
           selectedEntityId: state.selectedEntityId,
           selectedBusId: null,
           flowViewMode: state.flowViewMode,
-          viewMode: state.viewMode,
-          activeWorkbenchId: state.activeWorkbenchId,
         };
         return {
           selectedBusId: null,
@@ -1481,8 +1420,6 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         selectedEntityId: null,
         selectedBusId: busId,
         flowViewMode: state.flowViewMode,
-        viewMode: state.viewMode,
-        activeWorkbenchId: state.activeWorkbenchId,
       };
       return {
         selectedBusId: busId,
@@ -1508,8 +1445,6 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
           selectedEntityId: id,
           selectedBusId: null,
           flowViewMode: nextFlowViewMode,
-          viewMode: 'iso',
-          activeWorkbenchId: state.activeWorkbenchId,
         };
         return {
           viewMode: 'iso',
@@ -1565,8 +1500,6 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         selectedEntityId: null,
         selectedBusId: id,
         flowViewMode: nextFlowViewMode,
-        viewMode: 'iso',
-        activeWorkbenchId: state.activeWorkbenchId,
       };
       return {
         viewMode: 'iso',
@@ -1599,8 +1532,6 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         selectedEntityId: target.selectedEntityId,
         selectedBusId: target.selectedBusId,
         flowViewMode: target.flowViewMode,
-        viewMode: target.viewMode,
-        activeWorkbenchId: target.activeWorkbenchId ?? state.activeWorkbenchId,
         flowAutoFramePaused:
           state.activeFlowId !== null && target.flowViewMode === 'map'
             ? true
@@ -1628,8 +1559,6 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         selectedEntityId: target.selectedEntityId,
         selectedBusId: target.selectedBusId,
         flowViewMode: target.flowViewMode,
-        viewMode: target.viewMode,
-        activeWorkbenchId: target.activeWorkbenchId ?? state.activeWorkbenchId,
         flowAutoFramePaused:
           state.activeFlowId !== null && target.flowViewMode === 'map'
             ? true
@@ -1665,7 +1594,6 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       activeFlowId,
       preFlowView,
       stackConfigurator,
-      stackMode,
       stackDisplayMode,
       stackSelection,
     } = get();
@@ -1673,16 +1601,12 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
     if (!flow) return;
 
     const seededParams = getDefaultParamValues(flow);
-    if (
-      stackMode === 'custom' &&
-      stackConfigurator &&
-      Object.keys(stackSelection).length > 0
-    ) {
+    if (stackConfigurator && Object.keys(stackSelection).length > 0) {
       const resolvedStack = resolveActiveStackProfile(
         { entities, buses, flows, stackConfigurator },
         stackConfigurator,
         stackSelection,
-        stackDisplayMode === 'all' ? 'dim-bypassed' : stackDisplayMode,
+        stackDisplayMode,
       );
       const overrides = resolvedStack.flowParamOverrides[flow.id];
       if (overrides) {
@@ -1724,11 +1648,8 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         selectedEntityId: focusId,
         selectedBusId: null,
         flowViewMode: nextFlowViewMode,
-        viewMode: 'iso',
-        activeWorkbenchId: state.activeWorkbenchId,
       };
       return {
-        viewMode: 'iso',
         activeFlowId: flow.id,
         compareFlowId: clearCompare ? null : compareFlowId,
         compareEnabled: clearCompare ? false : state.compareEnabled,
@@ -1742,6 +1663,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         selectedEntityId: focusId,
         selectedBusId: null,
         inspectorOpen: true,
+        stackSetupGateOpen: false,
         ...pushNavSnapshot(state, nextSnap),
       };
     });
@@ -1758,8 +1680,6 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         selectedEntityId: null,
         selectedBusId: null,
         flowViewMode: 'path',
-        viewMode: state.viewMode,
-        activeWorkbenchId: state.activeWorkbenchId,
       };
       return {
         activeFlowId: null,
@@ -2004,8 +1924,6 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
           selectedEntityId: state.selectedEntityId,
           selectedBusId: state.selectedBusId,
           flowViewMode: 'map',
-          viewMode: 'iso',
-          activeWorkbenchId: state.activeWorkbenchId,
         };
         return {
           viewMode: 'iso',
@@ -2027,8 +1945,6 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         selectedEntityId: state.selectedEntityId,
         selectedBusId: state.selectedBusId,
         flowViewMode: mode,
-        viewMode: 'iso',
-        activeWorkbenchId: state.activeWorkbenchId,
       };
       return {
         viewMode: 'iso',
@@ -2091,58 +2007,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       };
     }),
 
-  setViewMode: (mode) =>
-    set((state) => {
-      const nextWbId =
-        mode === 'workbench'
-          ? state.activeWorkbenchId &&
-            state.workbenches.some((wb) => wb.id === state.activeWorkbenchId)
-            ? state.activeWorkbenchId
-            : state.workbenches[0]?.id ?? null
-          : state.activeWorkbenchId;
-      const nextSnap: NavSnapshot = {
-        zoomEntityId: state.zoomEntityId,
-        layoutMode: state.layoutMode,
-        selectedEntityId: state.selectedEntityId,
-        selectedBusId: state.selectedBusId,
-        flowViewMode: state.flowViewMode,
-        viewMode: mode,
-        activeWorkbenchId: nextWbId,
-      };
-      return {
-        viewMode: mode,
-        activeWorkbenchId: nextWbId,
-        ...pushNavSnapshot(state, nextSnap),
-      };
-    }),
-
-  openWorkbench: (workbenchId) =>
-    set((state) => {
-      const targetId =
-        workbenchId && state.workbenches.some((wb) => wb.id === workbenchId)
-          ? workbenchId
-          : state.activeWorkbenchId &&
-              state.workbenches.some((wb) => wb.id === state.activeWorkbenchId)
-            ? state.activeWorkbenchId
-            : state.workbenches[0]?.id ?? null;
-      const nextSnap: NavSnapshot = {
-        zoomEntityId: state.zoomEntityId,
-        layoutMode: state.layoutMode,
-        selectedEntityId: state.selectedEntityId,
-        selectedBusId: state.selectedBusId,
-        flowViewMode: state.flowViewMode,
-        viewMode: 'workbench',
-        activeWorkbenchId: targetId,
-      };
-      return {
-        viewMode: 'workbench',
-        activeWorkbenchId: targetId,
-        searchOpen: false,
-        flowPickerOpen: false,
-        comparePickerOpen: false,
-        ...pushNavSnapshot(state, nextSnap),
-      };
-    }),
+  setViewMode: (mode) => set({ viewMode: mode }),
 
   toggleTheme: () =>
     set((state) => {
@@ -2180,8 +2045,6 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         selectedEntityId: null,
         selectedBusId: null,
         flowViewMode: 'path',
-        viewMode: 'iso',
-        activeWorkbenchId: state.activeWorkbenchId,
       };
       return {
         zoomEntityId: null,
@@ -2211,7 +2074,9 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         showHeatsink: false,
         xrayMode: false,
         showCalloutLabels: true,
-        showSpecDots: true,
+        showSpecDots: false,
+        showSpecBar: false,
+        showLegend: false,
         livePacketsActive: true,
         activePlanes: [...PlaneIdValues],
         fitAllNonce: state.fitAllNonce + 1,
@@ -2222,6 +2087,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   setActiveSpecLensId: (specId) =>
     set((state) => ({
       activeSpecLensId: specId,
+      showSpecBar: specId !== null ? true : state.showSpecBar,
       inspectorOpen: specId !== null ? true : state.inspectorOpen,
       inspectorTab:
         specId !== null && state.inspectorTab !== 'matrix'
@@ -2234,6 +2100,21 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   setHoverMatrixEntityId: (entityId) => set({ hoverMatrixEntityId: entityId }),
 
   setShowSpecDots: (show) => set({ showSpecDots: show }),
+
+  setShowSpecBar: (show) =>
+    set((state) => ({
+      showSpecBar: show,
+      hoverSpecLensId: show ? state.hoverSpecLensId : null,
+    })),
+
+  toggleSpecBar: () =>
+    set((state) => {
+      const next = !state.showSpecBar;
+      return {
+        showSpecBar: next,
+        hoverSpecLensId: next ? state.hoverSpecLensId : null,
+      };
+    }),
 
   setInspectorTab: (tab) => set({ inspectorTab: tab }),
 
@@ -2248,8 +2129,6 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         selectedEntityId: null,
         selectedBusId: null,
         flowViewMode: state.flowViewMode,
-        viewMode: state.viewMode,
-        activeWorkbenchId: state.activeWorkbenchId,
       };
       return {
         activeSpecLensId: null,
@@ -2267,8 +2146,49 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   setInspectorOpen: (open) => set({ inspectorOpen: open }),
   setAutoFocusEnabled: (enabled) => set({ autoFocusEnabled: enabled }),
 
-  openBuilder: (layerId) => {
-    persistSetupDismissed();
+  openSetupGate: () =>
+    set({
+      stackSetupGateOpen: true,
+      stackBuilderOpen: false,
+      stackBuilderCollapsed: false,
+      stackPreview: null,
+      searchOpen: false,
+      flowPickerOpen: false,
+      comparePickerOpen: false,
+    }),
+
+  confirmSetupAndShowLayout: (displayMode) =>
+    set((state) => {
+      const nextDisplayMode: StackDisplayMode =
+        displayMode ?? state.stackDisplayMode ?? 'hide-bypassed';
+      const nextSnap: NavSnapshot = {
+        zoomEntityId: null,
+        layoutMode: 'auto',
+        selectedEntityId: null,
+        selectedBusId: null,
+        flowViewMode: state.activeFlowId !== null ? state.flowViewMode : 'path',
+      };
+      return {
+        stackSetupGateOpen: false,
+        stackBuilderOpen: false,
+        stackBuilderCollapsed: false,
+        stackPreview: null,
+        stackDisplayMode: nextDisplayMode,
+        zoomEntityId: null,
+        layoutMode: 'auto',
+        viewMode: 'iso',
+        selectedEntityId: null,
+        selectedBusId: null,
+        inspectorOpen: state.activeFlowId !== null ? state.inspectorOpen : false,
+        searchOpen: false,
+        flowPickerOpen: false,
+        comparePickerOpen: false,
+        fitAllNonce: state.fitAllNonce + 1,
+        ...pushNavSnapshot(state, nextSnap),
+      };
+    }),
+
+  openBuilder: (layerId) =>
     set((state) => {
       const config = state.stackConfigurator;
       const validLayerId =
@@ -2278,26 +2198,16 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
               config?.layers.some((l) => l.id === state.stackBuilderLayerId)
             ? state.stackBuilderLayerId
             : getFirstStackLayerId(config);
-      const hasDecidedLayers = Object.keys(state.stackSelection).length > 0;
-      const resumeCustom = state.stackMode === 'atlas' && hasDecidedLayers;
       return {
+        stackSetupGateOpen: false,
         stackBuilderOpen: true,
         stackBuilderCollapsed: false,
         stackBuilderLayerId: validLayerId,
-        stackWelcomeOpen: false,
-        hasSeenSetupPicker: true,
         searchOpen: false,
         flowPickerOpen: false,
         comparePickerOpen: false,
-        ...(resumeCustom
-          ? {
-              stackMode: 'custom' as const,
-              stackDisplayMode: state.lastCustomDisplayMode,
-            }
-          : {}),
       };
-    });
-  },
+    }),
 
   closeBuilder: () =>
     set({
@@ -2307,10 +2217,18 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
     }),
 
   setBuilderCollapsed: (collapsed) =>
-    set((state) => ({
-      stackBuilderCollapsed: collapsed,
-      stackPreview: collapsed ? null : state.stackPreview,
-    })),
+    set((state) =>
+      collapsed
+        ? {
+            stackBuilderOpen: false,
+            stackBuilderCollapsed: false,
+            stackPreview: null,
+          }
+        : {
+            stackBuilderCollapsed: false,
+            stackPreview: state.stackPreview,
+          },
+    ),
 
   setBuilderLayerId: (layerId) =>
     set((state) => {
@@ -2326,24 +2244,8 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       };
     }),
 
-  openWelcome: () =>
-    set({
-      stackWelcomeOpen: true,
-      searchOpen: false,
-      flowPickerOpen: false,
-      comparePickerOpen: false,
-    }),
-
-  dismissWelcome: () => {
-    persistSetupDismissed();
-    set({
-      stackWelcomeOpen: false,
-      hasSeenSetupPicker: true,
-    });
-  },
-
   selectOption: (layerId, optionId, reconcile = false) => {
-    const { stackConfigurator, stackSelection, lastCustomDisplayMode } = get();
+    const { stackConfigurator, stackSelection } = get();
     if (!stackConfigurator) return;
     const result = reconcile
       ? reconcileAndSelectOption(
@@ -2358,14 +2260,10 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
           layerId,
           optionId,
         );
-    persistSetupDismissed();
     set({
       stackSelection: result.selection,
       stackAutoAdjustedNotices: result.autoAdjusted,
-      stackMode: 'custom',
-      stackDisplayMode: lastCustomDisplayMode,
       stackPreview: null,
-      hasSeenSetupPicker: true,
     });
   },
 
@@ -2395,22 +2293,13 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
 
   setPreview: (preview) => set({ stackPreview: preview }),
 
-  setStackDisplayMode: (mode) => {
-    if (mode === 'all') {
-      get().goFullAtlas();
-      return;
-    }
-    persistSetupDismissed();
+  setStackDisplayMode: (mode) =>
     set({
-      stackMode: 'custom',
       stackDisplayMode: mode,
-      lastCustomDisplayMode: mode,
-      hasSeenSetupPicker: true,
-    });
-  },
+    }),
 
   saveStack: (name) => {
-    const { stackConfigurator, stackSelection, lastCustomDisplayMode, savedStacks } =
+    const { stackConfigurator, stackSelection, stackDisplayMode, savedStacks } =
       get();
     const cleanedSelection = stackConfigurator
       ? normalizeStackSelection(stackConfigurator, stackSelection)
@@ -2421,7 +2310,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       id: `stk-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       name: trimmed,
       selection: cleanedSelection,
-      displayMode: lastCustomDisplayMode,
+      displayMode: stackDisplayMode,
       createdAt: now,
       updatedAt: now,
     };
@@ -2441,15 +2330,11 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
           encodeStackSelection(stackConfigurator, found.selection),
         )
       : { ...found.selection };
-    persistSetupDismissed();
     set({
       stackSelection: safeSelection,
-      stackMode: 'custom',
       stackDisplayMode: found.displayMode,
-      lastCustomDisplayMode: found.displayMode,
       stackAutoAdjustedNotices: [],
       stackPreview: null,
-      hasSeenSetupPicker: true,
     });
   },
 
@@ -2469,18 +2354,5 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
     const next = savedStacks.filter((s) => s.id !== id);
     persistSavedStacks(next);
     set({ savedStacks: next });
-  },
-
-  goFullAtlas: () => {
-    persistSetupDismissed();
-    set({
-      stackMode: 'atlas',
-      stackDisplayMode: 'all',
-      stackBuilderOpen: false,
-      stackBuilderCollapsed: false,
-      stackWelcomeOpen: false,
-      stackPreview: null,
-      hasSeenSetupPicker: true,
-    });
   },
 }));

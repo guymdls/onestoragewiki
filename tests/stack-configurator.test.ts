@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { buildSpecCatalog } from '../src/lib/specTrace';
 import {
   applyStackSelectionChange,
   clearStackLayer,
@@ -13,8 +14,14 @@ import {
   resolveActiveStackProfile,
   type StackSelection,
 } from '../src/lib/stackConfigurator';
+import { applyUrlState, parseHash, serializeState } from '../src/lib/urlState';
 import { loadAtlasRegistry } from '../src/registry/loader';
-import type { AtlasDataset, StackConfiguratorDefinition } from '../src/schema/atlas';
+import {
+  StackDisplayModeValues,
+  type AtlasDataset,
+  type StackConfiguratorDefinition,
+} from '../src/schema/atlas';
+import { useAtlasStore } from '../src/store/atlasStore';
 
 function makeSyntheticFixture(): {
   dataset: AtlasDataset;
@@ -823,19 +830,27 @@ describe('stackConfigurator pure engine', () => {
       'layer-media': 'media-zoned',
     };
 
-    // 1. Full Atlas ('all') mode: 100% entities and buses active, 0 bypassed
-    const allProfile = resolveActiveStackProfile(dataset, config, userspaceZonedSel, 'all');
-    expect(allProfile.activeEntityCount).toBe(dataset.entities.length);
-    expect(allProfile.bypassedEntityCount).toBe(0);
-    expect(allProfile.activeBusCount).toBe(dataset.buses.length);
-    expect(allProfile.bypassedBusCount).toBe(0);
-    expect(allProfile.activeEntityIds.has('alt-domain')).toBe(true);
-    expect(allProfile.activeEntityIds.has('alt-child-0')).toBe(true);
-    expect(allProfile.decidedCount).toBe(4);
-    expect(allProfile.undecidedLayerIds).toEqual([]);
+    // 1. Default displayMode is 'hide-bypassed' and 'all' is removed from StackDisplayModeValues
+    expect(StackDisplayModeValues).toEqual(['dim-bypassed', 'hide-bypassed']);
+    const defaultProfile = resolveActiveStackProfile(dataset, config, userspaceZonedSel);
+    expect(defaultProfile.displayMode).toBe('hide-bypassed');
+    expect(defaultProfile.activeEntityCount + defaultProfile.bypassedEntityCount).toBe(
+      dataset.entities.length,
+    );
+    expect(defaultProfile.activeBusCount + defaultProfile.bypassedBusCount).toBe(
+      dataset.buses.length,
+    );
+    expect(defaultProfile.bypassedEntityIds.has('alt-domain')).toBe(true);
+    expect(defaultProfile.bypassedEntityIds.has('alt-child-0')).toBe(true);
+    expect(defaultProfile.decidedCount).toBe(4);
+    expect(defaultProfile.undecidedLayerIds).toEqual([]);
 
-    // 2. Dim-bypassed mode on full 4-layer stack
+    // 2. Dim-bypassed mode produces the same active/bypassed partition on full 4-layer stack
     const profile = resolveActiveStackProfile(dataset, config, userspaceZonedSel, 'dim-bypassed');
+    expect(profile.activeEntityIds).toEqual(defaultProfile.activeEntityIds);
+    expect(profile.bypassedEntityIds).toEqual(defaultProfile.bypassedEntityIds);
+    expect(profile.activeBusIds).toEqual(defaultProfile.activeBusIds);
+    expect(profile.bypassedBusIds).toEqual(defaultProfile.bypassedBusIds);
     expect(profile.activeEntityCount + profile.bypassedEntityCount).toBe(dataset.entities.length);
     expect(profile.activeBusCount + profile.bypassedBusCount).toBe(dataset.buses.length);
     for (const id of profile.activeEntityIds) {
@@ -1257,14 +1272,13 @@ describe('stackConfigurator pure engine', () => {
     expect(dimProfile.recommendedFlowIds).toContain('flow-b');
     expect(dimProfile.recommendedFlowIds).toContain('flow-a');
 
-    const allProfile = resolveActiveStackProfile(
+    const hideProfile = resolveActiveStackProfile(
       extendedDataset,
       extendedConfig,
       userspaceZonedSel,
-      'all',
     );
-    expect(allProfile.recommendedFlowIds).toContain('flow-bypassed-vfs');
-    expect(allProfile.recommendedFlowIds).toContain('flow-excluded-alt');
+    expect(hideProfile.displayMode).toBe('hide-bypassed');
+    expect(hideProfile.recommendedFlowIds).toEqual(dimProfile.recommendedFlowIds);
   });
 });
 
@@ -1378,13 +1392,13 @@ describe('live stackConfigurator registry integration', () => {
         expect(profile.activeEntityIds.has(bus.toEntityId), `${label}: bus ${busId} to`).toBe(true);
       }
 
-      // Excluded entities bypassed in filtered mode, active in Full Atlas mode
+      // Excluded entities are always bypassed in both hide-bypassed (default) and dim-bypassed modes
       for (const excludedId of config.excludedEntityIds ?? []) {
         expect(profile.bypassedEntityIds.has(excludedId)).toBe(true);
       }
-      const allProfile = resolveActiveStackProfile(dataset, config, sel, 'all');
+      const dimProfile = resolveActiveStackProfile(dataset, config, sel, 'dim-bypassed');
       for (const excludedId of config.excludedEntityIds ?? []) {
-        expect(allProfile.activeEntityIds.has(excludedId)).toBe(true);
+        expect(dimProfile.bypassedEntityIds.has(excludedId)).toBe(true);
       }
 
       // Zero recommended flows focus explicitly bypassed or excluded entities
@@ -1563,6 +1577,198 @@ describe('live stackConfigurator registry integration', () => {
           }
         }
       }
+    }
+  });
+});
+
+describe('atlasStore calm defaults, setup gate & urlState contract', () => {
+  it('initializes with calm UI defaults, setup gate open, hide-bypassed mode, and zero Full Atlas state', () => {
+    const state = useAtlasStore.getState();
+
+    expect(state.stackDisplayMode).toBe('hide-bypassed');
+    expect(state.stackSetupGateOpen).toBe(true);
+    expect(state.stackBuilderOpen).toBe(false);
+    expect(state.stackBuilderCollapsed).toBe(false);
+    expect(state.showLegend).toBe(false);
+    expect(state.showSpecDots).toBe(false);
+    expect(state.showSpecBar).toBe(false);
+    expect(state.inspectorOpen).toBe(false);
+    expect('stackMode' in state).toBe(false);
+    expect('goFullAtlas' in state).toBe(false);
+    expect('stackWelcomeOpen' in state).toBe(false);
+  });
+
+  it('handles setup gate confirmation, builder collapse without rail, spec bar auto-open, inspector auto-open, and resetCadView preserving stack', () => {
+    const store = useAtlasStore;
+    const config = store.getState().stackConfigurator!;
+    const firstLayer = [...config.layers].sort((a, b) => a.order - b.order)[0];
+    const firstOpt = firstLayer.options[0];
+    const firstEntity = store.getState().entities[0];
+    const firstBus = store.getState().buses[0];
+    const specCatalog = buildSpecCatalog(store.getState().entities, store.getState().buses);
+    const firstSpec = specCatalog.specs[0];
+
+    try {
+      // Pick an option inside setup gate and confirm
+      store.getState().selectOption(firstLayer.id, firstOpt.id);
+      expect(store.getState().stackSetupGateOpen).toBe(true);
+      expect(store.getState().stackSelection).toEqual({ [firstLayer.id]: firstOpt.id });
+
+      store.getState().confirmSetupAndShowLayout();
+      expect(store.getState().stackSetupGateOpen).toBe(false);
+      expect(store.getState().stackBuilderOpen).toBe(false);
+      expect(store.getState().stackDisplayMode).toBe('hide-bypassed');
+      expect(store.getState().zoomEntityId).toBeNull();
+      expect(store.getState().layoutMode).toBe('auto');
+      expect(store.getState().inspectorOpen).toBe(false);
+
+      // Collapsing builder closes it completely (no permanent 48px rail)
+      store.getState().openBuilder();
+      expect(store.getState().stackBuilderOpen).toBe(true);
+      store.getState().setBuilderCollapsed(true);
+      expect(store.getState().stackBuilderOpen).toBe(false);
+      expect(store.getState().stackBuilderCollapsed).toBe(false);
+
+      // Clicking entity / bus auto-opens inspector
+      store.getState().selectEntity(firstEntity.id);
+      expect(store.getState().inspectorOpen).toBe(true);
+      store.getState().setInspectorOpen(false);
+      store.getState().selectBus(firstBus.id);
+      expect(store.getState().inspectorOpen).toBe(true);
+
+      // Spec bar toggles cleanly and auto-opens when a spec lens is activated
+      store.getState().setShowSpecBar(false);
+      store.getState().setInspectorOpen(false);
+      store.getState().setActiveSpecLensId(firstSpec.id);
+      expect(store.getState().showSpecBar).toBe(true);
+      expect(store.getState().inspectorOpen).toBe(true);
+      store.getState().toggleSpecBar();
+      expect(store.getState().showSpecBar).toBe(false);
+
+      // Change display mode to dim-bypassed, turn on legend/dots, then resetCadView:
+      // keeps custom stackSelection & stackDisplayMode intact while restoring calm defaults
+      store.getState().setStackDisplayMode('dim-bypassed');
+      store.getState().setShowLegend(true);
+      store.getState().setShowSpecDots(true);
+      store.getState().setShowSpecBar(true);
+      store.getState().resetCadView();
+
+      const afterReset = store.getState();
+      expect(afterReset.stackSelection).toEqual({ [firstLayer.id]: firstOpt.id });
+      expect(afterReset.stackDisplayMode).toBe('dim-bypassed');
+      expect(afterReset.zoomEntityId).toBeNull();
+      expect(afterReset.layoutMode).toBe('auto');
+      expect(afterReset.showLegend).toBe(false);
+      expect(afterReset.showSpecDots).toBe(false);
+      expect(afterReset.showSpecBar).toBe(false);
+      expect(afterReset.activeSpecLensId).toBeNull();
+
+      // openSetupGate re-opens the custom setup picker
+      store.getState().openSetupGate();
+      expect(store.getState().stackSetupGateOpen).toBe(true);
+      expect(store.getState().stackBuilderOpen).toBe(false);
+    } finally {
+      store.setState({
+        stackSelection: {},
+        stackDisplayMode: 'hide-bypassed',
+        stackSetupGateOpen: true,
+        stackBuilderOpen: false,
+        stackBuilderCollapsed: false,
+        showLegend: false,
+        showSpecDots: false,
+        showSpecBar: false,
+        inspectorOpen: false,
+        selectedEntityId: null,
+        selectedBusId: null,
+        activeSpecLensId: null,
+      });
+    }
+  });
+
+  it('serializes and restores #stack, optional &sm=dim, #flow, and #spec without Full Atlas fallback', () => {
+    const store = useAtlasStore;
+    const config = store.getState().stackConfigurator!;
+    const firstLayer = [...config.layers].sort((a, b) => a.order - b.order)[0];
+    const firstOpt = firstLayer.options[0];
+    const code = encodeStackSelection(config, { [firstLayer.id]: firstOpt.id });
+    const firstFlow = store.getState().flows[0];
+    const specCatalog = buildSpecCatalog(store.getState().entities, store.getState().buses);
+    const firstSpec = specCatalog.specs[0];
+
+    try {
+      // While setup gate is open, serializeState omits stack= so refreshes keep the gate open
+      store.setState({
+        stackSetupGateOpen: true,
+        stackSelection: {},
+        stackDisplayMode: 'hide-bypassed',
+        activeSpecLensId: null,
+      });
+      const gateHash = serializeState(store.getState());
+      expect(gateHash).not.toContain('stack=');
+      expect(gateHash).not.toContain('sm=');
+
+      // Once confirmed in default hide-bypassed mode, serializeState writes stack= and omits sm=hide
+      store.getState().selectOption(firstLayer.id, firstOpt.id);
+      store.getState().confirmSetupAndShowLayout('hide-bypassed');
+      const hideHash = serializeState(store.getState());
+      expect(hideHash).toContain(`stack=${code}`);
+      expect(hideHash).not.toContain('sm=');
+
+      // In dim-bypassed mode, serializeState writes sm=dim
+      store.getState().setStackDisplayMode('dim-bypassed');
+      const dimHash = serializeState(store.getState());
+      expect(dimHash).toContain(`stack=${code}`);
+      expect(dimHash).toContain('sm=dim');
+
+      // parseHash ignores legacy sm=all and parses dim/hide/spec cleanly
+      expect(parseHash('#sm=all').stackDisplayMode).toBeUndefined();
+      expect(parseHash('#sm=dim').stackDisplayMode).toBe('dim-bypassed');
+      expect(parseHash('#sm=hide').stackDisplayMode).toBe('hide-bypassed');
+      expect(parseHash(`#stack=${code}&spec=${firstSpec.id}`)).toMatchObject({
+        stack: code,
+        spec: firstSpec.id,
+      });
+
+      // applyUrlState loads valid #stack=v1.<code> directly into hide-bypassed with gate closed
+      store.setState({ stackSetupGateOpen: true, stackSelection: {}, showSpecBar: false });
+      applyUrlState(parseHash(`#stack=${code}&spec=${firstSpec.id}`));
+      expect(store.getState().stackSetupGateOpen).toBe(false);
+      expect(store.getState().stackDisplayMode).toBe('hide-bypassed');
+      expect(store.getState().stackSelection).toEqual({ [firstLayer.id]: firstOpt.id });
+      expect(store.getState().showSpecBar).toBe(true);
+      expect(store.getState().activeSpecLensId).toBe(firstSpec.id);
+
+      // applyUrlState with #flow= bypasses setup gate and opens inspector
+      store.setState({
+        stackSetupGateOpen: true,
+        activeFlowId: null,
+        inspectorOpen: false,
+      });
+      applyUrlState(parseHash(`#flow=${firstFlow.id}`));
+      expect(store.getState().stackSetupGateOpen).toBe(false);
+      expect(store.getState().activeFlowId).toBe(firstFlow.id);
+      expect(store.getState().inspectorOpen).toBe(true);
+
+      // Empty/invalid stack hash keeps setup gate open and hide-bypassed mode (never 'all')
+      applyUrlState(parseHash('#stack=legacy-bad&sm=all'));
+      expect(store.getState().stackSetupGateOpen).toBe(true);
+      expect(store.getState().stackDisplayMode).toBe('hide-bypassed');
+    } finally {
+      store.getState().exitFlow();
+      store.setState({
+        stackSelection: {},
+        stackDisplayMode: 'hide-bypassed',
+        stackSetupGateOpen: true,
+        stackBuilderOpen: false,
+        stackBuilderCollapsed: false,
+        showLegend: false,
+        showSpecDots: false,
+        showSpecBar: false,
+        inspectorOpen: false,
+        selectedEntityId: null,
+        selectedBusId: null,
+        activeSpecLensId: null,
+      });
     }
   });
 });

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BookOpen, Check, ChevronDown, Sparkles } from 'lucide-react';
+import { BookOpen, Check, ChevronDown, Sparkles, X } from 'lucide-react';
 import {
   DIRECTION_COLORS,
   isPrimarySpec,
@@ -18,6 +18,8 @@ export interface SpecLensBarProps {
   onHoverSpecLens?: (specId: string | null) => void;
   /** Retained as optional for backward-compatibility; app-wide Reset View lives in the canvas toolbar. */
   onReset?: () => void;
+  /** Optional close callback to collapse the Spec Lens bar. */
+  onClose?: () => void;
 }
 
 function hexToRgba(hex: string, alpha: number): string {
@@ -55,6 +57,7 @@ export function SpecLensBar({
   hoverSpecLensId = null,
   onSelectSpecLens,
   onHoverSpecLens,
+  onClose,
 }: SpecLensBarProps) {
   const moreMenu = usePopover<HTMLDivElement>();
 
@@ -409,6 +412,18 @@ export function SpecLensBar({
             <span>Both</span>
           </span>
         </div>
+
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Hide specification lens bar"
+            title="Hide Spec Lens bar"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
       </div>
     </div>
   );

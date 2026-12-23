@@ -95,7 +95,7 @@ export const IsoCadControls: React.FC<IsoCadControlsProps> = ({
   onXrayModeChange,
   showCalloutLabels,
   onShowCalloutLabelsChange,
-  showSpecDots = true,
+  showSpecDots = false,
   onShowSpecDotsChange,
   livePacketsActive,
   onLivePacketsActiveChange,
@@ -118,18 +118,18 @@ export const IsoCadControls: React.FC<IsoCadControlsProps> = ({
       <button
         type="button"
         data-iso-ui="cad-controls-toggle"
-        title="Expand 3D CAD Studio controls & plane filters"
+        aria-expanded={false}
+        title="Expand 3D CAD controls & plane filters"
         onClick={() => onOpenChange(true)}
         onPointerDown={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
-        className="pointer-events-auto inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11.5px] font-semibold shadow-md backdrop-blur-md transition hover:opacity-95"
+        className="pointer-events-auto inline-flex h-[30px] cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-semibold shadow-sm backdrop-blur-md transition hover:opacity-95"
         style={cardSurface}
       >
-        <span className="inline-block h-2 w-2 rounded-full bg-[#0284C7]" />
-        <SlidersHorizontal size={12.5} className="text-[#0284C7]" />
-        <span>CAD Studio</span>
+        <SlidersHorizontal size={12} className="shrink-0 text-[#0284C7]" />
+        <span>CAD</span>
         {explodePercent > 0 && (
-          <span className="rounded bg-sky-500/15 px-1 py-0.5 font-mono text-[9.5px] font-bold text-[#0284C7] dark:text-sky-300">
+          <span className="rounded bg-sky-500/15 px-1 py-0.2 font-mono text-[9px] font-bold tabular-nums text-[#0284C7] dark:text-sky-300">
             {explodePercent}%
           </span>
         )}
@@ -145,24 +145,25 @@ export const IsoCadControls: React.FC<IsoCadControlsProps> = ({
       onPointerDown={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
     >
-      {/* Compact Header */}
-      <div className="flex items-center justify-between gap-1">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-[#0284C7] shadow-[0_0_6px_rgba(2,132,199,0.55)]" />
+      {/* Compact Clickable Header to Collapse */}
+      <button
+        type="button"
+        aria-expanded={true}
+        title="Collapse CAD controls"
+        aria-label="Collapse CAD controls"
+        onClick={() => onOpenChange(false)}
+        className="flex w-full cursor-pointer items-center justify-between gap-1 rounded-md text-left transition hover:opacity-85"
+      >
+        <span className="flex min-w-0 items-center gap-1.5">
+          <SlidersHorizontal size={11.5} className="shrink-0 text-[#0284C7]" />
           <span className="truncate font-mono text-[10px] font-extrabold uppercase tracking-wider">
-            CAD Studio
+            CAD Controls
           </span>
-        </div>
-        <button
-          type="button"
-          title="Collapse CAD Studio panel"
-          aria-label="Collapse CAD Studio panel"
-          onClick={() => onOpenChange(false)}
-          className="rounded-md p-0.5 opacity-60 transition hover:bg-black/5 hover:opacity-100 dark:hover:bg-white/10"
-        >
+        </span>
+        <span className="rounded-md p-0.5 opacity-65 hover:bg-black/5 hover:opacity-100 dark:hover:bg-white/10">
           <ChevronUp size={13} />
-        </button>
-      </div>
+        </span>
+      </button>
 
       {/* Z-Stack Explode */}
       <div

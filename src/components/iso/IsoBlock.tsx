@@ -2851,7 +2851,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
   compareRole = null,
   stepSequenceNumbers,
   specDotColors,
-  showSpecDots = true,
+  showSpecDots = false,
   lensBadgeNumber = null,
   lensGlowColor = null,
   traceDimmed = false,
@@ -3005,7 +3005,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
       return null;
     }
 
-    const glassCalloutLabel = truncateText(rawShortLabel.toUpperCase(), 18);
+    const glassCalloutLabel = truncateText(rawShortLabel.toUpperCase(), 15);
     const glassCountText = canDrill ? `+${totalDescendantCount}` : '';
     const glassFontPx = 9.5;
     const glassPillFactor = lodLabelFactor(zoomScale, glassFontPx, 1.44, 10.0);
@@ -3899,14 +3899,14 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
   const calloutText = truncateText(
     rawShortLabel.toUpperCase(),
     isMacroAssembly
-      ? 20
+      ? 16
       : isFloorBlock
-        ? 15
+        ? 13
         : isTopDownBlock
           ? canDrill
-            ? 14
-            : 16
-          : 18,
+            ? 12
+            : 14
+          : 15,
   );
   const countText = canDrill ? `+${totalDescendantCount}` : '';
   const calloutFontPx = isMacroAssembly ? 10.2 : isFloorBlock ? 9.8 : 9.3;
@@ -5013,7 +5013,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
           miniSwGlass &&
           showFloatingCallout &&
           (() => {
-            const swPillLabel = 'SW · OS & APP STACK';
+            const swPillLabel = 'SW · OS STACK';
             const swCountText = miniSwTotalChildren > 0 ? `+${miniSwTotalChildren}` : '';
             const swFontPx = 8.8;
             const swFactor = lodLabelFactor(zoomScale, swFontPx, 1.38, 9.2);

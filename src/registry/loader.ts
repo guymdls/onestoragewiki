@@ -4,7 +4,6 @@ import {
   AtlasManifest,
   AtlasManifestSchema,
   BusLink,
-  EngineeringWorkbench,
   Entity,
   Flow,
   GlossaryTerm,
@@ -111,47 +110,6 @@ export function mergeStackConfiguratorModules(
   };
 }
 
-function isWorkbenchLike(value: unknown): value is EngineeringWorkbench {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const rec = value as Record<string, unknown>;
-  return typeof rec.id === 'string' && typeof rec.kind === 'string';
-}
-
-export function extractWorkbenchModules(
-  modules: Record<string, RegistryModule>,
-): EngineeringWorkbench[] {
-  const items: EngineeringWorkbench[] = [];
-  const sortedPaths = Object.keys(modules).sort();
-
-  for (const filePath of sortedPaths) {
-    const mod = modules[filePath];
-    if (!mod || typeof mod !== 'object') continue;
-
-    if (Array.isArray(mod.workbenches)) {
-      items.push(...(mod.workbenches as EngineeringWorkbench[]));
-    } else if (isWorkbenchLike(mod.workbench)) {
-      items.push(mod.workbench);
-    } else if (Array.isArray(mod.default)) {
-      items.push(...(mod.default as EngineeringWorkbench[]));
-    } else if (isWorkbenchLike(mod.default)) {
-      items.push(mod.default);
-    } else {
-      for (const value of Object.values(mod)) {
-        if (Array.isArray(value)) {
-          for (const entry of value) {
-            if (isWorkbenchLike(entry)) items.push(entry);
-          }
-        } else if (isWorkbenchLike(value)) {
-          items.push(value);
-        }
-      }
-    }
-  }
-
-  items.sort((a, b) => (a.order ?? 999) - (b.order ?? 999) || a.id.localeCompare(b.id));
-  return items;
-}
-
 const entityModules = import.meta.glob<RegistryModule>('./entities/*.ts', { eager: true });
 const busModules = import.meta.glob<RegistryModule>('./buses/*.ts', { eager: true });
 const flowModules = import.meta.glob<RegistryModule>('./flows/*.ts', { eager: true });
@@ -159,20 +117,15 @@ const glossaryModules = import.meta.glob<RegistryModule>('./glossary/*.ts', { ea
 const configuratorModules = import.meta.glob<RegistryModule>('./configurator/*.ts', {
   eager: true,
 });
-const workbenchModules = import.meta.glob<RegistryModule>('./workbenches/*.ts', {
-  eager: true,
-});
 
 export function loadAtlasRegistry(): AtlasDataset {
   const stackConfigurator = mergeStackConfiguratorModules(configuratorModules);
-  const workbenches = extractWorkbenchModules(workbenchModules);
   return {
     entities: extractModuleArray<Entity>(entityModules, 'entities'),
     buses: extractModuleArray<BusLink>(busModules, 'buses'),
     flows: extractModuleArray<Flow>(flowModules, 'flows'),
     glossary: extractModuleArray<GlossaryTerm>(glossaryModules, 'glossary'),
     ...(stackConfigurator ? { stackConfigurator } : {}),
-    ...(workbenches.length > 0 ? { workbenches } : {}),
   };
 }
 

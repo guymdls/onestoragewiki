@@ -15,8 +15,6 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
-  FileCode2,
-  FlaskConical,
   GitBranch,
   Layers,
   LayoutGrid,
@@ -26,9 +24,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Table2,
-  Terminal,
   X,
-  Zap,
   ZoomIn,
 } from 'lucide-react';
 import {
@@ -59,7 +55,6 @@ import type {
 } from '../../lib/stackConfigurator';
 import {
   BusLink,
-  EngineeringWorkbench,
   Entity,
   Flow,
   RequirementLevel,
@@ -67,7 +62,6 @@ import {
   type StackConfiguratorDefinition,
   type StackLayerDefinition,
   type StackLayerGroup,
-  type WorkbenchTeamPersona,
 } from '../../schema/atlas';
 import {
   resolveActiveStepNumbering,
@@ -127,19 +121,14 @@ export interface InspectorDrawerProps {
   onHoverMatrixEntity?: (entityId: string | null) => void;
   /** Selects a peer block and triggers zoom-to-selection on the 3D canvas. */
   onFollowPeerEntity?: (entityId: string) => void;
-  /** Live Dynamic Stack Configurator config, mode, profile & controls (domain-agnostic). */
+  /** Live Dynamic Stack Configurator config, profile & controls (domain-agnostic). */
   stackConfigurator?: StackConfiguratorDefinition | null;
-  stackMode?: 'atlas' | 'custom';
   stackProfile?: ResolvedStackProfile | null;
   stackDisplayMode?: StackDisplayMode;
   onOpenStackBuilder?: (layerId?: string) => void;
   onOpenStackModal?: () => void;
+  onOpenSetupGate?: () => void;
   onSetStackDisplayMode?: (mode: StackDisplayMode) => void;
-  onGoFullAtlas?: () => void;
-  onResetToShowAll?: () => void;
-  /** Specialized 3D Engineering Workbenches & launcher callback. */
-  workbenches?: EngineeringWorkbench[];
-  onOpenWorkbench?: (workbenchId?: string) => void;
 }
 
 const REQ_BADGE_STYLE: Record<RequirementLevel, string> = {
@@ -174,40 +163,6 @@ const STACK_LAYER_GROUP_DOT: Record<StackLayerGroup, string> = {
   interconnect: '#D97706',
   'nvme-protocol': '#7C3AED',
   'ssd-media': '#059669',
-};
-
-const WORKBENCH_PERSONA_STYLE: Record<
-  WorkbenchTeamPersona,
-  {
-    color: string;
-    pillClass: string;
-    Icon: typeof Cpu;
-  }
-> = {
-  'device-nand': {
-    color: '#059669',
-    pillClass:
-      'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/35 dark:bg-emerald-500/15 dark:text-emerald-300',
-    Icon: Cpu,
-  },
-  'workload-test': {
-    color: '#0284C7',
-    pillClass:
-      'border-sky-500/35 bg-sky-500/10 text-sky-700 dark:border-sky-400/35 dark:bg-sky-500/15 dark:text-sky-300',
-    Icon: Terminal,
-  },
-  'firmware-spec': {
-    color: '#7C3AED',
-    pillClass:
-      'border-violet-500/35 bg-violet-500/10 text-violet-700 dark:border-violet-400/35 dark:bg-violet-500/15 dark:text-violet-300',
-    Icon: FileCode2,
-  },
-  'physical-ee': {
-    color: '#D97706',
-    pillClass:
-      'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:bg-amber-500/15 dark:text-amber-300',
-    Icon: Zap,
-  },
 };
 
 const STACK_SCORECARD_BARS: Array<{
@@ -365,6 +320,115 @@ function SpecChipButton({
   );
 }
 
+interface CollapsibleSectionProps {
+  title: string;
+  summaryBadge?: string;
+  icon?: React.ReactNode;
+  defaultOpen?: boolean;
+  resetKey?: string | null;
+  dataCard?: string;
+  children: React.ReactNode;
+}
+
+function CollapsibleSection({
+  title,
+  summaryBadge,
+  icon,
+  defaultOpen = false,
+  resetKey,
+  dataCard,
+  children,
+}: CollapsibleSectionProps) {
+  const [open, setOpen] = useState(defaultOpen);
+
+  useEffect(() => {
+    setOpen(defaultOpen);
+  }, [resetKey, defaultOpen]);
+
+  return (
+    <section
+      data-inspector-card={dataCard}
+      className="overflow-hidden rounded-xl border border-slate-200/90 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-900/70"
+    >
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left transition-colors hover:bg-slate-100/80 dark:hover:bg-slate-800/70"
+      >
+        <span className="flex min-w-0 items-center gap-1.5">
+          {open ? (
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-slate-500" />
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-slate-500" />
+          )}
+          {icon && <span className="shrink-0">{icon}</span>}
+          <span className="truncate text-[11px] font-semibold text-slate-800 dark:text-slate-100">
+            {title}
+          </span>
+        </span>
+        {summaryBadge && (
+          <span className="max-w-[165px] shrink-0 truncate rounded-md border border-slate-200/80 bg-white px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-slate-600 dark:border-slate-700/80 dark:bg-slate-950/70 dark:text-slate-300">
+            {summaryBadge}
+          </span>
+        )}
+      </button>
+      {open && (
+        <div className="space-y-2.5 border-t border-slate-200/80 p-2.5 dark:border-slate-800">
+          {children}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ClampedSpecText({
+  text,
+  contextEntityId,
+  lines = 2,
+  threshold = 110,
+  resetKey,
+}: {
+  text: string;
+  contextEntityId?: string | null;
+  lines?: 2 | 3;
+  threshold?: number;
+  resetKey?: string | null;
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => {
+    setExpanded(false);
+  }, [resetKey]);
+
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  const canExpand = trimmed.length > threshold || trimmed.includes('\n');
+  const clampClass = !expanded
+    ? lines === 3
+      ? 'line-clamp-3'
+      : 'line-clamp-2'
+    : '';
+
+  return (
+    <div className="space-y-1">
+      <p className={`text-[11.5px] leading-relaxed text-slate-700 dark:text-slate-300 ${clampClass}`}>
+        <SpecRichText text={trimmed} contextEntityId={contextEntityId} />
+      </p>
+      {canExpand && (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((v) => !v)}
+          className="inline-flex cursor-pointer items-center gap-0.5 text-[10.5px] font-semibold text-blue-600 transition hover:text-blue-700 hover:underline dark:text-sky-400 dark:hover:text-sky-300"
+        >
+          <span>{expanded ? 'Show less ▴' : 'Read more ▾'}</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function InspectorDrawer({
   entities,
   buses = [],
@@ -396,16 +460,12 @@ export function InspectorDrawer({
   onHoverMatrixEntity,
   onFollowPeerEntity,
   stackConfigurator = null,
-  stackMode,
   stackProfile = null,
   stackDisplayMode,
   onOpenStackBuilder,
   onOpenStackModal,
+  onOpenSetupGate,
   onSetStackDisplayMode,
-  onGoFullAtlas,
-  onResetToShowAll,
-  workbenches = [],
-  onOpenWorkbench,
 }: InspectorDrawerProps) {
   const [contextMode, setContextMode] = useState<'step' | 'entity'>('step');
   const [activeSpecTab, setActiveSpecTab] = useState<string>('');
@@ -415,6 +475,7 @@ export function InspectorDrawer({
   const [internalLinksOpen, setInternalLinksOpen] = useState(false);
   const [miniTreeOpen, setMiniTreeOpen] = useState(true);
   const [showAllSiblings, setShowAllSiblings] = useState(false);
+  const [showAllTopFlows, setShowAllTopFlows] = useState(false);
   const [connDirFilter, setConnDirFilter] = useState<'all' | 'outbound' | 'inbound'>('all');
   const [collapsedConnDomains, setCollapsedConnDomains] = useState<Record<string, boolean>>({});
   // Bottom-sheet expansion (only affects < lg screens).
@@ -427,39 +488,26 @@ export function InspectorDrawer({
     activeSpecLensIdProp !== undefined ? activeSpecLensIdProp : localSpecLensId;
 
   const effectiveStackDisplayMode: StackDisplayMode =
-    stackDisplayMode ?? stackProfile?.displayMode ?? 'all';
-  const effectiveStackMode: 'atlas' | 'custom' =
-    stackMode ?? (effectiveStackDisplayMode === 'all' ? 'atlas' : 'custom');
-  const isStackFilteringActive = Boolean(
-    stackProfile &&
-      effectiveStackMode === 'custom' &&
-      effectiveStackDisplayMode !== 'all' &&
-      !activeFlow,
-  );
+    stackDisplayMode ?? stackProfile?.displayMode ?? 'hide-bypassed';
+  const isStackFilteringActive = Boolean(stackProfile && !activeFlow);
   const isStackDimMode = isStackFilteringActive && effectiveStackDisplayMode === 'dim-bypassed';
   const isStackHideMode = isStackFilteringActive && effectiveStackDisplayMode === 'hide-bypassed';
 
-  const hasStackBuilderOpener = Boolean(onOpenStackBuilder || onOpenStackModal);
+  const hasStackBuilderOpener = Boolean(
+    onOpenStackBuilder || onOpenStackModal || onOpenSetupGate,
+  );
   const handleOpenStackBuilder = useCallback(
     (layerId?: string) => {
       if (onOpenStackBuilder) {
         onOpenStackBuilder(layerId);
+      } else if (onOpenStackModal) {
+        onOpenStackModal();
       } else {
-        onOpenStackModal?.();
+        onOpenSetupGate?.();
       }
     },
-    [onOpenStackBuilder, onOpenStackModal],
+    [onOpenStackBuilder, onOpenStackModal, onOpenSetupGate],
   );
-
-  const handleGoFullAtlas = useCallback(() => {
-    if (onGoFullAtlas) {
-      onGoFullAtlas();
-    } else if (onResetToShowAll) {
-      onResetToShowAll();
-    } else {
-      onSetStackDisplayMode?.('all');
-    }
-  }, [onGoFullAtlas, onResetToShowAll, onSetStackDisplayMode]);
 
   // All stack layers sorted top-down (for Overview 9-layer summary + bypass attribution titles)
   const orderedStackLayers = useMemo<StackLayerDefinition[]>(() => {
@@ -505,7 +553,7 @@ export function InspectorDrawer({
     activeFlow?.id,
     effectiveTab,
     effectiveSpecLensId,
-    effectiveStackMode,
+    effectiveStackDisplayMode,
   ]);
 
   // Reset collapsible disclosures when target changes.
@@ -580,39 +628,6 @@ export function InspectorDrawer({
     () => (selectedBusId ? busById.get(selectedBusId) ?? null : null),
     [selectedBusId, busById],
   );
-
-  const orderedWorkbenches = useMemo(
-    () =>
-      [...workbenches].sort(
-        (a, b) => a.order - b.order || a.id.localeCompare(b.id),
-      ),
-    [workbenches],
-  );
-
-  // Match specialized 3D labs whose anchorEntityIds intersect selectedEntity, its ancestors, or descendants.
-  const matchedWorkbenches = useMemo(() => {
-    if (!selectedEntity || orderedWorkbenches.length === 0) return [];
-    const ancestors = new Set<string>();
-    let cur: string | null = selectedEntity.id;
-    while (cur && !ancestors.has(cur)) {
-      ancestors.add(cur);
-      cur = entityById.get(cur)?.parentId ?? null;
-    }
-    const subtree = hierarchy.getSubtreeIds(selectedEntity.id);
-
-    const ranked: Array<{ wb: EngineeringWorkbench; rank: number }> = [];
-    for (const wb of orderedWorkbenches) {
-      if (wb.anchorEntityIds.includes(selectedEntity.id)) {
-        ranked.push({ wb, rank: 0 });
-      } else if (wb.anchorEntityIds.some((aid) => ancestors.has(aid))) {
-        ranked.push({ wb, rank: 1 });
-      } else if (wb.anchorEntityIds.some((aid) => subtree.has(aid))) {
-        ranked.push({ wb, rank: 2 });
-      }
-    }
-    ranked.sort((a, b) => a.rank - b.rank || a.wb.order - b.wb.order);
-    return ranked.map((r) => r.wb);
-  }, [selectedEntity, orderedWorkbenches, entityById, hierarchy]);
 
   const currentStep = useMemo(() => {
     if (!activeFlow || activeFlow.steps.length === 0) return null;
@@ -1189,6 +1204,22 @@ export function InspectorDrawer({
     [groupedSpecTabs, activeSpecTab],
   );
 
+  const totalSpecOverlayCount = useMemo(
+    () => groupedSpecTabs.reduce((acc, tab) => acc + tab.overlays.length, 0),
+    [groupedSpecTabs],
+  );
+
+  const whereItLivesSummaryBadge = useMemo(() => {
+    if (!selectedEntityLocation) return undefined;
+    if (selectedEntityLocation.parentPath.length === 0) {
+      return `L${selectedEntityLocation.level} Root`;
+    }
+    return selectedEntityLocation.parentPath
+      .slice(-2)
+      .map((seg) => `L${seg.level} ${seg.shortLabel || seg.name}`)
+      .join(' › ');
+  }, [selectedEntityLocation]);
+
   const contextLabel =
     effectiveTab === 'spec' && activeSpecEntry
       ? activeSpecEntry.shortLabel
@@ -1391,57 +1422,252 @@ export function InspectorDrawer({
         {/* ==================== TAB 1: I/O & INSPECT ==================== */}
         {effectiveTab === 'io' && (
           <>
-            {/* Empty State → Overview / Active Stack Profile + Synced Subsystem Directory */}
+            {/* Empty State → Calm Setup Overview + Top Flows + Collapsed Layers/Scorecard/Directory */}
             {effectiveMode === 'empty' &&
               (isStackFilteringActive && stackProfile && stackOverviewData ? (
-                <div className="space-y-4">
-                  {/* Active Stack Profile Educational Summary Card */}
+                <div className="space-y-2.5">
+                  {/* Compact "Your Setup (N/9)" Card */}
                   <section
                     data-inspector-card="active-stack-profile"
-                    className="space-y-3 rounded-xl border border-sky-500/30 bg-gradient-to-b from-sky-50/85 to-slate-50/85 p-3 dark:border-sky-400/30 dark:from-sky-950/35 dark:to-slate-900/80"
+                    className="space-y-2.5 rounded-xl border border-sky-500/30 bg-gradient-to-b from-sky-50/75 to-slate-50/80 p-3 dark:border-sky-400/30 dark:from-sky-950/30 dark:to-slate-900/80"
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 font-mono text-[9.5px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300">
-                          <SlidersHorizontal className="h-3 w-3 shrink-0" />
-                          <span>Active Stack</span>
-                        </div>
-                        <h2 className="mt-0.5 truncate font-display text-sm font-bold text-slate-900 dark:text-slate-100">
-                          Custom Stack · {stackProfile.decidedCount}/{stackProfile.totalLayers} decided
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <h2 className="flex items-center gap-1.5 font-display text-sm font-bold text-slate-900 dark:text-slate-100">
+                          <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
+                          <span className="truncate">
+                            Your Setup ({stackProfile.decidedCount}/{stackProfile.totalLayers})
+                          </span>
                         </h2>
+                        <p className="mt-0.5 font-mono text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
+                          {stackProfile.activeEntityCount} active ·{' '}
+                          {stackProfile.bypassedEntityCount}{' '}
+                          {isStackHideMode ? 'hidden' : 'dimmed'} · {stackProfile.activeBusCount}{' '}
+                          links
+                        </p>
                       </div>
+                      {hasStackBuilderOpener && (
+                        <button
+                          type="button"
+                          data-inspector-ui="customize-stack-btn"
+                          onClick={() => handleOpenStackBuilder()}
+                          className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg bg-[#0284C7] px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-xs transition hover:bg-sky-700"
+                        >
+                          <span>Edit setup</span>
+                        </button>
+                      )}
                     </div>
 
-                    {/* Active vs Bypassed Counters */}
-                    <div className="grid grid-cols-3 gap-1.5">
-                      <div className="rounded-lg border border-slate-200/90 bg-white px-2 py-1 text-center dark:border-slate-800 dark:bg-slate-950/60">
-                        <div className="font-mono text-xs font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
-                          {stackProfile.activeEntityCount}
-                        </div>
-                        <div className="text-[9px] font-medium text-slate-500 dark:text-slate-400">
-                          active blocks
+                    {onSetStackDisplayMode && (
+                      <div className="flex items-center justify-between gap-2 border-t border-slate-200/75 pt-2 dark:border-slate-800">
+                        <span className="font-mono text-[9.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          Bypassed
+                        </span>
+                        <div
+                          role="group"
+                          aria-label="Bypassed display mode"
+                          className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 font-mono text-[10px] font-semibold dark:border-slate-700 dark:bg-slate-950"
+                        >
+                          <button
+                            type="button"
+                            aria-pressed={effectiveStackDisplayMode === 'hide-bypassed'}
+                            onClick={() => onSetStackDisplayMode('hide-bypassed')}
+                            className={`inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 transition ${
+                              effectiveStackDisplayMode === 'hide-bypassed'
+                                ? 'bg-[#0284C7] text-white shadow-2xs'
+                                : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                            }`}
+                          >
+                            <EyeOff className="h-2.5 w-2.5" />
+                            <span>Hide</span>
+                          </button>
+                          <button
+                            type="button"
+                            aria-pressed={effectiveStackDisplayMode === 'dim-bypassed'}
+                            onClick={() => onSetStackDisplayMode('dim-bypassed')}
+                            className={`inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 transition ${
+                              effectiveStackDisplayMode === 'dim-bypassed'
+                                ? 'bg-[#0284C7] text-white shadow-2xs'
+                                : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                            }`}
+                          >
+                            <Eye className="h-2.5 w-2.5" />
+                            <span>Dim</span>
+                          </button>
                         </div>
                       </div>
-                      <div className="rounded-lg border border-slate-200/90 bg-white px-2 py-1 text-center dark:border-slate-800 dark:bg-slate-950/60">
-                        <div className="font-mono text-xs font-bold tabular-nums text-amber-700 dark:text-amber-400">
-                          {stackProfile.bypassedEntityCount}
-                        </div>
-                        <div className="text-[9px] font-medium text-slate-500 dark:text-slate-400">
-                          bypassed
-                        </div>
-                      </div>
-                      <div className="rounded-lg border border-slate-200/90 bg-white px-2 py-1 text-center dark:border-slate-800 dark:bg-slate-950/60">
-                        <div className="font-mono text-xs font-bold tabular-nums text-sky-700 dark:text-sky-400">
-                          {stackProfile.activeBusCount}
-                        </div>
-                        <div className="text-[9px] font-medium text-slate-500 dark:text-slate-400">
-                          active links
-                        </div>
-                      </div>
-                    </div>
+                    )}
+                  </section>
 
-                    {/* 5 Mini Trade-off Bars averaged across decided layers only (hidden when 0 decided) */}
-                    {stackProfile.scorecard && stackProfile.decidedCount > 0 && (
+                  {/* Top Flows (3) Quick Launch — Always Visible Compactly */}
+                  {onStartFlow && stackOverviewData.recommendedFlows.length > 0 && (() => {
+                    const shownFlows = showAllTopFlows
+                      ? stackOverviewData.recommendedFlows
+                      : stackOverviewData.recommendedFlows.slice(0, 3);
+                    return (
+                      <section
+                        data-inspector-card="stack-recommended-flows"
+                        className="space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2 px-0.5">
+                          <h3 className="flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            <Play className="h-3 w-3 shrink-0" />
+                            <span>Top Flows ({Math.min(3, stackOverviewData.recommendedFlows.length)})</span>
+                          </h3>
+                          {stackOverviewData.recommendedFlows.length > 3 && (
+                            <button
+                              type="button"
+                              onClick={() => setShowAllTopFlows((v) => !v)}
+                              className="cursor-pointer font-mono text-[9.5px] font-semibold text-blue-600 hover:underline dark:text-sky-400"
+                            >
+                              {showAllTopFlows
+                                ? 'Show top 3'
+                                : `Show all ${stackOverviewData.recommendedFlows.length}`}
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="space-y-1">
+                          {shownFlows.map((item) => {
+                            const touchedDots = item.domainIds
+                              .map((id) => entityById.get(id))
+                              .filter((e): e is Entity => Boolean(e))
+                              .slice(0, 4);
+                            return (
+                              <button
+                                key={item.flow.id}
+                                type="button"
+                                data-recommended-flow={item.isRecommended ? 'true' : undefined}
+                                onClick={() => onStartFlow(item.flow.id)}
+                                title={item.flow.summary || item.flow.title}
+                                className={`group flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                                  item.isRecommended
+                                    ? 'border-sky-300/80 bg-sky-50/45 hover:border-sky-500 hover:bg-sky-50 dark:border-sky-500/40 dark:bg-sky-950/25 dark:hover:border-sky-400 dark:hover:bg-sky-950/45'
+                                    : 'border-slate-200/90 bg-white hover:border-blue-400/80 hover:bg-blue-50/45 dark:border-slate-800 dark:bg-slate-900/75 dark:hover:border-blue-500/70 dark:hover:bg-blue-950/30'
+                                }`}
+                              >
+                                <span
+                                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition-colors ${
+                                    item.isRecommended
+                                      ? 'bg-sky-600 text-white group-hover:bg-sky-700'
+                                      : 'bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white dark:bg-blue-950/60 dark:text-blue-400 dark:group-hover:bg-blue-500 dark:group-hover:text-white'
+                                  }`}
+                                >
+                                  <Play className="h-2.5 w-2.5 translate-x-[0.5px] fill-current" />
+                                </span>
+
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate font-display text-xs font-semibold text-slate-900 transition-colors group-hover:text-blue-700 dark:text-slate-100 dark:group-hover:text-blue-300">
+                                    {item.flow.title}
+                                  </div>
+                                  <div className="mt-0.5 flex items-center gap-1.5">
+                                    {touchedDots.length > 0 && (
+                                      <span className="flex items-center gap-0.5" aria-hidden>
+                                        {touchedDots.map((ent) => (
+                                          <span
+                                            key={ent.id}
+                                            className="h-1.5 w-1.5 rounded-full"
+                                            style={{ backgroundColor: ent.zoneColor }}
+                                          />
+                                        ))}
+                                      </span>
+                                    )}
+                                    {item.flow.domain && (
+                                      <span className="truncate font-mono text-[9.5px] text-slate-500 dark:text-slate-400">
+                                        {item.flow.domain}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <span className="shrink-0 rounded-full border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[9.5px] font-medium tabular-nums text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                                  {item.stepCount}s
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </section>
+                    );
+                  })()}
+
+                  {/* Collapsed by default: Layers (N/9) */}
+                  {orderedStackLayers.length > 0 && (
+                    <CollapsibleSection
+                      title="Layers"
+                      summaryBadge={`${stackProfile.decidedCount}/${stackProfile.totalLayers}`}
+                      icon={<SlidersHorizontal className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />}
+                      defaultOpen={false}
+                      dataCard="stack-layers-section"
+                    >
+                      <div data-inspector-ui="stack-layer-list" className="space-y-1">
+                        {orderedStackLayers.map((layer) => {
+                          const chosenOption = selectedOptionByLayerId.get(layer.id) ?? null;
+                          const dotColor = STACK_LAYER_GROUP_DOT[layer.layerGroup] ?? '#0284C7';
+                          return (
+                            <button
+                              key={layer.id}
+                              type="button"
+                              data-stack-layer-row={layer.id}
+                              data-stack-layer-state={chosenOption ? 'decided' : 'undecided'}
+                              onClick={() => handleOpenStackBuilder(layer.id)}
+                              title={
+                                chosenOption
+                                  ? `${layer.title}: ${chosenOption.label} — click to edit`
+                                  : `${layer.title}: Undecided — click to choose`
+                              }
+                              className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2 py-1 text-left text-[10.5px] transition ${
+                                chosenOption
+                                  ? 'border-slate-200/90 bg-white hover:border-sky-400 hover:bg-sky-50/70 dark:border-slate-700/90 dark:bg-slate-900 dark:hover:border-sky-500/70 dark:hover:bg-sky-950/35'
+                                  : 'border-dashed border-slate-300/80 bg-slate-50/60 hover:border-sky-400 hover:bg-sky-50/50 dark:border-slate-700/75 dark:bg-slate-900/45 dark:hover:border-sky-500/70 dark:hover:bg-sky-950/25'
+                              }`}
+                            >
+                              <span className="flex min-w-0 items-center gap-1.5">
+                                {chosenOption ? (
+                                  <span
+                                    aria-hidden="true"
+                                    className="h-2 w-2 shrink-0 rounded-full"
+                                    style={{ backgroundColor: dotColor }}
+                                  />
+                                ) : (
+                                  <span
+                                    aria-hidden="true"
+                                    className="h-2 w-2 shrink-0 rounded-full border-[1.5px]"
+                                    style={{ borderColor: dotColor }}
+                                  />
+                                )}
+                                <span className="shrink-0 font-mono text-[9.5px] font-semibold text-slate-600 dark:text-slate-300">
+                                  {layer.shortTitle}
+                                </span>
+                              </span>
+                              <span className="flex min-w-0 items-center gap-1">
+                                {chosenOption ? (
+                                  <span className="truncate font-semibold text-slate-900 dark:text-slate-100">
+                                    {chosenOption.shortLabel}
+                                  </span>
+                                ) : (
+                                  <span className="shrink-0 pr-1 italic text-slate-400 dark:text-slate-500">
+                                    Undecided
+                                  </span>
+                                )}
+                                <ChevronRight className="h-3 w-3 shrink-0 text-slate-400 dark:text-slate-500" />
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </CollapsibleSection>
+                  )}
+
+                  {/* Collapsed by default: Scorecard */}
+                  {stackProfile.scorecard && stackProfile.decidedCount > 0 && (
+                    <CollapsibleSection
+                      title="Scorecard"
+                      summaryBadge="5 metrics"
+                      icon={<Sparkles className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />}
+                      defaultOpen={false}
+                      dataCard="stack-scorecard-section"
+                    >
                       <div
                         data-inspector-ui="stack-tradeoff-bars"
                         className="space-y-1.5 rounded-lg border border-slate-200/80 bg-white/90 p-2 dark:border-slate-800 dark:bg-slate-950/55"
@@ -1474,309 +1700,18 @@ export function InspectorDrawer({
                           );
                         })}
                       </div>
-                    )}
-
-                    {/* All Stack Layers (decided choice or Undecided; click opens Stack Builder at that layer) */}
-                    {orderedStackLayers.length > 0 && (
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between font-mono text-[9px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                          <span>
-                            Stack Layers ({stackProfile.decidedCount}/{stackProfile.totalLayers})
-                          </span>
-                          <span className="font-normal normal-case tracking-normal opacity-80">
-                            Click layer to edit
-                          </span>
-                        </div>
-                        <div
-                          data-inspector-ui="stack-layer-list"
-                          className="space-y-1"
-                        >
-                          {orderedStackLayers.map((layer) => {
-                            const chosenOption = selectedOptionByLayerId.get(layer.id) ?? null;
-                            const dotColor = STACK_LAYER_GROUP_DOT[layer.layerGroup] ?? '#0284C7';
-                            return (
-                              <button
-                                key={layer.id}
-                                type="button"
-                                data-stack-layer-row={layer.id}
-                                data-stack-layer-state={chosenOption ? 'decided' : 'undecided'}
-                                onClick={() => handleOpenStackBuilder(layer.id)}
-                                title={
-                                  chosenOption
-                                    ? `${layer.title}: ${chosenOption.label} — click to edit in Stack Builder`
-                                    : `${layer.title}: Undecided — click to choose in Stack Builder`
-                                }
-                                className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2 py-1 text-left text-[10.5px] transition ${
-                                  chosenOption
-                                    ? 'border-slate-200/90 bg-white hover:border-sky-400 hover:bg-sky-50/70 dark:border-slate-700/90 dark:bg-slate-900 dark:hover:border-sky-500/70 dark:hover:bg-sky-950/35'
-                                    : 'border-dashed border-slate-300/80 bg-slate-50/60 hover:border-sky-400 hover:bg-sky-50/50 dark:border-slate-700/75 dark:bg-slate-900/45 dark:hover:border-sky-500/70 dark:hover:bg-sky-950/25'
-                                }`}
-                              >
-                                <span className="flex min-w-0 items-center gap-1.5">
-                                  {chosenOption ? (
-                                    <span
-                                      aria-hidden="true"
-                                      className="h-2 w-2 shrink-0 rounded-full"
-                                      style={{ backgroundColor: dotColor }}
-                                    />
-                                  ) : (
-                                    <span
-                                      aria-hidden="true"
-                                      className="h-2 w-2 shrink-0 rounded-full border-[1.5px]"
-                                      style={{ borderColor: dotColor }}
-                                    />
-                                  )}
-                                  <span className="shrink-0 font-mono text-[9.5px] font-semibold text-slate-600 dark:text-slate-300">
-                                    {layer.shortTitle}
-                                  </span>
-                                </span>
-                                <span className="flex min-w-0 items-center gap-1">
-                                  {chosenOption ? (
-                                    <span className="truncate font-semibold text-slate-900 dark:text-slate-100">
-                                      {chosenOption.shortLabel}
-                                    </span>
-                                  ) : (
-                                    <span className="shrink-0 pr-1 italic text-slate-400 dark:text-slate-500">
-                                      Undecided
-                                    </span>
-                                  )}
-                                  <ChevronRight className="h-3 w-3 shrink-0 text-slate-400 dark:text-slate-500" />
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Controls: Dim/Hide + Edit stack + Full Atlas */}
-                    <div className="space-y-1.5 border-t border-slate-200/80 pt-2 dark:border-slate-800">
-                      {onSetStackDisplayMode && (
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-[9.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                            Bypassed Blocks
-                          </span>
-                          <div
-                            role="group"
-                            aria-label="Bypassed display mode"
-                            className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 font-mono text-[10px] font-semibold dark:border-slate-700 dark:bg-slate-950"
-                          >
-                            <button
-                              type="button"
-                              aria-pressed={effectiveStackDisplayMode === 'dim-bypassed'}
-                              onClick={() => onSetStackDisplayMode('dim-bypassed')}
-                              className={`inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 transition ${
-                                effectiveStackDisplayMode === 'dim-bypassed'
-                                  ? 'bg-[#0284C7] text-white shadow-2xs'
-                                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                              }`}
-                            >
-                              <Eye className="h-2.5 w-2.5" />
-                              <span>Dim</span>
-                            </button>
-                            <button
-                              type="button"
-                              aria-pressed={effectiveStackDisplayMode === 'hide-bypassed'}
-                              onClick={() => onSetStackDisplayMode('hide-bypassed')}
-                              className={`inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 transition ${
-                                effectiveStackDisplayMode === 'hide-bypassed'
-                                  ? 'bg-[#0284C7] text-white shadow-2xs'
-                                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                              }`}
-                            >
-                              <EyeOff className="h-2.5 w-2.5" />
-                              <span>Hide</span>
-                            </button>
-                          </div>
-                        </div>
-                      )}
-
-                      <div className="flex items-center gap-1.5">
-                        {hasStackBuilderOpener && (
-                          <button
-                            type="button"
-                            data-inspector-ui="customize-stack-btn"
-                            onClick={() => handleOpenStackBuilder()}
-                            className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0284C7] px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-xs transition hover:bg-sky-700"
-                          >
-                            <SlidersHorizontal className="h-3 w-3 shrink-0" />
-                            <span>Edit stack</span>
-                          </button>
-                        )}
-
-                        {(onGoFullAtlas || onResetToShowAll || onSetStackDisplayMode) && (
-                          <button
-                            type="button"
-                            data-inspector-ui="inspector-full-atlas-btn"
-                            onClick={handleGoFullAtlas}
-                            className="inline-flex shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:border-sky-400 hover:bg-sky-50 hover:text-sky-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-sky-500 dark:hover:bg-slate-800"
-                          >
-                            Full Atlas
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </section>
-
-                  {/* 4-Team Specialized 3D Engineering Labs Launcher */}
-                  {orderedWorkbenches.length > 0 && onOpenWorkbench && (
-                    <section
-                      data-inspector-card="overview-engineering-labs"
-                      className="space-y-1.5"
-                    >
-                      <div className="flex items-center justify-between gap-2 px-0.5">
-                        <h3 className="flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                          <FlaskConical className="h-3 w-3 shrink-0 text-blue-600 dark:text-blue-400" />
-                          <span>4-Team Engineering Labs</span>
-                        </h3>
-                        <span className="font-mono text-[9.5px] tabular-nums text-slate-400 dark:text-slate-500">
-                          {orderedWorkbenches.length} labs
-                        </span>
-                      </div>
-                      <div className="space-y-1">
-                        {orderedWorkbenches.map((wb) => {
-                          const pStyle = WORKBENCH_PERSONA_STYLE[wb.teamPersona];
-                          const Icon = pStyle.Icon;
-                          return (
-                            <button
-                              key={wb.id}
-                              type="button"
-                              data-overview-lab-btn={wb.id}
-                              onClick={() => onOpenWorkbench(wb.id)}
-                              className="group flex w-full cursor-pointer items-center gap-2 rounded-lg border border-slate-200/90 bg-white px-2.5 py-2 text-left transition-colors hover:border-blue-400/80 hover:bg-blue-50/40 dark:border-slate-800 dark:bg-slate-900/75 dark:hover:border-blue-500/70 dark:hover:bg-blue-950/30"
-                            >
-                              <span
-                                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-slate-200/80 bg-slate-50 dark:border-slate-700 dark:bg-slate-800"
-                                style={{ color: pStyle.color }}
-                              >
-                                <Icon className="h-3.5 w-3.5" />
-                              </span>
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="truncate font-display text-xs font-semibold text-slate-900 group-hover:text-blue-700 dark:text-slate-100 dark:group-hover:text-blue-300">
-                                    {wb.shortTitle}
-                                  </span>
-                                  <span
-                                    className={`shrink-0 rounded border px-1 py-0.2 font-mono text-[8.5px] font-bold uppercase ${pStyle.pillClass}`}
-                                  >
-                                    {wb.teamLabel}
-                                  </span>
-                                </div>
-                                <p className="mt-0.5 line-clamp-1 text-[10.5px] text-slate-500 dark:text-slate-400">
-                                  {wb.tagline}
-                                </p>
-                              </div>
-                              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-600 dark:group-hover:text-blue-400" />
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </section>
+                    </CollapsibleSection>
                   )}
 
-                  {/* Badge-Highlighted Recommended Flows for this Stack */}
-                  {onStartFlow && stackOverviewData.recommendedFlows.length > 0 && (
-                    <section
-                      data-inspector-card="stack-recommended-flows"
-                      className="space-y-1.5"
-                    >
-                      <div className="flex items-center justify-between gap-2 px-0.5">
-                        <h3 className="flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                          <Play className="h-3 w-3 shrink-0" />
-                          <span>Recommended Flows</span>
-                        </h3>
-                        <span className="font-mono text-[9.5px] tabular-nums text-slate-400 dark:text-slate-500">
-                          {stackOverviewData.recommendedFlows.filter((f) => f.isRecommended).length} matched · {stackOverviewData.totalFlows} total
-                        </span>
-                      </div>
-
-                      <div className="space-y-1">
-                        {stackOverviewData.recommendedFlows.map((item) => {
-                          const touchedDots = item.domainIds
-                            .map((id) => entityById.get(id))
-                            .filter((e): e is Entity => Boolean(e))
-                            .slice(0, 4);
-                          return (
-                            <button
-                              key={item.flow.id}
-                              type="button"
-                              data-recommended-flow={item.isRecommended ? 'true' : undefined}
-                              onClick={() => onStartFlow(item.flow.id)}
-                              title={item.flow.summary || item.flow.title}
-                              className={`group flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-                                item.isRecommended
-                                  ? 'border-sky-300/80 bg-sky-50/45 hover:border-sky-500 hover:bg-sky-50 dark:border-sky-500/40 dark:bg-sky-950/25 dark:hover:border-sky-400 dark:hover:bg-sky-950/45'
-                                  : 'border-slate-200/90 bg-white hover:border-blue-400/80 hover:bg-blue-50/45 dark:border-slate-800 dark:bg-slate-900/75 dark:hover:border-blue-500/70 dark:hover:bg-blue-950/30'
-                              }`}
-                            >
-                              <span
-                                className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-colors ${
-                                  item.isRecommended
-                                    ? 'bg-sky-600 text-white group-hover:bg-sky-700'
-                                    : 'bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white dark:bg-blue-950/60 dark:text-blue-400 dark:group-hover:bg-blue-500 dark:group-hover:text-white'
-                                }`}
-                              >
-                                <Play className="h-3 w-3 translate-x-[0.5px] fill-current" />
-                              </span>
-
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="truncate font-display text-xs font-semibold text-slate-900 transition-colors group-hover:text-blue-700 dark:text-slate-100 dark:group-hover:text-blue-300">
-                                    {item.flow.title}
-                                  </span>
-                                </div>
-                                <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                                  {item.isRecommended && (
-                                    <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1 py-0.2 font-mono text-[8.5px] font-bold uppercase tracking-wider text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
-                                      <Sparkles className="h-2.5 w-2.5" />
-                                      <span>Recommended</span>
-                                    </span>
-                                  )}
-                                  {touchedDots.length > 0 && (
-                                    <span className="flex items-center gap-0.5" aria-hidden>
-                                      {touchedDots.map((ent) => (
-                                        <span
-                                          key={ent.id}
-                                          className="h-1.5 w-1.5 rounded-full"
-                                          style={{ backgroundColor: ent.zoneColor }}
-                                        />
-                                      ))}
-                                    </span>
-                                  )}
-                                  {item.flow.domain && (
-                                    <span className="truncate font-mono text-[9.5px] text-slate-500 dark:text-slate-400">
-                                      {item.flow.domain}
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-
-                              <span className="shrink-0 rounded-full border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                                {item.stepCount} {item.stepCount === 1 ? 'step' : 'steps'}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </section>
-                  )}
-
-                  {/* Synced Subsystem Directory (mutes bypassed domains in Dim; hides bypassed root domains in Hide) */}
+                  {/* Collapsed by default: Subsystem Directory */}
                   {stackOverviewData.visibleDomains.length > 0 && (
-                    <section
-                      data-inspector-card="stack-subsystem-directory"
-                      className="space-y-2"
+                    <CollapsibleSection
+                      title="Subsystem Directory"
+                      summaryBadge={`${stackOverviewData.visibleDomains.length}`}
+                      icon={<Layers className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />}
+                      defaultOpen={false}
+                      dataCard="stack-subsystem-directory"
                     >
-                      <div className="flex items-center justify-between gap-2 px-0.5">
-                        <h3 className="flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                          <Layers className="h-3 w-3 shrink-0" />
-                          <span>Subsystem Directory</span>
-                        </h3>
-                        <span className="font-mono text-[9.5px] text-slate-400 dark:text-slate-500">
-                          {isStackHideMode ? 'Active only' : 'Synced with stack'}
-                        </span>
-                      </div>
-
                       {(() => {
                         const renderDomainRow = (
                           d: (typeof stackOverviewData.visibleDomains)[number],
@@ -1812,11 +1747,11 @@ export function InspectorDrawer({
                                     ? `${d.entity.name} — Bypassed: ${d.bypassReason}`
                                     : `${d.entity.name} — click to select & inspect`
                                 }
-                                className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-l-lg px-2.5 py-2 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
+                                className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-l-lg px-2 py-1.5 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
                               >
                                 <span
                                   aria-hidden
-                                  className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-black/10 dark:ring-white/15"
+                                  className="h-2 w-2 shrink-0 rounded-full ring-1 ring-black/10 dark:ring-white/15"
                                   style={{
                                     backgroundColor: d.isBypassed ? '#94A3B8' : d.entity.zoneColor,
                                   }}
@@ -1831,12 +1766,12 @@ export function InspectorDrawer({
                                   {label}
                                 </span>
                                 {d.isBypassed ? (
-                                  <span className="shrink-0 rounded border border-amber-500/40 bg-amber-500/12 px-1.5 py-0.5 font-mono text-[8.5px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                                  <span className="shrink-0 rounded border border-amber-500/40 bg-amber-500/12 px-1 py-0.2 font-mono text-[8px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
                                     BYPASSED
                                   </span>
                                 ) : (
                                   <span
-                                    className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[8.5px] font-semibold uppercase tracking-wider ${badge.className}`}
+                                    className={`shrink-0 rounded px-1 py-0.2 font-mono text-[8px] font-semibold uppercase tracking-wider ${badge.className}`}
                                   >
                                     {badge.label}
                                   </span>
@@ -1854,9 +1789,9 @@ export function InspectorDrawer({
                                 onClick={() => onDrillDown(d.entity.id)}
                                 aria-label={`Drill into ${d.entity.name}`}
                                 title={`Drill into ${label}`}
-                                className="mr-1 flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent text-slate-400 transition-all hover:border-blue-600 hover:bg-blue-600 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 group-hover:border-slate-200/90 group-hover:text-blue-600 dark:text-slate-500 dark:group-hover:border-slate-700 dark:group-hover:text-blue-400 dark:hover:border-blue-500 dark:hover:bg-blue-500 dark:hover:text-white"
+                                className="mr-1 flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent text-slate-400 transition-all hover:border-blue-600 hover:bg-blue-600 hover:text-white group-hover:border-slate-200/90 group-hover:text-blue-600 dark:text-slate-500 dark:group-hover:border-slate-700 dark:group-hover:text-blue-400 dark:hover:border-blue-500 dark:hover:bg-blue-500 dark:hover:text-white"
                               >
-                                <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                                <ArrowRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5" />
                               </button>
                             </div>
                           );
@@ -1887,7 +1822,7 @@ export function InspectorDrawer({
                             <div className="space-y-1">
                               <div className="flex items-center justify-between px-0.5">
                                 <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-400">
-                                  PROTOCOL, LOGICAL &amp; SPEC LAYERS (Z+1 / Z+2)
+                                  PROTOCOL, LOGICAL &amp; SPEC (Z+1/Z+2)
                                 </span>
                                 <span className="font-mono text-[9px] tabular-nums text-slate-400 dark:text-slate-500">
                                   {stackOverviewData.elevatedDomains.length}
@@ -1898,96 +1833,38 @@ export function InspectorDrawer({
                           </div>
                         );
                       })()}
-                    </section>
+                    </CollapsibleSection>
                   )}
                 </div>
               ) : (
-                <div className="space-y-4">
-                  {/* 4-Team Specialized 3D Engineering Labs Launcher (Full Atlas Overview) */}
-                  {orderedWorkbenches.length > 0 && onOpenWorkbench && (
-                    <section
-                      data-inspector-card="overview-engineering-labs"
-                      className="space-y-2 rounded-xl border border-blue-500/25 bg-gradient-to-b from-blue-50/70 to-slate-50/75 p-3 dark:border-blue-400/25 dark:from-blue-950/30 dark:to-slate-900/75"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-300">
-                          <FlaskConical className="h-3.5 w-3.5 shrink-0" />
-                          <span>4-Team Engineering Labs</span>
-                        </h3>
-                        <span className="font-mono text-[9.5px] tabular-nums text-slate-500 dark:text-slate-400">
-                          {orderedWorkbenches.length} specialized
-                        </span>
-                      </div>
-                      <div className="space-y-1.5">
-                        {orderedWorkbenches.map((wb) => {
-                          const pStyle = WORKBENCH_PERSONA_STYLE[wb.teamPersona];
-                          const Icon = pStyle.Icon;
-                          return (
-                            <button
-                              key={wb.id}
-                              type="button"
-                              data-overview-lab-btn={wb.id}
-                              onClick={() => onOpenWorkbench(wb.id)}
-                              className="group flex w-full cursor-pointer items-center gap-2 rounded-lg border border-slate-200/90 bg-white px-2.5 py-2 text-left transition-colors hover:border-blue-400 hover:bg-blue-50/45 dark:border-slate-800 dark:bg-slate-900/90 dark:hover:border-blue-500/70 dark:hover:bg-blue-950/35"
-                            >
-                              <span
-                                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-slate-200/80 bg-slate-50 dark:border-slate-700 dark:bg-slate-800"
-                                style={{ color: pStyle.color }}
-                              >
-                                <Icon className="h-3.5 w-3.5" />
-                              </span>
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="truncate font-display text-xs font-semibold text-slate-900 group-hover:text-blue-700 dark:text-slate-100 dark:group-hover:text-blue-300">
-                                    {wb.shortTitle}
-                                  </span>
-                                  <span
-                                    className={`shrink-0 rounded border px-1 py-0.2 font-mono text-[8.5px] font-bold uppercase ${pStyle.pillClass}`}
-                                  >
-                                    {wb.teamLabel}
-                                  </span>
-                                </div>
-                                <p className="mt-0.5 line-clamp-1 text-[10.5px] text-slate-500 dark:text-slate-400">
-                                  {wb.tagline}
-                                </p>
-                              </div>
-                              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-600 dark:group-hover:text-blue-400" />
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </section>
-                  )}
-
-                  <OverviewPanel
-                    entities={entities}
-                    buses={buses}
-                    flows={flows}
-                    title={appTitle}
-                    description={appDescription}
-                    onSelectEntity={handleInspectEntity}
-                    onDrillIn={onDrillDown}
-                    onSelectBus={(busId) => handleInspectBus(busId, true)}
-                    onStartFlow={onStartFlow}
-                  />
-                </div>
+                <OverviewPanel
+                  entities={entities}
+                  buses={buses}
+                  flows={flows}
+                  title={appTitle}
+                  description={appDescription}
+                  onSelectEntity={handleInspectEntity}
+                  onDrillIn={onDrillDown}
+                  onSelectBus={(busId) => handleInspectBus(busId, true)}
+                  onStartFlow={onStartFlow}
+                />
               ))}
 
-            {/* Step Narrative Mode */}
+            {/* Step Narrative Mode — Concise Clamped Step Explanation + Collapsed Details */}
             {effectiveMode === 'step' && activeFlow && currentStep && (
-              <>
-                <section className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/70">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+              <div className="space-y-2.5">
+                <section className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/70">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1.5">
                       <span
                         data-inspector-step-badge="true"
                         className="inline-flex items-center gap-1 rounded-full bg-blue-600 px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-white"
                       >
                         {stepNumbering.isOnPath
                           ? `STEP ${stepNumbering.displayNumber}/${stepNumbering.totalSteps}`
-                          : `OFF-PATH · ${stepNumbering.totalSteps} ON-PATH`}
+                          : `OFF-PATH · ${stepNumbering.totalSteps}`}
                       </span>
-                      <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      <span className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
                         {activeFlow.domain}
                       </span>
                     </div>
@@ -1995,7 +1872,7 @@ export function InspectorDrawer({
                     <button
                       type="button"
                       onClick={() => handleInspectEntity(currentStep.focusEntityId)}
-                      className="inline-flex items-center gap-1 rounded-full border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-0.5 text-[11px] font-medium text-cyan-800 hover:bg-cyan-500/20 dark:text-cyan-300"
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-cyan-500/40 bg-cyan-500/10 px-2 py-0.5 text-[10.5px] font-medium text-cyan-800 hover:bg-cyan-500/20 dark:text-cyan-300"
                     >
                       <Layers className="h-3 w-3" />
                       <span>
@@ -2005,17 +1882,86 @@ export function InspectorDrawer({
                     </button>
                   </div>
 
-                  <div>
-                    <h2 className="font-display text-sm font-semibold leading-snug text-slate-900 dark:text-slate-100">
-                      <SpecRichText
-                        text={currentStep.title}
-                        contextEntityId={currentStep.focusEntityId}
-                      />
-                    </h2>
+                  <h2 className="font-display text-sm font-semibold leading-snug text-slate-900 dark:text-slate-100">
+                    <SpecRichText
+                      text={currentStep.title}
+                      contextEntityId={currentStep.focusEntityId}
+                    />
+                  </h2>
+
+                  <ClampedSpecText
+                    text={currentStep.explanation}
+                    contextEntityId={currentStep.focusEntityId}
+                    lines={3}
+                    threshold={145}
+                    resetKey={currentStep.id}
+                  />
+
+                  {/* Conditional Branches (compact, actionable right below explanation) */}
+                  {currentStep.branches.length > 0 && (
+                    <div className="space-y-1 border-t border-slate-200/80 pt-2 dark:border-slate-800">
+                      <div className="flex items-center gap-1 text-[9.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        <GitBranch className="h-3 w-3" />
+                        <span>Branches</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {currentStep.branches.map((branch) => (
+                          <button
+                            key={`${branch.label}:${branch.targetStepId}`}
+                            type="button"
+                            onClick={() => onJumpToStep(branch.targetStepId)}
+                            className="inline-flex cursor-pointer flex-wrap items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-left text-[10.5px] font-medium text-amber-800 transition-colors hover:bg-amber-500/20 dark:text-amber-200"
+                          >
+                            <CornerDownRight className="h-3 w-3 shrink-0" />
+                            <span>{branch.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </section>
+
+                {/* Collapsed by default: Step Links & Location */}
+                {(currentStep.activeLinkIds.length > 0 ||
+                  stepFocusLocation ||
+                  currentStep.sourceCitation) && (
+                  <CollapsibleSection
+                    title="Links"
+                    summaryBadge={`${currentStep.activeLinkIds.length}`}
+                    icon={<Cable className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />}
+                    defaultOpen={false}
+                    resetKey={currentStep.id}
+                    dataCard="step-links-section"
+                  >
+                    {currentStep.activeLinkIds.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1">
+                        {currentStep.activeLinkIds.map((linkId) => {
+                          const bus = busById.get(linkId);
+                          if (!bus) return null;
+                          return (
+                            <button
+                              key={bus.id}
+                              type="button"
+                              onClick={() => handleInspectBus(bus.id)}
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-800 transition-colors hover:border-blue-400 hover:bg-blue-50/50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-blue-500"
+                            >
+                              <Link2
+                                className="h-2.5 w-2.5 shrink-0"
+                                style={{ color: planeColor(bus.plane) }}
+                              />
+                              <span className="font-mono font-semibold">
+                                {bus.interconnectType ?? bus.label}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
                     {stepFocusLocation && (
                       <div
                         data-inspector-step-location="true"
-                        className="mt-1 flex flex-wrap items-center gap-1 font-mono text-[10px] text-slate-500 dark:text-slate-400"
+                        className="flex flex-wrap items-center gap-1 font-mono text-[10px] text-slate-500 dark:text-slate-400"
                       >
                         <MapPin className="h-3 w-3 shrink-0 text-blue-600 dark:text-blue-400" />
                         {stepFocusLocation.locationPath.map((seg, idx) => (
@@ -2034,72 +1980,76 @@ export function InspectorDrawer({
                         ))}
                       </div>
                     )}
-                    <p className="mt-1 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
-                      <SpecRichText
-                        text={currentStep.explanation}
-                        contextEntityId={currentStep.focusEntityId}
-                      />
-                    </p>
-                  </div>
 
-                  {/* Compact Active Interconnects Chip Row */}
-                  {currentStep.activeLinkIds.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1 border-t border-slate-200/80 pt-2 dark:border-slate-800">
-                      <span className="mr-0.5 inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                        <Cable className="h-3 w-3" />
-                        <span>Links:</span>
-                      </span>
-                      {currentStep.activeLinkIds.map((linkId) => {
-                        const bus = busById.get(linkId);
-                        if (!bus) return null;
+                    {currentStep.sourceCitation && (
+                      <div className="flex items-center gap-1.5 font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                        <BookOpen className="h-3 w-3 shrink-0" />
+                        <span
+                          className="min-w-0 flex-1 truncate"
+                          title={currentStep.sourceCitation}
+                        >
+                          {currentStep.sourceCitation}
+                        </span>
+                        <CopyButton text={currentStep.sourceCitation} />
+                      </div>
+                    )}
+                  </CollapsibleSection>
+                )}
+
+                {/* Collapsed by default: State Patches */}
+                {currentStep.stateVisualPatches.length > 0 && (
+                  <CollapsibleSection
+                    title="State Patches"
+                    summaryBadge={`${currentStep.stateVisualPatches.length}`}
+                    icon={<Sparkles className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />}
+                    defaultOpen={false}
+                    resetKey={currentStep.id}
+                    dataCard="step-state-patches"
+                  >
+                    {resolvedVisual.isPatchedThisStep && resolvedVisual.activePatchSummary && (
+                      <div className="flex items-start gap-2 rounded-lg border border-blue-500/35 bg-blue-500/10 px-2.5 py-1.5 text-[11px] text-blue-900 dark:border-blue-400/35 dark:bg-blue-500/15 dark:text-blue-100">
+                        <Sparkles className="mt-0.5 h-3 w-3 shrink-0 text-blue-600 dark:text-blue-400" />
+                        <span className="leading-snug">
+                          <SpecRichText
+                            text={resolvedVisual.activePatchSummary}
+                            contextEntityId={visualTargetEntity?.id ?? currentStep.focusEntityId}
+                          />
+                        </span>
+                      </div>
+                    )}
+                    <div className="space-y-1">
+                      {currentStep.stateVisualPatches.map((patch, pIdx) => {
+                        const targetEnt = entityById.get(patch.targetEntityId);
                         return (
                           <button
-                            key={bus.id}
+                            key={`${patch.targetEntityId}-${pIdx}`}
                             type="button"
-                            onClick={() => handleInspectBus(bus.id)}
-                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-800 transition-colors hover:border-blue-400 hover:bg-blue-50/50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-blue-500"
+                            onClick={() => handleInspectEntity(patch.targetEntityId)}
+                            className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-slate-200/90 bg-white px-2 py-1.5 text-left text-[11px] transition hover:border-blue-400 dark:border-slate-800 dark:bg-slate-900"
                           >
-                            <Link2
-                              className="h-2.5 w-2.5 shrink-0"
-                              style={{ color: planeColor(bus.plane) }}
-                            />
-                            <span className="font-mono font-semibold">
-                              {bus.interconnectType ?? bus.label}
+                            <span className="truncate font-semibold text-slate-800 dark:text-slate-100">
+                              {targetEnt?.shortLabel ?? patch.targetEntityId}
+                            </span>
+                            <span className="shrink-0 font-mono text-[9.5px] text-slate-500 dark:text-slate-400">
+                              {patch.summary ? patch.summary.slice(0, 26) : 'Updated'}
                             </span>
                           </button>
                         );
                       })}
                     </div>
-                  )}
+                  </CollapsibleSection>
+                )}
 
-                  <div className="flex items-center gap-1.5 font-mono text-[10px] text-slate-500 dark:text-slate-400">
-                    <BookOpen className="h-3 w-3 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate" title={currentStep.sourceCitation}>
-                      {currentStep.sourceCitation}
-                    </span>
-                    <CopyButton text={currentStep.sourceCitation} />
-                  </div>
-                </section>
-
-                {/* Live State Micro-View placed ABOVE Conditional Branches so it stays above the 900px fold */}
+                {/* Collapsed by default: Live State Micro-View */}
                 {resolvedVisual.visual && visualTargetEntity && (
-                  <section className="space-y-1.5">
-                    <div className="flex items-center justify-between px-0.5">
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                        Live State Micro-View &bull; {visualTargetEntity.shortLabel}
-                      </span>
-                    </div>
-                    {resolvedVisual.isPatchedThisStep && resolvedVisual.activePatchSummary && (
-                      <div className="flex items-start gap-2 rounded-lg border border-blue-500/35 bg-blue-500/10 px-2.5 py-1.5 text-[11.5px] text-blue-900 dark:border-blue-400/35 dark:bg-blue-500/15 dark:text-blue-100">
-                        <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
-                        <span className="leading-snug">
-                          <SpecRichText
-                            text={resolvedVisual.activePatchSummary}
-                            contextEntityId={visualTargetEntity.id}
-                          />
-                        </span>
-                      </div>
-                    )}
+                  <CollapsibleSection
+                    title="Live State Micro-View"
+                    summaryBadge={visualTargetEntity.shortLabel}
+                    icon={<LayoutGrid className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" />}
+                    defaultOpen={false}
+                    resetKey={currentStep.id}
+                    dataCard="step-live-state"
+                  >
                     <StateVisualRenderer
                       visual={resolvedVisual.visual}
                       title={visualTargetEntity.name}
@@ -2109,63 +2059,75 @@ export function InspectorDrawer({
                       onParamChange={onParamChange}
                       compact
                     />
-                  </section>
+                  </CollapsibleSection>
                 )}
-
-                {/* Conditional Branches */}
-                {currentStep.branches.length > 0 && (
-                  <section className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/70">
-                    <div className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      <GitBranch className="h-3 w-3" />
-                      <span>Conditional Branches</span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {currentStep.branches.map((branch) => (
-                        <button
-                          key={`${branch.label}:${branch.targetStepId}`}
-                          type="button"
-                          onClick={() => onJumpToStep(branch.targetStepId)}
-                          className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-left text-[11px] font-medium text-amber-800 transition-colors hover:bg-amber-500/20 dark:text-amber-200"
-                        >
-                          <CornerDownRight className="h-3 w-3 shrink-0" />
-                          <span>{branch.label}</span>
-                          <span className="font-mono text-[10px] opacity-80">
-                            (
-                            <SpecRichText
-                              text={branch.condition}
-                              contextEntityId={currentStep.focusEntityId}
-                              hoverOnly
-                            />
-                            )
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </section>
-                )}
-              </>
+              </div>
             )}
 
-            {/* Entity Detail Mode */}
+            {/* Entity Detail Mode — Calm Header + Collapsed Accordions */}
             {effectiveMode === 'entity' && selectedEntity && (
-              <>
-                {/* Bypassed in Current Stack Educational Callout Banner */}
+              <div className="space-y-2.5">
+                {/* Always Visible Top Card: Title + Level/Plane Pill + Drill In + 2-Line Clamped Summary */}
+                <section className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/70">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className="h-2.5 w-2.5 shrink-0 rounded-sm"
+                          style={{ backgroundColor: selectedEntity.zoneColor }}
+                        />
+                        <h2 className="font-display text-sm font-semibold leading-snug text-slate-900 dark:text-slate-100">
+                          {selectedEntity.name}
+                        </h2>
+                      </div>
+
+                      {selectedEntityLocation && (
+                        <div className="mt-1 flex flex-wrap items-center gap-1">
+                          <span
+                            data-inspector-plane-kind={selectedEntityLocation.planeBadge}
+                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-semibold ${PLANE_KIND_BADGE_STYLE[selectedEntityLocation.planeBadge]}`}
+                          >
+                            <span>L{selectedEntityLocation.level}</span>
+                            <span>·</span>
+                            <span>{selectedEntityLocation.planeLabel}</span>
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {childEntities.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => onDrillDown(selectedEntity.id)}
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-blue-600 px-2 py-1 text-[11px] font-medium text-white shadow-sm transition-colors hover:bg-blue-700"
+                      >
+                        <ZoomIn className="h-3 w-3" />
+                        <span>Drill In</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <ClampedSpecText
+                    text={selectedEntity.summary}
+                    contextEntityId={selectedEntity.id}
+                    lines={2}
+                    threshold={110}
+                    resetKey={selectedEntity.id}
+                  />
+                </section>
+
+                {/* Compact Amber Bypassed Banner (in Dim mode only) */}
                 {selectedEntityBypassReason && stackProfile && (
                   <section
                     data-inspector-card="stack-bypass-banner"
                     role="status"
-                    className="space-y-2 rounded-xl border border-amber-500/45 bg-amber-50/90 p-3 dark:border-amber-400/40 dark:bg-amber-950/35"
+                    className="space-y-1.5 rounded-xl border border-amber-500/45 bg-amber-50/90 p-2.5 dark:border-amber-400/40 dark:bg-amber-950/35"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-1.5">
-                      <div className="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
-                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-                        <span>Bypassed in Current Stack</span>
-                      </div>
-                      <span className="font-mono text-[9.5px] font-semibold tabular-nums text-amber-800/85 dark:text-amber-200/85">
-                        Custom Stack · {stackProfile.decidedCount}/{stackProfile.totalLayers} decided
-                      </span>
+                    <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                      <span>Bypassed in Current Stack</span>
                     </div>
-                    <p className="text-[11.5px] leading-relaxed text-amber-950 dark:text-amber-100">
+                    <p className="line-clamp-2 text-[11px] leading-snug text-amber-950 dark:text-amber-100">
                       <SpecRichText
                         text={selectedEntityBypassReason}
                         contextEntityId={selectedEntity.id}
@@ -2180,53 +2142,40 @@ export function InspectorDrawer({
                           data-bypass-layer-id={selectedEntityBypassLayerId}
                           title={
                             selectedEntityBypassLayerId
-                              ? `Open Stack Builder at ${stackLayerById.get(selectedEntityBypassLayerId)?.title ?? selectedEntityBypassLayerId}`
-                              : 'Open Stack Builder'
+                              ? `Edit ${stackLayerById.get(selectedEntityBypassLayerId)?.title ?? selectedEntityBypassLayerId}`
+                              : 'Edit setup'
                           }
                           onClick={() => handleOpenStackBuilder(selectedEntityBypassLayerId)}
                           className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-amber-500/50 bg-white px-2 py-1 text-[10.5px] font-semibold text-amber-900 transition hover:bg-amber-100 dark:border-amber-400/40 dark:bg-slate-900 dark:text-amber-200 dark:hover:bg-amber-900/40"
                         >
                           <SlidersHorizontal className="h-3 w-3" />
-                          <span>Edit stack</span>
+                          <span>Edit setup</span>
                         </button>
                       )}
-                      {(onGoFullAtlas || onResetToShowAll || onSetStackDisplayMode) && (
+                      {isStackDimMode && onSetStackDisplayMode && (
                         <button
                           type="button"
-                          onClick={handleGoFullAtlas}
-                          className="inline-flex cursor-pointer items-center rounded-lg bg-amber-600 px-2.5 py-1 text-[10.5px] font-semibold text-white transition hover:bg-amber-700"
+                          onClick={() => onSetStackDisplayMode('hide-bypassed')}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-[10.5px] font-semibold text-amber-900 transition hover:bg-amber-500/20 dark:text-amber-200"
                         >
-                          Full Atlas
+                          <EyeOff className="h-3 w-3" />
+                          <span>Hide bypassed</span>
                         </button>
                       )}
                     </div>
                   </section>
                 )}
 
-                {/* 1. "WHERE IT LIVES" CARD — Ancestor Chain + Level Badges + Plane/Kind + Physical Anchors + Mini-Tree */}
+                {/* 1. Collapsed by default: Where it lives */}
                 {selectedEntityLocation && (
-                  <section
-                    data-inspector-card="where-it-lives"
-                    className="space-y-2 rounded-xl border border-blue-500/25 bg-gradient-to-b from-blue-50/70 to-slate-50/80 p-2.5 dark:border-blue-400/25 dark:from-blue-950/35 dark:to-slate-900/80"
+                  <CollapsibleSection
+                    title="Where it lives"
+                    summaryBadge={whereItLivesSummaryBadge}
+                    icon={<Compass className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />}
+                    defaultOpen={false}
+                    resetKey={selectedEntity.id}
+                    dataCard="where-it-lives"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-1.5">
-                      <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-200">
-                        <Compass className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-                        <span>Where It Lives</span>
-                      </div>
-                      <div className="flex items-center gap-1">
-                        <span className="rounded bg-slate-900/10 px-1.5 py-0.5 font-mono text-[9.5px] font-bold tabular-nums text-slate-700 dark:bg-white/10 dark:text-sky-300">
-                          L{selectedEntityLocation.level}
-                        </span>
-                        <span
-                          data-inspector-plane-kind={selectedEntityLocation.planeBadge}
-                          className={`rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-semibold ${PLANE_KIND_BADGE_STYLE[selectedEntityLocation.planeBadge]}`}
-                        >
-                          {selectedEntityLocation.planeLabel}
-                        </span>
-                      </div>
-                    </div>
-
                     {/* Clickable Ancestor Chain with L1..Ln Badges */}
                     <nav
                       aria-label="Entity location ancestor chain"
@@ -2300,28 +2249,26 @@ export function InspectorDrawer({
                           )}
                         </div>
                         <div className="flex flex-wrap gap-1">
-                          {selectedEntityLocation.effectivePhysicalAnchors.map((anchor) => {
-                            return (
-                              <button
-                                key={anchor.id}
-                                type="button"
-                                data-physical-anchor-chip={anchor.id}
-                                onClick={() => handleFollowPeer(anchor.id)}
-                                title={`Jump to physical anchor: ${anchor.breadcrumb}`}
-                                className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-md border border-emerald-500/35 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 shadow-2xs transition hover:border-emerald-500 hover:bg-emerald-50 dark:border-emerald-400/35 dark:bg-slate-900 dark:text-emerald-300 dark:hover:bg-emerald-950/40"
-                              >
-                                <span
-                                  aria-hidden="true"
-                                  className="h-1.5 w-1.5 shrink-0 rounded-sm"
-                                  style={{ backgroundColor: anchor.entity.zoneColor }}
-                                />
-                                <span className="truncate">
-                                  {anchor.entity.shortLabel || anchor.entity.name}
-                                </span>
-                                <ExternalLink className="h-2.5 w-2.5 shrink-0 opacity-65" />
-                              </button>
-                            );
-                          })}
+                          {selectedEntityLocation.effectivePhysicalAnchors.map((anchor) => (
+                            <button
+                              key={anchor.id}
+                              type="button"
+                              data-physical-anchor-chip={anchor.id}
+                              onClick={() => handleFollowPeer(anchor.id)}
+                              title={`Jump to physical anchor: ${anchor.breadcrumb}`}
+                              className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-md border border-emerald-500/35 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 shadow-2xs transition hover:border-emerald-500 hover:bg-emerald-50 dark:border-emerald-400/35 dark:bg-slate-900 dark:text-emerald-300 dark:hover:bg-emerald-950/40"
+                            >
+                              <span
+                                aria-hidden="true"
+                                className="h-1.5 w-1.5 shrink-0 rounded-sm"
+                                style={{ backgroundColor: anchor.entity.zoneColor }}
+                              />
+                              <span className="truncate">
+                                {anchor.entity.shortLabel || anchor.entity.name}
+                              </span>
+                              <ExternalLink className="h-2.5 w-2.5 shrink-0 opacity-65" />
+                            </button>
+                          ))}
                         </div>
                       </div>
                     )}
@@ -2361,7 +2308,7 @@ export function InspectorDrawer({
                       </div>
                     )}
 
-                    {/* Tiny Interactive Position Mini-Tree */}
+                    {/* Interactive Hierarchy Map Mini-Tree */}
                     <div
                       data-inspector-ui="location-minitree"
                       className="border-t border-slate-200/75 pt-1.5 dark:border-slate-800/80"
@@ -2389,7 +2336,6 @@ export function InspectorDrawer({
 
                       {miniTreeOpen && (
                         <div className="mt-1 space-y-0 rounded-lg border border-slate-200/80 bg-white/85 px-2 py-1.5 font-mono text-[9.5px] leading-tight dark:border-slate-800 dark:bg-slate-950/65">
-                          {/* Ancestor rows above self */}
                           {selectedEntityLocation.parentPath.map((seg, idx) => (
                             <button
                               key={`tree-anc-${seg.id}`}
@@ -2415,7 +2361,6 @@ export function InspectorDrawer({
                             </button>
                           ))}
 
-                          {/* Selected Entity Row ("Here") */}
                           <div
                             style={{
                               paddingLeft: `${Math.min(selectedEntityLocation.parentPath.length, 4) * 10}px`,
@@ -2441,7 +2386,6 @@ export function InspectorDrawer({
                             </span>
                           </div>
 
-                          {/* Direct children preview beneath self */}
                           {childEntities.slice(0, 3).map((kid, kIdx) => (
                             <button
                               key={`tree-kid-${kid.id}`}
@@ -2477,7 +2421,6 @@ export function InspectorDrawer({
                             </div>
                           )}
 
-                          {/* Direct siblings beside self */}
                           {selectedEntityLocation.siblingIds.length > 0 && (() => {
                             const shownSibs = showAllSiblings
                               ? selectedEntityLocation.siblingIds
@@ -2532,151 +2475,110 @@ export function InspectorDrawer({
                         </div>
                       )}
                     </div>
-                  </section>
+                  </CollapsibleSection>
                 )}
 
-                {/* Entity Header + Summary */}
-                <section className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-900/70">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className="h-2.5 w-2.5 shrink-0 rounded-sm"
-                          style={{ backgroundColor: selectedEntity.zoneColor }}
-                        />
-                        <h2 className="font-display text-[13px] font-semibold leading-snug text-slate-900 dark:text-slate-100">
-                          {selectedEntity.name}
-                        </h2>
-                      </div>
-
-                      <div className="mt-1 flex flex-wrap items-center gap-1">
-                        <span className="rounded bg-slate-200/80 px-1.5 py-0.2 font-mono text-[9.5px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                          {selectedEntity.category}
-                        </span>
-                        {selectedEntity.planeTags.map((plane) => (
-                          <span
-                            key={plane}
-                            className="inline-flex items-center gap-1 rounded-full border px-1.5 py-0.2 text-[9.5px] font-medium"
-                            title={PLANE_META[plane].description}
-                            style={{
-                              borderColor: planeTint(plane, 45),
-                              backgroundColor: planeTint(plane, 10),
-                              color: planeColor(plane),
-                            }}
-                          >
-                            {PLANE_META[plane].label}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-
-                    {childEntities.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => onDrillDown(selectedEntity.id)}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-blue-600 px-2 py-1 text-[11px] font-medium text-white shadow-sm transition-colors hover:bg-blue-700"
-                      >
-                        <ZoomIn className="h-3 w-3" />
-                        <span>Drill In ({selectedEntityDescendantCount})</span>
-                      </button>
-                    )}
-                  </div>
-
-                  <p className="line-clamp-2 text-[11.5px] leading-snug text-slate-700 dark:text-slate-300">
-                    <SpecRichText
-                      text={selectedEntity.summary}
-                      contextEntityId={selectedEntity.id}
-                    />
-                  </p>
-                </section>
-
-                {/* Specialized 3D Engineering Lab Card (when entity or ancestor/descendant matches anchorEntityIds) */}
-                {matchedWorkbenches.length > 0 && onOpenWorkbench && (
-                  <section
-                    data-inspector-card="specialized-engineering-lab"
-                    className="space-y-2 rounded-xl border border-indigo-500/35 bg-gradient-to-br from-indigo-50/85 via-blue-50/70 to-white p-3 shadow-2xs dark:border-indigo-400/35 dark:from-indigo-950/45 dark:via-blue-950/35 dark:to-slate-900/85"
+                {/* 2. Collapsed by default: Details & Specs */}
+                {((selectedEntity.specs && selectedEntity.specs.length > 0) ||
+                  selectedEntity.deepDetails ||
+                  selectedEntity.sourceCitation) && (
+                  <CollapsibleSection
+                    title="Details & Specs"
+                    summaryBadge={
+                      selectedEntity.specs && selectedEntity.specs.length > 0
+                        ? `${selectedEntity.specs.length} ${selectedEntity.specs.length === 1 ? 'spec' : 'specs'}`
+                        : 'Notes'
+                    }
+                    icon={<Cpu className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />}
+                    defaultOpen={false}
+                    resetKey={selectedEntity.id}
+                    dataCard="entity-details-specs"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
-                        <FlaskConical className="h-3.5 w-3.5 shrink-0" />
-                        <span>Specialized 3D Engineering Lab</span>
-                      </div>
-                      {matchedWorkbenches.length > 1 && (
-                        <span className="font-mono text-[9.5px] font-semibold tabular-nums text-indigo-600/85 dark:text-indigo-300/85">
-                          {matchedWorkbenches.length} matched
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="rounded bg-slate-200/80 px-1.5 py-0.2 font-mono text-[9.5px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                        {selectedEntity.category}
+                      </span>
+                      {selectedEntity.planeTags.map((plane) => (
+                        <span
+                          key={plane}
+                          className="inline-flex items-center gap-1 rounded-full border px-1.5 py-0.2 text-[9.5px] font-medium"
+                          title={PLANE_META[plane].description}
+                          style={{
+                            borderColor: planeTint(plane, 45),
+                            backgroundColor: planeTint(plane, 10),
+                            color: planeColor(plane),
+                          }}
+                        >
+                          {PLANE_META[plane].label}
                         </span>
-                      )}
+                      ))}
                     </div>
 
-                    <div className="space-y-2">
-                      {matchedWorkbenches.map((wb, idx) => {
-                        const pStyle = WORKBENCH_PERSONA_STYLE[wb.teamPersona];
-                        const Icon = pStyle.Icon;
-                        const isPrimary = idx === 0;
-                        return (
+                    {selectedEntity.specs && selectedEntity.specs.length > 0 && (
+                      <dl className="grid grid-cols-2 gap-1.5">
+                        {selectedEntity.specs.map((spec, idx) => (
                           <div
-                            key={wb.id}
-                            data-matched-lab-id={wb.id}
-                            className={`rounded-lg border p-2.5 ${
-                              isPrimary
-                                ? 'border-indigo-300/80 bg-white/95 dark:border-indigo-500/40 dark:bg-slate-950/70'
-                                : 'border-slate-200/85 bg-white/75 dark:border-slate-800 dark:bg-slate-950/45'
-                            }`}
+                            key={`${spec.label}-${idx}`}
+                            className="rounded-lg border border-slate-200/80 bg-white px-2 py-1.5 dark:border-slate-800 dark:bg-slate-950/60"
                           >
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0 flex-1 space-y-1">
-                                <span
-                                  className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.2 font-mono text-[9px] font-bold uppercase tracking-wider ${pStyle.pillClass}`}
-                                >
-                                  <Icon className="h-2.5 w-2.5 shrink-0" />
-                                  <span>{wb.teamLabel}</span>
-                                </span>
-                                <h3 className="font-display text-xs font-bold leading-snug text-slate-900 dark:text-slate-100">
-                                  {wb.title}
-                                </h3>
-                                <p className="line-clamp-2 text-[11px] leading-snug text-slate-600 dark:text-slate-300">
-                                  {wb.tagline}
-                                </p>
-                              </div>
-                            </div>
-                            <div className="mt-2 flex justify-end">
-                              <button
-                                type="button"
-                                data-open-lab-btn={wb.id}
-                                onClick={() => onOpenWorkbench(wb.id)}
-                                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                                  isPrimary
-                                    ? 'bg-indigo-600 text-white shadow-xs hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400'
-                                    : 'border border-indigo-500/35 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 dark:border-indigo-400/35 dark:bg-indigo-950/60 dark:text-indigo-200 dark:hover:bg-indigo-950'
-                                }`}
-                              >
-                                <span>Open 3D Lab</span>
-                                <ArrowRight className="h-3 w-3" />
-                              </button>
-                            </div>
+                            <dt className="truncate font-mono text-[9px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                              {spec.label}
+                            </dt>
+                            <dd className="mt-0.5 break-words font-mono text-[11px] font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                              <SpecRichText
+                                text={spec.value}
+                                contextEntityId={selectedEntity.id}
+                              />
+                            </dd>
                           </div>
-                        );
-                      })}
-                    </div>
-                  </section>
+                        ))}
+                      </dl>
+                    )}
+
+                    {selectedEntity.deepDetails && (
+                      <div className="space-y-1">
+                        <div className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          Architecture Notes
+                        </div>
+                        <p className="whitespace-pre-line text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                          <SpecRichText
+                            text={selectedEntity.deepDetails}
+                            contextEntityId={selectedEntity.id}
+                          />
+                        </p>
+                      </div>
+                    )}
+
+                    {selectedEntity.sourceCitation && (
+                      <div className="flex items-center gap-1.5 border-t border-slate-200/75 pt-1.5 font-mono text-[10px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                        <BookOpen className="h-3 w-3 shrink-0" />
+                        <span
+                          className="min-w-0 flex-1 truncate"
+                          title={selectedEntity.sourceCitation}
+                        >
+                          {selectedEntity.sourceCitation}
+                        </span>
+                        <CopyButton text={selectedEntity.sourceCitation} />
+                      </div>
+                    )}
+                  </CollapsibleSection>
                 )}
 
-                {/* 2. CONNECTIONS PANEL — All Buses In/Out (incl. Descendants'), Grouped by Destination Domain */}
-                <section
-                  data-inspector-card="connections-panel"
-                  className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/70"
+                {/* 3. Collapsed by default: Connections */}
+                <CollapsibleSection
+                  title="Connections"
+                  summaryBadge={`${entityConnections?.all.length ?? 0} ${
+                    (entityConnections?.all.length ?? 0) === 1 ? 'link' : 'links'
+                  }`}
+                  icon={<Cable className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />}
+                  defaultOpen={false}
+                  resetKey={selectedEntity.id}
+                  dataCard="connections-panel"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-1.5">
-                    <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                      <Cable className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-                      <span>
-                        Connections ({entityConnections?.all.length ?? 0})
-                      </span>
-                    </div>
-
-                    {entityConnections &&
-                      entityConnections.outgoing.length > 0 &&
-                      entityConnections.incoming.length > 0 && (
+                  {entityConnections &&
+                    entityConnections.outgoing.length > 0 &&
+                    entityConnections.incoming.length > 0 && (
+                      <div className="flex justify-end">
                         <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5 font-mono text-[9.5px] dark:border-slate-700 dark:bg-slate-950">
                           {(
                             [
@@ -2699,15 +2601,15 @@ export function InspectorDrawer({
                             </button>
                           ))}
                         </div>
-                      )}
-                  </div>
+                      </div>
+                    )}
 
                   {!entityConnections || filteredConnectionGroups.length === 0 ? (
                     <p className="text-xs text-slate-500 dark:text-slate-400">
                       No external buses cross this block&apos;s boundary.
                     </p>
                   ) : (
-                    <div className="space-y-2.5">
+                    <div className="space-y-2">
                       {filteredConnectionGroups.map((group) => {
                         const isCollapsed = Boolean(
                           collapsedConnDomains[group.remoteRootEntityId],
@@ -2719,7 +2621,6 @@ export function InspectorDrawer({
                             data-connection-domain={group.remoteRootEntityId}
                             className="overflow-hidden rounded-xl border border-slate-200/90 bg-white/95 dark:border-slate-800 dark:bg-slate-950/55"
                           >
-                            {/* Destination Domain Header */}
                             <button
                               type="button"
                               onClick={() =>
@@ -2775,7 +2676,6 @@ export function InspectorDrawer({
                                         borderLeftColor: wireFam.color,
                                       }}
                                     >
-                                      {/* Top line: Port # + Direction + Clickable Bus Protocol + Wire Family */}
                                       <div className="flex items-start justify-between gap-1.5">
                                         <button
                                           type="button"
@@ -2833,7 +2733,6 @@ export function InspectorDrawer({
                                         </span>
                                       </div>
 
-                                      {/* Far Entity + Protocol/Rate + "Go to other end" Action */}
                                       <div className="flex flex-wrap items-center justify-between gap-1.5">
                                         <div className="min-w-0 flex-1 space-y-0.5">
                                           <div className="flex items-center gap-1 text-[11px]">
@@ -2854,7 +2753,7 @@ export function InspectorDrawer({
                                           </div>
                                           <div className="flex flex-wrap items-center gap-1 font-mono text-[9.5px] text-slate-500 dark:text-slate-400">
                                             {protoTag && (
-                                              <span className="truncate max-w-[140px]">
+                                              <span className="max-w-[140px] truncate">
                                                 <SpecRichText
                                                   text={protoTag}
                                                   contextEntityId={selectedEntity.id}
@@ -2874,14 +2773,6 @@ export function InspectorDrawer({
                                               </span>
                                             )}
                                           </div>
-                                          {item.bus.summary && (
-                                            <p className="line-clamp-1 text-[10.5px] leading-snug text-slate-500 dark:text-slate-400">
-                                              <SpecRichText
-                                                text={item.bus.summary}
-                                                contextEntityId={selectedEntity.id}
-                                              />
-                                            </p>
-                                          )}
                                         </div>
 
                                         <button
@@ -2906,7 +2797,6 @@ export function InspectorDrawer({
                     </div>
                   )}
 
-                  {/* Collapsible Internal Interconnects when inspecting a container block */}
                   {internalInterconnects.length > 0 && (
                     <div className="border-t border-slate-200/80 pt-2 dark:border-slate-800">
                       <button
@@ -2952,143 +2842,24 @@ export function InspectorDrawer({
                       )}
                     </div>
                   )}
-                </section>
+                </CollapsibleSection>
 
-                {/* Hardware & Protocol Spec Sheet Grid */}
-                {selectedEntity.specs && selectedEntity.specs.length > 0 && (
-                  <section className="space-y-1.5 rounded-xl border border-slate-200/90 bg-white/90 p-3 dark:border-slate-700/80 dark:bg-slate-950/55">
-                    <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      <Cpu className="h-3 w-3 text-blue-600 dark:text-blue-400" />
-                      <span>Hardware &amp; Protocol Specs</span>
-                    </div>
-                    <dl className="grid grid-cols-2 gap-1.5">
-                      {selectedEntity.specs.map((spec, idx) => (
-                        <div
-                          key={`${spec.label}-${idx}`}
-                          className="rounded-lg border border-slate-200/80 bg-slate-50/80 px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-900/80"
-                        >
-                          <dt className="truncate font-mono text-[9px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                            {spec.label}
-                          </dt>
-                          <dd className="mt-0.5 break-words font-mono text-[11px] font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                            <SpecRichText
-                              text={spec.value}
-                              contextEntityId={selectedEntity.id}
-                            />
-                          </dd>
-                        </div>
-                      ))}
-                    </dl>
-                  </section>
-                )}
-
-                {/* GOVERNED BY — Clickable Spec Lens Pills */}
-                <section className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/70">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                      <Sparkles className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-                      <span>Governed By ({selectedEntitySpecs.length})</span>
-                    </div>
-                    {selectedEntitySpecs.length > 0 && (
-                      <span className="text-[10px] text-slate-400 dark:text-slate-500">
-                        Click pill for Spec Lens
-                      </span>
-                    )}
-                  </div>
-
-                  {selectedEntitySpecs.length === 0 ? (
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      No specification overlay governs this block directly.
-                    </p>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {selectedEntitySpecs.map((spec) => {
-                        const info = getEntitySpecSummary(spec, selectedEntity.id);
-                        return (
-                          <div
-                            key={spec.id}
-                            className="flex items-start gap-2 rounded-lg border border-slate-200/80 bg-white px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-900/90"
-                          >
-                            <SpecChipButton
-                              spec={spec}
-                              active={effectiveSpecLensId === spec.id}
-                              onClick={() => handleSelectSpecLens(spec.id, true)}
-                            />
-                            <div className="min-w-0 flex-1 pt-0.5 text-[11px] leading-snug text-slate-600 dark:text-slate-300">
-                              {info.sectionRef ? (
-                                <span className="font-mono text-[10.5px] font-medium text-slate-800 dark:text-slate-200">
-                                  {info.sectionRef}
-                                </span>
-                              ) : (
-                                <span className="text-slate-500 dark:text-slate-400">
-                                  {spec.fullName}
-                                </span>
-                              )}
-                              {!info.isDirect && info.subOverlayCount > 0 && (
-                                <span className="ml-1.5 rounded bg-slate-100 px-1 py-0.5 font-mono text-[9.5px] text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                                  via {info.subOverlayCount} sub-block
-                                  {info.subOverlayCount === 1 ? '' : 's'}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </section>
-
-                {/* Deep Architectural Notes & Primary Citation */}
-                {(selectedEntity.deepDetails || selectedEntity.sourceCitation) && (
-                  <section className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-900/70">
-                    {selectedEntity.deepDetails && (
-                      <div className="space-y-1">
-                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                          Architecture Notes
-                        </div>
-                        <p className="whitespace-pre-line text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                          <SpecRichText
-                            text={selectedEntity.deepDetails}
-                            contextEntityId={selectedEntity.id}
-                          />
-                        </p>
-                      </div>
-                    )}
-                    <div className="flex items-center gap-1.5 font-mono text-[10px] text-slate-500 dark:text-slate-400">
-                      <BookOpen className="h-3 w-3 shrink-0" />
-                      <span className="min-w-0 flex-1 truncate" title={selectedEntity.sourceCitation}>
-                        {selectedEntity.sourceCitation}
-                      </span>
-                      <CopyButton text={selectedEntity.sourceCitation} />
-                    </div>
-                  </section>
-                )}
-
-                {/* "Inside This Block" Explorer */}
+                {/* 4. Collapsed by default: Sub-blocks (if container) */}
                 {childEntities.length > 0 && (
-                  <section className="space-y-2.5 rounded-xl border border-blue-500/25 bg-gradient-to-b from-blue-50/50 to-white p-3.5 dark:border-blue-400/20 dark:from-blue-950/25 dark:to-slate-900/70">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-200">
-                        <Boxes className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-                        <span>
-                          Inside This Block ({selectedEntityDescendantCount} sub-component
-                          {selectedEntityDescendantCount === 1 ? '' : 's'})
-                        </span>
-                      </div>
-                      {selectedEntityDescendantCount > childEntities.length && (
-                        <span className="rounded-full border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 font-mono text-[10px] font-medium tabular-nums text-blue-700 dark:text-blue-300">
-                          {childEntities.length} direct
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="space-y-2">
+                  <CollapsibleSection
+                    title="Sub-blocks"
+                    summaryBadge={`${selectedEntityDescendantCount}`}
+                    icon={<Boxes className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />}
+                    defaultOpen={false}
+                    resetKey={selectedEntity.id}
+                    dataCard="entity-sub-blocks"
+                  >
+                    <div className="space-y-1.5">
                       {childEntities.map((child) => {
                         const childDirectCount =
                           (hierarchy.childrenByParent.get(child.id) ?? []).length;
                         const childTotalDescendants =
                           hierarchy.descendantCountById.get(child.id) ?? 0;
-                        const childSpecs = child.specs?.slice(0, 2) ?? [];
                         const isChildBypassed = Boolean(
                           isStackFilteringActive && stackProfile?.bypassedEntityIds.has(child.id),
                         );
@@ -3096,87 +2867,30 @@ export function InspectorDrawer({
                         return (
                           <div
                             key={child.id}
-                            className={`rounded-xl border p-2.5 shadow-sm transition-colors ${
+                            className={`rounded-xl border p-2 transition-colors ${
                               isChildBypassed && isStackDimMode
                                 ? 'border-dashed border-slate-300/80 bg-slate-50/60 opacity-65 hover:border-amber-400/80 hover:opacity-95 dark:border-slate-700 dark:bg-slate-900/50'
                                 : 'border-slate-200 bg-white hover:border-blue-400/80 dark:border-slate-800 dark:bg-slate-900/85 dark:hover:border-blue-500/70'
                             }`}
                           >
-                            <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center justify-between gap-2">
                               <button
                                 type="button"
                                 onClick={() => handleInspectEntity(child.id)}
-                                className="group flex min-w-0 flex-1 items-start gap-2 text-left"
+                                className="group flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
                               >
                                 <span
-                                  className="mt-1 h-3 w-3 shrink-0 rounded-sm"
+                                  className="h-2.5 w-2.5 shrink-0 rounded-sm"
                                   style={{ backgroundColor: child.zoneColor }}
                                 />
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="font-display text-xs font-semibold text-slate-900 group-hover:text-blue-700 dark:text-slate-100 dark:group-hover:text-blue-300">
-                                      {child.name}
-                                    </span>
-                                    {isChildBypassed && (
-                                      <span className="rounded border border-amber-500/40 bg-amber-500/12 px-1 py-0.2 font-mono text-[8.5px] font-bold uppercase text-amber-700 dark:text-amber-300">
-                                        Bypassed
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className="mt-0.5 flex flex-wrap items-center gap-1">
-                                    <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                                      {child.category}
-                                    </span>
-                                    {childTotalDescendants > 0 && (
-                                      <span className="inline-flex items-center gap-0.5 rounded border border-blue-500/30 bg-blue-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-blue-700 dark:text-blue-300">
-                                        <Layers className="h-2.5 w-2.5" />
-                                        {childTotalDescendants} sub-block
-                                        {childTotalDescendants === 1 ? '' : 's'}
-                                      </span>
-                                    )}
-                                    {child.defaultStateVisual && (
-                                      <span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[9px] text-cyan-800 dark:text-cyan-300">
-                                        {child.defaultStateVisual.kind}
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
-                              </button>
-                            </div>
-
-                            {child.summary && (
-                              <p className="mt-1.5 line-clamp-2 text-[11px] leading-snug text-slate-600 dark:text-slate-300">
-                                <SpecRichText
-                                  text={child.summary}
-                                  contextEntityId={child.id}
-                                />
-                              </p>
-                            )}
-
-                            {childSpecs.length > 0 && (
-                              <div className="mt-1.5 flex flex-wrap gap-1">
-                                {childSpecs.map((spec, sIdx) => (
-                                  <span
-                                    key={`${child.id}-spec-${sIdx}`}
-                                    className="inline-flex items-center gap-1 rounded-md border border-slate-200/90 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-slate-700 dark:border-slate-700/80 dark:bg-slate-800/80 dark:text-slate-200"
-                                  >
-                                    <span className="text-slate-500 dark:text-slate-400">
-                                      {spec.label}:
-                                    </span>
-                                    <span className="font-semibold">{spec.value}</span>
+                                <span className="truncate font-display text-xs font-semibold text-slate-900 group-hover:text-blue-700 dark:text-slate-100 dark:group-hover:text-blue-300">
+                                  {child.name}
+                                </span>
+                                {isChildBypassed && (
+                                  <span className="shrink-0 rounded border border-amber-500/40 bg-amber-500/12 px-1 py-0.2 font-mono text-[8px] font-bold uppercase text-amber-700 dark:text-amber-300">
+                                    Bypassed
                                   </span>
-                                ))}
-                              </div>
-                            )}
-
-                            <div className="mt-2 flex flex-wrap items-center justify-end gap-1.5 border-t border-slate-100 pt-2 dark:border-slate-800/80">
-                              <button
-                                type="button"
-                                onClick={() => handleInspectEntity(child.id)}
-                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                              >
-                                <Eye className="h-3 w-3" />
-                                <span>Inspect</span>
+                                )}
                               </button>
                               <button
                                 type="button"
@@ -3189,40 +2903,43 @@ export function InspectorDrawer({
                                     handleInspectEntity(child.id);
                                   }
                                 }}
-                                className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2 py-1 text-[11px] font-medium text-white transition-colors hover:bg-blue-700"
+                                title={`Drill inside ${child.name}`}
+                                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md bg-blue-600 px-2 py-0.5 text-[10px] font-medium text-white transition-colors hover:bg-blue-700"
                               >
-                                <ZoomIn className="h-3 w-3" />
-                                <span>Drill Inside</span>
+                                <ZoomIn className="h-2.5 w-2.5" />
+                                <span>
+                                  {childTotalDescendants > 0 ? `+${childTotalDescendants}` : 'Open'}
+                                </span>
                               </button>
                             </div>
+                            {child.summary && (
+                              <p className="mt-1 line-clamp-1 pl-4 text-[10.5px] leading-snug text-slate-500 dark:text-slate-400">
+                                {child.summary}
+                              </p>
+                            )}
                           </div>
                         );
                       })}
                     </div>
-                  </section>
+                  </CollapsibleSection>
                 )}
-              </>
+              </div>
             )}
 
-            {/* Rich Interconnect / Bus Architecture Sheet */}
+            {/* Selected Bus Mode — Clean From → To Header + 2-Line Clamped Summary + Collapsed Details */}
             {effectiveMode === 'bus' && selectedBus && (
-              <>
+              <div className="space-y-2.5">
                 {selectedBusBypassReason && stackProfile && (
                   <section
                     data-inspector-card="stack-bypass-banner"
                     role="status"
-                    className="space-y-2 rounded-xl border border-amber-500/45 bg-amber-50/90 p-3 dark:border-amber-400/40 dark:bg-amber-950/35"
+                    className="space-y-1.5 rounded-xl border border-amber-500/45 bg-amber-50/90 p-2.5 dark:border-amber-400/40 dark:bg-amber-950/35"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-1.5">
-                      <div className="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
-                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-                        <span>Bypassed in Current Stack</span>
-                      </div>
-                      <span className="font-mono text-[9.5px] font-semibold tabular-nums text-amber-800/85 dark:text-amber-200/85">
-                        Custom Stack · {stackProfile.decidedCount}/{stackProfile.totalLayers} decided
-                      </span>
+                    <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                      <span>Bypassed in Current Stack</span>
                     </div>
-                    <p className="text-[11.5px] leading-relaxed text-amber-950 dark:text-amber-100">
+                    <p className="line-clamp-2 text-[11px] leading-snug text-amber-950 dark:text-amber-100">
                       <SpecRichText text={selectedBusBypassReason} hoverOnly />
                     </p>
                     <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
@@ -3233,46 +2950,39 @@ export function InspectorDrawer({
                           data-bypass-layer-id={selectedBusBypassLayerId}
                           title={
                             selectedBusBypassLayerId
-                              ? `Open Stack Builder at ${stackLayerById.get(selectedBusBypassLayerId)?.title ?? selectedBusBypassLayerId}`
-                              : 'Open Stack Builder'
+                              ? `Edit ${stackLayerById.get(selectedBusBypassLayerId)?.title ?? selectedBusBypassLayerId}`
+                              : 'Edit setup'
                           }
                           onClick={() => handleOpenStackBuilder(selectedBusBypassLayerId)}
                           className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-amber-500/50 bg-white px-2 py-1 text-[10.5px] font-semibold text-amber-900 transition hover:bg-amber-100 dark:border-amber-400/40 dark:bg-slate-900 dark:text-amber-200 dark:hover:bg-amber-900/40"
                         >
                           <SlidersHorizontal className="h-3 w-3" />
-                          <span>Edit stack</span>
+                          <span>Edit setup</span>
                         </button>
                       )}
-                      {(onGoFullAtlas || onResetToShowAll || onSetStackDisplayMode) && (
+                      {isStackDimMode && onSetStackDisplayMode && (
                         <button
                           type="button"
-                          onClick={handleGoFullAtlas}
-                          className="inline-flex cursor-pointer items-center rounded-lg bg-amber-600 px-2.5 py-1 text-[10.5px] font-semibold text-white transition hover:bg-amber-700"
+                          onClick={() => onSetStackDisplayMode('hide-bypassed')}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-[10.5px] font-semibold text-amber-900 transition hover:bg-amber-500/20 dark:text-amber-200"
                         >
-                          Full Atlas
+                          <EyeOff className="h-3 w-3" />
+                          <span>Hide bypassed</span>
                         </button>
                       )}
                     </div>
                   </section>
                 )}
 
-                <section className="space-y-3.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-900/70">
-                  {/* Header */}
-                  <div className="flex flex-wrap items-start justify-between gap-2">
+                <section className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/70">
+                  <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                        <Cable
-                          className="h-3.5 w-3.5 shrink-0"
-                          style={{ color: planeColor(selectedBus.plane) }}
-                        />
-                        <span>Interconnect Architecture Sheet</span>
-                      </div>
-                      <h2 className="mt-1 font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                      <h2 className="font-display text-sm font-semibold leading-snug text-slate-900 dark:text-slate-100">
                         {selectedBus.interconnectType ?? selectedBus.label}
                       </h2>
                       {selectedBus.interconnectType &&
                         selectedBus.label !== selectedBus.interconnectType && (
-                          <p className="mt-0.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+                          <p className="mt-0.5 truncate text-[11px] font-medium text-slate-500 dark:text-slate-400">
                             {selectedBus.label}
                           </p>
                         )}
@@ -3291,213 +3001,158 @@ export function InspectorDrawer({
                     </span>
                   </div>
 
-                  {/* Interconnect Technical Spec Sheet Grid */}
-                  <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200/90 bg-white/90 p-2.5 dark:border-slate-700/80 dark:bg-slate-950/55">
-                    <div className="rounded-lg border border-slate-200/80 bg-slate-50/80 px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-900/80">
-                      <div className="font-mono text-[9px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                        Interconnect Type
-                      </div>
-                      <div className="mt-0.5 break-words font-mono text-[11px] font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                        {selectedBus.interconnectType ?? selectedBus.label}
-                      </div>
-                    </div>
-
-                    <div className="rounded-lg border border-slate-200/80 bg-slate-50/80 px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-900/80">
-                      <div className="font-mono text-[9px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                        Physical Medium
-                      </div>
-                      <div className="mt-0.5 font-mono text-[11px] font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                        {selectedBusMediumMeta ? (
-                          <span
-                            className={`inline-block rounded border px-1.5 py-0.5 text-[10px] ${selectedBusMediumMeta.badgeClass}`}
+                  {/* From -> To Clickable Endpoint Jump Buttons */}
+                  <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5">
+                    {[
+                      { role: 'From', id: selectedBus.fromEntityId },
+                      { role: 'To', id: selectedBus.toEntityId },
+                    ].map((ep, idx) => {
+                      const ent = entityById.get(ep.id);
+                      const epLoc = getEntityLocation(graphIndex, ep.id);
+                      return (
+                        <Fragment key={`${ep.role}:${ep.id}`}>
+                          <button
+                            type="button"
+                            onClick={() => handleFollowPeer(ep.id)}
+                            title={epLoc ? `Go to ${epLoc.fullBreadcrumb}` : undefined}
+                            className="flex min-w-0 cursor-pointer flex-col gap-0.5 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-left transition-colors hover:border-blue-400 hover:bg-blue-50/40 dark:border-slate-700 dark:bg-slate-900 dark:hover:border-blue-500"
                           >
-                            {selectedBusMediumMeta.label}
-                          </span>
-                        ) : (
-                          PLANE_META[selectedBus.plane].label
-                        )}
+                            <span className="font-mono text-[8.5px] font-semibold uppercase tracking-wider text-slate-400">
+                              {ep.role} {epLoc ? `· L${epLoc.level}` : ''}
+                            </span>
+                            <span className="flex min-w-0 items-center gap-1">
+                              {ent && (
+                                <span
+                                  className="h-2 w-2 shrink-0 rounded-sm"
+                                  style={{ backgroundColor: ent.zoneColor }}
+                                />
+                              )}
+                              <span className="truncate font-display text-[11.5px] font-semibold text-blue-700 dark:text-blue-400">
+                                {ent?.shortLabel ?? ent?.name ?? ep.id}
+                              </span>
+                            </span>
+                          </button>
+                          {idx === 0 && (
+                            <ArrowRight
+                              className="h-3.5 w-3.5 shrink-0"
+                              style={{ color: planeColor(selectedBus.plane) }}
+                            />
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                  </div>
+
+                  <ClampedSpecText
+                    text={selectedBus.summary}
+                    lines={2}
+                    threshold={110}
+                    resetKey={selectedBus.id}
+                  />
+                </section>
+
+                {/* Collapsed by default: Link Details & Protocol Stack */}
+                <CollapsibleSection
+                  title="Link Details & Stack"
+                  summaryBadge={
+                    selectedBus.bandwidth ??
+                    (selectedBus.protocolLayers.length > 0
+                      ? `${selectedBus.protocolLayers.length} layers`
+                      : 'Specs')
+                  }
+                  icon={<Layers className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />}
+                  defaultOpen={false}
+                  resetKey={selectedBus.id}
+                  dataCard="bus-details-section"
+                >
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <div className="rounded-lg border border-slate-200/80 bg-white px-2 py-1.5 dark:border-slate-800 dark:bg-slate-950/60">
+                      <div className="font-mono text-[9px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Medium
+                      </div>
+                      <div className="mt-0.5 font-mono text-[10.5px] font-semibold text-slate-900 dark:text-slate-100">
+                        {selectedBusMediumMeta
+                          ? selectedBusMediumMeta.label
+                          : PLANE_META[selectedBus.plane].label}
                       </div>
                     </div>
-
                     {selectedBus.bandwidth && (
-                      <div className="rounded-lg border border-slate-200/80 bg-slate-50/80 px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-900/80">
+                      <div className="rounded-lg border border-slate-200/80 bg-white px-2 py-1.5 dark:border-slate-800 dark:bg-slate-950/60">
                         <div className="font-mono text-[9px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                          Bandwidth / Rate
+                          Bandwidth
                         </div>
-                        <div className="mt-0.5 break-words font-mono text-[11px] font-semibold tabular-nums text-blue-700 dark:text-blue-300">
+                        <div className="mt-0.5 break-words font-mono text-[10.5px] font-semibold tabular-nums text-blue-700 dark:text-blue-300">
                           {selectedBus.bandwidth}
                         </div>
                       </div>
                     )}
-
                     {selectedBus.lanesOrWidth && (
-                      <div className="rounded-lg border border-slate-200/80 bg-slate-50/80 px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-900/80">
+                      <div className="rounded-lg border border-slate-200/80 bg-white px-2 py-1.5 dark:border-slate-800 dark:bg-slate-950/60">
                         <div className="font-mono text-[9px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                          Lanes / Bus Width
+                          Width
                         </div>
-                        <div className="mt-0.5 break-words font-mono text-[11px] font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">
+                        <div className="mt-0.5 break-words font-mono text-[10.5px] font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">
                           {selectedBus.lanesOrWidth}
                         </div>
                       </div>
                     )}
                   </div>
 
-                  {/* From -> To Hardware Endpoints Card (clickable peer jump links) */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      <span>Connected Endpoints</span>
-                      <span className="font-normal normal-case text-slate-400">
-                        Click to jump &amp; focus
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-                      {[
-                        { role: 'From', id: selectedBus.fromEntityId },
-                        { role: 'To', id: selectedBus.toEntityId },
-                      ].map((ep, idx) => {
-                        const ent = entityById.get(ep.id);
-                        const epLoc = getEntityLocation(graphIndex, ep.id);
-                        const card = (
-                          <button
-                            type="button"
-                            onClick={() => handleFollowPeer(ep.id)}
-                            title={epLoc ? `Jump to ${epLoc.fullBreadcrumb}` : undefined}
-                            className="flex min-w-0 cursor-pointer flex-col gap-0.5 rounded-xl border border-slate-200 bg-white p-2.5 text-left transition-colors hover:border-blue-400 hover:bg-blue-50/40 dark:border-slate-700 dark:bg-slate-900 dark:hover:border-blue-500"
-                          >
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="font-mono text-[9.5px] font-semibold uppercase tracking-wider text-slate-400">
-                                {ep.role}
-                              </span>
-                              {epLoc && (
-                                <span className="rounded bg-slate-100 px-1 py-0.2 font-mono text-[8.5px] font-bold text-slate-500 dark:bg-slate-800 dark:text-sky-300">
-                                  L{epLoc.level}
-                                </span>
-                              )}
-                            </div>
-                            <span className="flex min-w-0 items-center gap-1.5">
-                              {ent && (
-                                <span
-                                  className="h-2.5 w-2.5 shrink-0 rounded-sm"
-                                  style={{ backgroundColor: ent.zoneColor }}
-                                />
-                              )}
-                              <span className="truncate font-display text-xs font-semibold text-blue-700 dark:text-blue-400">
-                                {ent?.shortLabel ?? ent?.name ?? ep.id}
-                              </span>
-                            </span>
-                            <span className="truncate font-mono text-[9.5px] text-slate-500 dark:text-slate-400">
-                              {epLoc?.parentBreadcrumb || ent?.category || 'Block'}
-                            </span>
-                          </button>
-                        );
-
+                  {selectedBus.protocolLayers.length > 0 && (
+                    <div className="space-y-1">
+                      <div className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Protocol Stack ({selectedBus.protocolLayers.length})
+                      </div>
+                      {selectedBus.protocolLayers.map((layer, idx) => {
+                        const layerNum = selectedBus.protocolLayers.length - idx;
                         return (
-                          <Fragment key={`${ep.role}:${ep.id}`}>
-                            {card}
-                            {idx === 0 && (
-                              <div
-                                className="flex h-7 w-7 items-center justify-center rounded-full border"
-                                style={{
-                                  borderColor: planeTint(selectedBus.plane, 45),
-                                  backgroundColor: planeTint(selectedBus.plane, 12),
-                                  color: planeColor(selectedBus.plane),
-                                }}
-                              >
-                                <ArrowRight className="h-3.5 w-3.5" />
-                              </div>
-                            )}
-                          </Fragment>
+                          <div
+                            key={`${layer}-${idx}`}
+                            className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2 py-1 dark:border-slate-800 dark:bg-slate-950/70"
+                            style={{
+                              borderLeftWidth: '3px',
+                              borderLeftColor: planeColor(selectedBus.plane),
+                            }}
+                          >
+                            <span
+                              className="shrink-0 rounded px-1 py-0.2 font-mono text-[9.5px] font-semibold tabular-nums"
+                              style={{
+                                backgroundColor: planeTint(selectedBus.plane, 12),
+                                color: planeColor(selectedBus.plane),
+                              }}
+                            >
+                              L{layerNum}
+                            </span>
+                            <span className="min-w-0 flex-1 break-words font-mono text-[10.5px] font-medium text-slate-800 dark:text-slate-200">
+                              <SpecRichText text={layer} />
+                            </span>
+                          </div>
                         );
                       })}
                     </div>
-                  </div>
-
-                  {/* Governing Spec Lens Pills on Bus */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      <Sparkles className="h-3 w-3 text-blue-600 dark:text-blue-400" />
-                      <span>Governing Specs ({selectedBusSpecs.length})</span>
-                    </div>
-                    {selectedBusSpecs.length === 0 ? (
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        No specification overlay linked directly to this bus.
-                      </p>
-                    ) : (
-                      <div className="flex flex-wrap gap-1.5">
-                        {selectedBusSpecs.map((sp) => (
-                          <SpecChipButton
-                            key={sp.id}
-                            spec={sp}
-                            active={effectiveSpecLensId === sp.id}
-                            onClick={() => handleSelectSpecLens(sp.id, true)}
-                          />
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Summary */}
-                  <p className="text-xs leading-relaxed text-slate-700 dark:text-slate-300">
-                    <SpecRichText text={selectedBus.summary} />
-                  </p>
-
-                  {/* Visual OSI / Protocol Layer Stack */}
-                  {selectedBus.protocolLayers.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                        <span className="flex items-center gap-1">
-                          <Layers className="h-3 w-3" />
-                          <span>Protocol Layer Stack ({selectedBus.protocolLayers.length})</span>
-                        </span>
-                        <span className="font-mono text-[9px] font-normal">Upper &rarr; Physical</span>
-                      </div>
-                      <div className="space-y-1">
-                        {selectedBus.protocolLayers.map((layer, idx) => {
-                          const layerNum = selectedBus.protocolLayers.length - idx;
-                          return (
-                            <div
-                              key={`${layer}-${idx}`}
-                              className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-950/70"
-                              style={{
-                                borderLeftWidth: '3px',
-                                borderLeftColor: planeColor(selectedBus.plane),
-                              }}
-                            >
-                              <span
-                                className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums"
-                                style={{
-                                  backgroundColor: planeTint(selectedBus.plane, 12),
-                                  color: planeColor(selectedBus.plane),
-                                }}
-                              >
-                                L{layerNum}
-                              </span>
-                              <span className="min-w-0 flex-1 break-words font-mono text-[11px] font-medium text-slate-800 dark:text-slate-200">
-                                <SpecRichText text={layer} />
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
                   )}
 
-                  <div className="flex items-center gap-1.5 pt-1 font-mono text-[10px] text-slate-500 dark:text-slate-400">
-                    <BookOpen className="h-3 w-3 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate" title={selectedBus.sourceCitation}>
-                      {selectedBus.sourceCitation}
-                    </span>
-                    <CopyButton text={selectedBus.sourceCitation} />
-                  </div>
-                </section>
-
-                {/* Flows Traversing This Interconnect */}
-                {busTraversingFlows.length > 0 && (
-                  <section className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-900/70">
-                    <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                      <Play className="h-3 w-3 text-blue-600 dark:text-blue-400" />
-                      <span>Flows Traversing This Interconnect ({busTraversingFlows.length})</span>
+                  {selectedBus.sourceCitation && (
+                    <div className="flex items-center gap-1.5 border-t border-slate-200/75 pt-1.5 font-mono text-[10px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                      <BookOpen className="h-3 w-3 shrink-0" />
+                      <span className="min-w-0 flex-1 truncate" title={selectedBus.sourceCitation}>
+                        {selectedBus.sourceCitation}
+                      </span>
+                      <CopyButton text={selectedBus.sourceCitation} />
                     </div>
+                  )}
+                </CollapsibleSection>
+
+                {/* Collapsed by default: Flows Traversing This Interconnect */}
+                {busTraversingFlows.length > 0 && (
+                  <CollapsibleSection
+                    title="Flows Traversing"
+                    summaryBadge={`${busTraversingFlows.length}`}
+                    icon={<Play className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />}
+                    defaultOpen={false}
+                    resetKey={selectedBus.id}
+                    dataCard="bus-flows-section"
+                  >
                     <div className="space-y-1.5">
                       {busTraversingFlows.map(({ flow, activeStepCount, firstStepNumber }) => (
                         <button
@@ -3505,46 +3160,224 @@ export function InspectorDrawer({
                           type="button"
                           disabled={!onStartFlow}
                           onClick={() => onStartFlow?.(flow.id)}
-                          className="group flex w-full items-start justify-between gap-2.5 rounded-xl border border-slate-200 bg-white p-2.5 text-left transition-colors hover:border-blue-400 hover:bg-blue-50/50 disabled:cursor-default dark:border-slate-800 dark:bg-slate-900 dark:hover:border-blue-500 dark:hover:bg-blue-950/30"
+                          className="group flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-left transition-colors hover:border-blue-400 hover:bg-blue-50/50 disabled:cursor-default dark:border-slate-800 dark:bg-slate-900 dark:hover:border-blue-500 dark:hover:bg-blue-950/30"
                         >
                           <div className="min-w-0 flex-1">
-                            <div className="font-display text-xs font-semibold text-slate-900 group-hover:text-blue-700 dark:text-slate-100 dark:group-hover:text-blue-300">
+                            <div className="truncate font-display text-xs font-semibold text-slate-900 group-hover:text-blue-700 dark:text-slate-100 dark:group-hover:text-blue-300">
                               {flow.title}
                             </div>
-                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
-                              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                                {flow.domain}
-                              </span>
-                              <span className="rounded bg-blue-500/10 px-1.5 py-0.5 font-mono font-medium tabular-nums text-blue-700 dark:text-blue-300">
-                                {activeStepCount}/{flow.steps.length} step
-                                {activeStepCount === 1 ? '' : 's'} (from step {firstStepNumber})
-                              </span>
+                            <div className="mt-0.5 font-mono text-[9.5px] text-slate-500 dark:text-slate-400">
+                              {activeStepCount}/{flow.steps.length} steps (from #{firstStepNumber})
                             </div>
                           </div>
                           {onStartFlow && (
-                            <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-lg bg-blue-600 px-2 py-1 text-[10px] font-semibold text-white transition-colors group-hover:bg-blue-700">
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-blue-600 px-2 py-0.5 text-[10px] font-semibold text-white group-hover:bg-blue-700">
                               <Play className="h-2.5 w-2.5" />
-                              <span>Launch</span>
+                              <span>Run</span>
                             </span>
                           )}
                         </button>
                       ))}
                     </div>
-                  </section>
+                  </CollapsibleSection>
                 )}
-              </>
+              </div>
             )}
 
-            {/* Embedded Live StateVisualRenderer (Entity mode; Step mode renders it above branches) */}
-            {effectiveMode !== 'step' && resolvedVisual.visual && visualTargetEntity && (
-              <section className="space-y-1.5">
-                <div className="flex items-center justify-between px-0.5">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Live State Micro-View &bull; {visualTargetEntity.shortLabel}
-                  </span>
-                </div>
+            {/* Collapsed by default: Specifications / Spec Overlays (Entity, Step, Bus) */}
+            {(groupedSpecTabs.length > 0 ||
+              (effectiveMode === 'entity' && selectedEntitySpecs.length > 0) ||
+              (effectiveMode === 'bus' && selectedBusSpecs.length > 0)) && (
+              <CollapsibleSection
+                title={effectiveMode === 'entity' ? 'Specifications' : 'Spec Overlays'}
+                summaryBadge={
+                  totalSpecOverlayCount > 0
+                    ? `${totalSpecOverlayCount} ${totalSpecOverlayCount === 1 ? 'ref' : 'refs'}`
+                    : `${
+                        effectiveMode === 'entity'
+                          ? selectedEntitySpecs.length
+                          : selectedBusSpecs.length
+                      } specs`
+                }
+                icon={<Sparkles className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />}
+                defaultOpen={false}
+                resetKey={
+                  effectiveMode === 'entity'
+                    ? selectedEntity?.id
+                    : effectiveMode === 'bus'
+                      ? selectedBus?.id
+                      : currentStep?.id
+                }
+                dataCard="spec-overlays-section"
+              >
+                {/* Governing Spec Lens Chips for Entity or Bus */}
+                {effectiveMode === 'entity' && selectedEntity && selectedEntitySpecs.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Governed By ({selectedEntitySpecs.length})
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {selectedEntitySpecs.map((spec) => (
+                        <SpecChipButton
+                          key={spec.id}
+                          spec={spec}
+                          active={effectiveSpecLensId === spec.id}
+                          onClick={() => handleSelectSpecLens(spec.id, true)}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {effectiveMode === 'bus' && selectedBus && selectedBusSpecs.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Governed By ({selectedBusSpecs.length})
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {selectedBusSpecs.map((sp) => (
+                        <SpecChipButton
+                          key={sp.id}
+                          spec={sp}
+                          active={effectiveSpecLensId === sp.id}
+                          onClick={() => handleSelectSpecLens(sp.id, true)}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Auto-grouped Dynamic Spec Overlay Tabs */}
+                {groupedSpecTabs.length > 0 && (
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap gap-1 border-b border-slate-200 pb-2 dark:border-slate-800">
+                      {groupedSpecTabs.map((tab) => {
+                        const isActive = activeTabData?.specName === tab.specName;
+                        return (
+                          <button
+                            key={tab.specName}
+                            type="button"
+                            onClick={() => setActiveSpecTab(tab.specName)}
+                            className={`cursor-pointer rounded-lg px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                              isActive
+                                ? 'bg-slate-900 text-white shadow-sm dark:bg-blue-600 dark:text-white'
+                                : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            {tab.specName}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {activeTabData && (
+                      <div className="space-y-2.5">
+                        {activeTabData.overlays.map((overlay, idx) => (
+                          <div
+                            key={`${overlay.specName}-${overlay.sectionRef}-${idx}`}
+                            className="space-y-2 rounded-xl border border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900/80"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="min-w-0 break-words font-mono text-[11.5px] font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                                <SpecRichText
+                                  text={overlay.sectionRef}
+                                  contextEntityId={overlayContextEntityId}
+                                />
+                              </span>
+                              <span
+                                className={`rounded-full border px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide ${
+                                  REQ_BADGE_STYLE[overlay.requirementLevel]
+                                }`}
+                              >
+                                {overlay.requirementLevel}
+                              </span>
+                            </div>
+
+                            {overlay.fieldsOrRegisters.length > 0 && (
+                              <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+                                <table className="w-full border-collapse text-left text-[10.5px]">
+                                  <thead>
+                                    <tr className="border-b border-slate-200 bg-slate-50 text-[9.5px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
+                                      <th className="px-2 py-1">Name</th>
+                                      <th className="px-2 py-1">Offset</th>
+                                      <th className="px-2 py-1">Bits</th>
+                                      <th className="px-2 py-1">Value</th>
+                                      <th className="px-2 py-1">Description</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                                    {overlay.fieldsOrRegisters.map((field, fIdx) => (
+                                      <tr
+                                        key={`${field.name}-${fIdx}`}
+                                        className="align-top hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                                      >
+                                        <td className="px-2 py-1 font-mono font-semibold text-slate-900 dark:text-slate-100">
+                                          <SpecRichText
+                                            text={field.name}
+                                            contextEntityId={overlayContextEntityId}
+                                          />
+                                        </td>
+                                        <td className="px-2 py-1 font-mono tabular-nums text-blue-700 dark:text-blue-300">
+                                          {field.offset ?? '—'}
+                                        </td>
+                                        <td className="px-2 py-1 font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                                          {field.bits ?? field.size ?? '—'}
+                                        </td>
+                                        <td className="px-2 py-1 font-mono tabular-nums text-emerald-700 dark:text-emerald-300">
+                                          {field.value ?? field.access ?? '—'}
+                                        </td>
+                                        <td className="px-2 py-1 text-slate-600 dark:text-slate-300">
+                                          <SpecRichText
+                                            text={field.description}
+                                            contextEntityId={overlayContextEntityId}
+                                          />
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            )}
+
+                            {overlay.notes && (
+                              <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+                                <SpecRichText
+                                  text={overlay.notes}
+                                  contextEntityId={overlayContextEntityId}
+                                />
+                              </p>
+                            )}
+
+                            <div className="flex items-start gap-1.5 border-t border-slate-100 pt-1.5 font-mono text-[10px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                              <BookOpen className="mt-0.5 h-3 w-3 shrink-0" />
+                              <span className="min-w-0 flex-1 break-words">
+                                {overlay.sourceCitation}
+                              </span>
+                              <CopyButton
+                                text={`${overlay.specName}, ${overlay.sectionRef} — ${overlay.sourceCitation}`}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </CollapsibleSection>
+            )}
+
+            {/* Collapsed by default: Live State View (Entity mode) */}
+            {effectiveMode === 'entity' && resolvedVisual.visual && visualTargetEntity && (
+              <CollapsibleSection
+                title="Live State View"
+                summaryBadge={resolvedVisual.visual.kind}
+                icon={<LayoutGrid className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" />}
+                defaultOpen={false}
+                resetKey={selectedEntity?.id}
+                dataCard="entity-live-state"
+              >
                 {resolvedVisual.isPatchedThisStep && resolvedVisual.activePatchSummary && (
-                  <div className="flex items-start gap-2 rounded-lg border border-blue-500/35 bg-blue-500/10 px-2.5 py-1.5 text-[11.5px] text-blue-900 dark:border-blue-400/35 dark:bg-blue-500/15 dark:text-blue-100">
+                  <div className="flex items-start gap-2 rounded-lg border border-blue-500/35 bg-blue-500/10 px-2.5 py-1.5 text-[11px] text-blue-900 dark:border-blue-400/35 dark:bg-blue-500/15 dark:text-blue-100">
                     <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
                     <span className="leading-snug">
                       <SpecRichText
@@ -3563,128 +3396,7 @@ export function InspectorDrawer({
                   onParamChange={onParamChange}
                   compact
                 />
-              </section>
-            )}
-
-            {/* Auto-grouped Dynamic Spec Tabs */}
-            {groupedSpecTabs.length > 0 && (
-              <section className="space-y-2.5">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Specification Overlays ({groupedSpecTabs.length})
-                </div>
-
-                {/* Tab Bar */}
-                <div className="flex flex-wrap gap-1 border-b border-slate-200 pb-2 dark:border-slate-800">
-                  {groupedSpecTabs.map((tab) => {
-                    const isActive = activeTabData?.specName === tab.specName;
-                    return (
-                      <button
-                        key={tab.specName}
-                        type="button"
-                        onClick={() => setActiveSpecTab(tab.specName)}
-                        className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
-                          isActive
-                            ? 'bg-slate-900 text-white shadow-sm dark:bg-blue-600 dark:text-white'
-                            : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        {tab.specName}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Active Spec Tab Panels */}
-                {activeTabData && (
-                  <div className="space-y-3">
-                    {activeTabData.overlays.map((overlay, idx) => (
-                      <div
-                        key={`${overlay.specName}-${overlay.sectionRef}-${idx}`}
-                        className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900/80"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="min-w-0 break-words font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                            <SpecRichText
-                              text={overlay.sectionRef}
-                              contextEntityId={overlayContextEntityId}
-                            />
-                          </span>
-                          <span
-                            className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
-                              REQ_BADGE_STYLE[overlay.requirementLevel]
-                            }`}
-                          >
-                            {overlay.requirementLevel}
-                          </span>
-                        </div>
-
-                        {overlay.fieldsOrRegisters.length > 0 && (
-                          <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
-                            <table className="w-full border-collapse text-left text-[11px]">
-                              <thead>
-                                <tr className="border-b border-slate-200 bg-slate-50 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
-                                  <th className="px-2 py-1.5">Name</th>
-                                  <th className="px-2 py-1.5">Offset</th>
-                                  <th className="px-2 py-1.5">Bits</th>
-                                  <th className="px-2 py-1.5">Value</th>
-                                  <th className="px-2 py-1.5">Description</th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                                {overlay.fieldsOrRegisters.map((field, fIdx) => (
-                                  <tr
-                                    key={`${field.name}-${fIdx}`}
-                                    className="align-top hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
-                                  >
-                                    <td className="px-2 py-1.5 font-mono font-semibold text-slate-900 dark:text-slate-100">
-                                      <SpecRichText
-                                        text={field.name}
-                                        contextEntityId={overlayContextEntityId}
-                                      />
-                                    </td>
-                                    <td className="px-2 py-1.5 font-mono tabular-nums text-blue-700 dark:text-blue-300">
-                                      {field.offset ?? '—'}
-                                    </td>
-                                    <td className="px-2 py-1.5 font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                                      {field.bits ?? field.size ?? '—'}
-                                    </td>
-                                    <td className="px-2 py-1.5 font-mono tabular-nums text-emerald-700 dark:text-emerald-300">
-                                      {field.value ?? field.access ?? '—'}
-                                    </td>
-                                    <td className="px-2 py-1.5 text-slate-600 dark:text-slate-300">
-                                      <SpecRichText
-                                        text={field.description}
-                                        contextEntityId={overlayContextEntityId}
-                                      />
-                                    </td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        )}
-
-                        {overlay.notes && (
-                          <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
-                            <SpecRichText
-                              text={overlay.notes}
-                              contextEntityId={overlayContextEntityId}
-                            />
-                          </p>
-                        )}
-
-                        <div className="flex items-start gap-1.5 border-t border-slate-100 pt-2 font-mono text-[10px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                          <BookOpen className="mt-0.5 h-3 w-3 shrink-0" />
-                          <span className="min-w-0 flex-1 break-words">{overlay.sourceCitation}</span>
-                          <CopyButton
-                            text={`${overlay.specName}, ${overlay.sectionRef} — ${overlay.sourceCitation}`}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
+              </CollapsibleSection>
             )}
           </>
         )}

@@ -202,7 +202,7 @@ export interface FlowPickerModalProps {
   activeFlowId: string | null;
   compareFlowId?: string | null;
   mode?: 'primary' | 'compare';
-  /** Flow IDs recommended for the currently active custom stack (only passed when custom with ≥1 decided layer). */
+  /** Flow IDs recommended for the active storage setup (passed whenever ≥1 layer is decided). */
   recommendedFlowIds?: string[];
   onSelectFlow: (flowId: string | null) => void;
 }

@@ -80,7 +80,7 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
   isDimmed,
   compareRole = null,
   specDotColors,
-  showSpecDots = true,
+  showSpecDots = false,
   lensBadgeNumber = null,
   lensGlowColor = null,
   traceDimmed = false,
@@ -322,7 +322,7 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
     ? toIso(rect.x + Math.min(rect.width * 0.2, 138), rect.y + 10, 0)
     : toIso(rect.x + Math.min(rect.width * 0.24, 56), rect.y, 0);
   const rawLabel = (entity.shortLabel || entity.name).toUpperCase();
-  const pillLabel = truncateText(rawLabel, isStackBand ? 24 : 22);
+  const pillLabel = truncateText(rawLabel, isStackBand ? 20 : 18);
   const countBadgeText = totalDescendantCount > 0 ? `+${totalDescendantCount}` : '';
 
   const pillFontPx = 10.0;

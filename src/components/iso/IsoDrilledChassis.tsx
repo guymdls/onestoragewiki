@@ -479,6 +479,14 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
                 )
               : 0;
 
+            const portOpacity = isHighlighted
+              ? 1
+              : portDimmed
+                ? 0.28
+                : isDark
+                  ? 0.45
+                  : 0.38;
+
             return (
               <g
                 key={`bport-trace-${port.id}`}
@@ -486,7 +494,11 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
                 transform={
                   Math.abs(portLiftY) > 0.05 ? `translate(0, ${portLiftY.toFixed(1)})` : undefined
                 }
-                style={{ cursor: 'pointer' }}
+                style={{
+                  cursor: 'pointer',
+                  opacity: portOpacity,
+                  transition: 'opacity 180ms ease',
+                }}
                 onClick={(e) => {
                   e.stopPropagation();
                   onSelectBus(port.bus.id);
@@ -514,9 +526,10 @@ export const IsoDrilledChassis: React.FC<IsoDrilledChassisProps> = ({
                   isActive,
                   isDimmed: portDimmed,
                   hasCompare: Boolean(compareRole),
-                  livePacketsActive,
+                  livePacketsActive: livePacketsActive && isHighlighted,
                   isDark,
                   screenComp,
+                  isHovered,
                 })}
               </g>
             );

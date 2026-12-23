@@ -632,7 +632,7 @@ export function resolveActiveStackProfile(
   dataset: AtlasDataset,
   config: StackConfiguratorDefinition,
   selection: StackSelection,
-  displayMode: StackDisplayMode,
+  displayMode: StackDisplayMode = 'hide-bypassed',
 ): ResolvedStackProfile {
   const normalizedSelection = normalizeStackSelection(config, selection);
   const { sortedLayers, optionByLayerAndId } = buildLayerIndex(config);
@@ -681,35 +681,6 @@ export function resolveActiveStackProfile(
     for (const flowId of option.recommendedFlowIds ?? []) {
       addCandidateFlowId(flowId);
     }
-  }
-
-  if (displayMode === 'all') {
-    const activeEntityIds = new Set(dataset.entities.map((e) => e.id));
-    const bypassedEntityIds = new Set<string>();
-    const activeBusIds = new Set(dataset.buses.map((b) => b.id));
-    const bypassedBusIds = new Set<string>();
-
-    return {
-      displayMode,
-      selection: normalizedSelection,
-      activeEntityIds,
-      bypassedEntityIds,
-      bypassReasonByEntityId: {},
-      bypassLayerIdByEntityId: {},
-      activeBusIds,
-      bypassedBusIds,
-      scorecard,
-      recommendedFlowIds: candidateFlowIds,
-      flowParamOverrides,
-      selectedOptions,
-      undecidedLayerIds,
-      decidedCount,
-      totalLayers,
-      activeEntityCount: activeEntityIds.size,
-      bypassedEntityCount: 0,
-      activeBusCount: activeBusIds.size,
-      bypassedBusCount: 0,
-    };
   }
 
   // Build entity tree maps
@@ -779,7 +750,7 @@ export function resolveActiveStackProfile(
 
   // Expand excludedEntityIds down their subtrees
   const excludedSubtreeReason = new Map<string, string>();
-  const excludedReason = 'Outside this stack configuration (visible in Full Atlas mode)';
+  const excludedReason = 'Outside the current stack configuration';
   for (const excludedId of config.excludedEntityIds ?? []) {
     for (const descId of collectSubtree(excludedId, childrenById, entityById)) {
       if (!excludedSubtreeReason.has(descId)) {
@@ -1054,6 +1025,7 @@ export function getOptionImpact(
   selection: StackSelection,
   layerId: string,
   optionId: string,
+  displayMode: StackDisplayMode = 'hide-bypassed',
 ): OptionImpact {
   const emptyImpact: OptionImpact = {
     addsEntityIds: [],
@@ -1083,8 +1055,8 @@ export function getOptionImpact(
     return emptyImpact;
   }
 
-  const before = resolveActiveStackProfile(dataset, config, normalized, 'dim-bypassed');
-  const after = resolveActiveStackProfile(dataset, config, simulated.selection, 'dim-bypassed');
+  const before = resolveActiveStackProfile(dataset, config, normalized, displayMode);
+  const after = resolveActiveStackProfile(dataset, config, simulated.selection, displayMode);
 
   const addsEntityIds: string[] = [];
   const bypassesEntityIds: string[] = [];

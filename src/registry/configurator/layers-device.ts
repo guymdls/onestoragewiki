@@ -3,7 +3,7 @@ import type { StackLayerDefinition } from '../../schema/atlas';
 /**
  * Root domains outside the PCIe NVMe storage stack configurator focus.
  * They cleanly dim or hide when a custom PCIe NVMe stack is active,
- * while remaining 100% visible in Full Atlas mode.
+ * while remaining 100% visible when not excluded by the active setup.
  */
 export const excludedEntityIds: string[] = ['hbf-cube-device'];
 

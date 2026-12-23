@@ -3,14 +3,16 @@
  * restores it on load / on manual hash edits.
  *
  * Hash format (all keys optional, order-insensitive):
- *   #zoom=<entityId>&sel=<entityId>&bus=<busId>&flow=<flowId>&cmp=<flowId>
- *    &trig=<triggerPath>&step=<index>&view=iso|workbench|micro&wb=<workbenchId>&theme=light|dark
+ *   #stack=v1.<code>&sm=dim|hide&zoom=<entityId>&sel=<entityId>&bus=<busId>
+ *    &spec=<specId>&flow=<flowId>&cmp=<flowId>&trig=<triggerPath>&step=<index>
+ *    &view=iso|micro&theme=light|dark
  *
  * Every ID is validated against the loaded registry; unknown values are
  * silently ignored so stale or hand-edited links degrade gracefully.
  * Domain-agnostic: no IDs are hardcoded here.
  */
 import type { IsoLayoutMode } from '../layout/elkIsoLayout';
+import { buildSpecCatalog } from './specTrace';
 import {
   decodeStackSelection,
   encodeStackSelection,
@@ -18,7 +20,6 @@ import {
 import {
   useAtlasStore,
   type AtlasState,
-  type CustomStackDisplayMode,
   type FlowViewMode,
   type StackDisplayMode,
   type ViewMode,
@@ -35,11 +36,11 @@ export interface UrlState {
   triggerPath?: string | null;
   stepIndex?: number;
   viewMode?: ViewMode;
-  activeWorkbenchId?: string | null;
   flowViewMode?: FlowViewMode;
   theme?: ThemeMode;
   stack?: string;
   stackDisplayMode?: StackDisplayMode;
+  spec?: string;
 }
 
 const KEYS = {
@@ -52,10 +53,10 @@ const KEYS = {
   trig: 'trig',
   step: 'step',
   view: 'view',
-  wb: 'wb',
   theme: 'theme',
   stack: 'stack',
   sm: 'sm',
+  spec: 'spec',
 } as const;
 
 function parseStackDisplayModeParam(
@@ -65,14 +66,12 @@ function parseStackDisplayModeParam(
   const norm = value.trim().toLowerCase();
   if (norm === 'dim' || norm === 'dim-bypassed') return 'dim-bypassed';
   if (norm === 'hide' || norm === 'hide-bypassed') return 'hide-bypassed';
-  if (norm === 'all') return 'all';
   return undefined;
 }
 
 /**
- * Returns true when the URL hash contains a navigation or stack deep-link parameter
- * (ignoring passive keys like `theme=`). Used to avoid interrupting shared links with
- * the first-visit stack setup modal.
+ * Returns true when the URL hash contains a navigation, stack, or spec deep-link parameter
+ * (ignoring passive keys like `theme=`).
  */
 export function hasDeepLinkInHash(hash: string): boolean {
   const raw = hash.replace(/^#\/?\??/, '');
@@ -89,13 +88,12 @@ export function hasDeepLinkInHash(hash: string): boolean {
     nonEmpty(KEYS.bus) ||
     nonEmpty(KEYS.stack) ||
     nonEmpty(KEYS.lvl) ||
-    nonEmpty(KEYS.wb) ||
-    params.get(KEYS.view) === 'workbench'
+    nonEmpty(KEYS.spec)
   );
 }
 
 function isViewMode(value: unknown): value is ViewMode {
-  return value === 'iso' || value === 'workbench' || value === 'micro';
+  return value === 'iso' || value === 'micro';
 }
 
 function isFlowViewMode(value: unknown): value is FlowViewMode {
@@ -152,13 +150,6 @@ export function parseHash(hash: string): UrlState {
   } else if (isViewMode(view)) {
     out.viewMode = view;
   }
-  const wb = str(KEYS.wb);
-  if (wb !== undefined) {
-    out.activeWorkbenchId = wb;
-    if (out.viewMode === undefined) {
-      out.viewMode = 'workbench';
-    }
-  }
   const theme = str(KEYS.theme);
   if (isThemeMode(theme)) out.theme = theme;
 
@@ -166,6 +157,8 @@ export function parseHash(hash: string): UrlState {
   if (stack !== undefined) out.stack = stack;
   const sm = parseStackDisplayModeParam(str(KEYS.sm));
   if (sm !== undefined) out.stackDisplayMode = sm;
+  const spec = str(KEYS.spec);
+  if (spec !== undefined) out.spec = spec;
 
   return out;
 }
@@ -182,11 +175,11 @@ type SerializableSlice = Pick<
   | 'triggerPath'
   | 'stepIndex'
   | 'viewMode'
-  | 'activeWorkbenchId'
   | 'flowViewMode'
   | 'theme'
+  | 'activeSpecLensId'
   | 'stackConfigurator'
-  | 'stackMode'
+  | 'stackSetupGateOpen'
   | 'stackDisplayMode'
   | 'stackSelection'
 >;
@@ -209,19 +202,18 @@ export function serializeState(state: SerializableSlice): string {
   }
   if (state.viewMode !== 'iso') {
     params.set(KEYS.view, state.viewMode);
-    if (state.viewMode === 'workbench' && state.activeWorkbenchId) {
-      params.set(KEYS.wb, state.activeWorkbenchId);
-    }
   } else if (state.activeFlowId) {
     params.set(KEYS.view, state.flowViewMode);
   }
-  if (state.stackMode === 'custom' && state.stackConfigurator) {
+  if (state.activeSpecLensId) {
+    params.set(KEYS.spec, state.activeSpecLensId);
+  }
+  if (state.stackConfigurator && !state.stackSetupGateOpen) {
     const code = encodeStackSelection(state.stackConfigurator, state.stackSelection);
     params.set(KEYS.stack, code);
-    params.set(
-      KEYS.sm,
-      state.stackDisplayMode === 'hide-bypassed' ? 'hide' : 'dim',
-    );
+    if (state.stackDisplayMode === 'dim-bypassed') {
+      params.set(KEYS.sm, 'dim');
+    }
   }
   params.set(KEYS.theme, state.theme);
   return params.toString();
@@ -241,6 +233,7 @@ export function applyUrlState(url: UrlState): void {
   }
 
   // Apply stack configurator state BEFORE activating any flow so flowParamOverrides merge cleanly.
+  let hasValidStackLink = false;
   const stackConfig = store.getState().stackConfigurator;
   if (stackConfig) {
     if (url.stack !== undefined) {
@@ -251,30 +244,30 @@ export function applyUrlState(url: UrlState): void {
         trimmedStack.startsWith('v1.') &&
         (Object.keys(decoded).length > 0 || trimmedStack === emptyEncoded);
       if (isValidV1Token) {
-        const nextMode: CustomStackDisplayMode =
-          url.stackDisplayMode === 'hide-bypassed' ? 'hide-bypassed' : 'dim-bypassed';
+        hasValidStackLink = true;
+        const nextMode: StackDisplayMode =
+          url.stackDisplayMode === 'dim-bypassed' ? 'dim-bypassed' : 'hide-bypassed';
         store.setState({
-          stackMode: 'custom',
           stackSelection: decoded,
           stackDisplayMode: nextMode,
-          lastCustomDisplayMode: nextMode,
+          stackSetupGateOpen: false,
+          stackBuilderOpen: false,
+          stackBuilderCollapsed: false,
           stackAutoAdjustedNotices: [],
           stackPreview: null,
         });
       } else {
-        // Legacy or unrecognized stack token: degrade gracefully to Full Atlas
+        // Legacy or unrecognized stack token: stay on default hide-bypassed mode and keep setup gate open
         store.setState({
-          stackMode: 'atlas',
-          stackDisplayMode: 'all',
+          stackDisplayMode: 'hide-bypassed',
           stackSelection: {},
           stackAutoAdjustedNotices: [],
           stackPreview: null,
         });
       }
-    } else if (store.getState().stackMode !== 'atlas') {
+    } else if (url.stackDisplayMode !== undefined) {
       store.setState({
-        stackMode: 'atlas',
-        stackDisplayMode: 'all',
+        stackDisplayMode: url.stackDisplayMode,
         stackPreview: null,
       });
     }
@@ -284,6 +277,9 @@ export function applyUrlState(url: UrlState): void {
   const state = store.getState();
 
   if (flow) {
+    if (state.stackSetupGateOpen) {
+      store.setState({ stackSetupGateOpen: false });
+    }
     if (state.activeFlowId !== flow.id) state.selectFlow(flow.id);
     if (url.triggerPath && flow.triggerPaths.includes(url.triggerPath)) {
       if (store.getState().triggerPath !== url.triggerPath) {
@@ -309,11 +305,16 @@ export function applyUrlState(url: UrlState): void {
     } else if (current.compareEnabled || current.compareFlowId) {
       store.setState({ compareFlowId: null, compareEnabled: false });
     }
-  } else if (state.activeFlowId) {
-    state.exitFlow();
+  } else {
+    if (state.activeFlowId) {
+      state.exitFlow();
+    }
+    if (stackConfig && !hasValidStackLink && !store.getState().stackSetupGateOpen) {
+      store.setState({ stackSetupGateOpen: true });
+    }
   }
 
-  // The link's zoom / selection are restored exactly (absent = root / nothing, except Map-mode flow auto-focus).
+  // The link's zoom / selection / spec are restored exactly (absent = root / nothing, except Map-mode flow auto-focus).
   // An unknown ID keeps whatever the flow auto-focus chose (or root without a flow).
   const patch: Partial<AtlasState> = {};
   const current = store.getState();
@@ -338,26 +339,39 @@ export function applyUrlState(url: UrlState): void {
   if (selValid) {
     patch.selectedEntityId = url.selectedEntityId ?? null;
     patch.selectedBusId = null;
+    patch.inspectorOpen = true;
   } else if (busValid) {
     patch.selectedBusId = url.selectedBusId ?? null;
     patch.selectedEntityId = null;
+    patch.inspectorOpen = true;
   } else if (!flow || (url.selectedEntityId === undefined && url.selectedBusId === undefined)) {
     if (!flow && current.selectedEntityId !== null) patch.selectedEntityId = null;
     if (current.selectedBusId !== null) patch.selectedBusId = null;
   }
 
+  if (url.spec !== undefined) {
+    const specTrimmed = url.spec.trim();
+    const specLower = specTrimmed.toLowerCase();
+    const specCatalog = buildSpecCatalog(entities, buses);
+    const matchedSpec =
+      specCatalog.byId.get(specTrimmed) ??
+      specCatalog.specs.find((s) => s.id.toLowerCase() === specLower);
+    if (matchedSpec) {
+      patch.activeSpecLensId = matchedSpec.id;
+      patch.showSpecBar = true;
+      patch.inspectorOpen = true;
+      if (current.inspectorTab !== 'matrix') {
+        patch.inspectorTab = 'spec';
+      }
+    } else if (specLower === '1' || specLower === 'true' || specLower === 'open') {
+      patch.showSpecBar = true;
+    }
+  } else if (current.activeSpecLensId !== null) {
+    patch.activeSpecLensId = null;
+  }
+
   const view: ViewMode = url.viewMode ?? 'iso';
   if (current.viewMode !== view) patch.viewMode = view;
-
-  const { workbenches } = store.getState();
-  if (url.activeWorkbenchId) {
-    const matchedWb = workbenches.find((wb) => wb.id === url.activeWorkbenchId);
-    if (matchedWb && current.activeWorkbenchId !== matchedWb.id) {
-      patch.activeWorkbenchId = matchedWb.id;
-    }
-  } else if (view === 'workbench' && !current.activeWorkbenchId && workbenches.length > 0) {
-    patch.activeWorkbenchId = workbenches[0].id;
-  }
 
   if (Object.keys(patch).length > 0) store.setState(patch);
 }

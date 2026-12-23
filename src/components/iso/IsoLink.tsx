@@ -56,9 +56,11 @@ export interface IsoLinkProps {
   portAnchorPoint?: IsoPoint | null;
   /** Which visible endpoint (`source` or `target`) belongs to the traced block so arrows orient accurately. */
   traceFocusEnd?: 'source' | 'target' | null;
-  /** Optional subtle resting opacity multiplier (e.g. calm unhovered control wires on dense boards). */
+  /** Optional subtle resting opacity multiplier (e.g. calm unhovered wires at rest). */
   calmRestingOpacity?: number;
-  /** Dynamic Stack Configurator wire state (`active` keeps 7-family + packets; `bypassed` drops to 0.08 hairline, packets off). */
+  /** True when rendered at L1 Macro system overview (allows minimal inter-board resting labels). */
+  isMacroLevel?: boolean;
+  /** Dynamic Stack Configurator wire state (`active` keeps 7-family; `bypassed` drops to 0.08 hairline, packets off). */
   stackLinkState?: StackVisualState;
   /** Live hover preview overlay when hovering an option in the Stack Builder (`add` = green pulse +, `bypass` = amber dashed -). */
   stackPreviewState?: StackPreviewState;
@@ -104,6 +106,8 @@ export interface MediumTraceRenderOptions {
   isHovered?: boolean;
   /** Optional flag indicating Spec Lens or Directional I/O Trace color takes priority. */
   isTraceLit?: boolean;
+  /** Reverse packet dot motion direction (e.g. inbound I/O trace wire). */
+  reversePackets?: boolean;
 }
 
 function scaleDashArray(dashArray: string | undefined, factor: number): string | undefined {
@@ -290,6 +294,7 @@ export function renderMediumStyledTrace({
   wireFamily,
   isHovered = false,
   isTraceLit = false,
+  reversePackets = false,
 }: MediumTraceRenderOptions): React.ReactNode {
   const theme = isDark ? 'dark' : 'light';
   const family =
@@ -313,9 +318,9 @@ export function renderMediumStyledTrace({
     family.pattern === 'dual-track' ||
     family.pattern === 'wide-ribbon';
 
-  const shouldStreamPackets = isActive || (livePacketsActive && !isDimmed && !isTraceLit);
-  const dotScale = Math.min(1.42, Math.max(0.84, screenComp * (isActive ? 1.14 : 0.88)));
-  const animDur = isActive ? 1.25 : 2.3;
+  const shouldStreamPackets = isActive || (livePacketsActive && !isDimmed);
+  const dotScale = Math.min(1.42, Math.max(0.84, screenComp * (isActive ? 1.14 : 0.92)));
+  const animDur = isActive ? 1.25 : 2.1;
   const packetOffsets = isMultiTrack ? [0, animDur * 0.34, animDur * 0.68] : [0, animDur * 0.5];
 
   const glowFilter = isHovered
@@ -565,6 +570,9 @@ export function renderMediumStyledTrace({
                 dur={`${animDur.toFixed(2)}s`}
                 begin={`-${delaySec.toFixed(2)}s`}
                 repeatCount="indefinite"
+                keyPoints={reversePackets ? '1;0' : undefined}
+                keyTimes={reversePackets ? '0;1' : undefined}
+                calcMode={reversePackets ? 'linear' : undefined}
               />
             </g>
           </g>
@@ -609,6 +617,7 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
   portAnchorPoint = null,
   traceFocusEnd = null,
   calmRestingOpacity,
+  isMacroLevel = false,
   stackLinkState = 'none',
   stackPreviewState = 'none',
   renderPart = 'both',
@@ -705,6 +714,15 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
     !compareRole;
   const isFlowPrevGhost = flowLinkRole === 'prev-ghost' && !isActive && !isSelected && !isTraceLit;
   const isFlowNextPreview = flowLinkRole === 'next-preview' && !isActive && !isSelected && !isTraceLit;
+  const isRestingWire =
+    !isHighlighted &&
+    !hasStackPreview &&
+    !isStackBypassed &&
+    !isFlowHairline &&
+    !isFlowPrevGhost &&
+    !isFlowNextPreview &&
+    !traceDimmed &&
+    !isDimmed;
 
   const screenComp = Math.min(1.58, Math.max(1, 0.72 / Math.max(0.08, zoomScale)));
   const bundleBonus = isAggregated ? Math.min(0.75, Math.log2(count) * 0.25) : 0;
@@ -712,7 +730,11 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
   const activeFlowBoost = flowLinkRole === 'active' ? 0.85 : 0;
   const stateWidthBoost =
     isActive || isTraceLit ? 0.55 + activeFlowBoost : isSelected ? 0.45 : isConnectedHover ? 0.3 : 0;
-  const baseWidth = (wireFamily.width + bundleBonus + stateWidthBoost + hoverWidthBoost) * screenComp;
+  const restingWidthFactor = isRestingWire ? 0.85 : 1;
+  const baseWidth =
+    (wireFamily.width + bundleBonus + stateWidthBoost + hoverWidthBoost) *
+    screenComp *
+    restingWidthFactor;
   const arrowScale = Math.min(
     2.05,
     screenComp * (flowLinkRole === 'active' ? 1.32 : isTraceLit ? 1.24 : isAggregated ? 1.1 : 1),
@@ -747,30 +769,43 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
 
   // Declutter resting link callouts:
   // - Cross-plane holographic links stay quiet at rest (pill shows on hover/selection/active flow)
-  // - Physical Z=0 wires show crisp resting callout pills on primary highways (copper SerDes, sideband OOB, die interposer)
-  // - Dimmed wires during active I/O Trace / Spec Lens hide their resting pill so zero clutter competes!
+  // - At rest, only major L1 inter-board highways show concise labels; drilled boards hide resting text
+  //   pills (showing only a tiny quiet count dot on large aggregated bundles) so blocks stay uncluttered!
   const traceLen = polylineLength(effectivePointsIso);
-  const isPrimaryHighway =
-    isTierTrunk ||
-    (!isCrossPlane &&
-      traceLen >= 64 &&
-      (count >= 2 ||
-        dominantPlane === 'in-band-data' ||
-        medium === 'sideband-oob' ||
-        medium === 'die-interposer'));
+  const isMajorMacroHighway =
+    isMacroLevel &&
+    !isCrossPlane &&
+    traceLen >= 72 &&
+    (count >= 2 || dominantPlane === 'in-band-data');
 
   const showText =
     isStackBypassed || isFlowHairline || isFlowPrevGhost || isFlowNextPreview
       ? isHovered || isSelected
       : traceDimmed
         ? isHovered || isSelected
-        : isTierTrunk
-          ? (showCalloutLabels && !isDimmed) || isHighlighted
-          : (showCalloutLabels &&
+        : isHighlighted
+          ? true
+          : isTierTrunk
+            ? showCalloutLabels && !isDimmed && zoomScale >= 0.65
+            : showCalloutLabels &&
               zoomScale >= LOD_EDGE_LABEL_MIN_SCALE &&
               !edge.labelHiddenByCollision &&
-              isPrimaryHighway) ||
-            isHighlighted;
+              isMajorMacroHighway;
+
+  const showQuietBundleDot =
+    !showText &&
+    !hasStackPreview &&
+    !isStackBypassed &&
+    !isFlowHairline &&
+    !isFlowPrevGhost &&
+    !isFlowNextPreview &&
+    !traceDimmed &&
+    !isDimmed &&
+    !isCrossPlane &&
+    isAggregated &&
+    showCalloutLabels &&
+    traceLen >= 84 &&
+    zoomScale >= 0.74;
 
   const compactTrunkTag =
     wireFamily.id === 'control-ipc'
@@ -829,6 +864,14 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
     }
   };
 
+  const defaultCalmOpacity = isMajorMacroHighway
+    ? isDark
+      ? 0.5
+      : 0.42
+    : isDark
+      ? 0.44
+      : 0.37;
+
   const groupOpacity = isPreviewAdd
     ? 1
     : isPreviewBypass
@@ -852,16 +895,33 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
                       ? 1
                       : isDimmed
                         ? 0.14
-                        : 0.34
+                        : isDark
+                          ? 0.34
+                          : 0.28
                     : isDimmed
                       ? isTierTrunk
                         ? 0.16
                         : 0.32
-                      : !isHighlighted && calmRestingOpacity !== undefined
-                        ? calmRestingOpacity
-                        : 1;
+                      : isHighlighted
+                        ? 1
+                        : calmRestingOpacity !== undefined
+                          ? calmRestingOpacity
+                          : defaultCalmOpacity;
 
-  const crossPlaneRestingStroke = 1.25 * Math.min(1.25, screenComp);
+  const shouldAnimateInteractivePackets =
+    !suppressDefaultPackets &&
+    livePacketsActive &&
+    !isStackBypassed &&
+    !isPreviewBypass &&
+    !traceDimmed &&
+    (isActive ||
+      isHovered ||
+      isConnectedHover ||
+      isSelected ||
+      isPreviewAdd ||
+      (isTraceLit && traceDirection !== null));
+
+  const crossPlaneRestingStroke = 1.1 * Math.min(1.25, screenComp);
   const crossPlaneStrokeWidth = isHovered
     ? (1.25 + 1.6) * Math.min(1.3, screenComp)
     : isHighlighted
@@ -1063,12 +1123,8 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
                 />
               ))}
 
-              {/* Animated packet dot along cross-plane link when actively highlighted or on active stack path */}
-              {!suppressDefaultPackets &&
-                (isActive ||
-                  isSelected ||
-                  isHovered ||
-                  (stackLinkState === 'active' && livePacketsActive && !traceDimmed)) && (
+              {/* Animated packet dot along cross-plane link ONLY when interactive (hovered/selected/active flow/preview) */}
+              {shouldAnimateInteractivePackets && (
                 <g pointerEvents="none">
                   <g>
                     <circle cx={0} cy={0} r={4.4 * screenComp} fill={strokeColor} opacity={0.32} />
@@ -1085,6 +1141,9 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
                       path={effectiveSvgPath}
                       dur={isActive ? '1.35s' : '2.0s'}
                       repeatCount="indefinite"
+                      keyPoints={isTraceLit && !traceFlowForward ? '1;0' : undefined}
+                      keyTimes={isTraceLit && !traceFlowForward ? '0;1' : undefined}
+                      calcMode={isTraceLit && !traceFlowForward ? 'linear' : undefined}
                     />
                   </g>
                 </g>
@@ -1105,17 +1164,13 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
                 isActive: suppressDefaultPackets ? false : isActive,
                 isDimmed: isDimmed || traceDimmed,
                 hasCompare: Boolean(compareRole),
-                livePacketsActive:
-                  !suppressDefaultPackets &&
-                  livePacketsActive &&
-                  !traceDimmed &&
-                  !isTraceLit &&
-                  (!isTierTrunk || isHighlighted || stackLinkState === 'active'),
+                livePacketsActive: shouldAnimateInteractivePackets,
                 isDark,
                 screenComp,
                 wireFamily,
                 isHovered,
                 isTraceLit,
+                reversePackets: isTraceLit && !traceFlowForward,
               })}
 
               {/* Annular Color-Keyed Solder Via Pads at Physical Endpoints */}
@@ -1360,6 +1415,35 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
               </text>
             </g>
           )}
+        </g>
+      )}
+      {/* Quiet count dot on non-hovered multi-bus bundles at rest (keeps blocks uncluttered while signaling clickability) */}
+      {showLabel && showQuietBundleDot && (
+        <g
+          data-iso-ui="quiet-bundle-dot"
+          transform={`${getCadCounterTransform(effectiveLabelAnchor.x, effectiveLabelAnchor.y, cadViewPreset)} scale(${Math.min(1.18, labelFactor).toFixed(3)})`}
+          opacity={0.85}
+        >
+          <circle
+            cx={0}
+            cy={0}
+            r={7}
+            fill={isDark ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.95)'}
+            stroke={strokeColor}
+            strokeWidth={1.15}
+          />
+          <text
+            x={0}
+            y={2.7}
+            textAnchor="middle"
+            fill={isDark ? '#E2E8F0' : '#334155'}
+            fontSize={7.6}
+            fontWeight={700}
+            fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+            style={{ fontVariantNumeric: 'tabular-nums' }}
+          >
+            {count}
+          </text>
         </g>
       )}
       {/* Compact standalone + / − tag on previewed buses whose full label pill is hidden */}

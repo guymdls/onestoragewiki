@@ -1,12 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowRight,
   ArrowUp,
   ChevronDown,
   ChevronRight,
   Crosshair,
-  Eye,
-  EyeOff,
   ExternalLink,
   Layers,
   RotateCcw,
@@ -54,17 +51,15 @@ export interface IsoLevelBarProps {
   stepSpanItems?: StepSpanEntityItem[];
   showStepSpansChip?: boolean;
   showReturnToStep?: boolean;
-  /** Active Stack Configurator mode, profile & display controls (shown when no flow is running). */
-  stackMode?: 'atlas' | 'custom';
+  /** Active Stack Configurator profile & display controls (shown when no flow is running). */
   stackProfile?: ResolvedStackProfile | null;
   stackDisplayMode?: StackDisplayMode;
   /** Desktop pixel width of the left-docked Stack Builder panel (`0` when closed or on mobile). */
   leftPanelWidth?: number;
   onOpenStackBuilder?: (layerId?: string) => void;
   onOpenStackModal?: () => void;
+  onOpenSetupGate?: () => void;
   onSetStackDisplayMode?: (mode: StackDisplayMode) => void;
-  onGoFullAtlas?: () => void;
-  onResetToShowAll?: () => void;
   theme: 'light' | 'dark';
   onSelectLevel: (level: ResolvedIsoLayoutMode) => void;
   onZoomOut?: () => void;
@@ -106,9 +101,9 @@ const ROOT_LEVEL_OPTIONS: LevelOption[] = [
   {
     id: 'detailed',
     code: 'L3',
-    label: 'Silicon',
+    label: 'Subsystem',
     description:
-      'L3 · Deep Silicon — Nested sub-zones, queues, registers, tables & silicon dies',
+      'L3 · Deep Subsystem — Nested sub-zones, queues, registers, tables & silicon dies',
   },
 ];
 
@@ -144,21 +139,18 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
   stepSpanItems = [],
   showStepSpansChip = false,
   showReturnToStep = false,
-  stackMode,
   stackProfile = null,
-  stackDisplayMode = 'all',
+  stackDisplayMode = 'hide-bypassed',
   leftPanelWidth = 0,
   onOpenStackBuilder,
   onOpenStackModal,
+  onOpenSetupGate,
   onSetStackDisplayMode,
-  onGoFullAtlas,
-  onResetToShowAll,
   theme,
   onSelectLevel,
   onZoomOut,
   onNavigateToEntity,
   onSelectEntity,
-  onFocusEntity,
   onLocatePacket,
   onJumpToStepEntity,
   onReturnToStep,
@@ -339,15 +331,7 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
     return { visibleDepthSteps: allSteps, collapsedDepthSteps: [] as DepthStepItem[] };
   }, [currentDepth, currentLevelNum, effectiveMode, ancestorChain, onSelectLevel, onNavigateToEntity]);
 
-  // Dynamic L1 Quick-Jump chips: physical root assemblies (elevationTier === 0, parentId === null)
-  const physicalRootAssemblies = useMemo(() => {
-    if (zoomEntityId !== null) return [] as Entity[];
-    return entities
-      .filter((e) => e.parentId === null && (e.elevationTier ?? 0) === 0)
-      .sort((a, b) => (a.layoutTier ?? 99) - (b.layoutTier ?? 99));
-  }, [entities, zoomEntityId]);
-
-  // Dynamic L2/L3 Sibling Switcher pills (root-level scoped by elevation group; >5 overflow into +N popover)
+  // Dynamic L2/L3 Sibling Switcher pills (root-level scoped by elevation group; overflow into +N popover)
   const [siblingOverflowOpen, setSiblingOverflowOpen] = useState(false);
   const siblingOverflowRef = useRef<HTMLDivElement | null>(null);
 
@@ -413,8 +397,8 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
     const MAX_INLINE_SIBLINGS = isCompactForBuilder
       ? 2
       : visibleDepthSteps.length >= 4
-        ? 4
-        : 5;
+        ? 2
+        : 3;
     let inline: Entity[];
     let overflow: Entity[];
     if (pool.length <= MAX_INLINE_SIBLINGS) {
@@ -594,42 +578,28 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
         (showReturnToStep && onReturnToStep)),
   );
 
-  const effectiveStackMode: 'atlas' | 'custom' =
-    stackMode ?? (stackDisplayMode === 'all' ? 'atlas' : 'custom');
-  const showStackStatusStrip = Boolean(
-    stackProfile &&
-      effectiveStackMode === 'custom' &&
-      stackDisplayMode !== 'all' &&
-      !activeFlow &&
-      !activeStep,
-  );
+  const showSetupPill = Boolean(stackProfile && !activeFlow && !activeStep);
   const isDimBypassedMode = stackDisplayMode === 'dim-bypassed';
-  const hasBuilderOpener = Boolean(onOpenStackBuilder || onOpenStackModal);
+  const hasBuilderOpener = Boolean(onOpenStackBuilder || onOpenStackModal || onOpenSetupGate);
   const handleEditStackClick = () => {
     if (onOpenStackBuilder) {
       onOpenStackBuilder();
+    } else if (onOpenStackModal) {
+      onOpenStackModal();
     } else {
-      onOpenStackModal?.();
-    }
-  };
-  const handleFullAtlasClick = () => {
-    if (onGoFullAtlas) {
-      onGoFullAtlas();
-    } else if (onResetToShowAll) {
-      onResetToShowAll();
-    } else {
-      onSetStackDisplayMode?.('all');
+      onOpenSetupGate?.();
     }
   };
 
   return (
     <div
       data-iso-ui="level-bar"
-      className="pointer-events-none flex max-w-full flex-col items-start gap-1.5"
+      className="pointer-events-none flex w-full max-w-full flex-col items-start gap-1.5"
       onPointerDown={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
     >
-      <div className="pointer-events-none flex max-w-full flex-nowrap items-center gap-1.5">
+      <div className="pointer-events-none flex w-full max-w-full flex-wrap items-center justify-between gap-1.5">
+      <div className="pointer-events-none flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
       {/* Crisp Compact Arbitrary-Depth Level Switcher (L1 System | L2 Board | L3 Subsystem | L4+ Silicon/Deep) */}
       <div
         role="group"
@@ -640,9 +610,7 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
       >
         {visibleDepthSteps.map((step, idx) => {
           const insertEllipsisBefore = collapsedDepthSteps.length > 0 && idx === 2;
-          const compactInactiveOnMobile =
-            !step.isActive &&
-            (visibleDepthSteps.length >= 4 || zoomEntityId !== null || Boolean(activeStep));
+          const compactInactiveOnMobile = !step.isActive;
           return (
             <React.Fragment key={step.key}>
               {insertEllipsisBefore && (
@@ -730,96 +698,6 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
         })}
       </div>
 
-      {/* L1 Desktop Quick-Jump Chips for physical Z=0 root assemblies */}
-      {zoomEntityId === null && !activeStep && physicalRootAssemblies.length > 0 && !isCompactForBuilder && (
-        <div
-          data-iso-ui="quick-jump-bar"
-          role="group"
-          aria-label="Quick jump to physical assemblies"
-          className="pointer-events-auto hidden min-w-0 items-center gap-1 overflow-x-auto rounded-xl border p-1 shadow-md backdrop-blur-md [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:inline-flex"
-          style={glassStyle}
-        >
-          {physicalRootAssemblies.map((ent) => {
-            const isSelected = selectedEntityId === ent.id;
-            const hasChildren = (childCountById.get(ent.id) ?? 0) > 0;
-            const accent = ent.zoneColor || '#0284C7';
-            const chipLabel = truncateText(ent.shortLabel || ent.name, 16);
-            const isChipBypassed = Boolean(
-              showStackStatusStrip &&
-                isDimBypassedMode &&
-                stackProfile?.bypassedEntityIds.has(ent.id),
-            );
-
-            return (
-              <div
-                key={ent.id}
-                className={`inline-flex shrink-0 items-center rounded-lg border transition-all ${
-                  isSelected
-                    ? ''
-                    : isChipBypassed
-                      ? isDark
-                        ? 'border-dashed border-slate-700/80 opacity-50 hover:opacity-85'
-                        : 'border-dashed border-slate-300/80 opacity-50 hover:opacity-85'
-                      : isDark
-                        ? 'border-transparent hover:bg-white/10'
-                        : 'border-transparent hover:bg-slate-900/5'
-                }`}
-                style={
-                  isSelected
-                    ? {
-                        borderColor: hexToRgba(accent, isDark ? 0.6 : 0.45),
-                        backgroundColor: hexToRgba(accent, isDark ? 0.2 : 0.1),
-                      }
-                    : undefined
-                }
-              >
-                <button
-                  type="button"
-                  title={`Click to select & focus ${ent.name}${hasChildren ? ' · Double-click to drill into L2' : ''}`}
-                  onClick={() => {
-                    if (onFocusEntity) {
-                      onFocusEntity(ent.id);
-                    } else {
-                      onSelectEntity?.(ent.id);
-                    }
-                  }}
-                  onDoubleClick={(e) => {
-                    e.stopPropagation();
-                    if (hasChildren) onNavigateToEntity(ent.id);
-                  }}
-                  className="inline-flex items-center gap-1.5 whitespace-nowrap px-2 py-1 text-[11px] font-semibold"
-                  style={{ color: isSelected ? (isDark ? '#F8FAFC' : '#0F172A') : palette.text }}
-                >
-                  <span
-                    className="inline-block h-2 w-2 shrink-0 rounded-full"
-                    style={{ backgroundColor: accent }}
-                  />
-                  <span>{chipLabel}</span>
-                </button>
-                {hasChildren && (
-                  <button
-                    type="button"
-                    aria-label={`Drill into ${ent.name}`}
-                    title={`Drill straight into ${ent.name} (L2)`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onNavigateToEntity(ent.id);
-                    }}
-                    className={`mr-0.5 inline-flex h-5 w-5 items-center justify-center rounded-md transition ${
-                      isDark
-                        ? 'text-slate-400 hover:bg-white/15 hover:text-white'
-                        : 'text-slate-500 hover:bg-slate-900/10 hover:text-slate-900'
-                    }`}
-                  >
-                    <ArrowRight size={11} />
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-
       {/* L2 / L3 Drilled Bar: ↑ Up button + 1-Click Sibling Switcher Pills */}
       {zoomEntityId !== null && (
         <div
@@ -870,7 +748,7 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
                   const isCurrent = sib.id === zoomEntityId;
                   const accent = sib.zoneColor || '#0284C7';
                   const isSibBypassed = Boolean(
-                    showStackStatusStrip &&
+                    showSetupPill &&
                       isDimBypassedMode &&
                       stackProfile?.bypassedEntityIds.has(sib.id),
                   );
@@ -1061,6 +939,102 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
       )}
       </div>
 
+      {/* Compact Right-Side Setup Pill on the Same Single Top Row (hidden during active flows) */}
+      {showSetupPill && stackProfile && (
+        <div
+          data-iso-ui="stack-status-strip"
+          data-stack-display-mode={stackDisplayMode}
+          className="pointer-events-auto inline-flex max-w-full shrink-0 items-center gap-1 rounded-xl border px-2 py-1 text-[10.5px] shadow-md backdrop-blur-md"
+          style={glassStyle}
+        >
+          <span
+            title={`${stackProfile.decidedCount}/${stackProfile.totalLayers} layers decided · ${stackProfile.activeEntityCount} active · ${stackProfile.bypassedEntityCount} bypassed`}
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-semibold tabular-nums"
+          >
+            <SlidersHorizontal size={10.5} className="shrink-0 text-[#0284C7] dark:text-sky-400" />
+            <span>
+              {stackProfile.decidedCount}/{stackProfile.totalLayers} setup
+            </span>
+          </span>
+
+          {onSetStackDisplayMode && (
+            <>
+              <span
+                aria-hidden="true"
+                className="mx-0.5 h-3.5 w-px shrink-0"
+                style={{ backgroundColor: isDark ? '#334155' : '#E2E8F0' }}
+              />
+              <div
+                role="group"
+                aria-label="Bypassed blocks visibility"
+                className={`inline-flex shrink-0 items-center rounded-lg border p-0.5 font-mono text-[9.5px] font-semibold ${
+                  isDark
+                    ? 'border-slate-700 bg-slate-900/90'
+                    : 'border-slate-200 bg-slate-100/90'
+                }`}
+              >
+                <button
+                  type="button"
+                  data-stack-mode-btn="hide-bypassed"
+                  aria-pressed={stackDisplayMode === 'hide-bypassed'}
+                  title="Hide bypassed blocks & re-pack 3D layout to your active setup"
+                  onClick={() => onSetStackDisplayMode('hide-bypassed')}
+                  className={`cursor-pointer rounded-md px-1.5 py-0.5 transition ${
+                    stackDisplayMode === 'hide-bypassed'
+                      ? 'bg-[#0284C7] text-white shadow-2xs'
+                      : isDark
+                        ? 'text-slate-300 hover:text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Hide
+                </button>
+                <button
+                  type="button"
+                  data-stack-mode-btn="dim-bypassed"
+                  aria-pressed={stackDisplayMode === 'dim-bypassed'}
+                  title="Fade bypassed blocks while keeping surrounding context"
+                  onClick={() => onSetStackDisplayMode('dim-bypassed')}
+                  className={`cursor-pointer rounded-md px-1.5 py-0.5 transition ${
+                    stackDisplayMode === 'dim-bypassed'
+                      ? 'bg-[#0284C7] text-white shadow-2xs'
+                      : isDark
+                        ? 'text-slate-300 hover:text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Dim
+                </button>
+              </div>
+            </>
+          )}
+
+          {hasBuilderOpener && (
+            <>
+              <span
+                aria-hidden="true"
+                className="mx-0.5 h-3.5 w-px shrink-0"
+                style={{ backgroundColor: isDark ? '#334155' : '#E2E8F0' }}
+              />
+              <button
+                type="button"
+                data-iso-ui="stack-edit-btn"
+                onClick={handleEditStackClick}
+                title="Edit your custom setup layers"
+                className={`inline-flex shrink-0 cursor-pointer items-center whitespace-nowrap rounded-lg px-1.5 py-0.5 font-semibold transition ${
+                  isDark
+                    ? 'text-sky-300 hover:bg-white/10 hover:text-white'
+                    : 'text-[#0284C7] hover:bg-sky-50 hover:text-sky-800'
+                }`}
+              >
+                Edit
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      </div>
+
       {/* Flow Map Mode Helper Row: "This step spans: ..." per-entity jump chip + "Return to step" pill */}
       {hasFlowHelperRow && (
         <div
@@ -1246,130 +1220,6 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
             >
               <RotateCcw size={11} className="shrink-0" />
               <span>Return to step</span>
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* Compact Active Stack Status Strip (same second-row slot as Flow Map Helpers; hidden during active flows) */}
-      {showStackStatusStrip && stackProfile && (
-        <div
-          data-iso-ui="stack-status-strip"
-          data-stack-display-mode={stackDisplayMode}
-          className={`pointer-events-auto inline-flex max-w-full flex-nowrap items-center overflow-x-auto rounded-xl border px-1.5 py-0.5 text-[10px] shadow-md backdrop-blur-md [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
-            isCompactForBuilder ? 'gap-1 sm:px-1.5 sm:text-[10px]' : 'gap-1 sm:gap-1.5 sm:px-2 sm:text-[10.5px]'
-          }`}
-          style={{
-            ...glassStyle,
-            borderColor: isDark ? 'rgba(56, 189, 248, 0.42)' : 'rgba(2, 132, 199, 0.34)',
-          }}
-        >
-          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-semibold">
-            <span
-              className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-md bg-sky-500/15 text-[#0284C7] dark:bg-sky-500/20 dark:text-sky-300"
-              aria-hidden="true"
-            >
-              <SlidersHorizontal size={10} />
-            </span>
-            <span>
-              Custom Stack · {stackProfile.decidedCount}/{stackProfile.totalLayers} decided
-            </span>
-          </span>
-
-          <span
-            className="hidden shrink-0 whitespace-nowrap font-mono text-[9.5px] tabular-nums md:inline"
-            style={{ color: palette.mutedText }}
-          >
-            · {stackProfile.activeEntityCount} active · {stackProfile.bypassedEntityCount} bypassed
-          </span>
-
-          <span
-            aria-hidden="true"
-            className="hidden h-3.5 w-px shrink-0 sm:mx-0.5 sm:inline-block"
-            style={{ backgroundColor: isDark ? '#334155' : '#E2E8F0' }}
-          />
-
-          {onSetStackDisplayMode && (
-            <div
-              role="group"
-              aria-label="Bypassed blocks visibility"
-              className={`inline-flex shrink-0 items-center rounded-lg border p-0.5 font-mono text-[9px] font-semibold sm:text-[9.5px] ${
-                isDark
-                  ? 'border-slate-700 bg-slate-900/90'
-                  : 'border-slate-200 bg-slate-100/90'
-              }`}
-            >
-              <button
-                type="button"
-                data-stack-mode-btn="dim-bypassed"
-                aria-pressed={stackDisplayMode === 'dim-bypassed'}
-                title="Fade bypassed blocks & buses while keeping full topology context"
-                onClick={() => onSetStackDisplayMode('dim-bypassed')}
-                className={`inline-flex cursor-pointer items-center gap-0.5 rounded-md px-1.5 py-0.5 transition sm:gap-1 ${
-                  stackDisplayMode === 'dim-bypassed'
-                    ? 'bg-[#0284C7] text-white shadow-xs'
-                    : isDark
-                      ? 'text-slate-300 hover:text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {!isCompactForBuilder && <Eye size={9.5} className="hidden sm:inline" />}
-                <span>Dim</span>
-              </button>
-              <button
-                type="button"
-                data-stack-mode-btn="hide-bypassed"
-                aria-pressed={stackDisplayMode === 'hide-bypassed'}
-                title="Hide bypassed blocks & re-pack 3D architecture to only active stack"
-                onClick={() => onSetStackDisplayMode('hide-bypassed')}
-                className={`inline-flex cursor-pointer items-center gap-0.5 rounded-md px-1.5 py-0.5 transition sm:gap-1 ${
-                  stackDisplayMode === 'hide-bypassed'
-                    ? 'bg-[#0284C7] text-white shadow-xs'
-                    : isDark
-                      ? 'text-slate-300 hover:text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {!isCompactForBuilder && <EyeOff size={9.5} className="hidden sm:inline" />}
-                <span>Hide</span>
-              </button>
-            </div>
-          )}
-
-          {hasBuilderOpener && (
-            <button
-              type="button"
-              data-iso-ui="stack-edit-btn"
-              onClick={handleEditStackClick}
-              title="Open Stack Builder to customize layers"
-              className={`inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border px-1.5 py-0.5 font-medium transition ${
-                isCompactForBuilder ? 'sm:px-1.5' : 'sm:px-2'
-              } ${
-                isDark
-                  ? 'border-slate-700 bg-slate-800/80 text-slate-200 hover:border-sky-400/60 hover:text-white'
-                  : 'border-slate-200 bg-white text-slate-700 hover:border-sky-400 hover:bg-sky-50 hover:text-sky-900'
-              }`}
-            >
-              <span className="sm:hidden">Edit</span>
-              <span className="hidden sm:inline">Edit stack</span>
-            </button>
-          )}
-
-          {(onGoFullAtlas || onResetToShowAll || onSetStackDisplayMode) && (
-            <button
-              type="button"
-              data-iso-ui="stack-full-atlas-btn"
-              onClick={handleFullAtlasClick}
-              title="Return to Full Atlas showing all subsystems and buses"
-              className={`inline-flex shrink-0 cursor-pointer items-center whitespace-nowrap rounded-lg px-1.5 py-0.5 font-semibold transition ${
-                isCompactForBuilder ? 'sm:px-1.5' : 'sm:px-2'
-              } ${
-                isDark
-                  ? 'bg-sky-500/15 text-sky-300 hover:bg-sky-500/25 hover:text-white'
-                  : 'bg-sky-50 text-[#0284C7] hover:bg-sky-100'
-              }`}
-            >
-              Full Atlas
             </button>
           )}
         </div>
