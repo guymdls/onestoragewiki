@@ -1,7 +1,15 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import {
+  CAD_HARDWARE_SPRITES,
+  resolveBlockCadSprite,
+  resolveZoneCadSprite,
+} from '../src/components/iso/cadHardwareSprites';
+import { IsoBlock } from '../src/components/iso/IsoBlock';
+import { IsoZone } from '../src/components/iso/IsoZone';
 import { formatCompactCadTracePill } from '../src/components/iso/isoMath';
+import { computeUnifiedSinglePageLayout } from '../src/layout/elkIsoLayout';
 import {
   PipelineEdgeLayer,
   PipelineNodeCard,
@@ -1004,6 +1012,7 @@ describe('domain-agnosticism and hygiene guards', () => {
         '../src/layout/stackPipelineLayout.ts',
         '../src/layout/elkIsoLayout.ts',
         '../src/components/pipeline/*.{ts,tsx}',
+        '../src/components/iso/cadHardwareSprites.ts',
         '../src/components/iso/*.{ts,tsx}',
         '../src/components/nand/*.{ts,tsx}',
       ],
@@ -1019,6 +1028,7 @@ describe('domain-agnosticism and hygiene guards', () => {
 
     expect(coreFiles.length).toBeGreaterThanOrEqual(15);
     expect(coreFiles.some((f) => f.name === 'src/layout/elkIsoLayout.ts')).toBe(true);
+    expect(coreFiles.some((f) => f.name === 'src/components/iso/cadHardwareSprites.ts')).toBe(true);
     expect(coreFiles.some((f) => f.name.startsWith('src/components/iso/'))).toBe(true);
     expect(coreFiles.some((f) => f.name.startsWith('src/components/nand/'))).toBe(true);
     expect(coreFiles.some((f) => f.name.startsWith('src/components/pipeline/'))).toBe(true);
@@ -1328,5 +1338,196 @@ describe('domain-agnosticism and hygiene guards', () => {
     expect(canvasHtml).toContain('data-pipeline-sideband-toggle="true"');
     expect((canvasHtml.match(/data-reset-view-button="true"/g) ?? []).length).toBe(1);
     expect(canvasHtml).not.toMatch(/\bL[1-4]\b/);
+  });
+
+  it('resolves Build123d CAD hardware sprites strictly for physical hardware and renders native SVG <image> with zero foreignObject', () => {
+    const dataset = loadAtlasRegistry();
+    const byId = new Map(dataset.entities.map((e) => [e.id, e]));
+
+    // 1. All 6 catalog specs expose valid cad-sprites/*.png hrefs and natural dimensions
+    const spriteSpecs = Object.values(CAD_HARDWARE_SPRITES);
+    expect(spriteSpecs).toHaveLength(6);
+    for (const spec of spriteSpecs) {
+      expect(spec.href).toMatch(/cad-sprites\/[a-z0-9-]+\.png$/);
+      expect(spec.naturalWidth).toBeGreaterThanOrEqual(640);
+      expect(spec.naturalHeight).toBeGreaterThanOrEqual(440);
+      expect(spec.label.trim().length).toBeGreaterThan(10);
+    }
+
+    // 2. Zone-level resolution: physical hardware roots resolve to exact CAD models; mental-model & SW planes return null
+    expect(resolveZoneCadSprite(byId.get('host-system')!)?.key).toBe('host-server-board');
+    expect(resolveZoneCadSprite(byId.get('pcie-interconnect-root')!)?.key).toBe('pcie-fabric-switch');
+    expect(resolveZoneCadSprite(byId.get('ssd-soc-platform')!)?.key).toBe('ssd-controller-soc');
+    expect(resolveZoneCadSprite(byId.get('hbf-cube-device')!)?.key).toBe('nand-3d-stack');
+
+    for (const ent of dataset.entities) {
+      if (
+        ent.layerKind === 'protocol-plane' ||
+        ent.layerKind === 'logical-plane' ||
+        ent.layerKind === 'compliance-plane' ||
+        ent.layerKind === 'software-plane'
+      ) {
+        expect(
+          resolveZoneCadSprite(ent),
+          `zone sprite must be null for non-physical entity "${ent.id}" (${ent.layerKind})`,
+        ).toBeNull();
+        expect(
+          resolveBlockCadSprite(ent),
+          `block sprite must be null for non-physical entity "${ent.id}" (${ent.layerKind})`,
+        ).toBeNull();
+      }
+    }
+
+    // 3. Block-level resolution: physical silicon blocks resolve accurately; logical/model/SW blocks return null
+    expect(resolveBlockCadSprite(byId.get('host-dram-memory')!)?.key).toBe('dram-dimm');
+    expect(resolveBlockCadSprite(byId.get('ssd-dram-write-buffer')!)?.key).toBe('dram-dimm');
+    expect(resolveBlockCadSprite(byId.get('ssd-pmic-plp-hw')!)?.key).toBe('capacitor-pmic');
+    expect(resolveBlockCadSprite(byId.get('nand-package')!)?.key).toBe('nand-3d-stack');
+    expect(resolveBlockCadSprite(byId.get('pcie-switch-domain')!)?.key).toBe('pcie-fabric-switch');
+    expect(resolveBlockCadSprite(byId.get('pcie-edsff-connector')!)?.key).toBe('pcie-fabric-switch');
+    expect(resolveBlockCadSprite(byId.get('rc-host-bridge')!)?.key).toBe('pcie-fabric-switch');
+    expect(resolveBlockCadSprite(byId.get('host-cpu-core')!)?.key).toBe('host-server-board');
+    expect(resolveBlockCadSprite(byId.get('ssd-host-frontend')!)?.key).toBe('ssd-controller-soc');
+
+    // Logical NAND archetypes (non-media-* categories) & model-spec band blocks must NEVER match CAD sprites
+    expect(resolveBlockCadSprite(byId.get('nvme-namespace')!)).toBeNull();
+    expect(resolveBlockCadSprite(byId.get('nvme-endurance-group')!)).toBeNull();
+    expect(resolveBlockCadSprite(byId.get('nvme-cmb-pmr')!)).toBeNull();
+    expect(resolveBlockCadSprite(byId.get('nvme-controller')!)).toBeNull();
+    expect(resolveBlockCadSprite(byId.get('ocp-telemetry-engine')!)).toBeNull();
+    expect(resolveBlockCadSprite(byId.get('ssd-pmic-plp-hw')!, { sheetBand: 'model-spec' })).toBeNull();
+
+    // 4. Native SVG <image> rendering on folded physical zone (unobstructed CAD board + SW callout card)
+    //    vs clean vector blueprint on folded Band B zone & clean fallback when showCadSprites=false or top-down
+    const foldedLayout = computeUnifiedSinglePageLayout({
+      entities: dataset.entities,
+      buses: dataset.buses,
+      zoomEntityId: null,
+      activePlanes: PlaneIdValues as unknown as PlaneId[],
+      expandedZoneIds: [],
+    });
+    const hostFoldedNode = foldedLayout.zones.find((z) => z.entity.id === 'host-system')!;
+    const nvmeFoldedNode = foldedLayout.zones.find((z) => z.entity.id === 'nvme-subsystem')!;
+    expect(hostFoldedNode).toBeDefined();
+    expect(nvmeFoldedNode).toBeDefined();
+
+    const commonZoneProps = {
+      theme: 'light' as const,
+      isActive: false,
+      isFocused: false,
+      isSelected: false,
+      isHovered: false,
+      isMutated: false,
+      isDimmed: false,
+      onSelect: () => {},
+      onDrillDown: () => {},
+      onHoverChange: () => {},
+    };
+
+    const hostSpriteSvg = renderToStaticMarkup(
+      React.createElement(
+        'svg',
+        null,
+        React.createElement(IsoZone, {
+          ...commonZoneProps,
+          node: hostFoldedNode,
+          showCadSprites: true,
+          cadViewPreset: 'isometric',
+        }),
+      ),
+    );
+    expect(hostSpriteSvg).toContain('data-cad-sprite="host-server-board"');
+    expect(hostSpriteSvg).toContain('data-folded-cad-callout="true"');
+    expect(hostSpriteSvg).toContain('data-iso-ui="folded-cad-leader"');
+    expect(hostSpriteSvg).not.toMatch(/foreignObject/i);
+
+    const hostVectorFallbackSvg = renderToStaticMarkup(
+      React.createElement(
+        'svg',
+        null,
+        React.createElement(IsoZone, {
+          ...commonZoneProps,
+          node: hostFoldedNode,
+          showCadSprites: false,
+          cadViewPreset: 'isometric',
+        }),
+      ),
+    );
+    expect(hostVectorFallbackSvg).not.toContain('data-cad-sprite=');
+    expect(hostVectorFallbackSvg).not.toContain('data-folded-cad-callout="true"');
+
+    const hostTopDownSvg = renderToStaticMarkup(
+      React.createElement(
+        'svg',
+        null,
+        React.createElement(IsoZone, {
+          ...commonZoneProps,
+          node: hostFoldedNode,
+          showCadSprites: true,
+          cadViewPreset: 'top-down',
+        }),
+      ),
+    );
+    expect(hostTopDownSvg).not.toContain('data-cad-sprite=');
+
+    const nvmeBlueprintSvg = renderToStaticMarkup(
+      React.createElement(
+        'svg',
+        null,
+        React.createElement(IsoZone, {
+          ...commonZoneProps,
+          node: nvmeFoldedNode,
+          showCadSprites: true,
+          cadViewPreset: 'isometric',
+        }),
+      ),
+    );
+    expect(nvmeBlueprintSvg).not.toContain('data-cad-sprite=');
+    expect(nvmeBlueprintSvg).not.toMatch(/foreignObject/i);
+
+    // 5. Expanded physical silicon block renders native SVG <image> when showCadSprites=true
+    const expandedSsdLayout = computeUnifiedSinglePageLayout({
+      entities: dataset.entities,
+      buses: dataset.buses,
+      zoomEntityId: null,
+      activePlanes: PlaneIdValues as unknown as PlaneId[],
+      expandedZoneIds: ['ssd-soc-platform'],
+    });
+    const plpBlockNode = expandedSsdLayout.blocks.find((b) => b.entity.id === 'ssd-pmic-plp-hw')!;
+    expect(plpBlockNode).toBeDefined();
+    const plpBlockSvg = renderToStaticMarkup(
+      React.createElement(
+        'svg',
+        null,
+        React.createElement(IsoBlock, {
+          node: plpBlockNode,
+          theme: 'light',
+          isActive: false,
+          isFocused: false,
+          isSelected: false,
+          isHovered: false,
+          isMutated: false,
+          isDimmed: false,
+          showCadSprites: true,
+          cadViewPreset: 'isometric',
+          onSelect: () => {},
+          onHoverChange: () => {},
+        }),
+      ),
+    );
+    expect(plpBlockSvg).toContain('data-cad-sprite="capacitor-pmic"');
+    expect(plpBlockSvg).not.toMatch(/foreignObject/i);
+
+    // 6. Store default, toggle, and resetCadView behavior for showCadSprites
+    const store = useAtlasStore;
+    try {
+      expect(store.getState().showCadSprites).toBe(true);
+      store.getState().setShowCadSprites(false);
+      expect(store.getState().showCadSprites).toBe(false);
+      store.getState().resetCadView();
+      expect(store.getState().showCadSprites).toBe(true);
+    } finally {
+      store.setState({ showCadSprites: true });
+    }
   });
 });

@@ -88,6 +88,8 @@ export interface IsoLevelBarProps {
   onXrayModeChange?: (xray: boolean) => void;
   showCalloutLabels?: boolean;
   onShowCalloutLabelsChange?: (show: boolean) => void;
+  showCadSprites?: boolean;
+  onShowCadSpritesChange?: (show: boolean) => void;
   showSpecDots?: boolean;
   onShowSpecDotsChange?: (show: boolean) => void;
   livePacketsActive?: boolean;
@@ -208,6 +210,8 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
   onXrayModeChange,
   showCalloutLabels = true,
   onShowCalloutLabelsChange,
+  showCadSprites = true,
+  onShowCadSpritesChange,
   showSpecDots = false,
   onShowSpecDotsChange,
   livePacketsActive = true,
@@ -732,6 +736,30 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
 
                       {cadSectionOpen && (
                         <div className="flex flex-col gap-1.5 px-1.5 pb-1 pt-0.5 text-[10.5px]">
+                          {onShowCadSpritesChange && (
+                            <button
+                              type="button"
+                              role="menuitemcheckbox"
+                              aria-checked={showCadSprites}
+                              data-iso-ui="cad-hardware-sprites-toggle"
+                              title="Real Build123d 3D hardware models on physical spine"
+                              onClick={() => onShowCadSpritesChange(!showCadSprites)}
+                              className="flex w-full cursor-pointer items-center justify-between gap-2 py-0.5 text-left"
+                            >
+                              <span className="min-w-0 flex-1">
+                                <span className="block font-medium leading-tight">
+                                  CAD Hardware Models
+                                </span>
+                                <span
+                                  className="block truncate text-[9px] leading-tight"
+                                  style={{ color: palette.mutedText }}
+                                >
+                                  Real Build123d 3D hardware models on physical spine
+                                </span>
+                              </span>
+                              <MiniSwitch checked={showCadSprites} isDark={isDark} />
+                            </button>
+                          )}
                           {onXrayModeChange && (
                             <button
                               type="button"

@@ -102,6 +102,7 @@ export function App() {
   const showHeatsink = useAtlasStore((s) => s.showHeatsink);
   const xrayMode = useAtlasStore((s) => s.xrayMode);
   const showCalloutLabels = useAtlasStore((s) => s.showCalloutLabels);
+  const showCadSprites = useAtlasStore((s) => s.showCadSprites);
   const livePacketsActive = useAtlasStore((s) => s.livePacketsActive);
   const cadViewPreset = useAtlasStore((s) => s.cadViewPreset);
   const cameraFocusRegionId = useAtlasStore((s) => s.cameraFocusRegionId);
@@ -194,6 +195,7 @@ export function App() {
   const setShowHeatsink = useAtlasStore((s) => s.setShowHeatsink);
   const setXrayMode = useAtlasStore((s) => s.setXrayMode);
   const setShowCalloutLabels = useAtlasStore((s) => s.setShowCalloutLabels);
+  const setShowCadSprites = useAtlasStore((s) => s.setShowCadSprites);
   const setLivePacketsActive = useAtlasStore((s) => s.setLivePacketsActive);
   const setCadViewPreset = useAtlasStore((s) => s.setCadViewPreset);
   const focusCameraOnRegion = useAtlasStore((s) => s.focusCameraOnRegion);
@@ -829,6 +831,7 @@ export function App() {
                 showHeatsink={showHeatsink}
                 xrayMode={xrayMode}
                 showCalloutLabels={showCalloutLabels}
+                showCadSprites={showCadSprites}
                 livePacketsActive={livePacketsActive}
                 cadViewPreset={cadViewPreset}
                 cameraFocusRegionId={cameraFocusRegionId}
@@ -852,6 +855,7 @@ export function App() {
                 onShowHeatsinkChange={setShowHeatsink}
                 onXrayModeChange={setXrayMode}
                 onShowCalloutLabelsChange={setShowCalloutLabels}
+                onShowCadSpritesChange={setShowCadSprites}
                 onLivePacketsActiveChange={setLivePacketsActive}
                 onCadViewPresetChange={setCadViewPreset}
                 onResetCadView={resetCadView}

@@ -13,8 +13,11 @@ import {
 import type { EntityMetricItem } from '../../schema/atlas';
 import type { CompareRole, StackPreviewState, StackVisualState } from './IsoBlock';
 import { IsoHardwareSculpture } from './IsoHardwareSculpture';
+import { resolveZoneCadSprite } from './cadHardwareSprites';
 import {
   COMPARE_THEME,
+  ISO_COS,
+  ISO_SIN,
   LOD_SUBTITLE_MIN_SCALE,
   VERIFIED_MUTATION_COLOR,
   extrudeFrontVRidgePath,
@@ -72,6 +75,7 @@ export interface IsoZoneProps {
   showHeatsink?: boolean;
   xrayMode?: boolean;
   showCalloutLabels?: boolean;
+  showCadSprites?: boolean;
   showSpecLayers?: boolean;
   livePacketsActive?: boolean;
   cadViewPreset?: CadViewPresetKind;
@@ -111,6 +115,7 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
   explodeFactor = 0,
   xrayMode = false,
   showCalloutLabels = true,
+  showCadSprites = true,
   cadViewPreset = 'isometric',
   onSelect,
   onDrillDown,
@@ -155,6 +160,14 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
   const isUnifiedFoldedPad = isUnifiedZone && Boolean(node.isFolded);
   const isUnifiedExpandable = isUnifiedZone && Boolean(node.isExpandable) && node.depth === 1;
   const isBlueprintBand = isUnifiedZone && node.sheetBand === 'model-spec';
+  const zoneCadSprite =
+    isUnifiedFoldedPad &&
+    !hasVisibleChildren &&
+    showCadSprites &&
+    cadViewPreset === 'isometric'
+      ? resolveZoneCadSprite(entity)
+      : null;
+  const renderFoldedCadSprite = Boolean(zoneCadSprite && !xrayMode);
   const pcb = resolvePcbSubstrateMaterial(entity, theme);
   const isGlassSubstrate =
     isBlueprintBand ||
@@ -509,220 +522,292 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
             transition: 'opacity 220ms ease, filter 220ms ease',
           }}
         >
-          {/* Soft architectural studio shadows under 3D PCB slab (omitted on translucent upper glass decks) */}
-          {(!isStackedFloor || !isGlassSubstrate) && (
-            <>
-              <path
-                d={ambientShadowPath}
-                fill={isDark ? 'rgba(2, 6, 23, 0.45)' : 'rgba(15, 23, 42, 0.1)'}
-                opacity={xrayMode ? 0.14 : 1}
-                pointerEvents="none"
-              />
-              <path
-                d={contactShadowPath}
-                fill={isDark ? 'rgba(2, 6, 23, 0.62)' : 'rgba(15, 23, 42, 0.15)'}
-                opacity={xrayMode ? 0.16 : 1}
-                pointerEvents="none"
-              />
-            </>
-          )}
-
-          {/* Thick 3D Extruded PCB / Frosted Band Left & Right Side-Wall Skirts */}
-          <path
-            d={leftRimPath}
-            fill={bandMat ? bandMat.leftWallFill : pcb.leftWallFill}
-            fillOpacity={xrayMode ? 0.25 : 1}
-            stroke={xrayMode ? '#0284C7' : bandMat ? bandMat.borderStroke : pcb.wallStroke}
-            strokeWidth={1.05}
-            strokeLinejoin="round"
-          />
-          <path
-            d={rightRimPath}
-            fill={bandMat ? bandMat.rightWallFill : pcb.rightWallFill}
-            fillOpacity={xrayMode ? 0.25 : 1}
-            stroke={xrayMode ? '#0284C7' : bandMat ? bandMat.borderStroke : pcb.wallStroke}
-            strokeWidth={1.05}
-            strokeLinejoin="round"
-          />
-
-          {/* Internal multi-layer copper power/ground plane stripe along solid physical PCB edge */}
-          {!xrayMode && !isGlassSubstrate && (
-            <path
-              d={copperLayerPath}
-              fill="none"
-              stroke={pcb.copperPlaneColor}
-              strokeWidth={0.95}
-              opacity={0.76}
-              pointerEvents="none"
-            />
-          )}
-          <path
-            d={frontCornerSpinePath}
-            fill="none"
-            stroke={isDark ? 'rgba(255, 255, 255, 0.32)' : 'rgba(255, 255, 255, 0.8)'}
-            strokeWidth={1}
-            pointerEvents="none"
-          />
-
-          {/* Theme-Aware Multi-Layer PCB / Translucent Tier Band Top Surface */}
-          <path
-            d={topPath}
-            fill={
-              xrayMode
-                ? isDark
-                  ? 'rgba(15, 23, 42, 0.22)'
-                  : 'rgba(224, 242, 254, 0.38)'
-                : bandMat
-                  ? bandMat.topFill
-                  : node.depth > 1
-                    ? pcb.subZoneTopFill
-                    : pcb.topFill
-            }
-            fillOpacity={isStackedFloor && isGlassSubstrate && !xrayMode ? (isDark ? 0.84 : 0.88) : 1}
-            stroke={xrayMode ? '#0284C7' : rimStroke}
-            strokeWidth={
-              isFocused
-                ? 2.5
-                : isSelected
-                  ? 2.2
-                  : isHovered
-                    ? 1.9
-                    : bandMat
-                      ? 1.55
-                      : 1.25
-            }
-            strokeDasharray={
-              xrayMode
-                ? '5 3.5'
-                : bandMat
-                  ? bandMat.borderDashArray
-                  : isGlassSubstrate
-                    ? '6 3.5'
-                    : undefined
-            }
-            strokeLinejoin="round"
-            style={{
-              filter: isFocused
-                ? 'drop-shadow(0 0 12px rgba(245, 158, 11, 0.45))'
-                : isSelected
-                  ? `drop-shadow(0 0 10px ${hexToRgba(baseColor, 0.35)})`
-                  : undefined,
-            }}
-          />
-
-          {!xrayMode && (
-            <path
-              d={topPath}
-              fill={`url(#${isGlassSubstrate ? ISO_SHADER_IDS.glassSpecularSheen : ISO_SHADER_IDS.zoneBoardSheen})`}
-              pointerEvents="none"
-            />
-          )}
-
-          {/* Crisp 1px top-edge specular V-ridge highlight */}
-          <path
-            d={topEdgeSpecularPath}
-            fill="none"
-            stroke={isFocused ? '#FEF08A' : bandMat ? bandMat.rimHighlight : pcb.rimHighlight}
-            strokeWidth={1.2}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            pointerEvents="none"
-          />
-
-          {/* Colored West-Edge Architectural Tier Rail Stripe & Etched Tier Watermark for Stack Bands */}
-          {bandMat && !xrayMode && (
-            <>
-              <path
-                d={bandWestRailPath}
-                fill={bandMat.railStripeFill}
-                opacity={isDark ? 0.78 : 0.85}
-                pointerEvents="none"
-              />
-              {bandWatermarkIso && (
-                <g
-                  transform={`translate(${bandWatermarkIso.x.toFixed(1)}, ${bandWatermarkIso.y.toFixed(1)}) matrix(0.866, 0.5, -0.866, 0.5, 0, 0)`}
-                  pointerEvents="none"
-                >
-                  <text
-                    x={0}
-                    y={0}
-                    textAnchor="end"
-                    fill={bandMat.accent}
-                    fontSize={9.5}
-                    fontWeight={800}
-                    letterSpacing="0.09em"
-                    opacity={isDark ? 0.72 : 0.68}
-                    fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
-                  >
-                    {`${bandTierOrdinal} · ${bandMat.subBadge}`}
-                  </text>
-                </g>
-              )}
-            </>
-          )}
-
-          {/* 24K Gold edge-connector fingers on ingress edge of Storage PCBs */}
-          {goldEdgeFingers.map((finger) => (
-            <path
-              key={finger.key}
-              d={finger.path}
-              fill={`url(#${ISO_SHADER_IDS.goldTop}) #FBBF24`}
-              stroke="#B45309"
-              strokeWidth={0.35}
-              pointerEvents="none"
-            />
-          ))}
-
-          {/* Subtle PCB / Band silkscreen perimeter guide */}
-          {innerSilkscreenPath && (
-            <path
-              d={innerSilkscreenPath}
-              fill={bandMat ? bandMat.innerFloorFill : 'none'}
-              stroke={
-                xrayMode
-                  ? 'rgba(2, 132, 199, 0.4)'
-                  : bandMat
-                    ? bandMat.silkscreenStroke
-                    : pcb.silkscreenStroke
-              }
-              strokeWidth={0.8}
-              strokeDasharray={bandMat && !bandMat.isSolidPcb ? '4 3' : undefined}
-              pointerEvents="none"
-            />
-          )}
-
-          {/* 4 Brushed Silver Cylindrical M3 Corner Mounting Screw Standoffs */}
-          {cornerScrewPts.map((pt, idx) => {
-            const rScale = node.depth === 1 ? 1 : 0.76;
+          {renderFoldedCadSprite && zoneCadSprite ? (() => {
+            const isoSpanW = (rect.width + rect.height) * ISO_COS;
+            const isoSpanH = (rect.width + rect.height) * ISO_SIN;
+            const spriteW = isoSpanW * 1.12;
+            const spriteH = isoSpanH * 1.38;
+            const spriteX = centerIso.x - spriteW * 0.5;
+            const spriteY = centerIso.y - 6 - spriteH * 0.5;
             return (
-              <g
-                key={idx}
-                transform={`translate(${pt.x.toFixed(1)}, ${pt.y.toFixed(1)}) scale(${rScale})`}
-                pointerEvents="none"
-              >
-                <ellipse
-                  cx={0}
-                  cy={0.4}
-                  rx={5.5}
-                  ry={3.2}
-                  fill={isDark ? 'rgba(148, 163, 184, 0.22)' : 'rgba(255, 255, 255, 0.65)'}
-                  stroke={isDark ? 'rgba(203, 213, 225, 0.45)' : '#94A3B8'}
-                  strokeWidth={0.65}
+              <g data-iso-ui="folded-cad-hardware-pad">
+                {/* Soft architectural studio shadow beneath floating Build123d hardware board */}
+                <path
+                  d={ambientShadowPath}
+                  fill={isDark ? 'rgba(2, 6, 23, 0.36)' : 'rgba(15, 23, 42, 0.08)'}
+                  pointerEvents="none"
                 />
-                <ellipse cx={0} cy={0.3} rx={4.2} ry={2.45} fill={pcb.screwCollarFill} />
-                <ellipse
-                  cx={0}
-                  cy={-0.7}
-                  rx={4.0}
-                  ry={2.3}
-                  fill={`url(#${ISO_SHADER_IDS.m3ScrewTop}) #CBD5E1`}
-                  stroke={isDark ? '#CBD5E1' : '#94A3B8'}
-                  strokeWidth={0.55}
+                {/* Crisp subtle isometric footprint plinth & interactive hit target */}
+                <path
+                  d={topPath}
+                  fill={
+                    isDark
+                      ? 'rgba(15, 23, 42, 0.26)'
+                      : 'rgba(241, 245, 249, 0.52)'
+                  }
+                  stroke={
+                    isHighlighted
+                      ? rimStroke
+                      : hexToRgba(baseColor, isDark ? 0.34 : 0.26)
+                  }
+                  strokeWidth={isFocused ? 2.4 : isSelected ? 2.1 : isHovered ? 1.8 : 1.0}
+                  strokeDasharray={isHighlighted ? undefined : '5 4'}
+                  strokeLinejoin="round"
+                  style={{
+                    filter: isFocused
+                      ? 'drop-shadow(0 0 12px rgba(245, 158, 11, 0.45))'
+                      : isSelected
+                        ? `drop-shadow(0 0 10px ${hexToRgba(baseColor, 0.38)})`
+                        : undefined,
+                  }}
                 />
-                <ellipse cx={0} cy={-0.7} rx={1.4} ry={0.82} fill="#475569" />
+                {/* Full unobstructed 3D Build123d CAD hardware sprite */}
+                <g
+                  style={{
+                    transform:
+                      isHighlighted && !isStackBypassed
+                        ? 'translateY(-4px)'
+                        : 'translateY(0px)',
+                    transition: 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+                  }}
+                >
+                  <image
+                    data-cad-sprite={zoneCadSprite.key}
+                    href={zoneCadSprite.href}
+                    x={Number(spriteX.toFixed(1))}
+                    y={Number(spriteY.toFixed(1))}
+                    width={Number(spriteW.toFixed(1))}
+                    height={Number(spriteH.toFixed(1))}
+                    preserveAspectRatio="xMidYMid meet"
+                    style={{
+                      filter: isFocused
+                        ? 'drop-shadow(0 8px 16px rgba(245, 158, 11, 0.42))'
+                        : isSelected || isHovered
+                          ? `drop-shadow(0 8px 14px ${hexToRgba(baseColor, 0.34)})`
+                          : undefined,
+                    }}
+                  />
+                </g>
               </g>
             );
-          })}
+          })() : (
+            <>
+              {/* Soft architectural studio shadows under 3D PCB slab (omitted on translucent upper glass decks) */}
+              {(!isStackedFloor || !isGlassSubstrate) && (
+                <>
+                  <path
+                    d={ambientShadowPath}
+                    fill={isDark ? 'rgba(2, 6, 23, 0.45)' : 'rgba(15, 23, 42, 0.1)'}
+                    opacity={xrayMode ? 0.14 : 1}
+                    pointerEvents="none"
+                  />
+                  <path
+                    d={contactShadowPath}
+                    fill={isDark ? 'rgba(2, 6, 23, 0.62)' : 'rgba(15, 23, 42, 0.15)'}
+                    opacity={xrayMode ? 0.16 : 1}
+                    pointerEvents="none"
+                  />
+                </>
+              )}
+
+              {/* Thick 3D Extruded PCB / Frosted Band Left & Right Side-Wall Skirts */}
+              <path
+                d={leftRimPath}
+                fill={bandMat ? bandMat.leftWallFill : pcb.leftWallFill}
+                fillOpacity={xrayMode ? 0.25 : 1}
+                stroke={xrayMode ? '#0284C7' : bandMat ? bandMat.borderStroke : pcb.wallStroke}
+                strokeWidth={1.05}
+                strokeLinejoin="round"
+              />
+              <path
+                d={rightRimPath}
+                fill={bandMat ? bandMat.rightWallFill : pcb.rightWallFill}
+                fillOpacity={xrayMode ? 0.25 : 1}
+                stroke={xrayMode ? '#0284C7' : bandMat ? bandMat.borderStroke : pcb.wallStroke}
+                strokeWidth={1.05}
+                strokeLinejoin="round"
+              />
+
+              {/* Internal multi-layer copper power/ground plane stripe along solid physical PCB edge */}
+              {!xrayMode && !isGlassSubstrate && (
+                <path
+                  d={copperLayerPath}
+                  fill="none"
+                  stroke={pcb.copperPlaneColor}
+                  strokeWidth={0.95}
+                  opacity={0.76}
+                  pointerEvents="none"
+                />
+              )}
+              <path
+                d={frontCornerSpinePath}
+                fill="none"
+                stroke={isDark ? 'rgba(255, 255, 255, 0.32)' : 'rgba(255, 255, 255, 0.8)'}
+                strokeWidth={1}
+                pointerEvents="none"
+              />
+
+              {/* Theme-Aware Multi-Layer PCB / Translucent Tier Band Top Surface */}
+              <path
+                d={topPath}
+                fill={
+                  xrayMode
+                    ? isDark
+                      ? 'rgba(15, 23, 42, 0.22)'
+                      : 'rgba(224, 242, 254, 0.38)'
+                    : bandMat
+                      ? bandMat.topFill
+                      : node.depth > 1
+                        ? pcb.subZoneTopFill
+                        : pcb.topFill
+                }
+                fillOpacity={isStackedFloor && isGlassSubstrate && !xrayMode ? (isDark ? 0.84 : 0.88) : 1}
+                stroke={xrayMode ? '#0284C7' : rimStroke}
+                strokeWidth={
+                  isFocused
+                    ? 2.5
+                    : isSelected
+                      ? 2.2
+                      : isHovered
+                        ? 1.9
+                        : bandMat
+                          ? 1.55
+                          : 1.25
+                }
+                strokeDasharray={
+                  xrayMode
+                    ? '5 3.5'
+                    : bandMat
+                      ? bandMat.borderDashArray
+                      : isGlassSubstrate
+                        ? '6 3.5'
+                        : undefined
+                }
+                strokeLinejoin="round"
+                style={{
+                  filter: isFocused
+                    ? 'drop-shadow(0 0 12px rgba(245, 158, 11, 0.45))'
+                    : isSelected
+                      ? `drop-shadow(0 0 10px ${hexToRgba(baseColor, 0.35)})`
+                      : undefined,
+                }}
+              />
+
+              {!xrayMode && (
+                <path
+                  d={topPath}
+                  fill={`url(#${isGlassSubstrate ? ISO_SHADER_IDS.glassSpecularSheen : ISO_SHADER_IDS.zoneBoardSheen})`}
+                  pointerEvents="none"
+                />
+              )}
+
+              {/* Crisp 1px top-edge specular V-ridge highlight */}
+              <path
+                d={topEdgeSpecularPath}
+                fill="none"
+                stroke={isFocused ? '#FEF08A' : bandMat ? bandMat.rimHighlight : pcb.rimHighlight}
+                strokeWidth={1.2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                pointerEvents="none"
+              />
+
+              {/* Colored West-Edge Architectural Tier Rail Stripe & Etched Tier Watermark for Stack Bands */}
+              {bandMat && !xrayMode && (
+                <>
+                  <path
+                    d={bandWestRailPath}
+                    fill={bandMat.railStripeFill}
+                    opacity={isDark ? 0.78 : 0.85}
+                    pointerEvents="none"
+                  />
+                  {bandWatermarkIso && (
+                    <g
+                      transform={`translate(${bandWatermarkIso.x.toFixed(1)}, ${bandWatermarkIso.y.toFixed(1)}) matrix(0.866, 0.5, -0.866, 0.5, 0, 0)`}
+                      pointerEvents="none"
+                    >
+                      <text
+                        x={0}
+                        y={0}
+                        textAnchor="end"
+                        fill={bandMat.accent}
+                        fontSize={9.5}
+                        fontWeight={800}
+                        letterSpacing="0.09em"
+                        opacity={isDark ? 0.72 : 0.68}
+                        fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                      >
+                        {`${bandTierOrdinal} · ${bandMat.subBadge}`}
+                      </text>
+                    </g>
+                  )}
+                </>
+              )}
+
+              {/* 24K Gold edge-connector fingers on ingress edge of Storage PCBs */}
+              {goldEdgeFingers.map((finger) => (
+                <path
+                  key={finger.key}
+                  d={finger.path}
+                  fill={`url(#${ISO_SHADER_IDS.goldTop}) #FBBF24`}
+                  stroke="#B45309"
+                  strokeWidth={0.35}
+                  pointerEvents="none"
+                />
+              ))}
+
+              {/* Subtle PCB / Band silkscreen perimeter guide */}
+              {innerSilkscreenPath && (
+                <path
+                  d={innerSilkscreenPath}
+                  fill={bandMat ? bandMat.innerFloorFill : 'none'}
+                  stroke={
+                    xrayMode
+                      ? 'rgba(2, 132, 199, 0.4)'
+                      : bandMat
+                        ? bandMat.silkscreenStroke
+                        : pcb.silkscreenStroke
+                  }
+                  strokeWidth={0.8}
+                  strokeDasharray={bandMat && !bandMat.isSolidPcb ? '4 3' : undefined}
+                  pointerEvents="none"
+                />
+              )}
+
+              {/* 4 Brushed Silver Cylindrical M3 Corner Mounting Screw Standoffs */}
+              {cornerScrewPts.map((pt, idx) => {
+                const rScale = node.depth === 1 ? 1 : 0.76;
+                return (
+                  <g
+                    key={idx}
+                    transform={`translate(${pt.x.toFixed(1)}, ${pt.y.toFixed(1)}) scale(${rScale})`}
+                    pointerEvents="none"
+                  >
+                    <ellipse
+                      cx={0}
+                      cy={0.4}
+                      rx={5.5}
+                      ry={3.2}
+                      fill={isDark ? 'rgba(148, 163, 184, 0.22)' : 'rgba(255, 255, 255, 0.65)'}
+                      stroke={isDark ? 'rgba(203, 213, 225, 0.45)' : '#94A3B8'}
+                      strokeWidth={0.65}
+                    />
+                    <ellipse cx={0} cy={0.3} rx={4.2} ry={2.45} fill={pcb.screwCollarFill} />
+                    <ellipse
+                      cx={0}
+                      cy={-0.7}
+                      rx={4.0}
+                      ry={2.3}
+                      fill={`url(#${ISO_SHADER_IDS.m3ScrewTop}) #CBD5E1`}
+                      stroke={isDark ? '#CBD5E1' : '#94A3B8'}
+                      strokeWidth={0.55}
+                    />
+                    <ellipse cx={0} cy={-0.7} rx={1.4} ry={0.82} fill="#475569" />
+                  </g>
+                );
+              })}
+            </>
+          )}
 
           {isMutated && (
             <path
@@ -911,14 +996,59 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
         const hasMetaRow = primarySpec !== null || kpiLayouts.length > 0;
         const cardH = 30 + titleBlockH + (hasMetaRow ? 24 : 8);
         const cardFactor = lodLabelFactor(zoomScale, 10.6, 1.36, 10.2);
+        const sePt = renderFoldedCadSprite
+          ? toIso(rect.x + rect.width, rect.y + rect.height, 0)
+          : null;
+        const leaderStart = renderFoldedCadSprite
+          ? toIso(rect.x + rect.width * 0.78, rect.y + rect.height, 0)
+          : null;
+        const cardRightX = sePt ? sePt.x - 10 : 0;
+        const cardTopY = sePt ? sePt.y + 8 : 0;
+        const leaderAttachX = cardRightX - Math.min(cardW * cardFactor * 0.24, 54);
+        const cardTransform = renderFoldedCadSprite
+          ? `${getCadCounterTransform(cardRightX, cardTopY, cadViewPreset)} scale(${cardFactor.toFixed(3)}) translate(${(-cardW).toFixed(1)}, 0)`
+          : `${getCadCounterTransform(centerIso.x, centerIso.y - 6, cadViewPreset)} scale(${cardFactor.toFixed(3)}) translate(${(-cardW * 0.5).toFixed(1)}, ${(-cardH * 0.5).toFixed(1)})`;
+        const leaderStrokeColor = lensGlowColor
+          ? lensGlowColor
+          : isFocused
+            ? '#FBBF24'
+            : isSelected || isHovered
+              ? baseColor
+              : isDark
+                ? '#64748B'
+                : '#94A3B8';
 
         return (
-          <g
-            data-iso-ui="folded-domain-card"
-            data-folded-zone-id={entity.id}
-            transform={`${getCadCounterTransform(centerIso.x, centerIso.y - 6, cadViewPreset)} scale(${cardFactor.toFixed(3)}) translate(${(-cardW * 0.5).toFixed(1)}, ${(-cardH * 0.5).toFixed(1)})`}
-            style={{ opacity: pillOpacity, transition: 'opacity 220ms ease' }}
-          >
+          <g style={{ opacity: pillOpacity, transition: 'opacity 220ms ease' }}>
+            {/* Subtle diagonal CAD callout leader tying the unobstructed hardware board to its SW info card */}
+            {renderFoldedCadSprite && leaderStart && (
+              <g data-iso-ui="folded-cad-leader" pointerEvents="none">
+                <line
+                  x1={Number(leaderStart.x.toFixed(1))}
+                  y1={Number(leaderStart.y.toFixed(1))}
+                  x2={Number(leaderAttachX.toFixed(1))}
+                  y2={Number(cardTopY.toFixed(1))}
+                  stroke={leaderStrokeColor}
+                  strokeWidth={isHighlighted ? 1.6 : 1.15}
+                  strokeLinecap="round"
+                  opacity={isHighlighted ? 0.95 : 0.78}
+                />
+                <circle
+                  cx={Number(leaderStart.x.toFixed(1))}
+                  cy={Number(leaderStart.y.toFixed(1))}
+                  r={2.7}
+                  fill={lensGlowColor ?? baseColor}
+                  stroke={isDark ? '#0F172A' : '#FFFFFF'}
+                  strokeWidth={1.1}
+                />
+              </g>
+            )}
+            <g
+              data-iso-ui="folded-domain-card"
+              data-folded-zone-id={entity.id}
+              data-folded-cad-callout={renderFoldedCadSprite ? 'true' : undefined}
+              transform={cardTransform}
+            >
             {lensBadgeNumber != null && lensGlowColor && (
               <g transform="translate(-22, 6)" pointerEvents="none">
                 <rect
@@ -1162,6 +1292,7 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
                 </g>
               );
             })()}
+            </g>
           </g>
         );
       })() : showPill && isStackedFloor && westDeckEdgeIso && bandMat ? (

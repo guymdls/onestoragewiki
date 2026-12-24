@@ -80,6 +80,7 @@ import {
   type ScreenRect,
 } from './IsoOverlays';
 import { IsoZone } from './IsoZone';
+import { resolveZoneCadSprite } from './cadHardwareSprites';
 import {
   CANVAS_PALETTE,
   COMPARE_THEME,
@@ -150,6 +151,7 @@ export interface IsoCanvasProps {
   showHeatsink?: boolean;
   xrayMode?: boolean;
   showCalloutLabels?: boolean;
+  showCadSprites?: boolean;
   livePacketsActive?: boolean;
   cadViewPreset?: CadViewPreset;
   cameraFocusRegionId?: string | null;
@@ -201,6 +203,7 @@ export interface IsoCanvasProps {
   onShowHeatsinkChange?: (show: boolean) => void;
   onXrayModeChange?: (xray: boolean) => void;
   onShowCalloutLabelsChange?: (show: boolean) => void;
+  onShowCadSpritesChange?: (show: boolean) => void;
   onLivePacketsActiveChange?: (active: boolean) => void;
   onCadViewPresetChange?: (preset: CadViewPreset) => void;
   onResetCadView?: () => void;
@@ -325,10 +328,27 @@ function computeProjectedSceneBounds(
   res: IsoLayoutResult,
   preset: CadViewPreset,
   effectiveExplode: number,
+  showCadSprites = true,
 ): IsoLayoutResult['bounds'] {
   const hasFloatingPlanes = res.blocks.some((b) => b.isFloatingGlassPlane);
   const isStackedFloors = Boolean(res.isStackedFloorLayout);
-  if (preset === 'isometric' && effectiveExplode <= 0.01 && !hasFloatingPlanes && !isStackedFloors) {
+  const hasFoldedCadSprites =
+    showCadSprites &&
+    preset === 'isometric' &&
+    res.zones.some(
+      (z) =>
+        z.isUnifiedZone &&
+        Boolean(z.isFolded) &&
+        !z.hasVisibleChildren &&
+        resolveZoneCadSprite(z.entity) !== null,
+    );
+  if (
+    preset === 'isometric' &&
+    effectiveExplode <= 0.01 &&
+    !hasFloatingPlanes &&
+    !isStackedFloors &&
+    !hasFoldedCadSprites
+  ) {
     return res.bounds;
   }
   const m = VIEW_PRESET_MATRIX[preset];
@@ -372,6 +392,29 @@ function computeProjectedSceneBounds(
     }
     for (const anchor of n.anchorTargets) {
       includeIso(anchor.centerIso.x, anchor.centerIso.y);
+    }
+    if (
+      showCadSprites &&
+      preset === 'isometric' &&
+      n.kind === 'zone' &&
+      n.isUnifiedZone &&
+      n.isFolded &&
+      !n.hasVisibleChildren &&
+      resolveZoneCadSprite(n.entity) !== null
+    ) {
+      const isoSpanW = (n.rect.width + n.rect.height) * ISO_COS;
+      const isoSpanH = (n.rect.width + n.rect.height) * ISO_SIN;
+      includeScreenPill(
+        n.centerIso.x,
+        n.centerIso.y - 6,
+        isoSpanW * 0.56,
+        isoSpanW * 0.56,
+        isoSpanH * 0.69,
+        isoSpanH * 0.69,
+      );
+      const sePt = toIso(n.rect.x + n.rect.width, n.rect.y + n.rect.height, 0);
+      // Reserve full South-West Folded Hardware Info Card pinned at (se.x - 10, se.y + 8)
+      includeScreenPill(sePt.x - 10, sePt.y + 8, 340, 12, 8, 118);
     }
     if (n.isStackedFloor && n.kind === 'zone') {
       const slabD = n.layerKind === 'physical-chassis' ? 14 : 6;
@@ -518,6 +561,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   showHeatsink: showHeatsinkProp,
   xrayMode: xrayModeProp,
   showCalloutLabels: showCalloutLabelsProp,
+  showCadSprites: showCadSpritesProp,
   livePacketsActive: livePacketsActiveProp,
   cadViewPreset: cadViewPresetProp,
   cameraFocusRegionId = null,
@@ -556,6 +600,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   onShowSpecLayersChange,
   onXrayModeChange,
   onShowCalloutLabelsChange,
+  onShowCadSpritesChange,
   onLivePacketsActiveChange,
   onCadViewPresetChange,
   onResetCadView,
@@ -603,6 +648,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   const [localHeatsink, setLocalHeatsink] = useState<boolean>(false);
   const [localXray, setLocalXray] = useState<boolean>(false);
   const [localCallouts, setLocalCallouts] = useState<boolean>(true);
+  const [localShowCadSprites, setLocalShowCadSprites] = useState<boolean>(true);
   const [localShowSpecDots, setLocalShowSpecDots] = useState<boolean>(false);
   const [localLivePackets, setLocalLivePackets] = useState<boolean>(true);
   const [localViewPreset, setLocalViewPreset] = useState<CadViewPreset>('isometric');
@@ -688,6 +734,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   const activeShowHeatsink = showHeatsinkProp ?? localHeatsink;
   const activeXrayMode = xrayModeProp ?? localXray;
   const activeShowCalloutLabels = showCalloutLabelsProp ?? localCallouts;
+  const activeShowCadSprites = showCadSpritesProp ?? localShowCadSprites;
   const activeShowSpecDots = showSpecDotsProp ?? localShowSpecDots;
   const activeLivePackets = livePacketsActiveProp ?? localLivePackets;
   const activeViewPreset: CadViewPreset = cadViewPresetProp ?? localViewPreset;
@@ -1212,6 +1259,23 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
           for (const pt of targetNode.isoRightFace) includeIso(pt.x, pt.y + liftY);
         }
         includeIso(targetNode.centerIso.x, targetNode.centerIso.y + liftY);
+        if (
+          activeShowCadSprites &&
+          activeViewPreset === 'isometric' &&
+          targetNode.kind === 'zone' &&
+          targetNode.isUnifiedZone &&
+          targetNode.isFolded &&
+          !targetNode.hasVisibleChildren &&
+          resolveZoneCadSprite(targetNode.entity) !== null
+        ) {
+          const sePt = toIso(
+            targetNode.rect.x + targetNode.rect.width,
+            targetNode.rect.y + targetNode.rect.height,
+            0,
+          );
+          includeIso(sePt.x - 290, sePt.y + 92);
+          includeIso(sePt.x, sePt.y + 8);
+        }
         if (!Number.isFinite(minX)) return null;
         const pad = targetNode.kind === 'zone' ? 110 : 135;
         minX -= pad;
@@ -1235,7 +1299,13 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         scale: targetScale,
       };
     },
-    [presetMatrix, effectiveExplodeFactor, activeViewPreset, getSafeViewportCenter],
+    [
+      presetMatrix,
+      effectiveExplodeFactor,
+      activeViewPreset,
+      activeShowCadSprites,
+      getSafeViewportCenter,
+    ],
   );
   const computeCameraForRegionRef = useRef(computeCameraForRegion);
   computeCameraForRegionRef.current = computeCameraForRegion;
@@ -1362,6 +1432,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
             res,
             activeViewPreset,
             effectiveExplodeFactor,
+            activeShowCadSprites,
           );
           animateCameraTo(computeFitCameraRef.current(projBounds), 320);
           return;
@@ -1383,6 +1454,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
               res,
               activeViewPreset,
               effectiveExplodeFactor,
+              activeShowCadSprites,
             );
             setCamera(computeFitCameraRef.current(projBounds));
           }
@@ -1413,9 +1485,14 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   const projectedBounds = useMemo(
     () =>
       layout
-        ? computeProjectedSceneBounds(layout, activeViewPreset, effectiveExplodeFactor)
+        ? computeProjectedSceneBounds(
+            layout,
+            activeViewPreset,
+            effectiveExplodeFactor,
+            activeShowCadSprites,
+          )
         : null,
-    [layout, activeViewPreset, effectiveExplodeFactor],
+    [layout, activeViewPreset, effectiveExplodeFactor, activeShowCadSprites],
   );
 
   // Smoothly re-fit camera when user switches CAD View Preset (Isometric / Top-Down PCB / Side Stack)
@@ -2382,6 +2459,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
           targetLayout,
           activeViewPreset,
           effectiveExplodeFactor,
+          activeShowCadSprites,
         );
         return computeFitCamera(fallback);
       }
@@ -2932,13 +3010,19 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       setLocalXray(false);
       setLocalHeatsink(false);
       setLocalCallouts(true);
+      setLocalShowCadSprites(true);
       setLocalExpandedZoneIds([]);
     }
     if (!layout) {
       animateCameraTo({ x: viewport.width * 0.5, y: viewport.height * 0.5, scale: 1 }, 260);
       return;
     }
-    const isoBounds = computeProjectedSceneBounds(layout, 'isometric', DEFAULT_EXPLODE_FACTOR);
+    const isoBounds = computeProjectedSceneBounds(
+      layout,
+      'isometric',
+      DEFAULT_EXPLODE_FACTOR,
+      true,
+    );
     animateCameraTo(computeFitCamera(isoBounds), 280);
   };
 
@@ -5229,6 +5313,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         showHeatsink={activeShowHeatsink}
         xrayMode={activeXrayMode}
         showCalloutLabels={activeShowCalloutLabels}
+        showCadSprites={activeShowCadSprites}
         cadViewPreset={activeViewPreset}
         onSelect={handleSelectEntity}
         onDrillDown={handleDrillDown}
@@ -5365,6 +5450,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         showHeatsink={activeShowHeatsink}
         xrayMode={activeXrayMode}
         showCalloutLabels={activeShowCalloutLabels}
+        showCadSprites={activeShowCadSprites}
         cadViewPreset={activeViewPreset}
         onSelect={handleSelectEntity}
         onDrillDown={handleDrillDown}
@@ -6558,6 +6644,10 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
           showCalloutLabels={activeShowCalloutLabels}
           onShowCalloutLabelsChange={(v) =>
             onShowCalloutLabelsChange ? onShowCalloutLabelsChange(v) : setLocalCallouts(v)
+          }
+          showCadSprites={activeShowCadSprites}
+          onShowCadSpritesChange={(v) =>
+            onShowCadSpritesChange ? onShowCadSpritesChange(v) : setLocalShowCadSprites(v)
           }
           showSpecDots={activeShowSpecDots}
           onShowSpecDotsChange={(v) =>

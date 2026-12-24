@@ -65,8 +65,11 @@ import {
   resolveSculptureArchetype,
   type HardwareSculptureArchetype,
 } from './IsoHardwareSculpture';
+import { resolveBlockCadSprite } from './cadHardwareSprites';
 import {
   COMPARE_THEME,
+  ISO_COS,
+  ISO_SIN,
   LOD_SUBTITLE_MIN_SCALE,
   VERIFIED_MUTATION_COLOR,
   computeFloatingPlaneLiftY,
@@ -2839,6 +2842,7 @@ export interface IsoBlockProps {
   showHeatsink?: boolean;
   xrayMode?: boolean;
   showCalloutLabels?: boolean;
+  showCadSprites?: boolean;
   showSpecLayers?: boolean;
   livePacketsActive?: boolean;
   cadViewPreset?: CadViewPresetKind;
@@ -2874,6 +2878,7 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
   explodeFactor = 0,
   xrayMode = false,
   showCalloutLabels = true,
+  showCadSprites = true,
   showSpecLayers = true,
   cadViewPreset = 'isometric',
   onSelect,
@@ -2930,6 +2935,14 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
   const isStackedCube = entity.visualArchetype === 'hbf-cube';
   const kindMeta = resolveEntityVisualKind(entity);
   const visualKind = kindMeta.kind;
+  const blockCadSprite =
+    !isMacroAssembly &&
+    !isFloatingGlassPlane &&
+    showCadSprites &&
+    cadViewPreset === 'isometric' &&
+    !xrayMode
+      ? resolveBlockCadSprite(entity, { sheetBand: node.sheetBand })
+      : null;
 
   const baseColor = compareRole
     ? COMPARE_THEME[compareRole]
@@ -4929,7 +4942,53 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
               );
             })}
           </>
-        ) : (
+        ) : blockCadSprite ? (() => {
+          const blockBaseCenter = toIso(
+            rect.x + rect.width * 0.5,
+            rect.y + rect.height * 0.5,
+            0,
+          );
+          const isoSpanW = (rect.width + rect.height) * ISO_COS;
+          const isoSpanH = (rect.width + rect.height) * ISO_SIN;
+          const spriteW = isoSpanW * 0.88;
+          const spriteH = isoSpanH * 1.04;
+          const spriteX = blockBaseCenter.x - spriteW * 0.5;
+          const spriteY = blockBaseCenter.y + 4 - spriteH * 0.5;
+          return (
+            <g data-iso-ui="block-cad-hardware-sprite">
+              {/* Crisp subtle isometric mounting pad beneath Build123d silicon hardware sprite */}
+              <path
+                d={footprintOutlinePath}
+                fill={
+                  isDark
+                    ? 'rgba(15, 23, 42, 0.34)'
+                    : 'rgba(241, 245, 249, 0.68)'
+                }
+                stroke={
+                  isFocused
+                    ? '#FBBF24'
+                    : isSelected || isHovered
+                      ? baseColor
+                      : isDark
+                        ? 'rgba(71, 85, 105, 0.58)'
+                        : 'rgba(148, 163, 184, 0.62)'
+                }
+                strokeWidth={isElevated ? 1.55 : 0.9}
+                strokeLinejoin="round"
+              />
+              <image
+                data-cad-sprite={blockCadSprite.key}
+                href={blockCadSprite.href}
+                x={Number(spriteX.toFixed(1))}
+                y={Number(spriteY.toFixed(1))}
+                width={Number(spriteW.toFixed(1))}
+                height={Number(spriteH.toFixed(1))}
+                preserveAspectRatio="xMidYMid meet"
+                pointerEvents="none"
+              />
+            </g>
+          );
+        })() : (
           /* ================================================================= */
           /* L2/L3 FULL-FOOTPRINT 3D CAD HARDWARE PACKAGE MOUNTED ON PCB       */
           /* ================================================================= */

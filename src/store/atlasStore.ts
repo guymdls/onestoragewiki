@@ -266,6 +266,7 @@ export interface AtlasState {
   showHeatsink: boolean;
   xrayMode: boolean;
   showCalloutLabels: boolean;
+  showCadSprites: boolean;
   livePacketsActive: boolean;
   cadViewPreset: CadViewPreset;
   cameraFocusRegionId: string | null;
@@ -359,6 +360,7 @@ export interface AtlasState {
   setShowHeatsink: (show: boolean) => void;
   setXrayMode: (xray: boolean) => void;
   setShowCalloutLabels: (show: boolean) => void;
+  setShowCadSprites: (show: boolean) => void;
   setLivePacketsActive: (active: boolean) => void;
   setCadViewPreset: (preset: CadViewPreset) => void;
   focusCameraOnRegion: (entityId: string | null) => void;
@@ -792,6 +794,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   showHeatsink: false,
   xrayMode: false,
   showCalloutLabels: true,
+  showCadSprites: true,
   livePacketsActive: true,
   cadViewPreset: 'isometric',
   cameraFocusRegionId: null,
@@ -1805,6 +1808,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   setShowHeatsink: (show) => set({ showHeatsink: show }),
   setXrayMode: (xray) => set({ xrayMode: xray }),
   setShowCalloutLabels: (show) => set({ showCalloutLabels: show }),
+  setShowCadSprites: (show) => set({ showCadSprites: show }),
   setLivePacketsActive: (active) => set({ livePacketsActive: active }),
   setCadViewPreset: (preset) => set({ cadViewPreset: preset }),
   focusCameraOnRegion: (entityId) =>
@@ -1859,6 +1863,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         showHeatsink: false,
         xrayMode: false,
         showCalloutLabels: true,
+        showCadSprites: true,
         showSpecDots: false,
         showSpecBar: false,
         showLegend: false,
