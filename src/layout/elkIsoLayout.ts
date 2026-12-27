@@ -100,6 +100,66 @@ export type StackBandKind =
   | 'logical'
   | 'compliance';
 
+const SOFTWARE_PLANE_CATEGORY_RE =
+  /^(?:firmware-engine|background-engine|firmware-unit|software(?:-[a-z0-9-]+)?|kernel(?:-[a-z0-9-]+)?|guest-[a-z0-9-]+|hypervisor(?:-[a-z0-9-]+)?|vmm(?:-[a-z0-9-]+)?|container(?:-[a-z0-9-]+)?|virtual-machine|virtualization-tier|virtualization-layer|virtio(?:-[a-z0-9-]+)?|bare-metal-tenant|gpu-tenancy|gpu-partition)$/;
+
+const FIRMWARE_CATEGORY_RE = /^(?:firmware-engine|background-engine|firmware-unit)$/;
+
+function normalizeCategoryToken(raw: string | undefined | null): string {
+  if (!raw) return '';
+  return raw.trim().toLowerCase().replace(/[\s_]+/g, '-');
+}
+
+/**
+ * Domain-agnostic resolver for an entity's effective `ArchitecturalLayerKind`
+ * (100% metadata-driven — ZERO hardcoded entity IDs):
+ *  a) Returns `entity.layerKind` when explicitly declared;
+ *  b) Classifies domain-agnostic software, firmware, and virtualization categories
+ *     as `'software-plane'`;
+ *  c) Walks `parentId` upward via `entityById` (cycle-safe) and inherits the nearest
+ *     ancestor's effective `layerKind`.
+ */
+export function resolveEffectiveLayerKind(
+  entity: Entity,
+  entityById: Map<string, Entity>,
+): ArchitecturalLayerKind | undefined {
+  if (entity.layerKind) {
+    return entity.layerKind;
+  }
+
+  const catNorm = normalizeCategoryToken(entity.category);
+  if (catNorm && SOFTWARE_PLANE_CATEGORY_RE.test(catNorm)) {
+    return 'software-plane';
+  }
+
+  const seen = new Set<string>([entity.id]);
+  let curParentId: string | null = entity.parentId;
+  while (curParentId !== null && !seen.has(curParentId)) {
+    seen.add(curParentId);
+    const ancestor = entityById.get(curParentId);
+    if (!ancestor) break;
+    if (ancestor.layerKind) {
+      return ancestor.layerKind;
+    }
+    const ancCat = normalizeCategoryToken(ancestor.category);
+    if (ancCat && SOFTWARE_PLANE_CATEGORY_RE.test(ancCat)) {
+      return 'software-plane';
+    }
+    curParentId = ancestor.parentId;
+  }
+
+  return undefined;
+}
+
+function withEffectiveLayerKind(
+  entity: Entity,
+  effectiveLayerKind: ArchitecturalLayerKind | undefined,
+): Entity {
+  return effectiveLayerKind && !entity.layerKind
+    ? { ...entity, layerKind: effectiveLayerKind }
+    : entity;
+}
+
 /**
  * Domain-agnostic classifier mapping a container entity onto a layered stack band family
  * and top-to-bottom stack rank strictly from schema metadata (ZERO hardcoded entity IDs).
@@ -167,13 +227,17 @@ export function resolveStackBandKind(
   ) {
     return { kind: 'application', rank: 0 };
   }
+  if (
+    entity.layerKind === 'software-plane' ||
+    (catNorm !== '' && SOFTWARE_PLANE_CATEGORY_RE.test(catNorm)) ||
+    (entity.elevationTier ?? 0) >= 1
+  ) {
+    return { kind: 'application', rank: (entity.elevationTier ?? 1) >= 2 ? 4 : 14 };
+  }
   if (catNorm === 'hardware-tier' || /\b(hardware|silicon|physical)\b/.test(tokens)) {
     return { kind: 'hardware', rank: 30 };
   }
 
-  if (entity.layerKind === 'software-plane' || (entity.elevationTier ?? 0) >= 1) {
-    return { kind: 'application', rank: (entity.elevationTier ?? 1) >= 2 ? 4 : 14 };
-  }
   return { kind: 'hardware', rank: 30 };
 }
 
@@ -470,18 +534,22 @@ export function resolveEffectiveLayoutMode(
 /* Domain-Agnostic Unified Band, Tree & Edge Classifiers                     */
 /* ------------------------------------------------------------------------- */
 
-function classifyUnifiedSheetBand(root: Entity): 'hardware' | 'model-spec' {
+function classifyUnifiedSheetBand(
+  root: Entity,
+  effectiveLayerKind?: ArchitecturalLayerKind,
+): 'hardware' | 'model-spec' {
+  const layerKind = effectiveLayerKind ?? root.layerKind;
   if (
-    root.layerKind === 'physical-chassis' ||
-    root.layerKind === 'physical-interconnect'
+    layerKind === 'physical-chassis' ||
+    layerKind === 'physical-interconnect'
   ) {
     return 'hardware';
   }
   if (
-    root.layerKind === 'protocol-plane' ||
-    root.layerKind === 'logical-plane' ||
-    root.layerKind === 'compliance-plane' ||
-    root.layerKind === 'software-plane'
+    layerKind === 'protocol-plane' ||
+    layerKind === 'logical-plane' ||
+    layerKind === 'compliance-plane' ||
+    layerKind === 'software-plane'
   ) {
     return 'model-spec';
   }
@@ -494,22 +562,45 @@ function classifyUnifiedSheetBand(root: Entity): 'hardware' | 'model-spec' {
   return 'hardware';
 }
 
-function resolveUnifiedBandTag(entity: Entity, band: 'hardware' | 'model-spec'): string {
-  if (entity.layerKind === 'physical-interconnect') return 'INTERCONNECT FABRIC';
-  if (entity.layerKind === 'physical-chassis') return 'PHYSICAL HARDWARE';
-  if (entity.layerKind === 'protocol-plane') return 'PROTOCOL MODEL';
-  if (entity.layerKind === 'logical-plane') return 'LOGICAL MODEL';
-  if (entity.layerKind === 'compliance-plane') {
+function resolveUnifiedBandTag(
+  entity: Entity,
+  band: 'hardware' | 'model-spec',
+  effectiveLayerKind?: ArchitecturalLayerKind,
+): string {
+  const layerKind = effectiveLayerKind ?? entity.layerKind;
+  if (layerKind === 'physical-interconnect') return 'INTERCONNECT FABRIC';
+  if (layerKind === 'physical-chassis') return 'PHYSICAL HARDWARE';
+  if (layerKind === 'protocol-plane') return 'PROTOCOL MODEL';
+  if (layerKind === 'logical-plane') return 'LOGICAL MODEL';
+  if (layerKind === 'compliance-plane') {
     return /security|oob|mgmt|crypto/i.test(`${entity.category} ${entity.name}`)
       ? 'OOB & SECURITY'
       : 'SPEC GOVERNANCE';
   }
-  if (entity.layerKind === 'software-plane') return 'SOFTWARE STACK';
+  if (layerKind === 'software-plane') {
+    const catNorm = normalizeCategoryToken(entity.category);
+    if (FIRMWARE_CATEGORY_RE.test(catNorm)) {
+      return 'FIRMWARE';
+    }
+    return 'SOFTWARE STACK';
+  }
   return band === 'hardware' ? 'PHYSICAL HARDWARE' : 'ARCHITECTURAL MODEL';
 }
 
-function resolveTierSubZoneTag(entity: Entity): string {
-  const { kind } = resolveStackBandKind(entity);
+function resolveTierSubZoneTag(
+  entity: Entity,
+  effectiveLayerKind?: ArchitecturalLayerKind,
+): string {
+  const catNorm = normalizeCategoryToken(entity.category);
+  const layerKind = effectiveLayerKind ?? entity.layerKind;
+  if (
+    FIRMWARE_CATEGORY_RE.test(catNorm) ||
+    (layerKind === 'software-plane' &&
+      /\b(firmware|ftl)\b/i.test(`${entity.category} ${entity.name} ${entity.shortLabel}`))
+  ) {
+    return 'FIRMWARE';
+  }
+  const { kind } = resolveStackBandKind(withEffectiveLayerKind(entity, layerKind));
   if (kind === 'application') return 'APPLICATION TIER';
   if (kind === 'virtualization') return 'VIRTUALIZATION';
   if (kind === 'kernel') return 'OS KERNEL';
@@ -531,15 +622,19 @@ function isLayeredTierRoot(
   root: Entity,
   directChildren: Entity[],
   childrenByParent: Map<string | null, Entity[]>,
+  entityById: Map<string, Entity>,
 ): boolean {
-  if (root.layerKind !== 'physical-chassis') return false;
+  if (resolveEffectiveLayerKind(root, entityById) !== 'physical-chassis') return false;
   if (directChildren.length < 2) return false;
   const distinctKinds = new Set<StackBandKind>();
   let containerCount = 0;
   for (const child of directChildren) {
     const kids = childrenByParent.get(child.id) ?? [];
     if (kids.length > 0) containerCount += 1;
-    distinctKinds.add(resolveStackBandKind(child).kind);
+    const childEffectiveLayer = resolveEffectiveLayerKind(child, entityById);
+    distinctKinds.add(
+      resolveStackBandKind(withEffectiveLayerKind(child, childEffectiveLayer)).kind,
+    );
   }
   return distinctKinds.size >= 2 && containerCount >= 2;
 }
@@ -597,6 +692,7 @@ function buildIsoNodeGeometry(
     isFolded?: boolean;
     isExpandable?: boolean;
     expandedChildCount?: number;
+    effectiveLayerKind?: ArchitecturalLayerKind;
   },
 ): IsoLayoutNode {
   const topZ = kind === 'zone' ? 0 : extrudeDepth;
@@ -657,7 +753,7 @@ function buildIsoNodeGeometry(
     stackBandKind: options.stackBandKind,
     unwrappedWrappers: options.unwrappedWrappers,
     elevationTier: 0,
-    layerKind: entity.layerKind,
+    layerKind: options.effectiveLayerKind ?? entity.layerKind,
     isFloatingGlassPlane: false,
     anchorTargets: [],
     floatingLiftPx: 0,
@@ -678,24 +774,31 @@ function classifyUnifiedEdgeChannel(
   srcRoot: Entity | undefined,
   tgtRoot: Entity | undefined,
   isSynthesizedAnchor: boolean,
+  entityById: Map<string, Entity>,
 ): IsoEdgeChannelKind {
   if (isSynthesizedAnchor) return 'spec-governance';
 
-  const isComplianceProfile = (root: Entity | undefined): boolean =>
+  const srcLayerKind = srcRoot ? resolveEffectiveLayerKind(srcRoot, entityById) : undefined;
+  const tgtLayerKind = tgtRoot ? resolveEffectiveLayerKind(tgtRoot, entityById) : undefined;
+
+  const isComplianceProfile = (
+    root: Entity | undefined,
+    layerKind: ArchitecturalLayerKind | undefined,
+  ): boolean =>
     Boolean(
       root &&
-        root.layerKind === 'compliance-plane' &&
+        layerKind === 'compliance-plane' &&
         /profile|compliance|spec/i.test(root.category),
     );
 
-  if (isComplianceProfile(srcRoot) || isComplianceProfile(tgtRoot)) {
+  if (isComplianceProfile(srcRoot, srcLayerKind) || isComplianceProfile(tgtRoot, tgtLayerKind)) {
     return 'spec-governance';
   }
   if (dominantPlane === 'oob-management' || dominantPlane === 'security-crypto') {
     return 'oob-security';
   }
   const touchesAnyCompliance =
-    srcRoot?.layerKind === 'compliance-plane' || tgtRoot?.layerKind === 'compliance-plane';
+    srcLayerKind === 'compliance-plane' || tgtLayerKind === 'compliance-plane';
   if (touchesAnyCompliance && srcRoot?.id !== tgtRoot?.id) {
     return 'spec-governance';
   }
@@ -830,7 +933,8 @@ export function computeUnifiedSinglePageLayout(
   const bandBRoots: Entity[] = [];
 
   for (const root of roots) {
-    if (classifyUnifiedSheetBand(root) === 'hardware') {
+    const rootLayerKind = resolveEffectiveLayerKind(root, entityById);
+    if (classifyUnifiedSheetBand(root, rootLayerKind) === 'hardware') {
       bandARoots.push(root);
     } else {
       bandBRoots.push(root);
@@ -851,7 +955,9 @@ export function computeUnifiedSinglePageLayout(
   bandBRoots.sort((a, b) => {
     const tierDiff = (a.layoutTier ?? 99) - (b.layoutTier ?? 99);
     if (tierDiff !== 0) return tierDiff;
-    const kindDiff = modelPlaneSortRank(a.layerKind) - modelPlaneSortRank(b.layerKind);
+    const kindDiff =
+      modelPlaneSortRank(resolveEffectiveLayerKind(a, entityById)) -
+      modelPlaneSortRank(resolveEffectiveLayerKind(b, entityById));
     if (kindDiff !== 0) return kindDiff;
     return (indexById.get(a.id) ?? 0) - (indexById.get(b.id) ?? 0);
   });
@@ -960,12 +1066,16 @@ export function computeUnifiedSinglePageLayout(
       };
     }
 
-    if (isLayeredTierRoot(root, directChildren, childrenByParent)) {
-      const sortedTiers = [...directChildren].sort(
-        (a, b) =>
-          resolveStackBandKind(a).rank - resolveStackBandKind(b).rank ||
-          (indexById.get(a.id) ?? 0) - (indexById.get(b.id) ?? 0),
-      );
+    if (isLayeredTierRoot(root, directChildren, childrenByParent, entityById)) {
+      const sortedTiers = [...directChildren].sort((a, b) => {
+        const aLayer = resolveEffectiveLayerKind(a, entityById);
+        const bLayer = resolveEffectiveLayerKind(b, entityById);
+        return (
+          resolveStackBandKind(withEffectiveLayerKind(a, aLayer)).rank -
+            resolveStackBandKind(withEffectiveLayerKind(b, bLayer)).rank ||
+          (indexById.get(a.id) ?? 0) - (indexById.get(b.id) ?? 0)
+        );
+      });
 
       // Collect cards per tier first to compute a uniform clean column count
       const tierCardGroups = sortedTiers.map((tier) => {
@@ -1176,6 +1286,7 @@ export function computeUnifiedSinglePageLayout(
     const directKids = (childrenByParent.get(plan.root.id) ?? []).filter(
       (c) => !liftedNandMediaIds.has(c.id),
     );
+    const rootEffectiveLayerKind = resolveEffectiveLayerKind(plan.root, entityById);
     const rootNode = buildIsoNodeGeometry(
       plan.root,
       'zone',
@@ -1184,7 +1295,7 @@ export function computeUnifiedSinglePageLayout(
       UNIFIED_ZONE_EXTRUDE_Z,
       null,
       plan.band,
-      resolveUnifiedBandTag(plan.root, plan.band),
+      resolveUnifiedBandTag(plan.root, plan.band, rootEffectiveLayerKind),
       {
         hasVisibleChildren: plan.subZones.length > 0 || plan.directCards.length > 0,
         totalDescendantCount: getDescCount(plan.root.id),
@@ -1194,7 +1305,7 @@ export function computeUnifiedSinglePageLayout(
           label: c.shortLabel || c.name,
           color: c.zoneColor,
           childCount: (childrenByParent.get(c.id) ?? []).length,
-          layerKind: c.layerKind,
+          layerKind: resolveEffectiveLayerKind(c, entityById),
           elevationTier: c.elevationTier,
           visualArchetype: c.visualArchetype,
         })),
@@ -1203,6 +1314,7 @@ export function computeUnifiedSinglePageLayout(
         isFolded: plan.isFolded,
         isExpandable: plan.isExpandable,
         expandedChildCount: plan.expandedChildCount,
+        effectiveLayerKind: rootEffectiveLayerKind,
       },
     );
     zones.push(rootNode);
@@ -1220,6 +1332,8 @@ export function computeUnifiedSinglePageLayout(
       const subKids = (childrenByParent.get(sub.entity.id) ?? []).filter(
         (c) => !liftedNandMediaIds.has(c.id),
       );
+      const subEffectiveLayerKind = resolveEffectiveLayerKind(sub.entity, entityById);
+      const subBandTag = resolveTierSubZoneTag(sub.entity, subEffectiveLayerKind);
       const subNode = buildIsoNodeGeometry(
         sub.entity,
         'zone',
@@ -1228,13 +1342,16 @@ export function computeUnifiedSinglePageLayout(
         UNIFIED_SUBZONE_EXTRUDE_Z,
         plan.root.id,
         plan.band,
-        resolveTierSubZoneTag(sub.entity),
+        subBandTag,
         {
           hasVisibleChildren: sub.cards.length > 0,
           totalDescendantCount: getDescCount(sub.entity.id),
           directChildCount: subKids.length,
           previewChildren: [],
-          stackBandKind: resolveStackBandKind(sub.entity).kind,
+          stackBandKind: resolveStackBandKind(
+            withEffectiveLayerKind(sub.entity, subEffectiveLayerKind),
+          ).kind,
+          effectiveLayerKind: subEffectiveLayerKind,
         },
       );
       zones.push(subNode);
@@ -1253,6 +1370,7 @@ export function computeUnifiedSinglePageLayout(
           width: card.localRect.width,
           height: card.localRect.height,
         };
+        const cardEffectiveLayerKind = resolveEffectiveLayerKind(card.entity, entityById);
         const cardNode = buildIsoNodeGeometry(
           card.entity,
           'block',
@@ -1261,12 +1379,13 @@ export function computeUnifiedSinglePageLayout(
           UNIFIED_BLOCK_EXTRUDE_Z,
           sub.entity.id,
           plan.band,
-          resolveTierSubZoneTag(sub.entity),
+          subBandTag,
           {
             hasVisibleChildren: false,
             totalDescendantCount: 0,
             directChildCount: 0,
             previewChildren: [],
+            effectiveLayerKind: cardEffectiveLayerKind,
           },
         );
         blocks.push(cardNode);
@@ -1288,6 +1407,7 @@ export function computeUnifiedSinglePageLayout(
         width: card.localRect.width,
         height: card.localRect.height,
       };
+      const cardEffectiveLayerKind = resolveEffectiveLayerKind(card.entity, entityById);
       const cardNode = buildIsoNodeGeometry(
         card.entity,
         'block',
@@ -1296,12 +1416,13 @@ export function computeUnifiedSinglePageLayout(
         UNIFIED_BLOCK_EXTRUDE_Z,
         plan.root.id,
         plan.band,
-        resolveUnifiedBandTag(plan.root, plan.band),
+        resolveUnifiedBandTag(card.entity, plan.band, cardEffectiveLayerKind),
         {
           hasVisibleChildren: false,
           totalDescendantCount: 0,
           directChildCount: 0,
           previewChildren: [],
+          effectiveLayerKind: cardEffectiveLayerKind,
         },
       );
       blocks.push(cardNode);
@@ -1642,10 +1763,15 @@ export function computeUnifiedSinglePageLayout(
           srcRoot,
           tgtRoot,
           bucket.isSynthesizedAnchor,
+          entityById,
         );
 
-    const srcBand = srcRoot ? classifyUnifiedSheetBand(srcRoot) : 'hardware';
-    const tgtBand = tgtRoot ? classifyUnifiedSheetBand(tgtRoot) : 'hardware';
+    const srcBand = srcRoot
+      ? classifyUnifiedSheetBand(srcRoot, resolveEffectiveLayerKind(srcRoot, entityById))
+      : 'hardware';
+    const tgtBand = tgtRoot
+      ? classifyUnifiedSheetBand(tgtRoot, resolveEffectiveLayerKind(tgtRoot, entityById))
+      : 'hardware';
     const sameRoot = Boolean(srcRoot && tgtRoot && srcRoot.id === tgtRoot.id);
 
     const isPrimarySpine =

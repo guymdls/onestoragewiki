@@ -85,7 +85,7 @@ const NON_PHYSICAL_LAYER_KINDS = new Set<NonNullable<Entity['layerKind']>>([
 ]);
 
 const NON_PHYSICAL_BLOCK_CATEGORY_RE =
-  /^(?:software-|kernel-|virtual-machine|virtualization-tier|virtualization-layer|virtualization-fabric|guest-|container|hypervisor|vmm-|bare-metal-|gpu-tenancy|gpu-partition|protocol-controller|storage-domain|storage-group|namespace-unit|placement-|telemetry-|log-|session-|policy-|attestation-|management-|admin-command|resource-pool|coordination-|virtio-|memory-region|arbitration-engine|fault-injector|hardware-control|transport-engine)/i;
+  /^(?:firmware-engine|background-engine|firmware-unit|mapping-table|queue-structure|queue-optimization|register-space|counter-bank|interrupt-table|interrupt-controller|error-engine|protocol-layer|protocol-extension|protocol-controller|translation-cache|translation-table|security-policy|security-interface|security-processor|security-provider|crypto-engine|storage-region|storage-domain|storage-group|namespace-unit|placement-|resource-controller|command-extension|integrity-engine|telemetry-|log-|session-|policy-|attestation-|management-|admin-command|resource-pool|coordination-|virtio-|memory-region|arbitration-engine|fault-injector|hardware-control|transport-engine|event-mechanism|subsystem-root|storage-root|profile-root|security-root|software-|kernel-|virtual-machine|virtualization-|guest-|container|hypervisor|vmm-|bare-metal-|gpu-tenancy|gpu-partition)/i;
 
 const NON_PHYSICAL_BLOCK_ICONS = new Set<string>([
   'app',
@@ -97,6 +97,11 @@ const NON_PHYSICAL_BLOCK_ICONS = new Set<string>([
   'secondary-controller',
 ]);
 
+export interface ResolveZoneCadSpriteOptions {
+  /** Inherited/effective architectural layer kind (overrides `entity.layerKind` when present). */
+  effectiveLayerKind?: Entity['layerKind'];
+}
+
 /**
  * Resolve a Build123d 3D CAD hardware sprite for a folded physical hardware domain pad.
  * Strictly returns `null` for protocol, logical, compliance, and software mental-model
@@ -104,22 +109,33 @@ const NON_PHYSICAL_BLOCK_ICONS = new Set<string>([
  * 100% domain-agnostic (driven exclusively by schema metadata, ZERO hardcoded IDs).
  */
 export function resolveZoneCadSprite(
-  entity: Pick<Entity, 'layerKind' | 'visualArchetype' | 'category' | 'iconType'>,
+  entity: Pick<Entity, 'layerKind' | 'visualArchetype' | 'category' | 'iconType'> & {
+    physicalAnchorIds?: Entity['physicalAnchorIds'];
+  },
+  options?: ResolveZoneCadSpriteOptions,
 ): CadHardwareSpriteSpec | null {
+  const effectiveLayerKind = options?.effectiveLayerKind ?? entity.layerKind;
   if (
-    entity.layerKind !== 'physical-chassis' &&
-    entity.layerKind !== 'physical-interconnect'
+    effectiveLayerKind !== 'physical-chassis' &&
+    effectiveLayerKind !== 'physical-interconnect'
   ) {
     return null;
   }
-
-  if (entity.layerKind === 'physical-interconnect') {
-    return CAD_HARDWARE_SPRITES['pcie-fabric-switch'];
+  if (Array.isArray(entity.physicalAnchorIds) && entity.physicalAnchorIds.length > 0) {
+    return null;
   }
 
   const arch = normalizeToken(entity.visualArchetype);
   const cat = normalizeToken(entity.category);
   const icon = normalizeToken(entity.iconType);
+
+  if (NON_PHYSICAL_BLOCK_ICONS.has(icon) || NON_PHYSICAL_BLOCK_CATEGORY_RE.test(cat)) {
+    return null;
+  }
+
+  if (effectiveLayerKind === 'physical-interconnect') {
+    return CAD_HARDWARE_SPRITES['pcie-fabric-switch'];
+  }
 
   if (
     arch === 'controller-asic' ||
@@ -144,22 +160,33 @@ export function resolveZoneCadSprite(
 export interface ResolveBlockCadSpriteOptions {
   /** Unified schematic sheet band; `'model-spec'` blocks stay clean architectural vectors. */
   sheetBand?: 'hardware' | 'model-spec';
+  /** Inherited/effective architectural layer kind propagated from parent/ancestor zones. */
+  effectiveLayerKind?: Entity['layerKind'];
 }
 
 /**
- * Resolve a Build123d 3D CAD hardware sprite for an individual physical silicon leaf block
- * inside an expanded physical hardware pad.
- * Strictly returns `null` for software, protocol, logical, compliance, and Band B blueprint
- * blocks. 100% domain-agnostic (ZERO hardcoded IDs).
+ * Resolve a Build123d 3D CAD hardware sprite for an individual discrete physical hardware
+ * module inside an expanded physical hardware pad.
+ * Strictly returns `null` for software, firmware, virtualization, protocol, logical,
+ * compliance, physicalAnchorIds-backed, Band B blueprint, and internal on-die IP blocks
+ * (full-board chassis sprites belong strictly to folded root pads in `resolveZoneCadSprite`).
+ * 100% domain-agnostic (ZERO hardcoded IDs).
  */
 export function resolveBlockCadSprite(
-  entity: Pick<Entity, 'layerKind' | 'visualArchetype' | 'category' | 'iconType'>,
+  entity: Pick<
+    Entity,
+    'layerKind' | 'visualArchetype' | 'category' | 'iconType' | 'physicalAnchorIds'
+  >,
   options?: ResolveBlockCadSpriteOptions,
 ): CadHardwareSpriteSpec | null {
   if (options?.sheetBand === 'model-spec') {
     return null;
   }
-  if (entity.layerKind && NON_PHYSICAL_LAYER_KINDS.has(entity.layerKind)) {
+  const effectiveLayerKind = options?.effectiveLayerKind ?? entity.layerKind;
+  if (effectiveLayerKind && NON_PHYSICAL_LAYER_KINDS.has(effectiveLayerKind)) {
+    return null;
+  }
+  if (Array.isArray(entity.physicalAnchorIds) && entity.physicalAnchorIds.length > 0) {
     return null;
   }
 
@@ -171,28 +198,22 @@ export function resolveBlockCadSprite(
     return null;
   }
 
-  if (arch === 'dram-dimm' || icon === 'memory-stick' || cat === 'sram-buffer') {
+  // Strictly discrete physical hardware modules only — never paste full motherboards,
+  // full E3.S SSD boards, or full dual-EDSFF switch cards onto internal on-die silicon IP blocks.
+  if (cat === 'memory-hardware' && (arch === 'dram-dimm' || icon === 'memory-stick')) {
     return CAD_HARDWARE_SPRITES['dram-dimm'];
   }
 
-  if (arch === 'capacitor-pmic' || cat === 'power-hardware' || icon === 'battery-charging') {
+  if (cat === 'power-hardware') {
     return CAD_HARDWARE_SPRITES['capacitor-pmic'];
   }
 
-  if (/^media-/i.test(cat) && (arch === 'nand-3d-stack' || !arch)) {
+  if (cat === 'media-package' || cat === 'nand-stack' || cat === 'hbf-root') {
     return CAD_HARDWARE_SPRITES['nand-3d-stack'];
   }
 
-  if (arch === 'switch-fabric' || arch === 'connector-phy' || arch === 'root-complex') {
+  if (cat === 'fabric-switch') {
     return CAD_HARDWARE_SPRITES['pcie-fabric-switch'];
-  }
-
-  if (arch === 'cpu-socket') {
-    return CAD_HARDWARE_SPRITES['host-server-board'];
-  }
-
-  if (arch === 'controller-asic') {
-    return CAD_HARDWARE_SPRITES['ssd-controller-soc'];
   }
 
   return null;

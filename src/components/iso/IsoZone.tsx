@@ -10,7 +10,7 @@ import {
   formatCompactMetricChip,
   type SpecAuthorityBadge,
 } from '../../lib/specBadges';
-import type { EntityMetricItem } from '../../schema/atlas';
+import type { ArchitecturalLayerKind, Entity, EntityMetricItem } from '../../schema/atlas';
 import type { CompareRole, StackPreviewState, StackVisualState } from './IsoBlock';
 import { IsoHardwareSculpture } from './IsoHardwareSculpture';
 import { resolveZoneCadSprite } from './cadHardwareSprites';
@@ -87,6 +87,272 @@ export interface IsoZoneProps {
 const OUTER_PCB_SLAB_DEPTH = 15;
 const INNER_PCB_SLAB_DEPTH = 8.5;
 
+interface NonPhysicalZoneGlassMaterial {
+  tag: 'FIRMWARE' | 'VIRTUAL' | 'SOFTWARE' | 'PROTOCOL' | 'LOGICAL' | 'OOB / SEC' | 'SPEC';
+  accent: string;
+  badgeBg: string;
+  badgeText: string;
+  topFill: string;
+  subZoneTopFill: string;
+  leftWallFill: string;
+  rightWallFill: string;
+  wallStroke: string;
+  rimHighlight: string;
+  silkscreenStroke: string;
+  innerFloorFill: string;
+}
+
+/**
+ * Domain-agnostic translucent frosted-glass mat resolver for non-physical zones & subzones
+ * (Firmware, Software, Virtualization, Protocol, Logical, Compliance/Spec).
+ * Ensures ZERO green PCB solder mask, ZERO M3 screws, and ZERO copper laminate stripes ever
+ * appear on non-physical containers at any depth.
+ */
+function resolveNonPhysicalZoneGlass(
+  layerKind: ArchitecturalLayerKind | undefined,
+  entity: Pick<Entity, 'category' | 'name'>,
+  theme: 'light' | 'dark',
+): NonPhysicalZoneGlassMaterial | null {
+  if (
+    layerKind !== 'software-plane' &&
+    layerKind !== 'protocol-plane' &&
+    layerKind !== 'logical-plane' &&
+    layerKind !== 'compliance-plane'
+  ) {
+    return null;
+  }
+  const isDark = theme === 'dark';
+  const cat = (entity.category || '').trim().toLowerCase().replace(/[\s_]+/g, '-');
+
+  if (layerKind === 'software-plane') {
+    if (cat === 'firmware-engine' || cat === 'background-engine' || cat === 'firmware-unit') {
+      return isDark
+        ? {
+            tag: 'FIRMWARE',
+            accent: '#22D3EE',
+            badgeBg: 'rgba(6, 182, 212, 0.24)',
+            badgeText: '#67E8F9',
+            topFill: 'rgba(8, 145, 178, 0.18)',
+            subZoneTopFill: 'rgba(6, 182, 212, 0.16)',
+            leftWallFill: 'rgba(14, 116, 144, 0.36)',
+            rightWallFill: 'rgba(21, 94, 117, 0.44)',
+            wallStroke: '#22D3EE',
+            rimHighlight: 'rgba(165, 243, 252, 0.48)',
+            silkscreenStroke: 'rgba(103, 232, 249, 0.30)',
+            innerFloorFill: 'rgba(6, 182, 212, 0.08)',
+          }
+        : {
+            tag: 'FIRMWARE',
+            accent: '#0891B2',
+            badgeBg: '#CFFAFE',
+            badgeText: '#155E75',
+            topFill: 'rgba(207, 250, 254, 0.84)',
+            subZoneTopFill: 'rgba(207, 250, 254, 0.78)',
+            leftWallFill: '#67E8F9',
+            rightWallFill: '#22D3EE',
+            wallStroke: '#0891B2',
+            rimHighlight: 'rgba(255, 255, 255, 0.92)',
+            silkscreenStroke: 'rgba(8, 145, 178, 0.28)',
+            innerFloorFill: 'rgba(6, 182, 212, 0.06)',
+          };
+    }
+
+    if (
+      /^(?:virtualization-|virtual-machine|hypervisor|vmm-|container|gpu-tenancy|gpu-partition|bare-metal-)/.test(
+        cat,
+      )
+    ) {
+      return isDark
+        ? {
+            tag: 'VIRTUAL',
+            accent: '#A78BFA',
+            badgeBg: 'rgba(167, 139, 250, 0.24)',
+            badgeText: '#DDD6FE',
+            topFill: 'rgba(139, 92, 246, 0.16)',
+            subZoneTopFill: 'rgba(139, 92, 246, 0.15)',
+            leftWallFill: 'rgba(109, 40, 217, 0.36)',
+            rightWallFill: 'rgba(76, 29, 149, 0.44)',
+            wallStroke: '#A78BFA',
+            rimHighlight: 'rgba(221, 214, 254, 0.48)',
+            silkscreenStroke: 'rgba(196, 181, 253, 0.28)',
+            innerFloorFill: 'rgba(139, 92, 246, 0.08)',
+          }
+        : {
+            tag: 'VIRTUAL',
+            accent: '#7C3AED',
+            badgeBg: '#EDE9FE',
+            badgeText: '#5B21B6',
+            topFill: 'rgba(237, 233, 254, 0.84)',
+            subZoneTopFill: 'rgba(237, 233, 254, 0.80)',
+            leftWallFill: '#C4B5FD',
+            rightWallFill: '#A78BFA',
+            wallStroke: '#7C3AED',
+            rimHighlight: 'rgba(255, 255, 255, 0.92)',
+            silkscreenStroke: 'rgba(124, 58, 237, 0.28)',
+            innerFloorFill: 'rgba(124, 58, 237, 0.06)',
+          };
+    }
+
+    return isDark
+      ? {
+          tag: 'SOFTWARE',
+          accent: '#38BDF8',
+          badgeBg: 'rgba(56, 189, 248, 0.24)',
+          badgeText: '#BAE6FD',
+          topFill: 'rgba(14, 165, 233, 0.16)',
+          subZoneTopFill: 'rgba(14, 165, 233, 0.14)',
+          leftWallFill: 'rgba(2, 132, 199, 0.34)',
+          rightWallFill: 'rgba(7, 89, 133, 0.42)',
+          wallStroke: '#38BDF8',
+          rimHighlight: 'rgba(186, 230, 253, 0.50)',
+          silkscreenStroke: 'rgba(125, 211, 252, 0.28)',
+          innerFloorFill: 'rgba(14, 165, 233, 0.07)',
+        }
+      : {
+          tag: 'SOFTWARE',
+          accent: '#0284C7',
+          badgeBg: '#E0F2FE',
+          badgeText: '#0369A1',
+          topFill: 'rgba(224, 242, 254, 0.84)',
+          subZoneTopFill: 'rgba(224, 242, 254, 0.78)',
+          leftWallFill: '#7DD3FC',
+          rightWallFill: '#38BDF8',
+          wallStroke: '#0284C7',
+          rimHighlight: 'rgba(255, 255, 255, 0.92)',
+          silkscreenStroke: 'rgba(2, 132, 199, 0.26)',
+          innerFloorFill: 'rgba(14, 165, 233, 0.05)',
+        };
+  }
+
+  if (layerKind === 'protocol-plane') {
+    return isDark
+      ? {
+          tag: 'PROTOCOL',
+          accent: '#60A5FA',
+          badgeBg: 'rgba(59, 130, 246, 0.24)',
+          badgeText: '#BFDBFE',
+          topFill: 'rgba(37, 99, 235, 0.16)',
+          subZoneTopFill: 'rgba(37, 99, 235, 0.14)',
+          leftWallFill: 'rgba(29, 78, 216, 0.36)',
+          rightWallFill: 'rgba(30, 64, 175, 0.44)',
+          wallStroke: '#60A5FA',
+          rimHighlight: 'rgba(191, 219, 254, 0.48)',
+          silkscreenStroke: 'rgba(147, 197, 253, 0.28)',
+          innerFloorFill: 'rgba(37, 99, 235, 0.07)',
+        }
+      : {
+          tag: 'PROTOCOL',
+          accent: '#2563EB',
+          badgeBg: '#DBEAFE',
+          badgeText: '#1D4ED8',
+          topFill: 'rgba(219, 234, 254, 0.84)',
+          subZoneTopFill: 'rgba(219, 234, 254, 0.78)',
+          leftWallFill: '#93C5FD',
+          rightWallFill: '#60A5FA',
+          wallStroke: '#2563EB',
+          rimHighlight: 'rgba(255, 255, 255, 0.92)',
+          silkscreenStroke: 'rgba(37, 99, 235, 0.26)',
+          innerFloorFill: 'rgba(37, 99, 235, 0.05)',
+        };
+  }
+
+  if (layerKind === 'logical-plane') {
+    return isDark
+      ? {
+          tag: 'LOGICAL',
+          accent: '#2DD4BF',
+          badgeBg: 'rgba(20, 184, 166, 0.24)',
+          badgeText: '#5EEAD4',
+          topFill: 'rgba(20, 184, 166, 0.16)',
+          subZoneTopFill: 'rgba(20, 184, 166, 0.14)',
+          leftWallFill: 'rgba(13, 148, 136, 0.36)',
+          rightWallFill: 'rgba(15, 118, 110, 0.44)',
+          wallStroke: '#2DD4BF',
+          rimHighlight: 'rgba(153, 246, 228, 0.48)',
+          silkscreenStroke: 'rgba(94, 234, 212, 0.28)',
+          innerFloorFill: 'rgba(20, 184, 166, 0.07)',
+        }
+      : {
+          tag: 'LOGICAL',
+          accent: '#0D9488',
+          badgeBg: '#CCFBF1',
+          badgeText: '#115E59',
+          topFill: 'rgba(204, 251, 241, 0.84)',
+          subZoneTopFill: 'rgba(204, 251, 241, 0.78)',
+          leftWallFill: '#5EEAD4',
+          rightWallFill: '#2DD4BF',
+          wallStroke: '#0D9488',
+          rimHighlight: 'rgba(255, 255, 255, 0.92)',
+          silkscreenStroke: 'rgba(13, 148, 136, 0.26)',
+          innerFloorFill: 'rgba(13, 148, 136, 0.05)',
+        };
+  }
+
+  // compliance-plane
+  const isOobSec = /security|oob|mgmt|crypto/i.test(`${entity.category} ${entity.name}`);
+  if (isOobSec) {
+    return isDark
+      ? {
+          tag: 'OOB / SEC',
+          accent: '#FBBF24',
+          badgeBg: 'rgba(245, 158, 11, 0.22)',
+          badgeText: '#FDE68A',
+          topFill: 'rgba(245, 158, 11, 0.15)',
+          subZoneTopFill: 'rgba(245, 158, 11, 0.13)',
+          leftWallFill: 'rgba(217, 119, 6, 0.36)',
+          rightWallFill: 'rgba(180, 83, 9, 0.44)',
+          wallStroke: '#FBBF24',
+          rimHighlight: 'rgba(253, 230, 138, 0.48)',
+          silkscreenStroke: 'rgba(252, 211, 77, 0.28)',
+          innerFloorFill: 'rgba(245, 158, 11, 0.06)',
+        }
+      : {
+          tag: 'OOB / SEC',
+          accent: '#D97706',
+          badgeBg: '#FEF3C7',
+          badgeText: '#92400E',
+          topFill: 'rgba(254, 243, 199, 0.84)',
+          subZoneTopFill: 'rgba(254, 243, 199, 0.78)',
+          leftWallFill: '#FCD34D',
+          rightWallFill: '#F59E0B',
+          wallStroke: '#D97706',
+          rimHighlight: 'rgba(255, 255, 255, 0.92)',
+          silkscreenStroke: 'rgba(217, 119, 6, 0.26)',
+          innerFloorFill: 'rgba(217, 119, 6, 0.05)',
+        };
+  }
+
+  return isDark
+    ? {
+        tag: 'SPEC',
+        accent: '#818CF8',
+        badgeBg: 'rgba(99, 102, 241, 0.24)',
+        badgeText: '#C7D2FE',
+        topFill: 'rgba(79, 70, 229, 0.16)',
+        subZoneTopFill: 'rgba(79, 70, 229, 0.14)',
+        leftWallFill: 'rgba(67, 56, 202, 0.36)',
+        rightWallFill: 'rgba(55, 48, 163, 0.44)',
+        wallStroke: '#818CF8',
+        rimHighlight: 'rgba(199, 210, 254, 0.48)',
+        silkscreenStroke: 'rgba(165, 180, 252, 0.28)',
+        innerFloorFill: 'rgba(79, 70, 229, 0.07)',
+      }
+    : {
+        tag: 'SPEC',
+        accent: '#4F46E5',
+        badgeBg: '#E0E7FF',
+        badgeText: '#3730A3',
+        topFill: 'rgba(224, 231, 255, 0.84)',
+        subZoneTopFill: 'rgba(224, 231, 255, 0.78)',
+        leftWallFill: '#A5B4FC',
+        rightWallFill: '#818CF8',
+        wallStroke: '#4F46E5',
+        rimHighlight: 'rgba(255, 255, 255, 0.92)',
+        silkscreenStroke: 'rgba(79, 70, 229, 0.26)',
+        innerFloorFill: 'rgba(79, 70, 229, 0.05)',
+      };
+}
+
 export const IsoZone: React.FC<IsoZoneProps> = ({
   node,
   theme,
@@ -156,6 +422,11 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
     Boolean(compareRole) ||
     Boolean(lensGlowColor) ||
     isTraceFocus;
+  const effectiveLayerKind: ArchitecturalLayerKind | undefined =
+    node.layerKind ?? entity.layerKind;
+  const nonPhysicalGlass = resolveNonPhysicalZoneGlass(effectiveLayerKind, entity, theme);
+  const isNonPhysicalLayer = nonPhysicalGlass !== null;
+
   const isUnifiedZone = Boolean(node.isUnifiedZone);
   const isUnifiedFoldedPad = isUnifiedZone && Boolean(node.isFolded);
   const isUnifiedExpandable = isUnifiedZone && Boolean(node.isExpandable) && node.depth === 1;
@@ -163,14 +434,16 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
   const zoneCadSprite =
     isUnifiedFoldedPad &&
     !hasVisibleChildren &&
+    !isNonPhysicalLayer &&
     showCadSprites &&
     cadViewPreset === 'isometric'
-      ? resolveZoneCadSprite(entity)
+      ? resolveZoneCadSprite(entity, { effectiveLayerKind })
       : null;
   const renderFoldedCadSprite = Boolean(zoneCadSprite && !xrayMode);
-  const pcb = resolvePcbSubstrateMaterial(entity, theme);
+  const pcb = resolvePcbSubstrateMaterial({ ...entity, layerKind: effectiveLayerKind }, theme);
   const isGlassSubstrate =
     isBlueprintBand ||
+    isNonPhysicalLayer ||
     (bandMat ? !bandMat.isSolidPcb : false) ||
     pcb.kind === 'virtual-glass' ||
     pcb.kind === 'software-glass';
@@ -185,7 +458,9 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
           ? shadeHexColor(baseColor, isDark ? 0.24 : -0.1)
           : bandMat
             ? bandMat.borderStroke
-            : pcb.wallStroke;
+            : nonPhysicalGlass
+              ? nonPhysicalGlass.wallStroke
+              : pcb.wallStroke;
 
   const mutationColor = entity.planeTags.includes('mutation-fault')
     ? '#E11D48'
@@ -197,9 +472,13 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
         ? 15
         : 6.5
       : bandMat.slabDepth
-    : node.depth === 1
-      ? OUTER_PCB_SLAB_DEPTH
-      : INNER_PCB_SLAB_DEPTH;
+    : isGlassSubstrate
+      ? node.depth === 1
+        ? 8
+        : 6
+      : node.depth === 1
+        ? OUTER_PCB_SLAB_DEPTH
+        : INNER_PCB_SLAB_DEPTH;
   const subZoneExplodeLift =
     !isStackedFloor && node.depth > 1 && explodeFactor > 0 ? explodeFactor * 14 : 0;
   const totalMatTranslateY = isStackedFloor ? floorLiftY : -subZoneExplodeLift;
@@ -306,7 +585,7 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
       : '';
 
   const goldEdgeFingers =
-    node.depth === 1 && pcb.hasEdgeGoldFingers && rect.height >= 90 && !xrayMode
+    node.depth === 1 && !isGlassSubstrate && pcb.hasEdgeGoldFingers && rect.height >= 90 && !xrayMode
       ? [0.22, 0.32, 0.42, 0.52, 0.62, 0.72].map((frac, idx) => {
           const fy = rect.y + rect.height * frac;
           const fh = Math.min(11, rect.height * 0.06);
@@ -391,8 +670,23 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
         (pillFactor > 1.35 ? 6 * (pillFactor - 1.35) : 0) +
         subZoneExplodeLift;
 
-  const unifiedBandTagText = isUnifiedZone ? (node.bandTag ?? '') : '';
-  const bandBadgeText = isUnifiedZone ? unifiedBandTagText : bandMat ? bandMat.badge : '';
+  const nonPhysicalTag = nonPhysicalGlass?.tag ?? '';
+  const unifiedBandTagText = isUnifiedZone
+    ? nonPhysicalTag === 'FIRMWARE'
+      ? 'FIRMWARE'
+      : isNonPhysicalLayer
+        ? node.bandTag && !/^(?:hw|physical|silicon)$/i.test(node.bandTag.trim())
+          ? node.bandTag
+          : nonPhysicalTag
+        : (node.bandTag ?? '')
+    : '';
+  const bandBadgeText = isUnifiedZone
+    ? unifiedBandTagText
+    : bandMat
+      ? nonPhysicalTag === 'FIRMWARE'
+        ? 'FIRMWARE'
+        : bandMat.badge
+      : nonPhysicalTag;
   const bandBadgeW = bandBadgeText
     ? Math.max(30, Math.ceil(bandBadgeText.length * 5.3) + 12)
     : 0;
@@ -480,7 +774,11 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
     <g
       data-zone-id={showMat ? entity.id : undefined}
       data-zone-pill-id={showPill ? entity.id : undefined}
-      data-pcb-kind={pcb.kind}
+      data-pcb-kind={isGlassSubstrate && nonPhysicalGlass ? 'non-physical-glass' : pcb.kind}
+      data-layer-kind={effectiveLayerKind}
+      data-non-physical={isNonPhysicalLayer ? 'true' : undefined}
+      data-glass-substrate={isGlassSubstrate ? 'true' : undefined}
+      data-zone-plane-tag={bandBadgeText || undefined}
       data-stack-state={stackState !== 'none' ? stackState : undefined}
       data-stack-preview={hasStackPreview ? stackPreviewState : undefined}
       data-stack-band={bandMat ? bandMat.kind : undefined}
@@ -613,18 +911,48 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
               {/* Thick 3D Extruded PCB / Frosted Band Left & Right Side-Wall Skirts */}
               <path
                 d={leftRimPath}
-                fill={bandMat ? bandMat.leftWallFill : pcb.leftWallFill}
-                fillOpacity={xrayMode ? 0.25 : 1}
-                stroke={xrayMode ? '#0284C7' : bandMat ? bandMat.borderStroke : pcb.wallStroke}
+                fill={
+                  bandMat
+                    ? bandMat.leftWallFill
+                    : nonPhysicalGlass
+                      ? nonPhysicalGlass.leftWallFill
+                      : pcb.leftWallFill
+                }
+                fillOpacity={xrayMode ? 0.25 : isGlassSubstrate && !bandMat ? 0.82 : 1}
+                stroke={
+                  xrayMode
+                    ? '#0284C7'
+                    : bandMat
+                      ? bandMat.borderStroke
+                      : nonPhysicalGlass
+                        ? nonPhysicalGlass.wallStroke
+                        : pcb.wallStroke
+                }
                 strokeWidth={1.05}
+                strokeDasharray={isGlassSubstrate && !xrayMode ? '5 3' : undefined}
                 strokeLinejoin="round"
               />
               <path
                 d={rightRimPath}
-                fill={bandMat ? bandMat.rightWallFill : pcb.rightWallFill}
-                fillOpacity={xrayMode ? 0.25 : 1}
-                stroke={xrayMode ? '#0284C7' : bandMat ? bandMat.borderStroke : pcb.wallStroke}
+                fill={
+                  bandMat
+                    ? bandMat.rightWallFill
+                    : nonPhysicalGlass
+                      ? nonPhysicalGlass.rightWallFill
+                      : pcb.rightWallFill
+                }
+                fillOpacity={xrayMode ? 0.25 : isGlassSubstrate && !bandMat ? 0.82 : 1}
+                stroke={
+                  xrayMode
+                    ? '#0284C7'
+                    : bandMat
+                      ? bandMat.borderStroke
+                      : nonPhysicalGlass
+                        ? nonPhysicalGlass.wallStroke
+                        : pcb.wallStroke
+                }
                 strokeWidth={1.05}
+                strokeDasharray={isGlassSubstrate && !xrayMode ? '5 3' : undefined}
                 strokeLinejoin="round"
               />
 
@@ -657,11 +985,21 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
                       : 'rgba(224, 242, 254, 0.38)'
                     : bandMat
                       ? bandMat.topFill
-                      : node.depth > 1
-                        ? pcb.subZoneTopFill
-                        : pcb.topFill
+                      : nonPhysicalGlass
+                        ? node.depth > 1
+                          ? nonPhysicalGlass.subZoneTopFill
+                          : nonPhysicalGlass.topFill
+                        : node.depth > 1
+                          ? pcb.subZoneTopFill
+                          : pcb.topFill
                 }
-                fillOpacity={isStackedFloor && isGlassSubstrate && !xrayMode ? (isDark ? 0.84 : 0.88) : 1}
+                fillOpacity={
+                  (isStackedFloor || isNonPhysicalLayer) && isGlassSubstrate && !xrayMode
+                    ? isDark
+                      ? 0.85
+                      : 0.9
+                    : 1
+                }
                 stroke={xrayMode ? '#0284C7' : rimStroke}
                 strokeWidth={
                   isFocused
@@ -670,8 +1008,8 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
                       ? 2.2
                       : isHovered
                         ? 1.9
-                        : bandMat
-                          ? 1.55
+                        : bandMat || isGlassSubstrate
+                          ? 1.5
                           : 1.25
                 }
                 strokeDasharray={
@@ -705,7 +1043,15 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
               <path
                 d={topEdgeSpecularPath}
                 fill="none"
-                stroke={isFocused ? '#FEF08A' : bandMat ? bandMat.rimHighlight : pcb.rimHighlight}
+                stroke={
+                  isFocused
+                    ? '#FEF08A'
+                    : bandMat
+                      ? bandMat.rimHighlight
+                      : nonPhysicalGlass
+                        ? nonPhysicalGlass.rimHighlight
+                        : pcb.rimHighlight
+                }
                 strokeWidth={1.2}
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -760,16 +1106,26 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
               {innerSilkscreenPath && (
                 <path
                   d={innerSilkscreenPath}
-                  fill={bandMat ? bandMat.innerFloorFill : 'none'}
+                  fill={
+                    bandMat
+                      ? bandMat.innerFloorFill
+                      : nonPhysicalGlass
+                        ? nonPhysicalGlass.innerFloorFill
+                        : 'none'
+                  }
                   stroke={
                     xrayMode
                       ? 'rgba(2, 132, 199, 0.4)'
                       : bandMat
                         ? bandMat.silkscreenStroke
-                        : pcb.silkscreenStroke
+                        : nonPhysicalGlass
+                          ? nonPhysicalGlass.silkscreenStroke
+                          : pcb.silkscreenStroke
                   }
                   strokeWidth={0.8}
-                  strokeDasharray={bandMat && !bandMat.isSolidPcb ? '4 3' : undefined}
+                  strokeDasharray={
+                    (bandMat && !bandMat.isSolidPcb) || isGlassSubstrate ? '4 3' : undefined
+                  }
                   pointerEvents="none"
                 />
               )}
@@ -957,19 +1313,13 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
       {/* Calm Folded Architectural Domain Pad Card (Unified Fold-by-Default Overview) */}
       {showPill && isUnifiedFoldedPad ? (() => {
         const compactBandTag =
-          entity.layerKind === 'physical-interconnect'
+          effectiveLayerKind === 'physical-interconnect'
             ? 'INTERCONNECT'
-            : entity.layerKind === 'physical-chassis'
+            : effectiveLayerKind === 'physical-chassis'
               ? 'PHYSICAL'
-              : entity.layerKind === 'protocol-plane'
-                ? 'PROTOCOL'
-                : entity.layerKind === 'logical-plane'
-                  ? 'LOGICAL'
-                  : entity.layerKind === 'compliance-plane'
-                    ? /security|oob|mgmt|crypto/i.test(`${entity.category} ${entity.name}`)
-                      ? 'OOB / SEC'
-                      : 'SPEC'
-                    : 'MODEL';
+              : nonPhysicalGlass
+                ? nonPhysicalGlass.tag
+                : 'MODEL';
         const titleLines = wrapLabel(entity.name, 28, 2);
         const primarySpec = specBadges[0] ?? null;
         const kpiItems = headlineMetrics.slice(0, 2).map((metric) => ({
@@ -1552,9 +1902,13 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
                 ? isDark
                   ? '#F8FAFC'
                   : '#0F172A'
-                : isDark
-                  ? 'rgba(15, 23, 42, 0.96)'
-                  : '#FFFFFF'
+                : isGlassSubstrate
+                  ? isDark
+                    ? 'rgba(15, 23, 42, 0.90)'
+                    : 'rgba(248, 250, 252, 0.95)'
+                  : isDark
+                    ? 'rgba(15, 23, 42, 0.96)'
+                    : '#FFFFFF'
             }
             stroke={
               isPreviewAdd
@@ -1573,12 +1927,18 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
                         ? '#FBBF24'
                         : isSelected || isHovered
                           ? baseColor
-                          : isDark
-                            ? '#334155'
-                            : '#CBD5E1'
+                          : nonPhysicalGlass
+                            ? hexToRgba(nonPhysicalGlass.accent, isDark ? 0.65 : 0.52)
+                            : isDark
+                              ? '#334155'
+                              : '#CBD5E1'
             }
             strokeWidth={
-              hasStackPreview || lensGlowColor || isHovered || isSelected || isFocused ? 1.9 : 1.1
+              hasStackPreview || lensGlowColor || isHovered || isSelected || isFocused
+                ? 1.9
+                : isGlassSubstrate
+                  ? 1.25
+                  : 1.1
             }
             strokeDasharray={
               isPreviewBypass
@@ -1587,7 +1947,9 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
                   ? undefined
                   : isStackBypassed
                     ? '3.5 2.5'
-                    : undefined
+                    : isGlassSubstrate
+                      ? '4 2.5'
+                      : undefined
             }
             style={{
               filter: lensGlowColor
@@ -1607,17 +1969,30 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
                 height={15}
                 rx={7.5}
                 fill={
-                  bandMat
-                    ? bandMat.badgeBg
-                    : isBlueprintBand
-                      ? isDark
-                        ? 'rgba(56, 189, 248, 0.2)'
-                        : '#E0F2FE'
-                      : isDark
-                        ? 'rgba(16, 185, 129, 0.22)'
-                        : '#ECFDF5'
+                  nonPhysicalGlass && nonPhysicalGlass.tag === 'FIRMWARE'
+                    ? nonPhysicalGlass.badgeBg
+                    : bandMat
+                      ? bandMat.badgeBg
+                      : nonPhysicalGlass
+                        ? nonPhysicalGlass.badgeBg
+                        : isBlueprintBand
+                          ? isDark
+                            ? 'rgba(56, 189, 248, 0.2)'
+                            : '#E0F2FE'
+                          : isDark
+                            ? 'rgba(16, 185, 129, 0.22)'
+                            : '#ECFDF5'
                 }
-                stroke={hexToRgba(bandMat ? bandMat.accent : baseColor, isDark ? 0.55 : 0.45)}
+                stroke={hexToRgba(
+                  nonPhysicalGlass && nonPhysicalGlass.tag === 'FIRMWARE'
+                    ? nonPhysicalGlass.accent
+                    : bandMat
+                      ? bandMat.accent
+                      : nonPhysicalGlass
+                        ? nonPhysicalGlass.accent
+                        : baseColor,
+                  isDark ? 0.55 : 0.45,
+                )}
                 strokeWidth={0.75}
               />
               <text
@@ -1625,15 +2000,19 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
                 y={10.4}
                 textAnchor="middle"
                 fill={
-                  bandMat
-                    ? bandMat.badgeText
-                    : isBlueprintBand
-                      ? isDark
-                        ? '#7DD3FC'
-                        : '#0369A1'
-                      : isDark
-                        ? '#6EE7B7'
-                        : '#047857'
+                  nonPhysicalGlass && nonPhysicalGlass.tag === 'FIRMWARE'
+                    ? nonPhysicalGlass.badgeText
+                    : bandMat
+                      ? bandMat.badgeText
+                      : nonPhysicalGlass
+                        ? nonPhysicalGlass.badgeText
+                        : isBlueprintBand
+                          ? isDark
+                            ? '#7DD3FC'
+                            : '#0369A1'
+                          : isDark
+                            ? '#6EE7B7'
+                            : '#047857'
                 }
                 fontSize={7.4}
                 fontWeight={800}

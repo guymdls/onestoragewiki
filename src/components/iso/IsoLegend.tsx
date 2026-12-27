@@ -10,11 +10,18 @@ import {
   type WireStyleFamily,
 } from './isoMath';
 
-const BADGE_KEY_ORDER: Array<{ code: EntityTypeBadgeCode; shortDesc: string }> = [
+const PHYSICAL_BADGE_KEYS: Array<{ code: EntityTypeBadgeCode; shortDesc: string }> = [
   { code: 'HW', shortDesc: 'Silicon' },
   { code: 'MEM', shortDesc: 'Memory' },
-  { code: 'SW', shortDesc: 'Process' },
+];
+
+const NON_PHYSICAL_BADGE_KEYS: Array<{ code: EntityTypeBadgeCode; shortDesc: string }> = [
+  { code: 'SW', shortDesc: 'Software' },
+  { code: 'FW', shortDesc: 'Firmware' },
   { code: 'VIRT', shortDesc: 'Virtual' },
+  { code: 'PROTO', shortDesc: 'Protocol' },
+  { code: 'LOGICAL', shortDesc: 'Logical' },
+  { code: 'SPEC', shortDesc: 'Spec' },
 ];
 
 type LegendSculptureKey =
@@ -344,7 +351,7 @@ export const IsoLegend: React.FC<IsoLegendProps> = ({
   return (
     <div
       data-iso-ui="iso-legend"
-      className="pointer-events-auto flex w-[208px] shrink-0 flex-col gap-1 rounded-2xl border p-2 shadow-[0_10px_28px_-10px_rgba(15,23,42,0.16)] backdrop-blur-md"
+      className="pointer-events-auto flex w-[220px] shrink-0 flex-col gap-1 rounded-2xl border p-2 shadow-[0_10px_28px_-10px_rgba(15,23,42,0.16)] backdrop-blur-md"
       style={cardSurface}
       onPointerDown={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
@@ -404,7 +411,7 @@ export const IsoLegend: React.FC<IsoLegendProps> = ({
         </div>
       </div>
 
-      {/* Section 2: Entity Types (HW / MEM / SW / VIRT) & New Sculptures */}
+      {/* Section 2: Physical vs Non-Physical Layers & Sculptures */}
       <div
         data-iso-ui="legend-entity-types"
         className="border-t pt-1"
@@ -414,15 +421,18 @@ export const IsoLegend: React.FC<IsoLegendProps> = ({
           className="mb-0.5 px-0.5 font-mono text-[8px] font-bold uppercase tracking-wider"
           style={{ color: palette.mutedText }}
         >
-          Entity Types &amp; Sculptures
+          Physical Hardware (Solid)
         </div>
-        <div className="mb-1 grid grid-cols-2 gap-x-1 gap-y-[2.5px] px-0.5 text-[9px] leading-tight">
-          {BADGE_KEY_ORDER.map(({ code, shortDesc }) => {
+        <div
+          data-iso-ui="legend-physical-types"
+          className="mb-1 grid grid-cols-2 gap-x-1 gap-y-[2.5px] px-0.5 text-[8.5px] leading-tight"
+        >
+          {PHYSICAL_BADGE_KEYS.map(({ code, shortDesc }) => {
             const st = ENTITY_TYPE_BADGE_STYLES[code];
             return (
               <div key={code} className="flex min-w-0 items-center gap-1">
                 <span
-                  className="inline-flex shrink-0 items-center justify-center rounded-full border px-1.5 py-[1px] font-mono text-[7.5px] font-extrabold leading-[1.15]"
+                  className="inline-flex shrink-0 items-center justify-center rounded-full border border-solid px-1.5 py-[1px] font-mono text-[7px] font-extrabold leading-[1.15]"
                   style={{
                     backgroundColor: isDark ? st.darkBg : st.lightBg,
                     color: isDark ? st.darkText : st.lightText,
@@ -432,12 +442,42 @@ export const IsoLegend: React.FC<IsoLegendProps> = ({
                 >
                   {code}
                 </span>
-                <span className="truncate opacity-80">{shortDesc}</span>
+                <span className="truncate opacity-85">{shortDesc}</span>
               </div>
             );
           })}
         </div>
-        <div className="grid grid-cols-2 gap-x-1 gap-y-[2px] px-0.5 text-[9px] leading-tight">
+        <div
+          className="mb-0.5 px-0.5 font-mono text-[8px] font-bold uppercase tracking-wider"
+          style={{ color: palette.mutedText }}
+        >
+          Non-Physical Layers (Dashed Glass)
+        </div>
+        <div
+          data-iso-ui="legend-non-physical-types"
+          className="mb-1 grid grid-cols-2 gap-x-1 gap-y-[2.5px] px-0.5 text-[8.5px] leading-tight"
+        >
+          {NON_PHYSICAL_BADGE_KEYS.map(({ code, shortDesc }) => {
+            const st = ENTITY_TYPE_BADGE_STYLES[code];
+            return (
+              <div key={code} className="flex min-w-0 items-center gap-1">
+                <span
+                  className="inline-flex shrink-0 items-center justify-center rounded-full border border-dashed px-1 py-[1px] font-mono text-[6.8px] font-extrabold leading-[1.15]"
+                  style={{
+                    backgroundColor: isDark ? st.darkBg : st.lightBg,
+                    color: isDark ? st.darkText : st.lightText,
+                    borderColor: isDark ? st.darkBorder : st.lightBorder,
+                    minWidth: code.length >= 6 ? 38 : code.length >= 4 ? 30 : 24,
+                  }}
+                >
+                  {code}
+                </span>
+                <span className="truncate opacity-85">{shortDesc}</span>
+              </div>
+            );
+          })}
+        </div>
+        <div className="grid grid-cols-2 gap-x-1 gap-y-[2px] px-0.5 text-[8.5px] leading-tight">
           {SCULPTURE_LEGEND_ITEMS.map((item) => (
             <div key={item.key} className="flex min-w-0 items-center gap-1">
               <MiniSculptureSwatchSvg kind={item.key} isDark={isDark} />

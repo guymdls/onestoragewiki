@@ -80,7 +80,6 @@ const ARCHETYPE_TOKEN_MAP: Record<string, HardwareSculptureArchetype> = {
   'dma-engine': 'controller-asic',
   'ecc-hardware': 'controller-asic',
   'nand-interface': 'controller-asic',
-  'background-engine': 'controller-asic',
   'integrity-engine': 'controller-asic',
   'command-extension': 'controller-asic',
   'coordination-engine': 'controller-asic',
@@ -222,6 +221,7 @@ const ARCHETYPE_TOKEN_MAP: Record<string, HardwareSculptureArchetype> = {
 
   'software-layer': 'software-stack',
   'firmware-engine': 'software-stack',
+  'background-engine': 'software-stack',
   'firmware-unit': 'software-stack',
 
   // Virtualization, Tenancy, VMs, Containers, Hypervisors & Partitioned Hardware
@@ -297,6 +297,19 @@ const HIGH_SPECIFICITY_ICON_ARCHETYPES: Record<string, HardwareSculptureArchetyp
   kernel: 'kernel-subsystem',
 };
 
+const SOFTWARE_PLANE_SPECIFIC_ARCHETYPES = new Set<HardwareSculptureArchetype>([
+  'vm-instance',
+  'container-pod',
+  'hypervisor-slab',
+  'gpu-partition',
+  'sriov-vf-array',
+  'secondary-controller',
+  'queue-ring',
+  'register-bank',
+  'app-process',
+  'kernel-subsystem',
+]);
+
 function normalizeToken(raw: string | undefined | null): string {
   if (!raw) return '';
   return raw.trim().toLowerCase().replace(/[\s_]+/g, '-');
@@ -346,7 +359,23 @@ export function resolveSculptureArchetype(
   for (const token of [archTok, iconTok, catTok]) {
     if (!token) continue;
     const exact = ARCHETYPE_TOKEN_MAP[token];
-    if (exact) return exact;
+    if (exact) {
+      if (entity.layerKind === 'software-plane' && exact === 'controller-asic') {
+        const catArch = catTok ? ARCHETYPE_TOKEN_MAP[catTok] : undefined;
+        const iconArch = iconTok ? ARCHETYPE_TOKEN_MAP[iconTok] : undefined;
+        if (catArch && SOFTWARE_PLANE_SPECIFIC_ARCHETYPES.has(catArch)) {
+          return catArch;
+        }
+        if (catArch === 'software-stack') {
+          return 'software-stack';
+        }
+        if (iconArch && SOFTWARE_PLANE_SPECIFIC_ARCHETYPES.has(iconArch)) {
+          return iconArch;
+        }
+        return 'software-stack';
+      }
+      return exact;
+    }
   }
 
   // 4. Semantic substring fallback (domain-agnostic)
@@ -364,7 +393,7 @@ export function resolveSculptureArchetype(
     return 'app-process';
   }
 
-  return 'hardware-module';
+  return entity.layerKind === 'software-plane' ? 'software-stack' : 'hardware-module';
 }
 
 /* ------------------------------------------------------------------------- */

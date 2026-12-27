@@ -1393,16 +1393,17 @@ describe('domain-agnosticism and hygiene guards', () => {
       }
     }
 
-    // 3. Block-level resolution: physical silicon blocks resolve accurately; logical/model/SW blocks return null
+    // 3. Block-level resolution: discrete physical hardware modules resolve accurately;
+    //    internal on-die IP blocks, connectors, logical/model, firmware & SW blocks return null
     expect(resolveBlockCadSprite(byId.get('host-dram-memory')!)?.key).toBe('dram-dimm');
     expect(resolveBlockCadSprite(byId.get('ssd-dram-write-buffer')!)?.key).toBe('dram-dimm');
     expect(resolveBlockCadSprite(byId.get('ssd-pmic-plp-hw')!)?.key).toBe('capacitor-pmic');
     expect(resolveBlockCadSprite(byId.get('nand-package')!)?.key).toBe('nand-3d-stack');
     expect(resolveBlockCadSprite(byId.get('pcie-switch-domain')!)?.key).toBe('pcie-fabric-switch');
-    expect(resolveBlockCadSprite(byId.get('pcie-edsff-connector')!)?.key).toBe('pcie-fabric-switch');
-    expect(resolveBlockCadSprite(byId.get('rc-host-bridge')!)?.key).toBe('pcie-fabric-switch');
-    expect(resolveBlockCadSprite(byId.get('host-cpu-core')!)?.key).toBe('host-server-board');
-    expect(resolveBlockCadSprite(byId.get('ssd-host-frontend')!)?.key).toBe('ssd-controller-soc');
+    expect(resolveBlockCadSprite(byId.get('pcie-edsff-connector')!)).toBeNull();
+    expect(resolveBlockCadSprite(byId.get('rc-host-bridge')!)).toBeNull();
+    expect(resolveBlockCadSprite(byId.get('host-cpu-core')!)).toBeNull();
+    expect(resolveBlockCadSprite(byId.get('ssd-host-frontend')!)).toBeNull();
 
     // Logical NAND archetypes (non-media-* categories) & model-spec band blocks must NEVER match CAD sprites
     expect(resolveBlockCadSprite(byId.get('nvme-namespace')!)).toBeNull();
