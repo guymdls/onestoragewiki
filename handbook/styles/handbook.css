@@ -1,0 +1,1203 @@
+/* ==========================================================================
+   OneStorageWiki — Print-First A4 CSS Paged Media Handbook Stylesheet
+   True flowing CSS Paged Media (no fixed-height clipped page shells).
+   Dense engineering cheatsheet aesthetic: 8.0–8.4pt sans + tabular monospace,
+   pure white ink-friendly paper, high-contrast borders legible in grayscale.
+   ========================================================================== */
+
+:root {
+  --ink-950: #0f172a;
+  --ink-800: #1e293b;
+  --ink-700: #334155;
+  --ink-600: #475569;
+  --ink-500: #64748b;
+  --line-strong: #0f172a;
+  --line-mid: #94a3b8;
+  --line-soft: #cbd5e1;
+  --line-subtle: #e2e8f0;
+  --paper: #ffffff;
+  --surface-slate: #f8fafc;
+
+  --accent-blue: #0369a1;
+  --accent-blue-dark: #0c4a6e;
+  --tint-blue-bg: #f0f9ff;
+  --tint-blue-bd: #7dd3fc;
+
+  --accent-teal: #0f766e;
+  --accent-teal-dark: #115e59;
+  --tint-teal-bg: #f0fdfa;
+  --tint-teal-bd: #5eead4;
+
+  --accent-indigo: #3730a3;
+  --accent-indigo-dark: #312e81;
+  --tint-indigo-bg: #eef2ff;
+  --tint-indigo-bd: #a5b4fc;
+
+  --accent-amber: #b45309;
+  --accent-amber-dark: #78350f;
+  --tint-amber-bg: #fffbeb;
+  --tint-amber-bd: #fcd34d;
+
+  --accent-violet: #6d28d9;
+  --accent-violet-dark: #4c1d95;
+  --tint-violet-bg: #f5f3ff;
+  --tint-violet-bd: #c4b5fd;
+
+  --accent-rose: #be123c;
+  --tint-rose-bg: #fff1f2;
+  --tint-rose-bd: #fda4af;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", "Menlo", "Monaco", ui-monospace, monospace;
+}
+
+/* ---------- Paged Media Rules ---------- */
+@page {
+  size: A4 portrait;
+  margin: 14.5mm 10.5mm 14mm 10.5mm;
+
+  @top-left {
+    content: "End-to-End NVMe & Enterprise Storage Engineering Handbook";
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Helvetica Neue", sans-serif;
+    font-size: 6.7pt;
+    font-weight: 700;
+    color: #475569;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    border-bottom: 0.8pt solid #0f172a;
+    padding-bottom: 3pt;
+    margin-bottom: 4pt;
+    vertical-align: bottom;
+  }
+
+  @top-right {
+    content: "NVMe 2.4 · OCP v2.8 · PCIe 6.0 · TCG · NVMe-MI · 3D NAND";
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Helvetica Neue", sans-serif;
+    font-size: 6.6pt;
+    font-weight: 700;
+    color: #0369a1;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+    border-bottom: 0.8pt solid #0f172a;
+    padding-bottom: 3pt;
+    margin-bottom: 4pt;
+    vertical-align: bottom;
+    white-space: nowrap;
+  }
+
+  @bottom-left {
+    content: "OneStorageWiki · Spec-Grounded Engineering Reference (PCIe eSSD)";
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Helvetica Neue", sans-serif;
+    font-size: 6.5pt;
+    color: #64748b;
+    border-top: 0.6pt solid #cbd5e1;
+    padding-top: 3pt;
+    margin-top: 3pt;
+    vertical-align: top;
+  }
+
+  @bottom-right {
+    content: "Page " counter(page) " of " counter(pages);
+    font-family: "JetBrains Mono", "SF Mono", Menlo, monospace;
+    font-size: 6.8pt;
+    font-weight: 800;
+    color: #0f172a;
+    border-top: 0.6pt solid #cbd5e1;
+    padding-top: 3pt;
+    margin-top: 3pt;
+    vertical-align: top;
+    white-space: nowrap;
+  }
+}
+
+@page :first {
+  margin: 11mm 10.5mm 12mm 10.5mm;
+  @top-left { content: none; }
+  @top-right { content: none; }
+}
+
+@page hierarchy {
+  size: A4 portrait;
+  margin: 12mm 10mm 12.5mm 10mm;
+
+  @top-left {
+    content: "Standalone Reference Plate · End-to-End NVMe & Enterprise Storage Handbook";
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Helvetica Neue", sans-serif;
+    font-size: 6.5pt;
+    font-weight: 700;
+    color: #475569;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    border-bottom: 0.8pt solid #0f172a;
+    padding-bottom: 2.5pt;
+    margin-bottom: 3.5pt;
+    vertical-align: bottom;
+  }
+
+  @top-right {
+    content: "1-Page Architectural Hierarchy Poster";
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Helvetica Neue", sans-serif;
+    font-size: 6.5pt;
+    font-weight: 700;
+    color: #0369a1;
+    text-transform: uppercase;
+    border-bottom: 0.8pt solid #0f172a;
+    padding-bottom: 2.5pt;
+    margin-bottom: 3.5pt;
+    vertical-align: bottom;
+    white-space: nowrap;
+  }
+
+  @bottom-left {
+    content: "OneStorageWiki · Spec-Grounded Engineering Reference (PCIe eSSD)";
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Helvetica Neue", sans-serif;
+    font-size: 6.3pt;
+    color: #64748b;
+    border-top: 0.6pt solid #cbd5e1;
+    padding-top: 2.5pt;
+    margin-top: 2.5pt;
+    vertical-align: top;
+  }
+
+  @bottom-right {
+    content: "Page " counter(page) " of " counter(pages);
+    font-family: "JetBrains Mono", "SF Mono", Menlo, monospace;
+    font-size: 6.6pt;
+    font-weight: 800;
+    color: #0f172a;
+    border-top: 0.6pt solid #cbd5e1;
+    padding-top: 2.5pt;
+    margin-top: 2.5pt;
+    vertical-align: top;
+    white-space: nowrap;
+  }
+}
+
+/* ---------- Base Reset & Typography ---------- */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--paper);
+  color: var(--ink-950);
+  font-family: var(--font-sans);
+  font-size: 8.1pt;
+  line-height: 1.32;
+  text-rendering: geometricPrecision;
+  -webkit-font-smoothing: antialiased;
+}
+
+p {
+  margin: 0 0 4.5pt 0;
+}
+
+p:last-child {
+  margin-bottom: 0;
+}
+
+ul,
+ol {
+  margin: 2pt 0 4pt 0;
+  padding-left: 12pt;
+}
+
+li {
+  margin-bottom: 1.8pt;
+}
+
+li:last-child {
+  margin-bottom: 0;
+}
+
+strong,
+b {
+  font-weight: 700;
+  color: var(--ink-950);
+}
+
+code,
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+code {
+  font-size: 7.3pt;
+  background: #f1f5f9;
+  border: 0.45pt solid #cbd5e1;
+  border-radius: 2pt;
+  padding: 0.3pt 2.4pt;
+  color: #0f172a;
+}
+
+img,
+svg {
+  max-width: 100%;
+  height: auto;
+  display: block;
+}
+
+/* ---------- Pagination Helpers ---------- */
+.avoid-break {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.chapter {
+  break-before: page;
+  page-break-before: always;
+  margin-bottom: 8pt;
+}
+
+/* Prevent orphaned part-banner when placed immediately before a chapter */
+.part-banner + .chapter {
+  break-before: avoid;
+  page-break-before: avoid;
+}
+
+/* Hierarchy plates already end with a page break; avoid blank pages */
+.hierarchy-plate + .chapter {
+  break-before: auto;
+  page-break-before: auto;
+}
+
+.hierarchy-plate {
+  page: hierarchy;
+  break-before: page;
+  page-break-before: always;
+  break-after: page;
+  page-break-after: always;
+  font-size: 7.45pt;
+  line-height: 1.24;
+}
+
+.hierarchy-plate .sec-h {
+  margin-top: 5pt;
+  margin-bottom: 3.5pt;
+  font-size: 8.4pt;
+}
+
+.hierarchy-plate .card {
+  padding: 5pt 6.5pt;
+  margin-bottom: 4.5pt;
+}
+
+.hierarchy-plate table.dense {
+  font-size: 6.95pt;
+  line-height: 1.2;
+}
+
+.hierarchy-plate table.dense th,
+.hierarchy-plate table.dense td {
+  padding: 2.2pt 3.5pt;
+}
+
+.hierarchy-plate .fig-box {
+  padding: 4pt 5pt;
+  margin: 4pt 0;
+}
+
+/* ---------- Macro Part Banners ---------- */
+.part-banner {
+  break-before: page;
+  page-break-before: always;
+  break-after: avoid;
+  page-break-after: avoid;
+  break-inside: avoid;
+  page-break-inside: avoid;
+  margin: 0 0 7pt 0;
+  padding: 7pt 9.5pt;
+  background: var(--surface-slate);
+  border: 1.1pt solid var(--ink-950);
+  border-left: 5pt solid var(--ink-950);
+  border-radius: 3pt;
+}
+
+.chapter > .part-banner:first-child {
+  break-before: avoid;
+  page-break-before: avoid;
+}
+
+.part-banner.teal {
+  border-left-color: var(--accent-teal);
+  background: var(--tint-teal-bg);
+}
+
+.part-banner.indigo {
+  border-left-color: var(--accent-indigo);
+  background: var(--tint-indigo-bg);
+}
+
+.part-banner.amber {
+  border-left-color: var(--accent-amber);
+  background: var(--tint-amber-bg);
+}
+
+.part-banner.violet {
+  border-left-color: var(--accent-violet);
+  background: var(--tint-violet-bg);
+}
+
+.part-banner-eyebrow,
+.part-banner .part-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 6.8pt;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--accent-blue);
+  margin-bottom: 1.5pt;
+}
+
+.part-banner h1,
+.part-banner h2,
+.part-banner .part-title {
+  margin: 0 0 2.5pt 0;
+  font-size: 11.5pt;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  color: var(--ink-950);
+  line-height: 1.18;
+}
+
+.part-banner p,
+.part-banner .part-desc {
+  margin: 0;
+  font-size: 7.7pt;
+  color: var(--ink-700);
+  line-height: 1.3;
+}
+
+/* ---------- Chapter Headers ---------- */
+.ch-header {
+  break-after: avoid;
+  page-break-after: avoid;
+  break-inside: avoid;
+  page-break-inside: avoid;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4pt 8pt;
+  padding: 5.5pt 8pt;
+  margin: 0 0 6pt 0;
+  background: var(--paper);
+  border: 1pt solid var(--ink-950);
+  border-top: 3pt solid var(--accent-blue);
+  border-radius: 3pt;
+  string-set: chapter-title content(text);
+}
+
+.ch-header.teal {
+  border-top-color: var(--accent-teal);
+  background: linear-gradient(180deg, var(--tint-teal-bg) 0%, #ffffff 55%);
+}
+
+.ch-header.indigo {
+  border-top-color: var(--accent-indigo);
+  background: linear-gradient(180deg, var(--tint-indigo-bg) 0%, #ffffff 55%);
+}
+
+.ch-header.amber {
+  border-top-color: var(--accent-amber);
+  background: linear-gradient(180deg, var(--tint-amber-bg) 0%, #ffffff 55%);
+}
+
+.ch-header.violet {
+  border-top-color: var(--accent-violet);
+  background: linear-gradient(180deg, var(--tint-violet-bg) 0%, #ffffff 55%);
+}
+
+.ch-title {
+  margin: 0;
+  font-size: 11.2pt;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  color: var(--ink-950);
+  line-height: 1.18;
+  string-set: chapter-title content(text);
+}
+
+.ch-spec-pill {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 6.6pt;
+  font-weight: 700;
+  color: var(--ink-800);
+  background: var(--paper);
+  border: 0.7pt solid var(--ink-700);
+  border-radius: 2.5pt;
+  padding: 1.2pt 4.5pt;
+  white-space: nowrap;
+  letter-spacing: 0.01em;
+}
+
+/* ---------- Section Headings ---------- */
+.sec-h {
+  break-after: avoid;
+  page-break-after: avoid;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6pt;
+  margin: 7.5pt 0 4pt 0;
+  padding-bottom: 2pt;
+  border-bottom: 1pt solid var(--ink-950);
+  font-size: 8.9pt;
+  font-weight: 800;
+  color: var(--ink-950);
+  letter-spacing: -0.01em;
+}
+
+.sec-h span.hint,
+.sec-h .hint {
+  font-family: var(--font-mono);
+  font-size: 6.7pt;
+  font-weight: 600;
+  color: var(--ink-500);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+/* ---------- Layout Grids ---------- */
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6pt;
+  margin-bottom: 5.5pt;
+}
+
+.grid-2-uneven {
+  display: grid;
+  grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr);
+  gap: 6pt;
+  margin-bottom: 5.5pt;
+}
+
+.grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5.5pt;
+  margin-bottom: 5.5pt;
+}
+
+/* ---------- Cards & Callout Boxes ---------- */
+.card {
+  break-inside: avoid;
+  page-break-inside: avoid;
+  background: var(--paper);
+  border: 0.75pt solid var(--line-mid);
+  border-radius: 3pt;
+  padding: 5.5pt 7pt;
+  margin-bottom: 5.5pt;
+}
+
+.grid-2 > .card,
+.grid-2-uneven > .card,
+.grid-3 > .card {
+  margin-bottom: 0;
+}
+
+.card h3,
+.card h4,
+.card-title {
+  margin: 0 0 3pt 0;
+  font-size: 8.2pt;
+  font-weight: 800;
+  color: var(--ink-950);
+  line-height: 1.22;
+}
+
+.card.tint-blue {
+  background: var(--tint-blue-bg);
+  border-color: var(--accent-blue);
+}
+
+.card.tint-teal {
+  background: var(--tint-teal-bg);
+  border-color: var(--accent-teal);
+}
+
+.card.tint-amber {
+  background: var(--tint-amber-bg);
+  border-color: var(--accent-amber);
+}
+
+.card.tint-violet {
+  background: var(--tint-violet-bg);
+  border-color: var(--accent-violet);
+}
+
+.motivation-box {
+  break-inside: avoid;
+  page-break-inside: avoid;
+  background: var(--surface-slate);
+  border: 0.75pt solid var(--line-mid);
+  border-left: 3pt solid var(--accent-blue);
+  border-radius: 2.5pt;
+  padding: 5pt 7.5pt;
+  margin-bottom: 5.5pt;
+  font-size: 7.9pt;
+  line-height: 1.32;
+  color: var(--ink-800);
+}
+
+.motivation-box strong {
+  color: var(--accent-blue-dark);
+}
+
+/* ---------- Multi-Layer Hierarchy Trees ---------- */
+.tree {
+  font-family: var(--font-sans);
+  font-size: 7.45pt;
+  line-height: 1.28;
+  margin: 0;
+  padding: 0;
+}
+
+.tree .l0,
+.tree .l1,
+.tree .l2,
+.tree .l3,
+.tree .l4 {
+  position: relative;
+  padding: 1.6pt 0 1.6pt 0;
+  border-bottom: 0.35pt dashed #e2e8f0;
+}
+
+.tree > div:last-child {
+  border-bottom: none;
+}
+
+.tree .l0 {
+  font-weight: 800;
+  color: var(--ink-950);
+  padding-left: 0;
+  font-size: 7.75pt;
+  border-bottom: 0.6pt solid var(--line-soft);
+  margin-bottom: 1.5pt;
+}
+
+.tree .l1 {
+  padding-left: 10pt;
+  font-weight: 700;
+  color: var(--ink-950);
+}
+
+.tree .l1::before {
+  content: "├─";
+  position: absolute;
+  left: 0.5pt;
+  color: var(--ink-500);
+  font-family: var(--font-mono);
+  font-weight: 400;
+}
+
+.tree .l2 {
+  padding-left: 21pt;
+  font-weight: 500;
+  color: var(--ink-800);
+}
+
+.tree .l2::before {
+  content: "│ ├─";
+  position: absolute;
+  left: 0.5pt;
+  color: var(--line-mid);
+  font-family: var(--font-mono);
+  font-weight: 400;
+}
+
+.tree .l3 {
+  padding-left: 32pt;
+  font-weight: 400;
+  color: var(--ink-700);
+  font-size: 7.25pt;
+}
+
+.tree .l3::before {
+  content: "│ │ └─";
+  position: absolute;
+  left: 0.5pt;
+  color: var(--line-mid);
+  font-family: var(--font-mono);
+  font-weight: 400;
+}
+
+.tree .l4 {
+  padding-left: 43pt;
+  font-weight: 400;
+  color: var(--ink-600);
+  font-size: 7.1pt;
+}
+
+.tree .l4::before {
+  content: "│ │   └─";
+  position: absolute;
+  left: 0.5pt;
+  color: var(--line-mid);
+  font-family: var(--font-mono);
+  font-weight: 400;
+}
+
+/* ---------- Mini Domain Tags ---------- */
+.tag-mini {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 6.1pt;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 0.5pt 3pt;
+  margin-right: 3pt;
+  border-radius: 2pt;
+  border: 0.6pt solid var(--ink-700);
+  vertical-align: middle;
+  line-height: 1.15;
+}
+
+.tag-mini.t-hw {
+  background: #e0f2fe;
+  border-color: #0369a1;
+  color: #0c4a6e;
+}
+
+.tag-mini.t-mem {
+  background: #e0e7ff;
+  border-color: #4338ca;
+  color: #312e81;
+}
+
+.tag-mini.t-fw {
+  background: #fef3c7;
+  border-color: #b45309;
+  color: #78350f;
+}
+
+.tag-mini.t-sw {
+  background: #dcfce7;
+  border-color: #15803d;
+  color: #14532d;
+}
+
+.tag-mini.t-virt {
+  background: #f3e8ff;
+  border-color: #7e22ce;
+  color: #581c87;
+}
+
+.tag-mini.t-proto {
+  background: #ccfbf1;
+  border-color: #0f766e;
+  color: #134e4a;
+}
+
+.tag-mini.t-log {
+  background: #f1f5f9;
+  border-color: #475569;
+  color: #0f172a;
+}
+
+.tag-mini.t-spec {
+  background: #ffe4e6;
+  border-color: #be123c;
+  color: #881337;
+}
+
+/* ---------- Dense Engineering Tables ---------- */
+table.dense {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 3.5pt 0 5.5pt 0;
+  font-size: 7.25pt;
+  line-height: 1.24;
+  border: 0.8pt solid var(--ink-950);
+  background: var(--paper);
+}
+
+table.dense thead {
+  display: table-header-group;
+}
+
+table.dense tr {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+table.dense th {
+  background: #f1f5f9;
+  color: var(--ink-950);
+  font-weight: 800;
+  text-align: left;
+  padding: 3pt 4.5pt;
+  border-bottom: 0.9pt solid var(--ink-950);
+  border-right: 0.5pt solid var(--line-soft);
+  font-size: 7.1pt;
+  letter-spacing: 0.01em;
+}
+
+table.dense th:last-child,
+table.dense td:last-child {
+  border-right: none;
+}
+
+table.dense td {
+  padding: 2.6pt 4.5pt;
+  border-bottom: 0.5pt solid var(--line-soft);
+  border-right: 0.5pt solid var(--line-subtle);
+  vertical-align: top;
+  color: var(--ink-800);
+}
+
+table.dense tbody tr:nth-child(even) td {
+  background: #fafcff;
+}
+
+table.dense tbody tr:last-child td {
+  border-bottom: none;
+}
+
+table.dense td.k {
+  font-weight: 700;
+  color: var(--ink-950);
+  font-family: var(--font-mono);
+  font-size: 6.9pt;
+  font-variant-numeric: tabular-nums;
+  background: #f8fafc;
+}
+
+/* ---------- Worked Math & Calculation Boxes ---------- */
+.math-box {
+  break-inside: avoid;
+  page-break-inside: avoid;
+  background: #f8fafc;
+  border: 0.8pt solid var(--ink-800);
+  border-left: 3pt solid var(--accent-indigo);
+  border-radius: 3pt;
+  padding: 5pt 7pt;
+  margin-bottom: 5.5pt;
+  font-size: 7.45pt;
+  line-height: 1.28;
+}
+
+.grid-2 > .math-box,
+.grid-2-uneven > .math-box {
+  margin-bottom: 0;
+}
+
+.math-title {
+  font-weight: 800;
+  font-size: 7.75pt;
+  color: var(--accent-indigo-dark);
+  margin-bottom: 3pt;
+  padding-bottom: 1.8pt;
+  border-bottom: 0.5pt solid var(--line-soft);
+}
+
+.eq-line {
+  font-family: var(--font-mono);
+  font-size: 7.15pt;
+  font-variant-numeric: tabular-nums;
+  background: var(--paper);
+  border: 0.5pt solid var(--line-soft);
+  border-radius: 2pt;
+  padding: 2.2pt 4.5pt;
+  margin: 2.5pt 0;
+  color: var(--ink-950);
+  overflow-wrap: break-word;
+}
+
+/* ---------- 3-Column FW / NAND / Spec Impact Strip ---------- */
+.impact-strip {
+  break-inside: avoid;
+  page-break-inside: avoid;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+  margin: 5pt 0 6pt 0;
+  border: 0.85pt solid var(--ink-950);
+  border-radius: 3pt;
+  overflow: hidden;
+  font-size: 7.25pt;
+  line-height: 1.26;
+}
+
+.impact-col {
+  padding: 4.5pt 6pt;
+  border-right: 0.7pt solid var(--line-mid);
+  background: var(--paper);
+}
+
+.impact-col:last-child {
+  border-right: none;
+}
+
+.impact-col.fw {
+  background: var(--tint-amber-bg);
+  border-top: 2.2pt solid var(--accent-amber);
+}
+
+.impact-col.nand {
+  background: var(--tint-teal-bg);
+  border-top: 2.2pt solid var(--accent-teal);
+}
+
+.impact-col.spec {
+  background: var(--tint-blue-bg);
+  border-top: 2.2pt solid var(--accent-blue);
+}
+
+.impact-col strong:first-child,
+.impact-col .impact-head {
+  display: block;
+  font-size: 7.1pt;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  margin-bottom: 2pt;
+}
+
+/* ---------- Figures & Blender Studio Plates ---------- */
+.fig-box {
+  break-inside: avoid;
+  page-break-inside: avoid;
+  background: var(--paper);
+  border: 0.75pt solid var(--line-mid);
+  border-radius: 3pt;
+  padding: 5pt 6pt;
+  margin: 4pt 0 5.5pt 0;
+  text-align: center;
+}
+
+.grid-2 > .fig-box,
+.grid-2-uneven > .fig-box,
+.grid-3 > .fig-box {
+  margin: 0;
+}
+
+.fig-box img {
+  margin: 0 auto;
+  max-height: 160pt;
+  width: auto;
+  object-fit: contain;
+}
+
+.fig-box svg {
+  margin: 0 auto;
+  width: 100%;
+  height: auto;
+}
+
+.fig-cap {
+  margin-top: 3.5pt;
+  padding-top: 2.5pt;
+  border-top: 0.5pt solid var(--line-subtle);
+  font-size: 7pt;
+  line-height: 1.25;
+  color: var(--ink-600);
+  text-align: left;
+}
+
+.fig-cap strong {
+  color: var(--ink-950);
+}
+
+/* ---------- Badges ---------- */
+.badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3.5pt;
+  margin: 3pt 0;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5pt;
+  font-family: var(--font-mono);
+  font-size: 6.6pt;
+  font-weight: 700;
+  padding: 1.2pt 4.5pt;
+  border-radius: 2.5pt;
+  border: 0.7pt solid var(--ink-700);
+  background: var(--surface-slate);
+  color: var(--ink-950);
+  white-space: nowrap;
+}
+
+.badge.spec {
+  background: var(--tint-blue-bg);
+  border-color: var(--accent-blue);
+  color: var(--accent-blue-dark);
+}
+
+.badge.ocp {
+  background: var(--tint-teal-bg);
+  border-color: var(--accent-teal);
+  color: var(--accent-teal-dark);
+}
+
+.badge.sec {
+  background: var(--tint-violet-bg);
+  border-color: var(--accent-violet);
+  color: var(--accent-violet-dark);
+}
+
+.badge.hw {
+  background: var(--tint-amber-bg);
+  border-color: var(--accent-amber);
+  color: var(--accent-amber-dark);
+}
+
+.badge.dashed {
+  background: var(--paper);
+  border-style: dashed;
+  border-color: var(--ink-600);
+  color: var(--ink-700);
+}
+
+/* ---------- Appendix Acronym Grid ---------- */
+.acro-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4pt;
+  margin-bottom: 6pt;
+}
+
+.acro-item {
+  break-inside: avoid;
+  page-break-inside: avoid;
+  background: var(--paper);
+  border: 0.6pt solid var(--line-soft);
+  border-left: 2pt solid var(--ink-800);
+  border-radius: 2pt;
+  padding: 3.2pt 4.5pt;
+  font-size: 6.85pt;
+  line-height: 1.22;
+}
+
+.acro-term {
+  font-family: var(--font-mono);
+  font-weight: 800;
+  font-size: 7.3pt;
+  color: var(--ink-950);
+  margin-right: 3pt;
+}
+
+.acro-exp {
+  font-weight: 700;
+  color: var(--accent-blue-dark);
+  font-size: 6.9pt;
+}
+
+.acro-desc {
+  display: block;
+  margin-top: 1.2pt;
+  color: var(--ink-700);
+}
+
+.acro-ref {
+  display: block;
+  margin-top: 1.2pt;
+  font-family: var(--font-mono);
+  font-size: 6.2pt;
+  color: var(--ink-500);
+}
+
+/* ---------- Frontmatter Cover & Master TOC ---------- */
+.cover-hero {
+  break-inside: avoid;
+  page-break-inside: avoid;
+  border: 1.2pt solid var(--ink-950);
+  border-top: 6pt solid var(--ink-950);
+  border-radius: 3.5pt;
+  background: var(--paper);
+  padding: 10pt 12pt 9pt 12pt;
+  margin-bottom: 7pt;
+}
+
+.cover-kicker {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 6.9pt;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--accent-blue);
+  margin-bottom: 4pt;
+  padding-bottom: 3pt;
+  border-bottom: 0.6pt solid var(--line-soft);
+}
+
+.cover-title {
+  margin: 0 0 3.5pt 0;
+  font-size: 17.5pt;
+  font-weight: 900;
+  letter-spacing: -0.025em;
+  line-height: 1.12;
+  color: var(--ink-950);
+}
+
+.cover-subtitle {
+  margin: 0 0 6pt 0;
+  font-size: 9pt;
+  font-weight: 500;
+  color: var(--ink-700);
+  line-height: 1.32;
+}
+
+.cover-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5pt;
+  margin-top: 6pt;
+  padding-top: 6pt;
+  border-top: 0.7pt solid var(--line-soft);
+}
+
+.cover-meta-cell {
+  background: var(--surface-slate);
+  border: 0.6pt solid var(--line-soft);
+  border-radius: 2.5pt;
+  padding: 3.5pt 5pt;
+}
+
+.cover-meta-label {
+  font-family: var(--font-mono);
+  font-size: 6pt;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-500);
+}
+
+.cover-meta-val {
+  font-size: 7.4pt;
+  font-weight: 700;
+  color: var(--ink-950);
+  margin-top: 1pt;
+}
+
+.toc-shell {
+  border: 0.9pt solid var(--ink-950);
+  border-radius: 3pt;
+  padding: 6.5pt 8pt;
+  background: var(--paper);
+}
+
+.toc-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  border-bottom: 1pt solid var(--ink-950);
+  padding-bottom: 3pt;
+  margin-bottom: 5.5pt;
+}
+
+.toc-header h2 {
+  margin: 0;
+  font-size: 9.8pt;
+  font-weight: 900;
+  color: var(--ink-950);
+  letter-spacing: -0.01em;
+}
+
+.toc-header span {
+  font-family: var(--font-mono);
+  font-size: 6.6pt;
+  font-weight: 700;
+  color: var(--ink-500);
+  text-transform: uppercase;
+}
+
+.toc-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5.5pt;
+}
+
+.toc-part {
+  break-inside: avoid;
+  page-break-inside: avoid;
+  border: 0.7pt solid var(--line-mid);
+  border-top: 2.4pt solid var(--accent-blue);
+  border-radius: 2.5pt;
+  padding: 4.5pt 6pt;
+  background: var(--paper);
+}
+
+.toc-part.teal { border-top-color: var(--accent-teal); }
+.toc-part.indigo { border-top-color: var(--accent-indigo); }
+.toc-part.amber { border-top-color: var(--accent-amber); }
+.toc-part.violet { border-top-color: var(--accent-violet); }
+
+.toc-part-h {
+  font-family: var(--font-mono);
+  font-size: 6.8pt;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-950);
+  margin-bottom: 3pt;
+  padding-bottom: 2pt;
+  border-bottom: 0.5pt solid var(--line-soft);
+}
+
+.toc-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.toc-list li {
+  font-size: 7.2pt;
+  line-height: 1.24;
+  margin-bottom: 2.6pt;
+  color: var(--ink-800);
+}
+
+.toc-list li:last-child {
+  margin-bottom: 0;
+}
+
+.toc-plate {
+  background: #f0f9ff;
+  border: 0.55pt dashed var(--accent-blue);
+  border-radius: 2pt;
+  padding: 1.8pt 3.5pt;
+  color: var(--accent-blue-dark);
+}
+
+.toc-pg {
+  float: right;
+  font-family: var(--font-mono);
+  font-size: 6.35pt;
+  font-weight: 800;
+  color: var(--ink-950);
+  background: #f1f5f9;
+  border: 0.55pt solid var(--line-mid);
+  border-radius: 2pt;
+  padding: 0.4pt 3.5pt;
+  margin-left: 5pt;
+  margin-bottom: 1pt;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.toc-plate .toc-pg {
+  background: #ffffff;
+  border-color: var(--accent-blue);
+  color: var(--accent-blue-dark);
+}

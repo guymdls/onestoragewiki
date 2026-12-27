@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "build:handbook": "node handbook/build-pdf.mjs",
     "validate:registry": "vitest run tests/validate-registry.test.ts tests/validate-flow-paths.test.ts"
   },
   "dependencies": {
