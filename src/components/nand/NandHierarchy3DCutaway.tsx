@@ -6,6 +6,7 @@ import {
   type NandHierarchyTier,
   type NandTierRole,
 } from '../../lib/nandHierarchy';
+import { NandPhysicsSimulator } from './NandPhysicsSimulator';
 
 export interface NandHierarchy3DCutawaySvgProps {
   nand: DetectedNandArray;
@@ -34,6 +35,10 @@ export interface NandHierarchy3DCutawayCardProps {
   onSelectEntity: (entityId: string) => void;
   onHoverEntity?: (entityId: string | null) => void;
   className?: string;
+  /** Mount the HTML Cell & GC Simulator (collapsed by default) below the cutaway. */
+  showSimulator?: boolean;
+  simulatorDefaultOpen?: boolean;
+  onSimulatorOpenChange?: (open: boolean) => void;
 }
 
 const VIEW_W = 640;
@@ -2509,6 +2514,9 @@ export const NandHierarchy3DCutawayCard: React.FC<NandHierarchy3DCutawayCardProp
     onSelectEntity,
     onHoverEntity,
     className = '',
+    showSimulator = true,
+    simulatorDefaultOpen = false,
+    onSimulatorOpenChange,
   }) => {
     const isDark = theme === 'dark';
 
@@ -2546,6 +2554,22 @@ export const NandHierarchy3DCutawayCard: React.FC<NandHierarchy3DCutawayCardProp
             onHoverEntity={onHoverEntity}
           />
         </svg>
+        {showSimulator && (
+          <div
+            data-nand-cutaway-simulator="true"
+            className={`border-t ${isDark ? 'border-slate-800' : 'border-slate-200/90'}`}
+          >
+            <NandPhysicsSimulator
+              theme={theme}
+              nand={nand}
+              selectedEntityId={selectedEntityId}
+              onSelectEntity={onSelectEntity}
+              onHoverEntity={onHoverEntity}
+              defaultOpen={simulatorDefaultOpen}
+              onOpenChange={onSimulatorOpenChange}
+            />
+          </div>
+        )}
       </div>
     );
   },

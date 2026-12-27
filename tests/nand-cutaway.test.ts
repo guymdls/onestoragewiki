@@ -4,9 +4,23 @@ import { describe, expect, it } from 'vitest';
 import nandHierarchySource from '../src/lib/nandHierarchy.ts?raw';
 import nandCutawayComponentSource from '../src/components/nand/NandHierarchy3DCutaway.tsx?raw';
 import nandCutawayIndexSource from '../src/components/nand/index.ts?raw';
+import nandSimulatorSource from '../src/components/nand/NandPhysicsSimulator.tsx?raw';
+import isoCanvasSource from '../src/components/iso/IsoCanvas.tsx?raw';
 import {
   NandHierarchy3DCutawayCard,
   NandHierarchy3DCutawaySvg,
+  NandPhysicsSimulator,
+  NAND_SIM_FDP_GC_MATRIX,
+  NAND_SIM_OPS,
+  NAND_SIM_OP_IDS,
+  NAND_SIM_PAGE_MATRIX,
+  NAND_SIM_TIMING_RANGES,
+  TLC_VTH_STATES,
+  computeIllustrativeWaf,
+  getNandSimAssetPath,
+  getNandSimPageMatrix,
+  getNextNandSimOp,
+  getVthHighlight,
 } from '../src/components/nand';
 import {
   deriveNandArraySpecPill,
@@ -410,6 +424,7 @@ describe('domain-agnosticism and hygiene guards for NAND cutaway modules', () =>
     { name: 'src/lib/nandHierarchy.ts', content: nandHierarchySource },
     { name: 'src/components/nand/NandHierarchy3DCutaway.tsx', content: nandCutawayComponentSource },
     { name: 'src/components/nand/index.ts', content: nandCutawayIndexSource },
+    { name: 'src/components/nand/NandPhysicsSimulator.tsx', content: nandSimulatorSource },
   ];
 
   it('contains zero hardcoded entity, bus, flow, or configurator option IDs', () => {
@@ -463,5 +478,212 @@ describe('domain-agnosticism and hygiene guards for NAND cutaway modules', () =>
         ).toBe(false);
       }
     }
+  });
+});
+
+describe('NandPhysicsSimulator — Cell & GC simulator driven by Blender renders', () => {
+  const dataset = loadAtlasRegistry();
+  const nand = detectPhysicalNandArray(dataset.entities, dataset.buses)!;
+
+  it('exposes the 5 operations in cycle order with timing keys and wraps the play cycle', () => {
+    expect(NAND_SIM_OP_IDS).toEqual(['idle', 'program', 'read', 'gc', 'erase']);
+    expect(NAND_SIM_OPS.map((o) => o.label)).toEqual([
+      'Idle',
+      'Program (tPROG)',
+      'Read (tR)',
+      'GC Relocation',
+      'Block Erase (tBERS)',
+    ]);
+    expect(NAND_SIM_OPS.map((o) => o.timingKey)).toEqual([null, 'tPROG', 'tR', null, 'tBERS']);
+    expect(getNextNandSimOp('idle')).toBe('program');
+    expect(getNextNandSimOp('gc')).toBe('erase');
+    expect(getNextNandSimOp('erase')).toBe('idle');
+    expect(NAND_SIM_TIMING_RANGES).toEqual({
+      tR: '~35–90 µs',
+      tPROG: '~0.3–3 ms',
+      tBERS: '~3–15 ms',
+    });
+  });
+
+  it('resolves the 5 Blender render asset paths under the Vite base URL', () => {
+    for (const op of NAND_SIM_OP_IDS) {
+      const path = getNandSimAssetPath(op);
+      expect(path).toBe(`${import.meta.env.BASE_URL}cad-sprites/nand-sim/nand-state-${op}.png`);
+      expect(path.endsWith(`cad-sprites/nand-sim/nand-state-${op}.png`)).toBe(true);
+    }
+  });
+
+  it('computes the illustrative WAF from the page matrix: standard LBA > 1, FDP reclaim unit = 1', () => {
+    const std = computeIllustrativeWaf(NAND_SIM_PAGE_MATRIX.gc.victim);
+    expect(std).toEqual({ victimPages: 6, relocatedPages: 2, hostPages: 4, nandPages: 6, waf: 1.5 });
+    expect(std.waf).toBeGreaterThan(1);
+
+    const fdp = computeIllustrativeWaf(NAND_SIM_FDP_GC_MATRIX.victim);
+    expect(fdp.relocatedPages).toBe(0);
+    expect(fdp.waf).toBe(1);
+
+    expect(getNandSimPageMatrix('gc', 'fdp')).toBe(NAND_SIM_FDP_GC_MATRIX);
+    expect(getNandSimPageMatrix('gc', 'standard')).toBe(NAND_SIM_PAGE_MATRIX.gc);
+    expect(getNandSimPageMatrix('erase', 'fdp')).toBe(NAND_SIM_PAGE_MATRIX.erase);
+    expect(computeIllustrativeWaf(['valid', 'valid']).waf).toBe(Number.POSITIVE_INFINITY);
+  });
+
+  it('mirrors the render page states per op on 6 wordlines', () => {
+    for (const op of NAND_SIM_OP_IDS) {
+      expect(NAND_SIM_PAGE_MATRIX[op].victim).toHaveLength(6);
+      expect(NAND_SIM_PAGE_MATRIX[op].open).toHaveLength(6);
+    }
+    expect(NAND_SIM_PAGE_MATRIX.program.victim).toContain('program');
+    expect(NAND_SIM_PAGE_MATRIX.read.victim).toContain('read');
+    expect(NAND_SIM_PAGE_MATRIX.gc.open.filter((s) => s === 'gc')).toHaveLength(
+      NAND_SIM_PAGE_MATRIX.gc.victim.filter((s) => s === 'gc').length,
+    );
+    expect(NAND_SIM_PAGE_MATRIX.erase.victim.every((s) => s === 'erase')).toBe(true);
+  });
+
+  it('tells one monotonic story across the Play cycle (no stale→valid without erase)', () => {
+    const m = NAND_SIM_PAGE_MATRIX;
+    expect(m.idle).toEqual({
+      victim: ['valid', 'valid', 'stale', 'valid', 'free', 'free'],
+      open: ['free', 'free', 'free', 'free', 'free', 'free'],
+    });
+    // Program writes the next free wordline after idle (WL4)
+    expect(m.idle.victim.indexOf('free')).toBe(4);
+    expect(m.program.victim.indexOf('program')).toBe(4);
+    expect(m.program.victim[5]).toBe('free');
+    // Read senses WL1 of Block 0; WL4 is now valid; Block 1 untouched
+    expect(m.read.victim.indexOf('read')).toBe(1);
+    expect(m.read.victim[4]).toBe('valid');
+    expect(m.read.open.every((s) => s === 'free')).toBe(true);
+    // GC relocates exactly the still-valid WL1 + WL3 into Block 1 WL0-WL1
+    expect(m.gc.victim).toEqual(['stale', 'gc', 'stale', 'gc', 'stale', 'stale']);
+    expect(m.gc.open).toEqual(['gc', 'gc', 'free', 'free', 'free', 'free']);
+    // Erase frees Block 0; relocated pages are valid in Block 1
+    expect(m.erase.open).toEqual(['valid', 'valid', 'free', 'free', 'free', 'free']);
+    // Pages never go stale → valid/read/gc between consecutive steps (only erase resets)
+    const order = ['idle', 'program', 'read', 'gc'] as const;
+    for (let i = 1; i < order.length; i += 1) {
+      const prev = m[order[i - 1]].victim;
+      const next = m[order[i]].victim;
+      prev.forEach((s, wl) => {
+        if (s === 'stale') expect(next[wl]).toBe('stale');
+      });
+    }
+    expect(NAND_SIM_FDP_GC_MATRIX.open.every((s) => s === 'free')).toBe(true);
+    expect(nandSimulatorSource).toContain('next free wordline (WL4)');
+    expect(nandSimulatorSource).not.toContain('WL3)');
+  });
+
+  it('highlights the TLC Vth strip per op: program shifts right, read shows 7 refs, erase collapses to ER', () => {
+    expect(TLC_VTH_STATES.map((s) => s.name)).toEqual(['ER', 'P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7']);
+    expect(TLC_VTH_STATES.map((s) => s.gray)).toEqual([
+      '111', '110', '100', '000', '010', '011', '001', '101',
+    ]);
+    // Gray ordering: adjacent states differ by exactly one bit
+    for (let i = 1; i < TLC_VTH_STATES.length; i += 1) {
+      const a = TLC_VTH_STATES[i - 1].gray;
+      const b = TLC_VTH_STATES[i].gray;
+      expect([...a].filter((ch, k) => ch !== b[k])).toHaveLength(1);
+    }
+
+    const idle = getVthHighlight('idle');
+    expect(idle.roles.every((r) => r === 'populated')).toBe(true);
+    expect(idle.readRefCount).toBe(0);
+
+    const program = getVthHighlight('program');
+    expect(program.shift).toBe('right');
+    expect(program.roles[0]).toBe('source');
+    expect(program.roles.slice(1).every((r) => r === 'target')).toBe(true);
+
+    const read = getVthHighlight('read');
+    expect(read.readRefCount).toBe(7);
+    expect(read.roles.every((r) => r === 'sensed')).toBe(true);
+
+    const gc = getVthHighlight('gc');
+    expect(gc.readRefCount).toBe(7);
+    expect(gc.roles.every((r) => r === 'relocate')).toBe(true);
+
+    const erase = getVthHighlight('erase');
+    expect(erase.shift).toBe('collapse');
+    expect(erase.roles[0]).toBe('erased');
+    expect(erase.roles.slice(1).every((r) => r === 'collapsed')).toBe(true);
+  });
+
+  it('stays collapsed by default (calm card) and renders the full simulator when opened', () => {
+    const cardMarkup = renderToStaticMarkup(
+      React.createElement(NandHierarchy3DCutawayCard, {
+        nand,
+        theme: 'light',
+        selectedEntityId: null,
+        onSelectEntity: () => {},
+      }),
+    );
+    expect(cardMarkup).toContain('data-nand-sim-toggle="true"');
+    expect(cardMarkup).toContain('Cell &amp; GC Simulator ▸');
+    expect(cardMarkup).not.toContain('data-nand-sim-panel');
+    expect(cardMarkup).not.toContain('nand-state-');
+    expect(cardMarkup).not.toMatch(/\bL[1-4]\b/);
+
+    for (const theme of ['light', 'dark'] as const) {
+      const html = renderToStaticMarkup(
+        React.createElement(NandPhysicsSimulator, {
+          theme,
+          nand,
+          selectedEntityId: nand.tierByRole.block!.entity.id,
+          onSelectEntity: () => {},
+          defaultOpen: true,
+          defaultOp: 'gc',
+        }),
+      );
+      expect(html).not.toMatch(/foreignObject/i);
+      expect(html).toContain('data-nand-sim-panel="true"');
+      expect(html).toContain('data-pipeline-no-pan="true"');
+      for (const op of NAND_SIM_OP_IDS) {
+        expect(html).toContain(`data-nand-sim-frame="${op}"`);
+        expect(html).toContain(`cad-sprites/nand-sim/nand-state-${op}.png`);
+        expect(html).toContain(`data-nand-sim-op="${op}"`);
+      }
+      expect(html).toContain('Rendered in Blender 5.3 Cycles');
+      expect(html).toContain('typical ranges, vendor-specific');
+      expect(html).toContain('Inside Solid State Drives (2nd ed.); vendor datasheets');
+      expect(html).toContain('example Gray code; encoding is vendor-specific');
+      expect(html).toContain('Standard LBA');
+      expect(html).toContain('FDP');
+      expect(html).toContain('= 1.50');
+      expect((html.match(/data-vth-read-ref=/g) ?? []).length).toBe(7);
+      expect(html).not.toMatch(/Reset View/i);
+      expect(html).not.toMatch(/\bL[1-7]\b/);
+      // Callouts map onto detected tiers (no hardcoded IDs) and reflect the current selection
+      for (const role of ['channel', 'die', 'plane', 'block', 'page'] as const) {
+        expect(html).toContain(`data-nand-sim-tier="${role}"`);
+      }
+      expect(html).toContain('aria-pressed="true" aria-label="Block 0 victim"');
+    }
+
+    const fdpHtml = renderToStaticMarkup(
+      React.createElement(NandPhysicsSimulator, {
+        theme: 'dark',
+        defaultOpen: true,
+        defaultOp: 'gc',
+        defaultGcMode: 'fdp',
+      }),
+    );
+    expect(fdpHtml).toContain('= 1.00');
+    expect(fdpHtml).toContain('Reclaim unit');
+
+    const eraseHtml = renderToStaticMarkup(
+      React.createElement(NandPhysicsSimulator, { theme: 'light', defaultOpen: true, defaultOp: 'erase' }),
+    );
+    expect(eraseHtml).toContain('data-vth-state="ER" data-vth-role="erased"');
+    expect(eraseHtml).toContain('data-vth-state="P7" data-vth-role="collapsed"');
+    expect(eraseHtml).not.toContain('data-vth-read-ref=');
+  });
+
+  it('is never mounted inside the IsoCanvas SVG and the SVG cutaway has zero foreignObject', () => {
+    expect(isoCanvasSource).not.toMatch(/foreignObject/i);
+    expect(isoCanvasSource).not.toContain('NandPhysicsSimulator');
+    expect(isoCanvasSource).not.toContain('NandHierarchy3DCutawayCard');
+    expect(nandCutawayComponentSource).not.toMatch(/foreignObject/i);
+    expect(nandSimulatorSource).not.toMatch(/foreignObject/i);
   });
 });

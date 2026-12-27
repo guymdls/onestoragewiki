@@ -106,6 +106,7 @@ import {
 import { IsoSvgDefs, resolveFloatingGlassMaterial } from './isoShaders';
 import {
   resolveActiveStepNumbering,
+  resolveFlowStepExpandedZoneIds,
   resolveStepFocusView,
   useAtlasStore,
   type CadViewPreset,
@@ -414,7 +415,7 @@ function computeProjectedSceneBounds(
       );
       const sePt = toIso(n.rect.x + n.rect.width, n.rect.y + n.rect.height, 0);
       // Reserve full South-West Folded Hardware Info Card pinned at (se.x - 10, se.y + 8)
-      includeScreenPill(sePt.x - 10, sePt.y + 8, 340, 12, 8, 118);
+      includeScreenPill(sePt.x - 10, sePt.y + 8, 408, 12, 8, 118);
     }
     if (n.isStackedFloor && n.kind === 'zone') {
       const slabD = n.layerKind === 'physical-chassis' ? 14 : 6;
@@ -629,6 +630,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   const palette = CANVAS_PALETTE[theme];
 
   const [layout, setLayout] = useState<IsoLayoutResult | null>(null);
+  const [settledExpandedKey, setSettledExpandedKey] = useState<string>('');
   const [isLayouting, setIsLayouting] = useState<boolean>(true);
   const [hoveredEntityId, setHoveredEntityId] = useState<string | null>(null);
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
@@ -1310,32 +1312,54 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   const computeCameraForRegionRef = useRef(computeCameraForRegion);
   computeCameraForRegionRef.current = computeCameraForRegion;
 
-  // During guided flows, automatically unfold the domain containing the active focus entity
-  // so exact silicon / NAND sub-blocks are immediately visible without switching levels!
+  const currentFlowStepKey = activeFlow
+    ? `${activeFlow.id}::${activeStep?.id ?? activeStepIndex}`
+    : null;
+  const [manualZoneOverrideStepKey, setManualZoneOverrideStepKey] = useState<string | null>(null);
+
+  // During guided flows in Map mode, automatically unfold ONLY the root domain(s)
+  // containing the active focus entity (unless the user manually toggled zones on this step).
   const effectiveExpandedZoneIds = useMemo(() => {
-    const next = new Set<string>(activeExpandedZoneIds);
     const activeFocus =
       focusEntityId !== undefined ? focusEntityId : (activeStep?.focusEntityId ?? null);
-    if (activeFlow && activeFocus && entityById.has(activeFocus)) {
-      let cur: string | null = activeFocus;
-      let rootId: string = activeFocus;
-      const seen = new Set<string>();
-      while (cur && !seen.has(cur)) {
-        seen.add(cur);
-        rootId = cur;
-        cur = entityById.get(cur)?.parentId ?? null;
+    if (
+      activeFlow &&
+      activeFocus &&
+      entityById.has(activeFocus) &&
+      manualZoneOverrideStepKey !== currentFlowStepKey
+    ) {
+      if (expandedIsoZoneIdsProp !== undefined && activeExpandedZoneIds.length > 0) {
+        return activeExpandedZoneIds;
       }
-      next.add(rootId);
-      if (
-        layout?.nandCutawayBay &&
-        (activeFocus === layout.nandCutawayBay.nand.mediaRootId ||
-          layout.nandCutawayBay.nand.mediaEntityIds.has(activeFocus))
-      ) {
-        next.add(layout.nandCutawayBay.nand.mediaRootId);
-      }
+      const syntheticStep: FlowStep = activeStep ?? {
+        id: '__focus__',
+        title: '',
+        explanation: '',
+        focusEntityId: activeFocus,
+        activeEntityIds: activeEntityIds ?? [activeFocus],
+        activeLinkIds: activeLinkIds ?? [],
+        stateVisualPatches: [],
+        branches: [],
+        specOverlays: [],
+        sourceCitation: '',
+      };
+      return resolveFlowStepExpandedZoneIds(entities, buses, syntheticStep);
     }
-    return Array.from(next);
-  }, [activeExpandedZoneIds, activeFlow, activeStep?.focusEntityId, focusEntityId, entityById, layout?.nandCutawayBay]);
+    return activeExpandedZoneIds;
+  }, [
+    activeExpandedZoneIds,
+    expandedIsoZoneIdsProp,
+    activeFlow,
+    activeStep,
+    activeEntityIds,
+    activeLinkIds,
+    focusEntityId,
+    currentFlowStepKey,
+    manualZoneOverrideStepKey,
+    entities,
+    buses,
+    entityById,
+  ]);
 
   const effectiveExpandedKey = useMemo(
     () => [...effectiveExpandedZoneIds].sort().join(','),
@@ -1391,6 +1415,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   const wantStackedTierFloors = activeViewPreset !== 'top-down';
   useEffect(() => {
     let cancelled = false;
+    const runExpandedKey = effectiveExpandedKey;
     setIsLayouting(true);
 
     computeIsoLayout({
@@ -1406,6 +1431,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       .then((res) => {
         if (cancelled) return;
         setLayout(res);
+        setSettledExpandedKey(runExpandedKey);
         setIsLayouting(false);
 
         const zoomKey = `${effectiveZoomEntityId ?? '__root__'}::${res.mode}::${res.isStackedFloorLayout ? 'stack' : 'flat'}::${layoutEntities.length}::${layoutBuses.length}::${isStackHideMode ? 'hide' : 'full'}`;
@@ -1462,6 +1488,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       })
       .catch(() => {
         if (!cancelled) {
+          setSettledExpandedKey(runExpandedKey);
           setIsLayouting(false);
         }
       });
@@ -2515,6 +2542,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       return;
     }
     if (isLayouting || !layout) return;
+    if (settledExpandedKey !== effectiveExpandedKey) return;
     // Wait until async layout matches the current zoomEntityId before framing!
     const layoutZoomId = layout.chassis?.entity.id ?? null;
     if (layoutZoomId !== zoomEntityId) return;
@@ -2530,6 +2558,8 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     stepFrameKey,
     isLayouting,
     layout,
+    settledExpandedKey,
+    effectiveExpandedKey,
     zoomEntityId,
     flowAutoFramePaused,
     computeStepFocusCamera,
@@ -2542,6 +2572,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     if (recenterFlowNonce === undefined) return;
     if (recenterFlowNonce === lastHandledRecenterNonceRef.current) return;
     if (isLayouting || !layout) return;
+    if (settledExpandedKey !== effectiveExpandedKey) return;
     lastHandledRecenterNonceRef.current = recenterFlowNonce;
     lastFramedStepKeyRef.current = stepFrameKey;
     setManualPanDrifted(false);
@@ -2550,7 +2581,16 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       userAdjustedCameraRef.current = true;
       animateCameraTo(stepCam, 360);
     }
-  }, [recenterFlowNonce, isLayouting, layout, stepFrameKey, computeStepFocusCamera, animateCameraTo]);
+  }, [
+    recenterFlowNonce,
+    isLayouting,
+    layout,
+    settledExpandedKey,
+    effectiveExpandedKey,
+    stepFrameKey,
+    computeStepFocusCamera,
+    animateCameraTo,
+  ]);
 
   // Smooth wheel zoom centered on pointer
   useEffect(() => {
@@ -2699,6 +2739,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     (zoneId: string) => {
       setBundlePopover(null);
       setBoundaryPortPopover(null);
+      setManualZoneOverrideStepKey(currentFlowStepKey);
       const isCurrentlyExpanded = activeExpandedZoneIds.includes(zoneId);
       if (!isCurrentlyExpanded) {
         pendingFocusZoneAfterLayoutRef.current = zoneId;
@@ -2717,13 +2758,14 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         );
       }
     },
-    [activeExpandedZoneIds, onToggleIsoZone],
+    [activeExpandedZoneIds, currentFlowStepKey, onToggleIsoZone],
   );
 
   const handleExpandAllZones = useCallback(() => {
     if (!layout) return;
     setBundlePopover(null);
     setBoundaryPortPopover(null);
+    setManualZoneOverrideStepKey(currentFlowStepKey);
     const allIds = layout.zones.filter((z) => z.depth === 1).map((z) => z.entity.id);
     if (layout.nandCutawayBay && !allIds.includes(layout.nandCutawayBay.nand.mediaRootId)) {
       allIds.push(layout.nandCutawayBay.nand.mediaRootId);
@@ -2736,11 +2778,12 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     } else {
       setLocalExpandedZoneIds(allIds);
     }
-  }, [layout, onExpandAllIsoZones]);
+  }, [layout, currentFlowStepKey, onExpandAllIsoZones]);
 
   const handleCollapseAllZones = useCallback(() => {
     setBundlePopover(null);
     setBoundaryPortPopover(null);
+    setManualZoneOverrideStepKey(currentFlowStepKey);
     pendingFocusZoneAfterLayoutRef.current = null;
     pendingRefitAfterCollapseRef.current = true;
     setActiveFocusRegionId(null);
@@ -2749,7 +2792,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     } else {
       setLocalExpandedZoneIds([]);
     }
-  }, [onCollapseAllIsoZones]);
+  }, [currentFlowStepKey, onCollapseAllIsoZones]);
 
   const skipNextCameraFocusNonceRef = useRef<number | null>(null);
 
@@ -2796,6 +2839,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       return;
     }
     if (isLayouting || !layout) return;
+    if (settledExpandedKey !== effectiveExpandedKey) return;
     lastHandledCameraFocusNonceRef.current = cameraFocusNonce;
     setActiveFocusRegionId(cameraFocusRegionId ?? null);
     if (!cameraFocusRegionId) {
@@ -2812,6 +2856,8 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     cameraFocusRegionId,
     isLayouting,
     layout,
+    settledExpandedKey,
+    effectiveExpandedKey,
     handleFitToView,
     computeCameraForRegion,
     animateCameraTo,

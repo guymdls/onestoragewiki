@@ -21,6 +21,7 @@ import {
   Link2,
   MapPin,
   Play,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Table2,
@@ -39,6 +40,7 @@ import { extractEntityRoleSentence } from '../../lib/pipelineModel';
 import {
   METRIC_CATEGORY_COLORS,
   METRIC_CATEGORY_LABELS,
+  shortenSpecName,
 } from '../../lib/specBadges';
 import {
   buildSpecCatalog,
@@ -46,6 +48,8 @@ import {
   DIRECTION_COLORS,
   getOrderedVisibleLensEntities,
   getVisibleEntityIdsForView,
+  isPrimarySpec,
+  splitSpecNames,
   type PortDirection,
   type SpecCatalog,
   type SpecCatalogEntry,
@@ -61,6 +65,7 @@ import {
   Flow,
   RequirementLevel,
   SpecOverlay,
+  StackLayerGroupValues,
   type StateVisual,
   type StackConfiguratorDefinition,
   type StackLayerDefinition,
@@ -164,13 +169,20 @@ function formatPlaneBadgeTag(badge: EntityPlaneBadge): string {
   return badge === 'PROTO' ? 'PROTOCOL' : badge;
 }
 
-const STACK_LAYER_GROUP_DOT: Record<StackLayerGroup, string> = {
-  'host-sw': '#0284C7',
-  'host-hw': '#6366F1',
-  interconnect: '#D97706',
-  'nvme-protocol': '#7C3AED',
-  'ssd-media': '#059669',
-};
+const STACK_LAYER_GROUP_PALETTE = [
+  '#0284C7',
+  '#6366F1',
+  '#D97706',
+  '#7C3AED',
+  '#059669',
+] as const;
+
+const STACK_LAYER_GROUP_DOT: Record<StackLayerGroup, string> = Object.fromEntries(
+  StackLayerGroupValues.map((group, idx) => [
+    group,
+    STACK_LAYER_GROUP_PALETTE[idx % STACK_LAYER_GROUP_PALETTE.length],
+  ]),
+) as Record<StackLayerGroup, string>;
 
 const STACK_SCORECARD_BARS: Array<{
   key: keyof StackMetricScores;
@@ -709,6 +721,237 @@ function KeyFieldsTable({
   }
 
   return null;
+}
+
+export interface ValidationHookItem {
+  key: string;
+  kind: 'mandatory' | 'telemetry';
+  title: string;
+  pointer?: string;
+  summary: string;
+  specRef: string;
+}
+
+const VALIDATION_TELEMETRY_SIGNAL_RE =
+  /\b(?:Log(?:\s+(?:Page|ID))?(?:\s+[0-9A-Fa-f]{2}h)?|FID(?:\s*[0-9A-Fa-f]{2}h)?|SMART(?:-\d+)?|AER|PLP(?:-\d+)?|EREC(?:-\d+)?|WAF|UBER(?:-\d+)?)\b/i;
+
+/** Normative = not `informative` AND at least one constituent spec name is a formal specification. */
+export function isNormativeValidationOverlay(
+  overlay: Pick<SpecOverlay, 'specName' | 'requirementLevel'>,
+): boolean {
+  if (overlay.requirementLevel === 'informative') return false;
+  return splitSpecNames(overlay.specName).some((name) => isPrimarySpec({ fullName: name }));
+}
+
+/** First section of a multi-ref string, without parenthetical table/figure notes ("Sec. 7.3"). */
+function compactSectionRef(sectionRef: string | undefined): string {
+  const first = (sectionRef ?? '').split(/[,;]/)[0] ?? '';
+  const clean = first.replace(/\s*\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
+  return clean.length <= 36 ? clean : `${clean.slice(0, 35).trimEnd()}…`;
+}
+
+export function extractEntityValidationHooks(entity: Entity): ValidationHookItem[] {
+  const mandatoryHooks: ValidationHookItem[] = [];
+  const telemetryHooks: ValidationHookItem[] = [];
+  const seen = new Set<string>();
+
+  const pushUnique = (item: ValidationHookItem) => {
+    const dedupeKey = `${item.title.trim().toLowerCase()}::${(item.pointer ?? '').trim().toLowerCase()}`;
+    if (seen.has(dedupeKey)) return;
+    seen.add(dedupeKey);
+    if (item.kind === 'mandatory') {
+      mandatoryHooks.push(item);
+    } else {
+      telemetryHooks.push(item);
+    }
+  };
+
+  const toOneLineSummary = (raw: string): string => {
+    const { firstSentence } = extractEntityRoleSentence(raw);
+    const base = (firstSentence || raw).replace(/\s+/g, ' ').trim();
+    if (base.length <= 140) return base;
+    return `${base.slice(0, 137).trimEnd()}…`;
+  };
+
+  for (let oIdx = 0; oIdx < entity.specOverlays.length; oIdx += 1) {
+    const overlay = entity.specOverlays[oIdx];
+    // Validation hooks come from normative sources only: skip informative overlays and overlays whose
+    // spec name is a textbook / reference book (classified generically by specTrace.isPrimarySpec).
+    if (!isNormativeValidationOverlay(overlay)) continue;
+    const isMandatory = overlay.requirementLevel === 'mandatory';
+    const shortSpec = shortenSpecName(overlay.specName);
+    const compactSection = compactSectionRef(overlay.sectionRef);
+    const specRef = overlay.sectionRef?.trim()
+      ? `${overlay.specName.trim()} · ${overlay.sectionRef.trim()}`
+      : overlay.specName.trim();
+
+    let addedFieldFromOverlay = false;
+    for (let fIdx = 0; fIdx < overlay.fieldsOrRegisters.length; fIdx += 1) {
+      const f = overlay.fieldsOrRegisters[fIdx];
+      const fieldText = `${f.name} ${f.offset ?? ''} ${f.value ?? ''} ${f.description}`;
+      const hasTelemetrySignal = VALIDATION_TELEMETRY_SIGNAL_RE.test(fieldText);
+      if (!isMandatory && !hasTelemetrySignal) continue;
+
+      addedFieldFromOverlay = true;
+      const pointer =
+        [f.offset, f.value]
+          .map((v) => v?.trim())
+          .filter((v): v is string => Boolean(v))
+          .join(' · ') || undefined;
+
+      pushUnique({
+        key: `ov-${oIdx}-f-${fIdx}-${f.name}`,
+        kind: isMandatory ? 'mandatory' : 'telemetry',
+        title: f.name.trim(),
+        pointer,
+        summary: toOneLineSummary(f.description || overlay.notes || f.name),
+        specRef,
+      });
+    }
+
+    if (!addedFieldFromOverlay) {
+      const overlayText = `${overlay.sectionRef} ${overlay.notes} ${overlay.sourceCitation}`;
+      if (isMandatory || VALIDATION_TELEMETRY_SIGNAL_RE.test(overlayText)) {
+        pushUnique({
+          key: `ov-${oIdx}-${overlay.sectionRef}`,
+          kind: isMandatory ? 'mandatory' : 'telemetry',
+          title: compactSection ? `${shortSpec} · ${compactSection}` : shortSpec,
+          summary: toOneLineSummary(overlay.notes || overlay.sourceCitation),
+          specRef,
+        });
+      }
+    }
+  }
+
+  for (let mIdx = 0; mIdx < (entity.metrics ?? []).length; mIdx += 1) {
+    const metric = entity.metrics![mIdx];
+    const metricText = `${metric.label} ${metric.shortLabel ?? ''} ${metric.value} ${metric.benchmarkNote ?? ''} ${metric.sourceCitation}`;
+    if (!VALIDATION_TELEMETRY_SIGNAL_RE.test(metricText)) continue;
+
+    pushUnique({
+      key: `metric-${mIdx}-${metric.label}`,
+      kind: 'telemetry',
+      title: metric.label.trim(),
+      pointer: metric.value.trim(),
+      summary: toOneLineSummary(metric.benchmarkNote || `${metric.label}: ${metric.value}`),
+      specRef: metric.sourceCitation.trim(),
+    });
+  }
+
+  return [...mandatoryHooks, ...telemetryHooks];
+}
+
+function ValidationTelemetryAccordion({
+  hooks,
+  contextEntityId,
+  resetKey,
+}: {
+  hooks: ValidationHookItem[];
+  contextEntityId?: string | null;
+  resetKey?: string | null;
+}) {
+  const [open, setOpen] = useState(false);
+  const [showMore, setShowMore] = useState(false);
+
+  useEffect(() => {
+    setOpen(false);
+    setShowMore(false);
+  }, [resetKey]);
+
+  if (hooks.length === 0) return null;
+
+  const visibleHooks = showMore ? hooks : hooks.slice(0, 6);
+
+  return (
+    <div
+      data-inspector-validation-section="true"
+      data-inspector-validation-open={open ? 'true' : 'false'}
+      className="border-t border-slate-200/80 pt-2 dark:border-slate-800"
+    >
+      <button
+        type="button"
+        data-inspector-validation-toggle="true"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-1 py-1 text-left transition-colors hover:bg-slate-200/60 dark:hover:bg-slate-800/70"
+      >
+        <span className="flex min-w-0 items-center gap-1">
+          {open ? (
+            <ChevronDown className="h-3 w-3 shrink-0 text-slate-400 dark:text-slate-500" />
+          ) : (
+            <ChevronRight className="h-3 w-3 shrink-0 text-slate-400 dark:text-slate-500" />
+          )}
+          <ShieldCheck className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
+          <span className="truncate font-mono text-[9px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Validation &amp; Telemetry Hooks ({hooks.length})
+          </span>
+        </span>
+        <span className="shrink-0 font-mono text-[9px] font-semibold text-slate-400 dark:text-slate-500">
+          {open ? 'Fold ▴' : 'Expand ▾'}
+        </span>
+      </button>
+
+      {open && (
+        <div className="mt-1.5 space-y-1.5">
+          <div className="divide-y divide-slate-100 overflow-hidden rounded-lg border border-slate-200/90 bg-white dark:divide-slate-800/80 dark:border-slate-800 dark:bg-slate-950/65">
+            {visibleHooks.map((item) => (
+              <div
+                key={item.key}
+                data-inspector-validation-item={item.kind}
+                className="space-y-0.5 px-2 py-1.5 transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-900/50"
+              >
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span
+                    className={`shrink-0 rounded border px-1.5 py-0.2 font-mono text-[8.5px] font-bold uppercase ${
+                      item.kind === 'mandatory'
+                        ? REQ_BADGE_STYLE.mandatory
+                        : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    }`}
+                  >
+                    {item.kind === 'mandatory' ? 'Mandatory' : 'Telemetry'}
+                  </span>
+                  <span className="font-mono text-[10px] font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                    <SpecRichText text={item.title} contextEntityId={contextEntityId} hoverOnly />
+                  </span>
+                  {item.pointer && (
+                    <span className="rounded bg-slate-100 px-1 py-0.2 font-mono text-[9.5px] tabular-nums text-blue-700 dark:bg-slate-800 dark:text-sky-300">
+                      <SpecRichText
+                        text={item.pointer}
+                        contextEntityId={contextEntityId}
+                        hoverOnly
+                      />
+                    </span>
+                  )}
+                </div>
+                <p className="text-[10.5px] leading-snug text-slate-600 dark:text-slate-300">
+                  <SpecRichText text={item.summary} contextEntityId={contextEntityId} />
+                </p>
+                <div
+                  className="truncate font-mono text-[9px] text-slate-400 dark:text-slate-500"
+                  title={item.specRef}
+                >
+                  {item.specRef}
+                </div>
+              </div>
+            ))}
+          </div>
+          {hooks.length > 6 && (
+            <button
+              type="button"
+              data-inspector-validation-more="true"
+              aria-expanded={showMore}
+              onClick={() => setShowMore((v) => !v)}
+              className="inline-flex cursor-pointer items-center gap-0.5 text-[10.5px] font-semibold text-blue-600 transition hover:text-blue-700 hover:underline dark:text-sky-400 dark:hover:text-sky-300"
+            >
+              <span>
+                {showMore ? 'Show top 6 ▴' : `Show ${hooks.length - 6} more ▾`}
+              </span>
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function SpecRefFooter({
@@ -1440,6 +1683,12 @@ export function InspectorDrawer({
       selectedEntity.specOverlays,
       selectedEntity.defaultStateVisual,
     );
+  }, [selectedEntity]);
+
+  // Mandatory Checks & Telemetry Counters for selectedEntity (100% dynamic, collapsed by default)
+  const selectedEntityValidationHooks = useMemo(() => {
+    if (!selectedEntity) return [] as ValidationHookItem[];
+    return extractEntityValidationHooks(selectedEntity);
   }, [selectedEntity]);
 
   // Key Fields / Protocol table rows for selectedBus
@@ -3092,6 +3341,13 @@ export function InspectorDrawer({
                     rows={selectedEntityFieldRows}
                     fallbackKvRows={selectedEntity.specs}
                     fallbackTitle="Key Specifications"
+                    contextEntityId={selectedEntity.id}
+                    resetKey={selectedEntity.id}
+                  />
+
+                  {/* 3b. Validation & Telemetry Hooks (collapsed by default) */}
+                  <ValidationTelemetryAccordion
+                    hooks={selectedEntityValidationHooks}
                     contextEntityId={selectedEntity.id}
                     resetKey={selectedEntity.id}
                   />

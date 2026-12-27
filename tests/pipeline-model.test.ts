@@ -17,6 +17,11 @@ import {
   StackPipelineCanvas,
 } from '../src/components/pipeline';
 import { InspectorDrawer, StackWelcome, TopBar } from '../src/components/shell';
+import {
+  GlobalSearchModal,
+  computeGlobalSearchResults,
+} from '../src/components/shell/GlobalSearchModal';
+import { extractEntityValidationHooks } from '../src/components/shell/InspectorDrawer';
 import { buildSpecCatalog } from '../src/lib/specTrace';
 import {
   EXPANDED_GRID_STAGE_WIDTH,
@@ -48,7 +53,10 @@ import {
   type Entity,
   type PlaneId,
 } from '../src/schema/atlas';
-import { useAtlasStore } from '../src/store/atlasStore';
+import {
+  resolveFlowStepExpandedZoneIds,
+  useAtlasStore,
+} from '../src/store/atlasStore';
 
 const ALL_PLANES = new Set<PlaneId>(PlaneIdValues);
 
@@ -1011,6 +1019,9 @@ describe('domain-agnosticism and hygiene guards', () => {
         '../src/lib/specBadges.ts',
         '../src/layout/stackPipelineLayout.ts',
         '../src/layout/elkIsoLayout.ts',
+        '../src/store/atlasStore.ts',
+        '../src/components/shell/GlobalSearchModal.tsx',
+        '../src/components/shell/InspectorDrawer.tsx',
         '../src/components/pipeline/*.{ts,tsx}',
         '../src/components/iso/cadHardwareSprites.ts',
         '../src/components/iso/*.{ts,tsx}',
@@ -1026,8 +1037,12 @@ describe('domain-agnosticism and hygiene guards', () => {
         content,
       }));
 
-    expect(coreFiles.length).toBeGreaterThanOrEqual(15);
+    expect(coreFiles.length).toBeGreaterThanOrEqual(18);
     expect(coreFiles.some((f) => f.name === 'src/layout/elkIsoLayout.ts')).toBe(true);
+    expect(coreFiles.some((f) => f.name === 'src/store/atlasStore.ts')).toBe(true);
+    expect(coreFiles.some((f) => f.name === 'src/components/shell/GlobalSearchModal.tsx')).toBe(true);
+    expect(coreFiles.some((f) => f.name === 'src/components/shell/InspectorDrawer.tsx')).toBe(true);
+    expect(coreFiles.some((f) => f.name === 'src/components/iso/IsoCanvas.tsx')).toBe(true);
     expect(coreFiles.some((f) => f.name === 'src/components/iso/cadHardwareSprites.ts')).toBe(true);
     expect(coreFiles.some((f) => f.name.startsWith('src/components/iso/'))).toBe(true);
     expect(coreFiles.some((f) => f.name.startsWith('src/components/nand/'))).toBe(true);
@@ -1528,6 +1543,342 @@ describe('domain-agnosticism and hygiene guards', () => {
       expect(store.getState().showCadSprites).toBe(true);
     } finally {
       store.setState({ showCadSprites: true });
+    }
+  });
+
+  it('supercharges GlobalSearchModal across KPIs, parameters, logs, registers, and OCP spec requirements with zero L1-L4 or Show All labels', () => {
+    const dataset = loadAtlasRegistry();
+
+    const search = (query: string) =>
+      computeGlobalSearchResults({
+        query,
+        entities: dataset.entities,
+        buses: dataset.buses,
+        flows: dataset.flows,
+      });
+
+    // 1. KPI & parameter queries find matching entities AND KPI items with crisp KPI match badges
+    const wafResults = search('WAF');
+    const wafKpis = wafResults.filter((r) => r.kind === 'kpi');
+    const wafEntities = wafResults.filter((r) => r.kind === 'entity');
+    expect(wafKpis.length).toBeGreaterThan(0);
+    expect(wafKpis.some((k) => k.matchBadge.startsWith('KPI:') && /WAF/i.test(k.matchBadge))).toBe(true);
+    expect(wafEntities.length).toBeGreaterThan(0);
+    expect(
+      wafEntities.some((e) =>
+        e.matchReasons.some((m) => m.kind === 'kpi' && /WAF/i.test(m.text)),
+      ),
+    ).toBe(true);
+
+    const opResults = search('OP');
+    expect(opResults.some((r) => r.kind === 'kpi' && /\bOP\b/i.test(`${r.title} ${r.matchBadge}`))).toBe(
+      true,
+    );
+
+    const kiopsResults = search('KIOPS');
+    expect(kiopsResults.some((r) => r.kind === 'kpi' && /KIOPS/i.test(r.metricValue))).toBe(true);
+
+    const tprogResults = search('tPROG');
+    expect(tprogResults.some((r) => r.kind === 'kpi' && /tPROG/i.test(`${r.title} ${r.matchBadge}`))).toBe(
+      true,
+    );
+    expect(tprogResults.some((r) => r.kind === 'entity')).toBe(true);
+
+    const tbersResults = search('tBERS');
+    expect(tbersResults.some((r) => r.kind === 'kpi' && /tBERS/i.test(`${r.title} ${r.matchBadge}`))).toBe(
+      true,
+    );
+
+    const uberResults = search('UBER');
+    expect(uberResults.some((r) => r.kind === 'kpi' && /UBER/i.test(`${r.title} ${r.matchBadge}`))).toBe(
+      true,
+    );
+
+    // 2. OCP requirement, log & register queries surface Registers & Specs + match-reason badges
+    const smart19Results = search('SMART-19');
+    expect(smart19Results[0]?.kind).toBe('spec');
+    expect(smart19Results[0]?.title).toMatch(/^SMART-19\b/i);
+    expect(
+      smart19Results.some(
+        (r) =>
+          r.kind === 'spec' &&
+          /SMART-19/i.test(r.title) &&
+          r.matchReasons.some((m) => m.kind === 'reg') &&
+          r.matchReasons.some((m) => m.kind === 'spec' && /§4\.8\.6/.test(m.text)),
+      ),
+    ).toBe(true);
+    expect(
+      smart19Results.some(
+        (r) =>
+          r.kind === 'entity' &&
+          r.matchReasons.some((m) => /SMART-19|4\.8\.6/i.test(m.text)),
+      ),
+    ).toBe(true);
+
+    // Duplicate titles across entities are disambiguated by entity shortLabel
+    const wafTitles = wafResults.map((r) => r.title.trim().toLowerCase());
+    expect(new Set(wafTitles).size).toBe(wafTitles.length);
+
+    const crash5Results = search('CRASH-5');
+    expect(crash5Results.some((r) => r.kind === 'kpi' && /CRASH-5/i.test(r.title))).toBe(true);
+    expect(crash5Results.some((r) => r.kind === 'spec')).toBe(true);
+
+    const logC0Results = search('Log C0h');
+    expect(logC0Results.some((r) => r.kind === 'spec' && /Log C0h/i.test(r.offset ?? r.subtitle))).toBe(
+      true,
+    );
+
+    const secSectionResults = search('OCP v2.8 §4.8.6');
+    expect(
+      secSectionResults.some(
+        (r) =>
+          r.kind === 'spec' &&
+          r.matchReasons.some((m) => m.kind === 'spec' && /OCP v2\.8 §4\.8\.6/.test(m.text)),
+      ),
+    ).toBe(true);
+
+    // 3. GlobalSearchModal SSR renders all 6 quick filter pills with zero Show All and zero L1-L4 badges
+    const modalHtml = renderToStaticMarkup(
+      React.createElement(GlobalSearchModal, {
+        isOpen: true,
+        onClose: () => {},
+        entities: dataset.entities,
+        buses: dataset.buses,
+        flows: dataset.flows,
+        onSelectEntity: () => {},
+        onSelectFlow: () => {},
+        onSelectBus: () => {},
+      }),
+    );
+    expect(modalHtml).toContain('data-search-filter="all"');
+    expect(modalHtml).toContain('data-search-filter="entity"');
+    expect(modalHtml).toContain('data-search-filter="kpi"');
+    expect(modalHtml).toContain('data-search-filter="spec"');
+    expect(modalHtml).toContain('data-search-filter="flow"');
+    expect(modalHtml).toContain('data-search-filter="bus"');
+    expect(modalHtml).toContain('aria-pressed="true"');
+    expect(modalHtml).toContain('role="listbox"');
+    expect(modalHtml).toContain('role="option"');
+    expect(modalHtml).toContain('aria-activedescendant="global-search-option-0"');
+    expect(modalHtml).toContain('data-idx="0"');
+    expect(modalHtml).toContain('KPIs &amp; Params');
+    expect(modalHtml).toContain('Registers &amp; Specs');
+    expect(modalHtml).not.toContain('Show All');
+    expect(modalHtml).not.toMatch(/\bL[1-4]\b/);
+  });
+
+  it('extracts and renders collapsed-by-default Validation & Telemetry Hooks accordion in InspectorDrawer', () => {
+    const dataset = loadAtlasRegistry();
+    const specCatalog = buildSpecCatalog(dataset.entities, dataset.buses);
+
+    // Pick a real entity with mandatory OCP overlays / SMART-19 / Log C0h hooks
+    const hookEntity = dataset.entities.find(
+      (e) =>
+        e.specOverlays.some((ov) => ov.requirementLevel === 'mandatory') &&
+        (e.metrics?.length ?? 0) > 0,
+    )!;
+    expect(hookEntity).toBeDefined();
+
+    const hooks = extractEntityValidationHooks(hookEntity);
+    expect(hooks.length).toBeGreaterThan(0);
+    expect(hooks[0].kind).toBe('mandatory');
+    expect(hooks.every((h) => h.specRef.trim().length > 0)).toBe(true);
+
+    const html = renderToStaticMarkup(
+      React.createElement(InspectorDrawer, {
+        entities: dataset.entities,
+        buses: dataset.buses,
+        flows: dataset.flows,
+        selectedEntityId: hookEntity.id,
+        selectedBusId: null,
+        activeFlow: null,
+        stepIndex: 0,
+        paramValues: {},
+        onParamChange: () => {},
+        onSelectEntity: () => {},
+        onDrillDown: () => {},
+        onJumpToStep: () => {},
+        specCatalog,
+      }),
+    );
+    expect(html).toContain('data-inspector-validation-section="true"');
+    expect(html).toContain('data-inspector-validation-open="false"');
+    expect(html).toContain(`Validation &amp; Telemetry Hooks (${hooks.length})`);
+    expect(html).not.toMatch(/\bL[1-4]\b/);
+
+    // Entity with no mandatory overlays or telemetry signals stays calm (omits validation accordion)
+    const calmEntity: Entity = {
+      id: 'calm-test-block',
+      name: 'Calm Test Block',
+      shortLabel: 'Calm Block',
+      category: 'hardware-unit',
+      planeTags: ['in-band-data'],
+      parentId: null,
+      zoneColor: '#2563EB',
+      iconType: 'chip',
+      summary: 'Simple stateless routing stage.',
+      deepDetails: '',
+      specOverlays: [
+        {
+          specName: 'Internal Spec 1.0',
+          sectionRef: 'Sec. 1.1',
+          requirementLevel: 'informative',
+          fieldsOrRegisters: [],
+          notes: 'Informative overview note.',
+          sourceCitation: 'Internal Spec 1.0 Sec. 1.1',
+        },
+      ],
+      sourceCitation: 'Internal Spec 1.0',
+    };
+    expect(extractEntityValidationHooks(calmEntity)).toHaveLength(0);
+    const calmHtml = renderToStaticMarkup(
+      React.createElement(InspectorDrawer, {
+        entities: [calmEntity],
+        buses: [],
+        flows: [],
+        selectedEntityId: calmEntity.id,
+        selectedBusId: null,
+        activeFlow: null,
+        stepIndex: 0,
+        paramValues: {},
+        onParamChange: () => {},
+        onSelectEntity: () => {},
+        onDrillDown: () => {},
+        onJumpToStep: () => {},
+        specCatalog: buildSpecCatalog([calmEntity], []),
+      }),
+    );
+    expect(calmHtml).not.toContain('data-inspector-validation-section="true"');
+
+    // Textbook / informative overlays never leak into validation hooks, and fieldless normative
+    // overlays format titles as "<shortSpec> · <section>" rather than raw sectionRef strings.
+    const mixedOverlayEntity: Entity = {
+      ...calmEntity,
+      id: 'mixed-overlay-test-block',
+      specOverlays: [
+        {
+          specName: 'Inside Solid State Drives (2nd Ed.)',
+          sectionRef: 'Sec. 7.3 (Tables 7.2-7.3), Sec. 9.1.3.8 (Fig. 9.3)',
+          requirementLevel: 'mandatory',
+          fieldsOrRegisters: [],
+          notes: 'Textbook discussion of PLP capacitor sizing and SMART telemetry.',
+          sourceCitation: 'Inside Solid State Drives (2nd Ed.) Sec. 7.3',
+        },
+        {
+          specName: 'OCP Datacenter NVMe SSD Specification v2.8',
+          sectionRef: 'Sec. 4.8.6 (Table 42)',
+          requirementLevel: 'informative',
+          fieldsOrRegisters: [],
+          notes: 'Informative SMART-19 background note.',
+          sourceCitation: 'OCP DSSD v2.8 §4.8.6',
+        },
+        {
+          specName: 'OCP Datacenter NVMe SSD Specification v2.8',
+          sectionRef: 'Sec. 4.10.2 (Table 55), Sec. 4.10.3',
+          requirementLevel: 'mandatory',
+          fieldsOrRegisters: [],
+          notes: 'PLP-1 mandatory power loss hold-up requirement.',
+          sourceCitation: 'OCP DSSD v2.8 §4.10.2',
+        },
+      ],
+    };
+    const mixedHooks = extractEntityValidationHooks(mixedOverlayEntity);
+    expect(mixedHooks).toHaveLength(1);
+    expect(mixedHooks[0].title).toBe('OCP v2.8 · Sec. 4.10.2');
+    expect(mixedHooks[0].kind).toBe('mandatory');
+  });
+
+  it('maintains expanded 3D block/subzone breathing room and auto-focuses only active flow root domains in Map mode', () => {
+    const dataset = loadAtlasRegistry();
+
+    // 1. Expanded SSD Controller SoC block vertical gap >= 44u (prevents adjacent KPI pill touch)
+    const expandedSsd = computeUnifiedSinglePageLayout({
+      entities: dataset.entities,
+      buses: dataset.buses,
+      zoomEntityId: null,
+      activePlanes: PlaneIdValues as unknown as PlaneId[],
+      expandedZoneIds: ['ssd-soc-platform'],
+    });
+    const ssdBlocks = expandedSsd.blocks.filter((b) => b.visibleParentId === 'ssd-soc-platform');
+    const col0Blocks = ssdBlocks
+      .filter((b) => Math.abs(b.rect.x - ssdBlocks[0].rect.x) < 1)
+      .sort((a, b) => a.rect.y - b.rect.y);
+    expect(col0Blocks.length).toBeGreaterThanOrEqual(2);
+    const rowGapY = col0Blocks[1].rect.y - (col0Blocks[0].rect.y + col0Blocks[0].rect.height);
+    expect(rowGapY).toBeGreaterThanOrEqual(44);
+
+    // 2. Expanded Host System depth-2 tier subzone vertical gap >= 42u
+    const expandedHost = computeUnifiedSinglePageLayout({
+      entities: dataset.entities,
+      buses: dataset.buses,
+      zoomEntityId: null,
+      activePlanes: PlaneIdValues as unknown as PlaneId[],
+      expandedZoneIds: ['host-system'],
+    });
+    const hostSubZones = expandedHost.zones
+      .filter((z) => z.depth === 2 && z.visibleParentId === 'host-system')
+      .sort((a, b) => a.rect.y - b.rect.y);
+    expect(hostSubZones.length).toBeGreaterThanOrEqual(2);
+    const subzoneGapY =
+      hostSubZones[1].rect.y - (hostSubZones[0].rect.y + hostSubZones[0].rect.height);
+    expect(subzoneGapY).toBeGreaterThanOrEqual(42);
+
+    // 3. Switching a guided flow to Map mode & stepping auto-expands ONLY the step's focus root domain(s)
+    const store = useAtlasStore;
+    const entities = store.getState().entities;
+    const buses = store.getState().buses;
+    const rootIds = entities.filter((e) => e.parentId === null).map((e) => e.id);
+    const multiDomainFlow = store.getState().flows.find((flow) => {
+      const domainSet = new Set(
+        flow.steps.flatMap((s) => resolveFlowStepExpandedZoneIds(entities, buses, s)),
+      );
+      return domainSet.size >= 2;
+    })!;
+    expect(multiDomainFlow).toBeDefined();
+
+    try {
+      // Pre-expand 3 root domains before starting the flow
+      const preExpanded = rootIds.slice(0, 3);
+      store.getState().expandAllIsoZones(preExpanded);
+      expect(store.getState().expandedIsoZoneIds).toEqual(preExpanded);
+
+      store.getState().selectFlow(multiDomainFlow.id);
+      const step0 = multiDomainFlow.steps[store.getState().stepIndex];
+      const expectedStep0Domains = resolveFlowStepExpandedZoneIds(entities, buses, step0);
+      expect(expectedStep0Domains.length).toBeGreaterThanOrEqual(1);
+      expect(expectedStep0Domains.length).toBeLessThanOrEqual(2);
+
+      // Switch to Map mode -> replaces stale expanded zones with ONLY step0's focus root domain(s)
+      store.getState().setFlowViewMode('map');
+      expect(store.getState().flowViewMode).toBe('map');
+      expect(store.getState().expandedIsoZoneIds).toEqual(expectedStep0Domains);
+
+      // Step to a step in a DIFFERENT root domain -> cleanly switches expanded domain without accumulating
+      const otherStepIdx = multiDomainFlow.steps.findIndex((s) => {
+        const doms = resolveFlowStepExpandedZoneIds(entities, buses, s);
+        return doms.length > 0 && doms.join(',') !== expectedStep0Domains.join(',');
+      });
+      expect(otherStepIdx).toBeGreaterThanOrEqual(0);
+      const expectedOtherDomains = resolveFlowStepExpandedZoneIds(
+        entities,
+        buses,
+        multiDomainFlow.steps[otherStepIdx],
+      );
+      store.getState().setStepIndex(otherStepIdx);
+      expect(store.getState().expandedIsoZoneIds).toEqual(expectedOtherDomains);
+
+      // Exiting the flow restores pre-flow expanded zone state cleanly
+      store.getState().exitFlow();
+      expect(store.getState().expandedIsoZoneIds).toEqual(preExpanded);
+    } finally {
+      store.getState().exitFlow();
+      store.setState({
+        expandedIsoZoneIds: [],
+        flowViewMode: 'path',
+        selectedEntityId: null,
+        selectedBusId: null,
+        inspectorOpen: false,
+      });
     }
   });
 });

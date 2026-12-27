@@ -24,6 +24,7 @@ import {
   type AutoAdjustedNotice,
   type StackSelection,
 } from '../lib/stackConfigurator';
+import { detectPhysicalNandArray } from '../lib/nandHierarchy';
 import { resolvePipelineStageIdForEntity } from '../lib/pipelineModel';
 import {
   loadAtlasRegistry,
@@ -252,7 +253,11 @@ export interface AtlasState {
   hideInactiveFlowWires: boolean;
   flowAutoFramePaused: boolean;
   recenterFlowNonce: number;
-  preFlowView: { zoomEntityId: string | null; layoutMode: IsoLayoutMode } | null;
+  preFlowView: {
+    zoomEntityId: string | null;
+    layoutMode: IsoLayoutMode;
+    expandedIsoZoneIds: string[];
+  } | null;
 
   activePlanes: PlaneId[];
   viewMode: ViewMode;
@@ -624,6 +629,63 @@ export function resolveStepFocusView(
   _currentLayoutMode: IsoLayoutMode,
 ): { zoomEntityId: string | null; layoutMode: IsoLayoutMode } {
   return { zoomEntityId: null, layoutMode: 'unified' };
+}
+
+/**
+ * Resolves ONLY the root domain(s) (and 3D NAND Cutaway Bay when focused on
+ * lifted physical NAND media) containing `step.focusEntityId` so switching a
+ * guided flow to Map mode or stepping in Map mode reveals the active step's
+ * path cleanly without exploding every domain on the Unified 3D Sheet.
+ */
+export function resolveFlowStepExpandedZoneIds(
+  entities: Entity[],
+  buses: BusLink[],
+  step: FlowStep | null | undefined,
+): string[] {
+  const focusId = step?.focusEntityId;
+  if (!focusId) return [];
+  const byId = new Map(entities.map((e) => [e.id, e]));
+  const target = byId.get(focusId);
+  if (!target) return [];
+
+  let cur: Entity | undefined = target;
+  let rootId = target.id;
+  const seen = new Set<string>();
+  while (cur && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    rootId = cur.id;
+    cur = cur.parentId !== null ? byId.get(cur.parentId) : undefined;
+  }
+
+  const detectedNand = detectPhysicalNandArray(entities, buses);
+  const isLiftedNandFocus = Boolean(
+    detectedNand &&
+      (focusId === detectedNand.mediaRootId ||
+        detectedNand.mediaEntityIds.has(focusId)),
+  );
+
+  if (isLiftedNandFocus && detectedNand) {
+    const result: string[] = [detectedNand.mediaRootId];
+    const stepTouchesHostChassis = (step?.activeEntityIds ?? []).some((aid) => {
+      if (detectedNand.mediaEntityIds.has(aid) || aid === detectedNand.mediaRootId) {
+        return false;
+      }
+      let node = byId.get(aid);
+      const visited = new Set<string>();
+      while (node && !visited.has(node.id)) {
+        visited.add(node.id);
+        if (node.id === rootId) return true;
+        node = node.parentId !== null ? byId.get(node.parentId) : undefined;
+      }
+      return false;
+    });
+    if (stepTouchesHostChassis && !result.includes(rootId)) {
+      result.unshift(rootId);
+    }
+    return result;
+  }
+
+  return [rootId];
 }
 
 function collectFlowFootprint(
@@ -1280,6 +1342,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       flows,
       zoomEntityId,
       layoutMode,
+      expandedIsoZoneIds,
       compareFlowId,
       activeFlowId,
       preFlowView,
@@ -1329,7 +1392,9 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
 
     const clearCompare = compareFlowId === flow.id;
     const savedPreFlowView =
-      activeFlowId === null ? { zoomEntityId, layoutMode } : preFlowView;
+      activeFlowId === null
+        ? { zoomEntityId, layoutMode, expandedIsoZoneIds }
+        : preFlowView;
 
     set((state) => {
       const nextSnap: NavSnapshot = {
@@ -1365,6 +1430,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       const restore = state.preFlowView;
       const nextZoom = restore ? restore.zoomEntityId : state.zoomEntityId;
       const nextLayout = restore ? restore.layoutMode : state.layoutMode;
+      const nextExpandedIso = restore ? restore.expandedIsoZoneIds : state.expandedIsoZoneIds;
       const nextSnap: NavSnapshot = {
         viewMode: state.viewMode,
         zoomEntityId: nextZoom,
@@ -1388,6 +1454,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
         selectedBusId: null,
         zoomEntityId: nextZoom,
         layoutMode: nextLayout,
+        expandedIsoZoneIds: nextExpandedIso,
         fitAllNonce: state.fitAllNonce + 1,
         ...pushNavSnapshot(state, nextSnap),
       };
@@ -1432,12 +1499,12 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
     const nextIdx = clampVisibleStepIndex(flow, stepIndex, triggerPath, paramValues);
     const nextStep = flow.steps[nextIdx] ?? null;
     const focusId = nextStep?.focusEntityId ?? null;
-    const nextView =
-      flowViewMode === 'map' && autoFocusEnabled && nextStep
-        ? resolveStepFocusView(entities, buses, nextStep, zoomEntityId, layoutMode)
-        : { zoomEntityId, layoutMode };
+    const shouldFocusMap = flowViewMode === 'map' && autoFocusEnabled && nextStep !== null;
+    const nextView = shouldFocusMap
+      ? resolveStepFocusView(entities, buses, nextStep, zoomEntityId, layoutMode)
+      : { zoomEntityId, layoutMode };
 
-    set({
+    set((state) => ({
       triggerPath,
       stepIndex: nextIdx,
       flowAutoFramePaused: false,
@@ -1445,7 +1512,10 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       selectedBusId: null,
       zoomEntityId: nextView.zoomEntityId,
       layoutMode: nextView.layoutMode,
-    });
+      expandedIsoZoneIds: shouldFocusMap
+        ? resolveFlowStepExpandedZoneIds(entities, buses, nextStep)
+        : state.expandedIsoZoneIds,
+    }));
   },
 
   setParamValue: (paramId, value) => {
@@ -1472,12 +1542,12 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
     const nextIdx = clampVisibleStepIndex(flow, stepIndex, triggerPath, nextParams);
     const nextStep = flow.steps[nextIdx] ?? null;
     const focusId = nextStep?.focusEntityId ?? null;
-    const nextView =
-      flowViewMode === 'map' && autoFocusEnabled && nextStep
-        ? resolveStepFocusView(entities, buses, nextStep, zoomEntityId, layoutMode)
-        : { zoomEntityId, layoutMode };
+    const shouldFocusMap = flowViewMode === 'map' && autoFocusEnabled && nextStep !== null;
+    const nextView = shouldFocusMap
+      ? resolveStepFocusView(entities, buses, nextStep, zoomEntityId, layoutMode)
+      : { zoomEntityId, layoutMode };
 
-    set({
+    set((state) => ({
       paramValues: nextParams,
       stepIndex: nextIdx,
       flowAutoFramePaused: false,
@@ -1485,7 +1555,10 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       selectedBusId: null,
       zoomEntityId: nextView.zoomEntityId,
       layoutMode: nextView.layoutMode,
-    });
+      expandedIsoZoneIds: shouldFocusMap
+        ? resolveFlowStepExpandedZoneIds(entities, buses, nextStep)
+        : state.expandedIsoZoneIds,
+    }));
   },
 
   setStepIndex: (index) => {
@@ -1505,19 +1578,22 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
     const clamped = Math.max(0, Math.min(index, flow.steps.length - 1));
     const nextStep = flow.steps[clamped] ?? null;
     const focusId = nextStep?.focusEntityId ?? null;
-    const nextView =
-      flowViewMode === 'map' && autoFocusEnabled && nextStep
-        ? resolveStepFocusView(entities, buses, nextStep, zoomEntityId, layoutMode)
-        : { zoomEntityId, layoutMode };
+    const shouldFocusMap = flowViewMode === 'map' && autoFocusEnabled && nextStep !== null;
+    const nextView = shouldFocusMap
+      ? resolveStepFocusView(entities, buses, nextStep, zoomEntityId, layoutMode)
+      : { zoomEntityId, layoutMode };
 
-    set({
+    set((state) => ({
       stepIndex: clamped,
       flowAutoFramePaused: false,
       selectedEntityId: focusId,
       selectedBusId: null,
       zoomEntityId: nextView.zoomEntityId,
       layoutMode: nextView.layoutMode,
-    });
+      expandedIsoZoneIds: shouldFocusMap
+        ? resolveFlowStepExpandedZoneIds(entities, buses, nextStep)
+        : state.expandedIsoZoneIds,
+    }));
   },
 
   jumpToStep: (stepId) => {
@@ -1609,6 +1685,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
 
     if (mode === 'map' && flow && step && autoFocusEnabled) {
       const nextView = resolveStepFocusView(entities, buses, step, zoomEntityId, layoutMode);
+      const nextExpandedIso = resolveFlowStepExpandedZoneIds(entities, buses, step);
       set((state) => {
         const nextViewMode: ViewMode =
           state.viewMode === 'micro' ? 'iso' : state.viewMode;
@@ -1625,6 +1702,8 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
           flowViewMode: 'map',
           zoomEntityId: nextView.zoomEntityId,
           layoutMode: nextView.layoutMode,
+          expandedIsoZoneIds: nextExpandedIso,
+          cameraFocusRegionId: null,
           flowAutoFramePaused: false,
           recenterFlowNonce: state.recenterFlowNonce + 1,
           ...pushNavSnapshot(state, nextSnap),
@@ -1685,12 +1764,16 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
     const nextView = step
       ? resolveStepFocusView(entities, buses, step, zoomEntityId, layoutMode)
       : { zoomEntityId, layoutMode };
+    const nextExpandedIso = step
+      ? resolveFlowStepExpandedZoneIds(entities, buses, step)
+      : null;
     set((state) => ({
       flowAutoFramePaused: false,
       selectedEntityId: step?.focusEntityId ?? state.selectedEntityId,
       selectedBusId: null,
       zoomEntityId: nextView.zoomEntityId,
       layoutMode: nextView.layoutMode,
+      expandedIsoZoneIds: nextExpandedIso ?? state.expandedIsoZoneIds,
       recenterFlowNonce: state.recenterFlowNonce + 1,
     }));
   },

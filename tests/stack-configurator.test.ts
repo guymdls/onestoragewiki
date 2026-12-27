@@ -1582,7 +1582,7 @@ describe('live stackConfigurator registry integration', () => {
 });
 
 describe('atlasStore calm defaults, setup gate & urlState contract', () => {
-  it('initializes with calm UI defaults, setup gate open, hide-bypassed mode, and zero Full Atlas state', () => {
+  it('initializes with calm UI defaults, setup gate open, hide-bypassed mode, and zero unfiltered-atlas state', () => {
     const state = useAtlasStore.getState();
 
     expect(state.viewMode).toBe('iso');
@@ -1706,7 +1706,7 @@ describe('atlasStore calm defaults, setup gate & urlState contract', () => {
     }
   });
 
-  it('serializes and restores #stack, optional &sm=dim, #flow, and #spec without Full Atlas fallback', () => {
+  it('serializes and restores #stack, optional &sm=dim, #flow, and #spec without unfiltered-atlas fallback', () => {
     const store = useAtlasStore;
     const config = store.getState().stackConfigurator!;
     const firstLayer = [...config.layers].sort((a, b) => a.order - b.order)[0];

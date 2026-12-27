@@ -103,6 +103,7 @@ interface CameraState {
 
 const MIN_SCALE = 0.24;
 const MAX_SCALE = 2.0;
+const NAND_SIM_MIN_READABLE_SCALE = 0.86;
 const MOBILE_BREAKPOINT_PX = 768;
 
 const LEGEND_BADGE_CODES: Array<{ code: EntityTypeBadgeCode; label: string }> = [
@@ -269,6 +270,7 @@ const FoldableNandBayCard: React.FC<{
   mutatedEntityIds: Set<string>;
   onSelectEntity: (entityId: string) => void;
   onHoverEntity: (entityId: string | null) => void;
+  onSimulatorOpenChange?: (open: boolean) => void;
 }> = ({
   nand,
   folded,
@@ -281,6 +283,7 @@ const FoldableNandBayCard: React.FC<{
   mutatedEntityIds,
   onSelectEntity,
   onHoverEntity,
+  onSimulatorOpenChange,
 }) => {
   const isDark = theme === 'dark';
   const specPill = useMemo(() => deriveNandArraySpecPill(nand), [nand]);
@@ -377,6 +380,7 @@ const FoldableNandBayCard: React.FC<{
           mutatedEntityIds={mutatedEntityIds}
           onSelectEntity={onSelectEntity}
           onHoverEntity={onHoverEntity}
+          onSimulatorOpenChange={onSimulatorOpenChange}
           className="rounded-none rounded-b-2xl border-0 shadow-none"
         />
       )}
@@ -425,6 +429,8 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
   const signalsMenu = usePopover<HTMLDivElement>();
   const [localShowSpecGovernance, setLocalShowSpecGovernance] = useState(false);
   const [nandBayFolded, setNandBayFolded] = useState(false);
+  // Lift the desktop NAND bay above neighbouring stages while its Cell & GC Simulator is open
+  const [nandSimOpen, setNandSimOpen] = useState(false);
   const [sidebandCollapsed, setSidebandCollapsed] = useState(true);
   const effectiveShowSpecGovernance =
     showSpecGovernanceLinks !== undefined
@@ -1191,9 +1197,14 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
     if (!el) return;
 
     const onWheel = (e: WheelEvent) => {
-      // Allow scrolling inside floating popovers like Wire Legend
+      // Allow scrolling inside floating popovers like Wire Legend; over the open NAND simulator
+      // panel, plain wheel stays scroll while ctrl/meta+wheel (and trackpad pinch) zooms the canvas.
       const targetEl = e.target as HTMLElement | null;
-      if (targetEl?.closest('[data-pipeline-no-pan="true"]')) {
+      const noPanEl = targetEl?.closest('[data-pipeline-no-pan="true"]');
+      const zoomOverSimPanel =
+        Boolean(targetEl?.closest('[data-nand-sim-panel="true"]')) &&
+        (e.ctrlKey || e.metaKey);
+      if (noPanEl && !zoomOverSimPanel) {
         return;
       }
       e.preventDefault();
@@ -1225,6 +1236,67 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
   }, [isMobile, cancelAnimation]);
+
+  // Reframe/zoom the camera when the NAND Cell & GC simulator opens so the panel is readable
+  // (>= ~86% zoom) and framed inside the visible viewport.
+  useEffect(() => {
+    if (isMobile || !nandSimOpen || nandBayFolded) return;
+    const raf = requestAnimationFrame(() => {
+      const el = containerRef.current;
+      const simEl = el?.querySelector<HTMLElement>(
+        '[data-pipeline-nand-bay="true"] [data-nand-sim="root"]',
+      );
+      if (!el) return;
+
+      const cam = cameraRef.current;
+      let world: PipelineRect | null = null;
+      if (simEl && cam.scale > 0) {
+        const box = el.getBoundingClientRect();
+        const r = simEl.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+          world = {
+            x: (r.left - box.left - cam.x) / cam.scale,
+            y: (r.top - box.top - cam.y) / cam.scale,
+            width: r.width / cam.scale,
+            height: r.height / cam.scale,
+          };
+        }
+      }
+      if (!world && layout.nandBay) {
+        world = layout.nandBay.rect;
+      }
+      if (!world) return;
+
+      const safeLeft = effectiveLeftPanelWidth + (showLegend ? 240 : 18);
+      const safeRight = 18;
+      const safeTop = 58;
+      const safeBottom = 56;
+      const availW = Math.max(220, viewport.width - safeLeft - safeRight);
+      const availH = Math.max(180, viewport.height - safeTop - safeBottom);
+
+      const fitScale = Math.min(
+        (availW * 0.94) / Math.max(1, world.width),
+        (availH * 0.94) / Math.max(1, world.height),
+      );
+      const targetScale = Math.max(
+        NAND_SIM_MIN_READABLE_SCALE,
+        Math.min(1.0, fitScale),
+      );
+      const scaledH = world.height * targetScale;
+      const x =
+        safeLeft + availW * 0.5 - (world.x + world.width * 0.5) * targetScale;
+      const y =
+        scaledH <= availH
+          ? safeTop + (availH - scaledH) * 0.5 - world.y * targetScale
+          : safeTop + 8 - world.y * targetScale;
+
+      userHasAdjustedCameraRef.current = true;
+      animateCameraTo({ x, y, scale: targetScale }, 260);
+    });
+    return () => cancelAnimationFrame(raf);
+    // Reframe only on open/unfold transitions so later manual pan/zoom is respected
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isMobile, nandSimOpen, nandBayFolded]);
 
   // Pointer drag pan handlers (desktop)
   const handlePointerDown = useCallback(
@@ -2049,7 +2121,7 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
                     left: `${layout.nandBay.rect.x}px`,
                     top: `${layout.nandBay.rect.y}px`,
                     width: `${layout.nandBay.rect.width}px`,
-                    zIndex: 12,
+                    zIndex: nandSimOpen && !nandBayFolded ? 40 : 12,
                   }}
                 >
                   <FoldableNandBayCard
@@ -2064,6 +2136,7 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
                     mutatedEntityIds={mutatedEntitySet}
                     onSelectEntity={onSelectEntity}
                     onHoverEntity={setHoveredEntityId}
+                    onSimulatorOpenChange={setNandSimOpen}
                   />
                 </div>
               )}
