@@ -127,7 +127,7 @@ export const EXPANDED_GRID_STAGE_WIDTH = 468;
 const DEFAULT_COLLAPSED_WIDTH = 224;
 const DEFAULT_EXPANDED_WIDTH = 280;
 const DEFAULT_COMPACT_WIDTH = 352;
-const DEFAULT_STAGE_GAP_X = 56;
+const DEFAULT_STAGE_GAP_X = 48;
 const COMPACT_SIDEBAND_WIDTH = 440;
 const VERTICAL_STAGE_GAP_Y = 42;
 const NAND_BAY_WIDTH = 440;
@@ -135,7 +135,7 @@ const NAND_BAY_FOLDED_WIDTH = 248;
 const NAND_BAY_FOLDED_HEIGHT = 216;
 const NAND_BAY_HEADER_CHROME_H = 34;
 const NAND_BAY_ASPECT_H_OVER_W = 420 / 640;
-const NAND_BAY_GAP_X = 128;
+const NAND_BAY_GAP_X = 112;
 
 function deriveNandConnectorLabel(nand: DetectedNandArray): string {
   const bus = nand.busFromController;

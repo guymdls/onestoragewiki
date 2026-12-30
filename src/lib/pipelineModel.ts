@@ -708,6 +708,7 @@ function resolveStageLayerBadge(
 
   const band = resolveStackBandKind(stageEntity);
   if (band.kind === 'application') return 'APPLICATION';
+  if (band.kind === 'userspace') return 'USER SPACE';
   if (band.kind === 'virtualization') return 'VIRTUALIZATION';
   if (band.kind === 'kernel') return 'OS KERNEL';
 

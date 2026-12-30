@@ -15,7 +15,7 @@ export const entities: Entity[] = [
     elevationTier: 0,
     visualArchetype: 'cpu-socket',
     specs: [
-      { label: 'Tiered Stack', value: 'App -> Virt/Tenancy -> Kernel -> Silicon' },
+      { label: 'Tiered Stack', value: 'App -> User Space -> Virt -> Kernel -> HW' },
       { label: 'Compute Complex', value: 'Multi-Core xPU (VMX/EPT) + AI GPU (MIG/VF)' },
       { label: 'Memory Subsystem', value: '8-Ch DDR5-6400 + 8-Hi HBM3e' },
       { label: 'I/O Root Fabric', value: 'PCIe 6.0 x16 Flit · IOMMU Stage-2 · BMC' },
@@ -41,9 +41,9 @@ export const entities: Entity[] = [
       },
     ],
     summary:
-      'Top-level datacenter server platform structured into four architectural tiers: Application & Runtime, Virtualization & Tenancy (bare metal, KVM/QEMU VMs, OCI containers, GPU partitioning), OS Kernel, and Physical Silicon (CPU/VMX, GPU/MIG, PCIe 6.0 Root Complex/IOMMU, BMC).',
+      'Top-level datacenter server platform separated into five distinct architectural layers: Application Workloads, User-Space I/O & Bypass Engines, Virtualization & Tenancy, OS Kernel (Ring 0), and Physical Hardware Motherboard.',
     deepDetails:
-      'Hierarchical compute-and-I/O datacenter server architecture spanning four distinct architectural tiers: (1) Application & Runtime workloads (POSIX/io_uring, PyTorch DataLoader/DCP/cuFile, SPDK polled user-space NVMe, O_DIRECT+fsync databases), (2) Virtualization & Tenancy isolation (bare-metal single-tenant, KVM/QEMU hardware VMs with virtio-blk/vhost or SR-IOV VF passthrough, OS containers with namespaces/cgroup v2, and 1:1/MIG/vGPU/AMD SR-IOV GPU tenancy), (3) Linux OS Kernel storage, VFIO, DMA-API/IOMMU, and IRQ/MSI-X subsystems, and (4) Physical Silicon integrating directory-coherent xPU cores with VMX/EPT, DDR5-6400 memory, AI GPU + HBM3e + MIG slice array, 6-engine PCIe 6.0 Root Complex with Stage-2 IOMMU tables, and out-of-band BMC.',
+      'Hierarchical compute-and-I/O datacenter server architecture spanning five cleanly separated architectural layers: (1) Application Workloads (O_DIRECT + fsync databases, PyTorch DataLoader/DCP AI runtimes), (2) User-Space I/O & Bypass Engines (io_uring / POSIX / cuFile shared rings and SPDK polled-mode user-space NVMe drivers over VFIO/UIO), (3) Virtualization & Tenancy isolation (bare-metal single-tenant, KVM/QEMU hardware VMs with virtio-blk/vhost or SR-IOV VF passthrough, OS containers with namespaces/cgroup v2, and 1:1/MIG/vGPU/AMD SR-IOV GPU tenancy), (4) Linux OS Kernel (Ring 0) storage, VFIO, DMA-API/IOMMU, and IRQ/MSI-X subsystems, and (5) Physical Hardware Board integrating directory-coherent xPU cores with VMX/EPT, DDR5-6400 memory, AI GPU + HBM3e + MIG slice array, PCIe 6.0 Root Complex with Stage-2 IOMMU tables, and out-of-band BMC.',
     specOverlays: [
       {
         specName: 'Operating Systems: Three Easy Pieces (OSTEP)',
@@ -85,12 +85,12 @@ export const entities: Entity[] = [
   },
   {
     id: 'host-tier-application',
-    name: 'Application & Runtime Tier',
-    shortLabel: 'Application Tier',
+    name: 'Application & Workload Tier',
+    shortLabel: 'Workloads (Ring 3)',
     category: 'software-tier',
     planeTags: ['in-band-data', 'control-admin'],
     parentId: 'host-system',
-    zoneColor: '#38BDF8',
+    zoneColor: '#0284C7',
     iconType: 'app',
     layoutTier: 0,
     layerKind: 'software-plane',
@@ -98,15 +98,15 @@ export const entities: Entity[] = [
     physicalAnchorIds: ['host-tier-hardware'],
     visualArchetype: 'software-stack',
     specs: [
-      { label: 'Execution Ring', value: 'User Space (Ring 3 / Unprivileged)' },
-      { label: 'I/O Interfaces', value: 'POSIX · io_uring · O_DIRECT · cuFile' },
-      { label: 'Kernel Bypass', value: 'SPDK Polled NVMe over VFIO/UIO' },
-      { label: 'Workloads', value: 'AI Training · Databases · Cloud Services' },
+      { label: 'Execution Ring', value: 'Ring 3 · Application Workloads' },
+      { label: 'Storage Patterns', value: 'WAL / LSM-Tree · AI Checkpoints' },
+      { label: 'Caching Policy', value: 'Private Buffer Pool · O_DIRECT' },
+      { label: 'Workloads', value: 'Databases · AI Training · KV Stores' },
     ],
     summary:
-      'Top user-space execution tier containing general POSIX/io_uring applications, AI training/checkpointing frameworks (PyTorch DataLoader/DCP/cuFile), SPDK user-space polled NVMe drivers, and O_DIRECT + fsync database engines.',
+      'Top-level Ring-3 application workloads (transactional databases, LSM/KV engines, and PyTorch AI training/checkpoint runtimes) generating storage requests and durability barriers.',
     deepDetails:
-      'Executes unprivileged user-space runtimes above the virtualization and OS kernel tiers. Workloads select between buffered VFS/Page Cache I/O, asynchronous lockless io_uring rings, O_DIRECT + fsync(2) crash-consistent database engines that bypass OS double-caching, GPUDirect Storage cuFile zero-copy P2P tensor transfers, or complete kernel-bypass user-space polled-mode NVMe drivers (SPDK over VFIO).',
+      'Houses end-user and datacenter workload engines that define access patterns, transfer alignment, private buffer pools, WAL fsync/FUA durability boundaries, and AI dataset/checkpoint pipelines before handing I/O down to user-space I/O engines (io_uring, cuFile, or SPDK) or OS kernel interfaces.',
     specOverlays: [
       {
         specName: 'Systems Performance, Second Edition',
@@ -114,27 +114,83 @@ export const entities: Entity[] = [
         requirementLevel: 'informative',
         fieldsOrRegisters: [
           {
-            name: 'User-Mode I/O Paradigms',
+            name: 'Application Workload I/O Semantics',
             description:
-              'Spans buffered syscalls, io_uring shared rings, O_DIRECT + fsync(2) database writes, and VFIO/UIO kernel-bypass drivers.',
+              'Defines O_DIRECT buffer ownership, fsync(2) durability barriers, sequential vs. random geometry, and async tensor checkpointing.',
           },
         ],
         notes:
-          'Separating user-mode privilege from kernel mode enforces memory protection via CPU mode bits while allowing opt-in zero-copy fast paths.',
+          'Separating application workload logic from user-space I/O submission libraries clarifies what generates I/O versus how it crosses privilege boundaries.',
         sourceCitation:
-          'book-systems-perf-2e Ch. 3 Sec. 3.2.1 (p. 94), Ch. 5 Sec. 5.2.6 (p. 181), Ch. 8 Sec. 8.3.7-8.3.9 (pp. 365-367); book-csapp-3e Ch. 8 Sec. 8.2.4 (pp. 770-772)',
+          'book-systems-perf-2e Ch. 3 Sec. 3.2.1 (p. 94), Ch. 8 Sec. 8.3.7-8.3.9 (pp. 365-367); book-csapp-3e Ch. 8 Sec. 8.2.4 (pp. 770-772)',
       },
     ],
     sourceCitation:
       'book-systems-perf-2e Ch. 3 Sec. 3.2.1 (p. 94), Ch. 8 Sec. 8.3.7-8.3.9 (pp. 365-367); book-csapp-3e Ch. 8 Sec. 8.2.4 (pp. 770-772)',
   },
   {
+    id: 'host-tier-userspace',
+    name: 'User-Space I/O & Bypass Tier',
+    shortLabel: 'I/O & Bypass (Ring 3)',
+    category: 'userspace-tier',
+    planeTags: ['in-band-data', 'control-admin'],
+    parentId: 'host-system',
+    zoneColor: '#0D9488',
+    iconType: 'terminal',
+    layoutTier: 1,
+    layerKind: 'software-plane',
+    elevationTier: 2,
+    physicalAnchorIds: ['host-tier-hardware'],
+    visualArchetype: 'queue-ring',
+    specs: [
+      { label: 'Execution Ring', value: 'Ring 3 · I/O Libraries & PMDs' },
+      { label: 'Async Rings', value: 'Linux io_uring · URING_CMD · cuFile' },
+      { label: 'Kernel Bypass', value: 'SPDK Polled NVMe over VFIO / UIO' },
+      { label: 'DMA Buffers', value: 'Fixed Buffers · 2M/1G HugePages' },
+    ],
+    metrics: [
+      {
+        label: 'Ring-3 Engines',
+        shortLabel: 'io_uring / SPDK',
+        value: 'io_uring shared rings & SPDK PMD',
+        category: 'iops',
+        highlight: true,
+        benchmarkNote: 'Separates user-space submission libraries and polled-mode bypass drivers from application business logic and OS kernel',
+        sourceCitation: 'book-systems-perf-2e Ch. 3 Sec. 3.2.1 (p. 94), Ch. 5 Sec. 5.2.4-5.2.6 (pp. 177-220)',
+      },
+    ],
+    summary:
+      'Ring-3 user-space I/O submission libraries and kernel-bypass engines bridging applications to either Linux OS queues (POSIX / io_uring / cuFile) or direct VFIO-mmapped NVMe doorbells (SPDK).',
+    deepDetails:
+      'Separates the unprivileged I/O transport and driver runtime layer from both application business logic and Ring-0 OS kernel subsystems. Includes lockless io_uring shared mmap submission/completion rings, CUDA cuFile GPUDirect Storage buffer registration, and SPDK user-space polled-mode NVMe drivers pinned to hugepage DMA buffers and VFIO-mapped BAR0 doorbells.',
+    specOverlays: [
+      {
+        specName: 'Systems Performance, Second Edition',
+        sectionRef: 'Chapter 3 Sec. 3.2.1 (Kernel Bypass), Ch. 5 Sec. 5.2.4-5.2.6 (Polling & io_uring)',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'Shared User/Kernel Rings vs. User-Space PMD',
+            description:
+              'Contrasts io_uring shared mmap rings (amortized syscalls with Linux kernel observability) against SPDK VFIO/UIO polled-mode drivers (zero syscalls and zero IRQs).',
+          },
+        ],
+        notes:
+          'This layer is the primary architectural fork between kernel-mediated storage stacks and full user-space kernel bypass.',
+        sourceCitation:
+          'book-systems-perf-2e Ch. 3 Sec. 3.2.1 (p. 94), Ch. 5 Sec. 5.2.4-5.2.6 (pp. 177-220); SPDK NVMe Driver Documentation',
+      },
+    ],
+    sourceCitation:
+      'book-systems-perf-2e Ch. 3 Sec. 3.2.1 (p. 94), Ch. 5 Sec. 5.2.4-5.2.6 (pp. 177-220); SPDK NVMe Driver Documentation',
+  },
+  {
     id: 'host-user-app',
-    name: 'User-Space Application & io_uring / cuFile Engine',
-    shortLabel: 'User App / io_uring',
+    name: 'User-Space I/O Engine (io_uring / POSIX / cuFile)',
+    shortLabel: 'io_uring / cuFile',
     category: 'software-layer',
     planeTags: ['in-band-data', 'control-admin'],
-    parentId: 'host-tier-application',
+    parentId: 'host-tier-userspace',
     zoneColor: '#38BDF8',
     iconType: 'terminal',
     layerKind: 'software-plane',
@@ -394,7 +450,7 @@ export const entities: Entity[] = [
     shortLabel: 'SPDK User NVMe',
     category: 'software-layer',
     planeTags: ['in-band-data', 'control-admin'],
-    parentId: 'host-tier-application',
+    parentId: 'host-tier-userspace',
     zoneColor: '#0284C7',
     iconType: 'app',
     layerKind: 'software-plane',
@@ -612,13 +668,13 @@ export const entities: Entity[] = [
   {
     id: 'host-os-kernel',
     name: 'OS Kernel Storage, VFIO, DMA & IRQ Tier',
-    shortLabel: 'OS Kernel Tier',
+    shortLabel: 'Storage & Drivers (Ring 0)',
     category: 'kernel-tier',
     planeTags: ['in-band-data', 'control-admin', 'security-crypto'],
     parentId: 'host-system',
     zoneColor: '#0284C7',
     iconType: 'kernel',
-    layoutTier: 2,
+    layoutTier: 3,
     layerKind: 'software-plane',
     elevationTier: 1,
     physicalAnchorIds: ['host-tier-hardware'],
@@ -1299,14 +1355,14 @@ export const entities: Entity[] = [
   },
   {
     id: 'host-tier-hardware',
-    name: 'Physical Silicon & Platform Hardware Tier',
-    shortLabel: 'Physical Silicon',
+    name: 'Physical Silicon & Server Motherboard',
+    shortLabel: 'Server Motherboard',
     category: 'hardware-tier',
     planeTags: ['in-band-data', 'control-admin', 'oob-management', 'security-crypto'],
     parentId: 'host-system',
     zoneColor: '#4F46E5',
     iconType: 'circuit-board',
-    layoutTier: 3,
+    layoutTier: 4,
     layerKind: 'physical-chassis',
     elevationTier: 0,
     visualArchetype: 'cpu-socket',

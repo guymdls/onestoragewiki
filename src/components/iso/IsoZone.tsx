@@ -430,6 +430,7 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
   const isUnifiedZone = Boolean(node.isUnifiedZone);
   const isUnifiedFoldedPad = isUnifiedZone && Boolean(node.isFolded);
   const isUnifiedExpandable = isUnifiedZone && Boolean(node.isExpandable) && node.depth === 1;
+  const isFramelessGroup = Boolean(node.isFramelessDomainGroup) && !isUnifiedFoldedPad;
   const isBlueprintBand = isUnifiedZone && node.sheetBand === 'model-spec';
   const zoneCadSprite =
     isUnifiedFoldedPad &&
@@ -608,13 +609,15 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
   const stackedFloorTitle =
     stackBandKind === 'application'
       ? 'APPLICATION'
-      : stackBandKind === 'virtualization'
-        ? 'VIRT & TENANCY'
-        : stackBandKind === 'kernel'
-          ? 'KERNEL (RING 0)'
-          : stackBandKind === 'hardware'
-            ? 'PHYSICAL HW'
-            : truncateText((entity.shortLabel || entity.name).toUpperCase(), 18);
+      : stackBandKind === 'userspace'
+        ? 'USER SPACE I/O'
+        : stackBandKind === 'virtualization'
+          ? 'VIRT & TENANCY'
+          : stackBandKind === 'kernel'
+            ? 'KERNEL (RING 0)'
+            : stackBandKind === 'hardware'
+              ? 'PHYSICAL HW'
+              : truncateText((entity.shortLabel || entity.name).toUpperCase(), 18);
   const floorHeaderLabel = bandTierOrdinal
     ? `${bandTierOrdinal} · ${stackedFloorTitle}`
     : stackedFloorTitle;
@@ -774,7 +777,14 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
     <g
       data-zone-id={showMat ? entity.id : undefined}
       data-zone-pill-id={showPill ? entity.id : undefined}
-      data-pcb-kind={isGlassSubstrate && nonPhysicalGlass ? 'non-physical-glass' : pcb.kind}
+      data-frameless-group={isFramelessGroup ? 'true' : undefined}
+      data-pcb-kind={
+        isFramelessGroup
+          ? 'frameless-domain-group'
+          : isGlassSubstrate && nonPhysicalGlass
+            ? 'non-physical-glass'
+            : pcb.kind
+      }
       data-layer-kind={effectiveLayerKind}
       data-non-physical={isNonPhysicalLayer ? 'true' : undefined}
       data-glass-substrate={isGlassSubstrate ? 'true' : undefined}
@@ -820,7 +830,33 @@ export const IsoZone: React.FC<IsoZoneProps> = ({
             transition: 'opacity 220ms ease, filter 220ms ease',
           }}
         >
-          {renderFoldedCadSprite && zoneCadSprite ? (() => {
+          {isFramelessGroup ? (
+            <g data-iso-ui="frameless-domain-group">
+              {/* Airy frameless dashed domain boundary so detached Application / User Space / Virt / OS Kernel / Physical HW boards float independently over open grid */}
+              <path
+                d={topPath}
+                fill={
+                  isHighlighted
+                    ? isDark
+                      ? 'rgba(56, 189, 248, 0.04)'
+                      : 'rgba(14, 165, 233, 0.03)'
+                    : 'none'
+                }
+                stroke={
+                  isFocused
+                    ? '#FBBF24'
+                    : isSelected || isHovered
+                      ? baseColor
+                      : isDark
+                        ? 'rgba(148, 163, 184, 0.34)'
+                        : 'rgba(100, 116, 139, 0.30)'
+                }
+                strokeWidth={isHighlighted ? 1.8 : 1.15}
+                strokeDasharray="10 7"
+                strokeLinejoin="round"
+              />
+            </g>
+          ) : renderFoldedCadSprite && zoneCadSprite ? (() => {
             const isoSpanW = (rect.width + rect.height) * ISO_COS;
             const isoSpanH = (rect.width + rect.height) * ISO_SIN;
             const spriteW = isoSpanW * 1.12;

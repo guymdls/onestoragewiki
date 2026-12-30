@@ -349,9 +349,10 @@ describe('buildStackPipelineGraph across live registry selections', () => {
     assertPipelineTextQuality(graph, 'bare-metal-spdk-fdp');
 
     const mainIds = graph.mainStages.map((s) => s.id);
-    // Strict left-to-right flow: Application -> Tenancy -> OS Kernel (VFIO) -> Host Silicon -> PCIe -> NVMe -> Storage Hierarchy -> SSD SoC/NAND
+    // Strict left-to-right flow: Application -> User Space -> Tenancy -> OS Kernel (VFIO) -> Host Silicon -> PCIe -> NVMe -> Storage Hierarchy -> SSD SoC/NAND
     expect(mainIds).toEqual([
       'host-tier-application',
+      'host-tier-userspace',
       'host-tier-virtualization',
       'host-os-kernel',
       'host-tier-hardware',
@@ -443,6 +444,7 @@ describe('buildStackPipelineGraph across live registry selections', () => {
 
     expect(graph.mainStages.map((s) => s.id)).toEqual([
       'host-tier-application',
+      'host-tier-userspace',
       'host-tier-virtualization',
       'host-os-kernel',
       'host-tier-hardware',
@@ -1808,7 +1810,7 @@ describe('domain-agnosticism and hygiene guards', () => {
     const rowGapY = col0Blocks[1].rect.y - (col0Blocks[0].rect.y + col0Blocks[0].rect.height);
     expect(rowGapY).toBeGreaterThanOrEqual(44);
 
-    // 2. Expanded Host System depth-2 tier subzone vertical gap >= 42u
+    // 2. Expanded Host System dissolves shared outer board into 5 detached tier decks with >= 90u open corridors
     const expandedHost = computeUnifiedSinglePageLayout({
       entities: dataset.entities,
       buses: dataset.buses,
@@ -1816,13 +1818,43 @@ describe('domain-agnosticism and hygiene guards', () => {
       activePlanes: PlaneIdValues as unknown as PlaneId[],
       expandedZoneIds: ['host-system'],
     });
+    const hostRootNode = expandedHost.zones.find((z) => z.entity.id === 'host-system')!;
+    expect(hostRootNode.isFramelessDomainGroup).toBe(true);
     const hostSubZones = expandedHost.zones
       .filter((z) => z.depth === 2 && z.visibleParentId === 'host-system')
       .sort((a, b) => a.rect.y - b.rect.y);
-    expect(hostSubZones.length).toBeGreaterThanOrEqual(2);
-    const subzoneGapY =
-      hostSubZones[1].rect.y - (hostSubZones[0].rect.y + hostSubZones[0].rect.height);
-    expect(subzoneGapY).toBeGreaterThanOrEqual(42);
+    expect(hostSubZones.map((z) => z.entity.id)).toEqual([
+      'host-tier-application',
+      'host-tier-userspace',
+      'host-tier-virtualization',
+      'host-os-kernel',
+      'host-tier-hardware',
+    ]);
+    expect(hostSubZones.map((z) => z.stackBandKind)).toEqual([
+      'application',
+      'userspace',
+      'virtualization',
+      'kernel',
+      'hardware',
+    ]);
+    for (let i = 0; i < hostSubZones.length - 1; i += 1) {
+      const gapY =
+        hostSubZones[i + 1].rect.y - (hostSubZones[i].rect.y + hostSubZones[i].rect.height);
+      expect(gapY).toBeGreaterThanOrEqual(90);
+    }
+    // Only Physical HW Board is physical-chassis; Application, User Space, Virt & OS Kernel are software-plane detached decks
+    expect(hostSubZones.filter((z) => z.layerKind === 'physical-chassis').map((z) => z.entity.id)).toEqual([
+      'host-tier-hardware',
+    ]);
+    // Inside Physical HW Board, CPU/DDR5 silicon rows sit cleanly separated above PCIe Root Complex / IOMMU rows
+    const cpuCoreBlock = expandedHost.nodesById['host-cpu-core'];
+    const dramBlock = expandedHost.nodesById['host-dram-memory'];
+    const iommuBlock = expandedHost.nodesById['host-iommu'];
+    const rootPortsBlock = expandedHost.nodesById['rc-root-ports'];
+    expect(cpuCoreBlock && dramBlock && iommuBlock && rootPortsBlock).toBeTruthy();
+    expect(Math.max(cpuCoreBlock.rect.y, dramBlock.rect.y)).toBeLessThan(
+      Math.min(iommuBlock.rect.y, rootPortsBlock.rect.y),
+    );
 
     // 3. Switching a guided flow to Map mode & stepping auto-expands ONLY the step's focus root domain(s)
     const store = useAtlasStore;

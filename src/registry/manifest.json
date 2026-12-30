@@ -196,20 +196,27 @@
           "name": "Host Server Compute Platform",
           "category": "system-root",
           "parentId": null,
-          "summary": "Top-level datacenter server platform structured into four architectural tiers: Application & Runtime, Virtualization & Tenancy (bare metal, KVM/QEMU VMs, OCI containers, GPU partitioning), OS Kernel, and Physical Silicon (CPU/VMX, GPU/MIG, PCIe 6.0 Root Complex/IOMMU, BMC)."
+          "summary": "Top-level datacenter server platform separated into five distinct architectural layers: Application Workloads, User-Space I/O & Bypass Engines, Virtualization & Tenancy, OS Kernel (Ring 0), and Physical Hardware Motherboard."
         },
         {
           "id": "host-tier-application",
-          "name": "Application & Runtime Tier",
+          "name": "Application & Workload Tier",
           "category": "software-tier",
           "parentId": "host-system",
-          "summary": "Top user-space execution tier containing general POSIX/io_uring applications, AI training/checkpointing frameworks (PyTorch DataLoader/DCP/cuFile), SPDK user-space polled NVMe drivers, and O_DIRECT + fsync database engines."
+          "summary": "Top-level Ring-3 application workloads (transactional databases, LSM/KV engines, and PyTorch AI training/checkpoint runtimes) generating storage requests and durability barriers."
+        },
+        {
+          "id": "host-tier-userspace",
+          "name": "User-Space I/O & Bypass Tier",
+          "category": "userspace-tier",
+          "parentId": "host-system",
+          "summary": "Ring-3 user-space I/O submission libraries and kernel-bypass engines bridging applications to either Linux OS queues (POSIX / io_uring / cuFile) or direct VFIO-mmapped NVMe doorbells (SPDK)."
         },
         {
           "id": "host-user-app",
-          "name": "User-Space Application & io_uring / cuFile Engine",
+          "name": "User-Space I/O Engine (io_uring / POSIX / cuFile)",
           "category": "software-layer",
-          "parentId": "host-tier-application",
+          "parentId": "host-tier-userspace",
           "summary": "User-space workload submitting buffered POSIX I/O, lockless async I/O via shared io_uring rings, or GPUDirect Storage cuFile P2P reads."
         },
         {
@@ -223,7 +230,7 @@
           "id": "host-app-spdk-userspace",
           "name": "SPDK Polled-Mode User-Space NVMe Driver",
           "category": "software-layer",
-          "parentId": "host-tier-application",
+          "parentId": "host-tier-userspace",
           "summary": "Storage Performance Development Kit (SPDK) user-space polled-mode NVMe driver bypassing the OS kernel via VFIO/UIO to mmap BAR0 doorbells and poll CQs directly with zero syscalls or interrupts."
         },
         {
@@ -1757,6 +1764,30 @@
           "plane": "in-band-data",
           "label": "GPU BAR1 P2P DMA -> Isolated Tenant Memory Slice",
           "interconnectType": "GPU Internal Crossbar (BAR1->Slice)"
+        },
+        {
+          "id": "bus-db-to-iouring-engine",
+          "fromEntityId": "host-app-database-engine",
+          "toEntityId": "host-user-app",
+          "plane": "in-band-data",
+          "label": "DB / KV Engine -> io_uring / POSIX Async I/O Submit",
+          "interconnectType": "Ring-3 User-Space Library Call"
+        },
+        {
+          "id": "bus-db-to-spdk-engine",
+          "fromEntityId": "host-app-database-engine",
+          "toEntityId": "host-app-spdk-userspace",
+          "plane": "in-band-data",
+          "label": "DB / KV Engine -> SPDK Polled bdev / NVMe Queue Submit",
+          "interconnectType": "Ring-3 Zero-Syscall Library Call"
+        },
+        {
+          "id": "bus-ai-to-iouring-cufile",
+          "fromEntityId": "host-app-ai-framework",
+          "toEntityId": "host-user-app",
+          "plane": "in-band-data",
+          "label": "PyTorch DataLoader / DCP -> io_uring / cuFile I/O Engine",
+          "interconnectType": "Ring-3 Async Runtime Call"
         }
       ]
     },

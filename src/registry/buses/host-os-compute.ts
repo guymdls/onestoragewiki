@@ -1644,4 +1644,106 @@ export const buses: BusLink[] = [
     sourceCitation:
       'NVIDIA MIG User Guide; NVIDIA Virtual GPU Software User Guide; AMD Instinct Virtualization Documentation',
   },
+  {
+    id: 'bus-db-to-iouring-engine',
+    fromEntityId: 'host-app-database-engine',
+    toEntityId: 'host-user-app',
+    plane: 'in-band-data',
+    label: 'DB / KV Engine -> io_uring / POSIX Async I/O Submit',
+    protocolLayers: ['liburing / POSIX API', 'User-Space SQE Ring Enqueue', 'Fixed O_DIRECT Buffer'],
+    interconnectType: 'Ring-3 User-Space Library Call',
+    bandwidth: 'User-Space Memory Ring',
+    lanesOrWidth: '64B SQE / 16B CQE',
+    medium: 'software-ipc',
+    summary:
+      'Database or KV storage engine submits aligned O_DIRECT WAL writes and page reads into the user-space io_uring or POSIX I/O runtime layer.',
+    specOverlays: [
+      {
+        specName: 'Systems Performance, Second Edition',
+        sectionRef: 'Chapter 5 Sec. 5.2.6 (io_uring) & Chapter 8 Sec. 8.3.8 (Direct I/O)',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'io_uring_prep_read / io_uring_prep_write (O_DIRECT)',
+            description:
+              'Enqueues block-aligned application buffer pointers into shared Ring-3/Ring-0 submission rings without kernel double-caching.',
+          },
+        ],
+        notes:
+          'Separates application transaction/buffer management from the underlying user-space I/O submission library.',
+        sourceCitation:
+          'book-systems-perf-2e Ch. 5 Sec. 5.2.6 (pp. 217-220), Ch. 8 Sec. 8.3.8 (p. 366)',
+      },
+    ],
+    sourceCitation:
+      'book-systems-perf-2e Ch. 5 Sec. 5.2.6 (pp. 217-220), Ch. 8 Sec. 8.3.8 (p. 366)',
+  },
+  {
+    id: 'bus-db-to-spdk-engine',
+    fromEntityId: 'host-app-database-engine',
+    toEntityId: 'host-app-spdk-userspace',
+    plane: 'in-band-data',
+    label: 'DB / KV Engine -> SPDK Polled bdev / NVMe Queue Submit',
+    protocolLayers: ['SPDK bdev / libnvme C API', 'Lockless Per-Core Reactor', 'Pinned HugePage Buffer'],
+    interconnectType: 'Ring-3 Zero-Syscall Library Call',
+    bandwidth: '1–2M+ IOPS/core',
+    lanesOrWidth: 'Lockless qpair Ring',
+    medium: 'software-ipc',
+    summary:
+      'Database or storage engine invokes SPDK user-space C APIs directly on pinned hugepage buffers, bypassing POSIX syscalls and the Linux kernel I/O stack.',
+    specOverlays: [
+      {
+        specName: 'Systems Performance, Second Edition',
+        sectionRef: 'Chapter 3 Sec. 3.2.1 (Kernel Bypass) & Chapter 5 Sec. 5.2.4 (Polling)',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'spdk_nvme_ns_cmd_read / spdk_nvme_ns_cmd_write',
+            description:
+              'Submits NVMe commands straight into user-space hugepage SQs and rings VFIO-mapped BAR0 doorbells with zero Ring-0 transition.',
+          },
+        ],
+        notes:
+          'Enables deterministic microsecond tail latency for storage engines and validation workload generators.',
+        sourceCitation:
+          'book-systems-perf-2e Ch. 3 Sec. 3.2.1 (p. 94), Ch. 5 Sec. 5.2.4 (p. 177); SPDK NVMe Driver Documentation',
+      },
+    ],
+    sourceCitation:
+      'book-systems-perf-2e Ch. 3 Sec. 3.2.1 (p. 94), Ch. 5 Sec. 5.2.4 (p. 177); SPDK NVMe Driver Documentation',
+  },
+  {
+    id: 'bus-ai-to-iouring-cufile',
+    fromEntityId: 'host-app-ai-framework',
+    toEntityId: 'host-user-app',
+    plane: 'in-band-data',
+    label: 'PyTorch DataLoader / DCP -> io_uring / cuFile I/O Engine',
+    protocolLayers: ['PyTorch DCP Async Worker', 'cuFile / io_uring Submission', '4 KiB Aligned Tensor I/O'],
+    interconnectType: 'Ring-3 Async Runtime Call',
+    bandwidth: 'Up to 128 GB/s GDS / Async Staging',
+    lanesOrWidth: '4 KiB Aligned Tensor Shards',
+    medium: 'software-ipc',
+    summary:
+      'AI training and distributed checkpoint runtime dispatches sharded dataset prefetches and checkpoint flushes into user-space io_uring or cuFile GDS submission engines.',
+    specOverlays: [
+      {
+        specName: 'NVIDIA MIG / vGPU User Guides',
+        sectionRef: 'GPUDirect Storage (cuFile) Design Guide & PyTorch DCP',
+        requirementLevel: 'informative',
+        fieldsOrRegisters: [
+          {
+            name: 'cuFileRead / cuFileWrite & Async DataLoader Prefetch',
+            description:
+              'Coordinates Ring-3 async I/O dispatch between AI framework workers and cuFile/io_uring submission queues.',
+          },
+        ],
+        notes:
+          'Overlaps GPU compute steps with background NVMe checkpoint staging and dataset reads.',
+        sourceCitation:
+          'NVIDIA Magnum IO GPUDirect Storage Documentation; PyTorch Distributed Checkpoint (DCP) Documentation',
+      },
+    ],
+    sourceCitation:
+      'NVIDIA Magnum IO GPUDirect Storage Documentation; PyTorch Distributed Checkpoint (DCP) Documentation',
+  },
 ];

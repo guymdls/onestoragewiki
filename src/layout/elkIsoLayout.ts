@@ -93,6 +93,7 @@ export interface IsoAnchorTarget {
 
 export type StackBandKind =
   | 'application'
+  | 'userspace'
   | 'virtualization'
   | 'kernel'
   | 'hardware'
@@ -101,7 +102,7 @@ export type StackBandKind =
   | 'compliance';
 
 const SOFTWARE_PLANE_CATEGORY_RE =
-  /^(?:firmware-engine|background-engine|firmware-unit|software(?:-[a-z0-9-]+)?|kernel(?:-[a-z0-9-]+)?|guest-[a-z0-9-]+|hypervisor(?:-[a-z0-9-]+)?|vmm(?:-[a-z0-9-]+)?|container(?:-[a-z0-9-]+)?|virtual-machine|virtualization-tier|virtualization-layer|virtio(?:-[a-z0-9-]+)?|bare-metal-tenant|gpu-tenancy|gpu-partition)$/;
+  /^(?:firmware-engine|background-engine|firmware-unit|software(?:-[a-z0-9-]+)?|userspace(?:-[a-z0-9-]+)?|kernel(?:-[a-z0-9-]+)?|guest-[a-z0-9-]+|hypervisor(?:-[a-z0-9-]+)?|vmm(?:-[a-z0-9-]+)?|container(?:-[a-z0-9-]+)?|virtual-machine|virtualization-tier|virtualization-layer|virtio(?:-[a-z0-9-]+)?|bare-metal-tenant|gpu-tenancy|gpu-partition)$/;
 
 const FIRMWARE_CATEGORY_RE = /^(?:firmware-engine|background-engine|firmware-unit)$/;
 
@@ -221,9 +222,16 @@ export function resolveStackBandKind(
     return { kind: 'kernel', rank: 20 };
   }
   if (
+    catNorm === 'userspace-tier' ||
+    catNorm === 'userspace-layer' ||
+    /\b(user-?space|userspace|bypass-tier|io-engine|spdk)\b/.test(tokens)
+  ) {
+    return { kind: 'userspace', rank: 5 };
+  }
+  if (
     iconNorm === 'app' ||
     catNorm === 'software-tier' ||
-    /\b(app|application|user-?space|runtime|workload|framework|terminal)\b/.test(tokens)
+    /\b(app|application|runtime|workload|framework|terminal)\b/.test(tokens)
   ) {
     return { kind: 'application', rank: 0 };
   }
@@ -277,6 +285,8 @@ export interface IsoLayoutNode {
   isExpandable?: boolean;
   /** Count of active functional sub-components revealed when this unified domain zone is expanded. */
   expandedChildCount?: number;
+  /** True when this expanded root renders as a frameless dashed domain outline around detached tier boards. */
+  isFramelessDomainGroup?: boolean;
   /** Legacy compatibility fields. */
   isStackBand?: boolean;
   isStackedFloor?: boolean;
@@ -446,11 +456,12 @@ const UNIFIED_ZONE_PAD_LEFT = 72;
 const UNIFIED_ZONE_PAD_RIGHT = 28;
 const UNIFIED_ZONE_PAD_BOTTOM = 28;
 
-const UNIFIED_SUBZONE_PAD_TOP = 62;
-const UNIFIED_SUBZONE_PAD_LEFT = 32;
-const UNIFIED_SUBZONE_PAD_RIGHT = 20;
-const UNIFIED_SUBZONE_PAD_BOTTOM = 20;
-const UNIFIED_SUBZONE_GAP_Y = 42;
+const UNIFIED_SUBZONE_PAD_TOP = 64;
+const UNIFIED_SUBZONE_PAD_LEFT = 34;
+const UNIFIED_SUBZONE_PAD_RIGHT = 24;
+const UNIFIED_SUBZONE_PAD_BOTTOM = 22;
+const UNIFIED_DETACHED_TIER_GAP_Y = 96;
+const UNIFIED_SUBGROUP_EXTRA_GAP_Y = 18;
 
 const UNIFIED_ZONE_GAP_X = 120;
 const UNIFIED_INTER_BAND_CORRIDOR_Y = 160;
@@ -601,10 +612,11 @@ function resolveTierSubZoneTag(
     return 'FIRMWARE';
   }
   const { kind } = resolveStackBandKind(withEffectiveLayerKind(entity, layerKind));
-  if (kind === 'application') return 'APPLICATION TIER';
+  if (kind === 'application') return 'APPLICATION';
+  if (kind === 'userspace') return 'USER SPACE';
   if (kind === 'virtualization') return 'VIRTUALIZATION';
   if (kind === 'kernel') return 'OS KERNEL';
-  if (kind === 'hardware') return 'PHYSICAL SILICON';
+  if (kind === 'hardware') return 'PHYSICAL HW';
   if (kind === 'protocol') return 'PROTOCOL';
   if (kind === 'logical') return 'LOGICAL';
   return 'GOVERNANCE';
@@ -693,6 +705,9 @@ function buildIsoNodeGeometry(
     isExpandable?: boolean;
     expandedChildCount?: number;
     effectiveLayerKind?: ArchitecturalLayerKind;
+    isFramelessDomainGroup?: boolean;
+    isStackBand?: boolean;
+    stackBandIndex?: number;
   },
 ): IsoLayoutNode {
   const topZ = kind === 'zone' ? 0 : extrudeDepth;
@@ -748,8 +763,10 @@ function buildIsoNodeGeometry(
     isFolded: options.isFolded,
     isExpandable: options.isExpandable,
     expandedChildCount: options.expandedChildCount,
-    isStackBand: false,
+    isFramelessDomainGroup: options.isFramelessDomainGroup,
+    isStackBand: Boolean(options.isStackBand),
     isStackedFloor: false,
+    stackBandIndex: options.stackBandIndex,
     stackBandKind: options.stackBandKind,
     unwrappedWrappers: options.unwrappedWrappers,
     elevationTier: 0,
@@ -1073,62 +1090,150 @@ export function computeUnifiedSinglePageLayout(
         return (
           resolveStackBandKind(withEffectiveLayerKind(a, aLayer)).rank -
             resolveStackBandKind(withEffectiveLayerKind(b, bLayer)).rank ||
+          (a.layoutTier ?? 99) - (b.layoutTier ?? 99) ||
           (indexById.get(a.id) ?? 0) - (indexById.get(b.id) ?? 0)
         );
       });
 
-      // Collect cards per tier first to compute a uniform clean column count
-      const tierCardGroups = sortedTiers.map((tier) => {
+      const subZones: PlannedSubZone[] = [];
+      let cursorY = UNIFIED_ZONE_PAD_TOP - 22;
+      let maxSubZoneW = UNIFIED_CARD_W + UNIFIED_SUBZONE_PAD_LEFT + UNIFIED_SUBZONE_PAD_RIGHT;
+
+      for (const tier of sortedTiers) {
         const tierSkipped: string[] = [];
         const tierUnwrapped: string[] = [];
-        const cards = collectSubtreeCards(tier.id, tierUnwrapped, tierSkipped);
-        if (cards.length === 0) {
-          // Leaf tier stays directly visible as a single card inside its band
-          cards.push(tier);
+
+        // Check if this tier's direct children are multi-card subsystems (e.g., CPU Complex,
+        // Root Complex, GPU Complex inside Physical HW) so each subsystem starts cleanly on its own row!
+        const directSubChildren = (childrenByParent.get(tier.id) ?? []).filter(
+          (c) => !liftedNandMediaIds.has(c.id),
+        );
+        const multiCardSubChildren = directSubChildren.filter(
+          (c) =>
+            (childrenByParent.get(c.id) ?? []).filter((g) => !liftedNandMediaIds.has(g.id))
+              .length >= 2,
+        );
+
+        let plannedCards: Array<{ entity: Entity; localRect: Rect2D }> = [];
+        let subZoneW = 0;
+        let subH = 0;
+
+        if (multiCardSubChildren.length >= 2) {
+          // Group cards by direct subsystem child so CPU/DDR5, PCIe RC/IOMMU, and GPU stay cleanly organized
+          const groups: Entity[][] = [];
+          for (const child of directSubChildren) {
+            const childGrandKids = (childrenByParent.get(child.id) ?? []).filter(
+              (g) => !liftedNandMediaIds.has(g.id),
+            );
+            if (childGrandKids.length === 0) {
+              // Tuck single-card leaves (e.g. Host BMC) cleanly at the end of the preceding group if present
+              if (groups.length > 0) {
+                groups[groups.length - 1].push(child);
+              } else {
+                groups.push([child]);
+              }
+              continue;
+            }
+            const subCards: Entity[] = [];
+            const hasDirectSubSubstance =
+              (directBusCount.get(child.id) ?? 0) > 0 ||
+              Boolean(child.defaultStateVisual) ||
+              Boolean(child.metrics && child.metrics.length > 0);
+            if (hasDirectSubSubstance) {
+              subCards.push(child);
+            } else {
+              tierSkipped.push(child.id);
+            }
+            subCards.push(...collectSubtreeCards(child.id, tierUnwrapped, tierSkipped));
+            if (subCards.length > 0) {
+              groups.push(subCards);
+            }
+          }
+
+          const maxGroupLen = groups.reduce((m, g) => Math.max(m, g.length), 1);
+          const cols = Math.min(4, Math.max(2, maxGroupLen <= 3 ? maxGroupLen : 4));
+          const innerGridW =
+            cols * UNIFIED_CARD_W + Math.max(0, cols - 1) * UNIFIED_CARD_GAP_X;
+          subZoneW = innerGridW + UNIFIED_SUBZONE_PAD_LEFT + UNIFIED_SUBZONE_PAD_RIGHT;
+
+          let localY = cursorY + UNIFIED_SUBZONE_PAD_TOP;
+          groups.forEach((groupCards, gIdx) => {
+            if (gIdx > 0) {
+              localY += UNIFIED_SUBGROUP_EXTRA_GAP_Y;
+            }
+            const groupRows = Math.max(1, Math.ceil(groupCards.length / cols));
+            groupCards.forEach((cardEnt, idx) => {
+              const col = idx % cols;
+              const row = Math.floor(idx / cols);
+              plannedCards.push({
+                entity: cardEnt,
+                localRect: {
+                  x:
+                    UNIFIED_ZONE_PAD_LEFT +
+                    UNIFIED_SUBZONE_PAD_LEFT +
+                    col * (UNIFIED_CARD_W + UNIFIED_CARD_GAP_X),
+                  y: localY + row * (UNIFIED_CARD_H + UNIFIED_CARD_GAP_Y),
+                  width: UNIFIED_CARD_W,
+                  height: UNIFIED_CARD_H,
+                },
+              });
+            });
+            localY +=
+              groupRows * UNIFIED_CARD_H +
+              Math.max(0, groupRows - 1) * UNIFIED_CARD_GAP_Y +
+              UNIFIED_CARD_GAP_Y;
+          });
+          subH = Math.max(
+            UNIFIED_SUBZONE_PAD_TOP + UNIFIED_CARD_H + UNIFIED_SUBZONE_PAD_BOTTOM,
+            localY - UNIFIED_CARD_GAP_Y - cursorY + UNIFIED_SUBZONE_PAD_BOTTOM,
+          );
+        } else {
+          const cards = collectSubtreeCards(tier.id, tierUnwrapped, tierSkipped);
+          if (cards.length === 0) {
+            cards.push(tier);
+          }
+          // Size each detached tier board cleanly to its own content so 2-card Application / User Space
+          // decks stay crisp and compact instead of stretching into wide empty slabs!
+          const cols =
+            cards.length <= 2
+              ? cards.length
+              : cards.length <= 6
+                ? 3
+                : Math.min(4, chooseUnifiedGridCols(cards.length, true));
+          const rows = Math.max(1, Math.ceil(cards.length / Math.max(1, cols)));
+          const innerGridW =
+            cols * UNIFIED_CARD_W + Math.max(0, cols - 1) * UNIFIED_CARD_GAP_X;
+          subZoneW = innerGridW + UNIFIED_SUBZONE_PAD_LEFT + UNIFIED_SUBZONE_PAD_RIGHT;
+          subH =
+            UNIFIED_SUBZONE_PAD_TOP +
+            rows * UNIFIED_CARD_H +
+            Math.max(0, rows - 1) * UNIFIED_CARD_GAP_Y +
+            UNIFIED_SUBZONE_PAD_BOTTOM;
+
+          plannedCards = cards.map((cardEnt, idx) => {
+            const col = idx % cols;
+            const row = Math.floor(idx / cols);
+            return {
+              entity: cardEnt,
+              localRect: {
+                x:
+                  UNIFIED_ZONE_PAD_LEFT +
+                  UNIFIED_SUBZONE_PAD_LEFT +
+                  col * (UNIFIED_CARD_W + UNIFIED_CARD_GAP_X),
+                y:
+                  cursorY +
+                  UNIFIED_SUBZONE_PAD_TOP +
+                  row * (UNIFIED_CARD_H + UNIFIED_CARD_GAP_Y),
+                width: UNIFIED_CARD_W,
+                height: UNIFIED_CARD_H,
+              },
+            };
+          });
         }
-        return { tier, cards, tierSkipped };
-      });
 
-      const totalCards = tierCardGroups.reduce((sum, g) => sum + g.cards.length, 0);
-      const cols = chooseUnifiedGridCols(totalCards, true);
-      const innerGridW =
-        cols * UNIFIED_CARD_W + Math.max(0, cols - 1) * UNIFIED_CARD_GAP_X;
-      const subZoneW = innerGridW + UNIFIED_SUBZONE_PAD_LEFT + UNIFIED_SUBZONE_PAD_RIGHT;
-      const zoneW = subZoneW + UNIFIED_ZONE_PAD_LEFT + UNIFIED_ZONE_PAD_RIGHT;
-
-      const subZones: PlannedSubZone[] = [];
-      let cursorY = UNIFIED_ZONE_PAD_TOP;
-
-      for (const group of tierCardGroups) {
-        const rows = Math.max(1, Math.ceil(group.cards.length / cols));
-        const subH =
-          UNIFIED_SUBZONE_PAD_TOP +
-          rows * UNIFIED_CARD_H +
-          Math.max(0, rows - 1) * UNIFIED_CARD_GAP_Y +
-          UNIFIED_SUBZONE_PAD_BOTTOM;
-
-        const plannedCards = group.cards.map((cardEnt, idx) => {
-          const col = idx % cols;
-          const row = Math.floor(idx / cols);
-          return {
-            entity: cardEnt,
-            localRect: {
-              x:
-                UNIFIED_ZONE_PAD_LEFT +
-                UNIFIED_SUBZONE_PAD_LEFT +
-                col * (UNIFIED_CARD_W + UNIFIED_CARD_GAP_X),
-              y:
-                cursorY +
-                UNIFIED_SUBZONE_PAD_TOP +
-                row * (UNIFIED_CARD_H + UNIFIED_CARD_GAP_Y),
-              width: UNIFIED_CARD_W,
-              height: UNIFIED_CARD_H,
-            },
-          };
-        });
-
+        maxSubZoneW = Math.max(maxSubZoneW, subZoneW);
         subZones.push({
-          entity: group.tier,
+          entity: tier,
           localRect: {
             x: UNIFIED_ZONE_PAD_LEFT,
             y: cursorY,
@@ -1136,16 +1241,16 @@ export function computeUnifiedSinglePageLayout(
             height: subH,
           },
           cards: plannedCards,
-          skippedIds: group.tierSkipped,
+          skippedIds: tierSkipped,
         });
-        cursorY += subH + UNIFIED_SUBZONE_GAP_Y;
+        cursorY += subH + UNIFIED_DETACHED_TIER_GAP_Y;
       }
 
-      const zoneH =
-        Math.max(
-          UNIFIED_ZONE_PAD_TOP + UNIFIED_CARD_H + UNIFIED_ZONE_PAD_BOTTOM,
-          cursorY - UNIFIED_SUBZONE_GAP_Y + UNIFIED_ZONE_PAD_BOTTOM,
-        );
+      const zoneW = maxSubZoneW + UNIFIED_ZONE_PAD_LEFT + UNIFIED_ZONE_PAD_RIGHT + 44;
+      const zoneH = Math.max(
+        UNIFIED_ZONE_PAD_TOP + UNIFIED_CARD_H + UNIFIED_ZONE_PAD_BOTTOM,
+        cursorY - UNIFIED_DETACHED_TIER_GAP_Y + UNIFIED_ZONE_PAD_BOTTOM,
+      );
 
       return {
         root,
@@ -1287,6 +1392,7 @@ export function computeUnifiedSinglePageLayout(
       (c) => !liftedNandMediaIds.has(c.id),
     );
     const rootEffectiveLayerKind = resolveEffectiveLayerKind(plan.root, entityById);
+    const isFramelessGroup = !plan.isFolded && plan.subZones.length >= 2;
     const rootNode = buildIsoNodeGeometry(
       plan.root,
       'zone',
@@ -1295,7 +1401,9 @@ export function computeUnifiedSinglePageLayout(
       UNIFIED_ZONE_EXTRUDE_Z,
       null,
       plan.band,
-      resolveUnifiedBandTag(plan.root, plan.band, rootEffectiveLayerKind),
+      isFramelessGroup
+        ? 'LAYERED PLATFORM'
+        : resolveUnifiedBandTag(plan.root, plan.band, rootEffectiveLayerKind),
       {
         hasVisibleChildren: plan.subZones.length > 0 || plan.directCards.length > 0,
         totalDescendantCount: getDescCount(plan.root.id),
@@ -1315,14 +1423,15 @@ export function computeUnifiedSinglePageLayout(
         isExpandable: plan.isExpandable,
         expandedChildCount: plan.expandedChildCount,
         effectiveLayerKind: rootEffectiveLayerKind,
+        isFramelessDomainGroup: isFramelessGroup,
       },
     );
     zones.push(rootNode);
     nodesById[plan.root.id] = rootNode;
     descendantToVisibleMap[plan.root.id] = plan.root.id;
 
-    // Instantiate tier sub-zones & their cards
-    for (const sub of plan.subZones) {
+    // Instantiate detached tier boards & their cards
+    plan.subZones.forEach((sub, subIdx) => {
       const subRect: Rect2D = {
         x: originX + sub.localRect.x,
         y: originY + sub.localRect.y,
@@ -1334,12 +1443,15 @@ export function computeUnifiedSinglePageLayout(
       );
       const subEffectiveLayerKind = resolveEffectiveLayerKind(sub.entity, entityById);
       const subBandTag = resolveTierSubZoneTag(sub.entity, subEffectiveLayerKind);
+      const subBandKind = resolveStackBandKind(
+        withEffectiveLayerKind(sub.entity, subEffectiveLayerKind),
+      ).kind;
       const subNode = buildIsoNodeGeometry(
         sub.entity,
         'zone',
         2,
         subRect,
-        UNIFIED_SUBZONE_EXTRUDE_Z,
+        subBandKind === 'hardware' ? 14 : UNIFIED_SUBZONE_EXTRUDE_Z,
         plan.root.id,
         plan.band,
         subBandTag,
@@ -1348,9 +1460,9 @@ export function computeUnifiedSinglePageLayout(
           totalDescendantCount: getDescCount(sub.entity.id),
           directChildCount: subKids.length,
           previewChildren: [],
-          stackBandKind: resolveStackBandKind(
-            withEffectiveLayerKind(sub.entity, subEffectiveLayerKind),
-          ).kind,
+          stackBandKind: subBandKind,
+          isStackBand: true,
+          stackBandIndex: subIdx,
           effectiveLayerKind: subEffectiveLayerKind,
         },
       );
@@ -1392,7 +1504,7 @@ export function computeUnifiedSinglePageLayout(
         nodesById[card.entity.id] = cardNode;
         descendantToVisibleMap[card.entity.id] = card.entity.id;
       }
-    }
+    });
 
     // Instantiate direct cards inside standard root zone
     const firstCardId = plan.directCards[0]?.entity.id ?? plan.root.id;
@@ -1703,6 +1815,8 @@ export function computeUnifiedSinglePageLayout(
   let oobBottomLane = 0;
   let specGovLane = 0;
   let spineCorridorLane = 0;
+  let tierCorridorLane = 0;
+  let tierBypassLane = 0;
 
   const getEndpointCenter2D = (visibleId: string): IsoPoint | null => {
     if (nandCutawayBay && visibleId === nandCutawayBay.nand.mediaRootId) {
@@ -1810,41 +1924,109 @@ export function computeUnifiedSinglePageLayout(
       pointsIso = srcIsNand ? [...rawIsoPts].reverse() : rawIsoPts;
       points2D = pointsIso.map((pt) => fromIso(pt.x, pt.y + UNIFIED_EDGE_Z));
     } else if (sameRoot) {
-      // Intra-zone orthogonal local-gutter routing
-      const dx = tgtCenter.x - srcCenter.x;
-      const dy = tgtCenter.y - srcCenter.y;
-      if (Math.abs(dy) < UNIFIED_CARD_H * 0.55) {
-        // Same horizontal row: connect right->left cleanly
-        const leftR = dx >= 0 ? srcRect : tgtRect;
-        const rightR = dx >= 0 ? tgtRect : srcRect;
-        const p0: IsoPoint = { x: leftR.x + leftR.width, y: leftR.y + leftR.height * 0.5 };
-        const p1: IsoPoint = { x: rightR.x, y: rightR.y + rightR.height * 0.5 };
-        points2D = dx >= 0 ? [p0, p1] : [p1, p0];
-      } else if (Math.abs(dx) < UNIFIED_CARD_W * 0.55) {
-        // Same vertical column: connect bottom->top cleanly
-        const topR = dy >= 0 ? srcRect : tgtRect;
-        const botR = dy >= 0 ? tgtRect : srcRect;
-        const p0: IsoPoint = { x: topR.x + topR.width * 0.5, y: topR.y + topR.height };
-        const p1: IsoPoint = { x: botR.x + botR.width * 0.5, y: botR.y };
-        points2D = dy >= 0 ? [p0, p1] : [p1, p0];
+      // Check if this edge crosses between two separate detached tier boards inside a layered platform
+      const srcVisNode = nodesById[sourceVisibleId];
+      const tgtVisNode = nodesById[targetVisibleId];
+      const srcTierZone =
+        srcVisNode?.visibleParentId && nodesById[srcVisNode.visibleParentId]?.isStackBand
+          ? nodesById[srcVisNode.visibleParentId]
+          : srcVisNode?.isStackBand
+            ? srcVisNode
+            : null;
+      const tgtTierZone =
+        tgtVisNode?.visibleParentId && nodesById[tgtVisNode.visibleParentId]?.isStackBand
+          ? nodesById[tgtVisNode.visibleParentId]
+          : tgtVisNode?.isStackBand
+            ? tgtVisNode
+            : null;
+
+      if (
+        srcTierZone &&
+        tgtTierZone &&
+        srcTierZone.entity.id !== tgtTierZone.entity.id &&
+        typeof srcTierZone.stackBandIndex === 'number' &&
+        typeof tgtTierZone.stackBandIndex === 'number'
+      ) {
+        const tierSpan = Math.abs(srcTierZone.stackBandIndex - tgtTierZone.stackBandIndex);
+        if (tierSpan === 1) {
+          // Adjacent detached tier boards: route cleanly through the open 96u inter-board corridor
+          const upperZone =
+            srcTierZone.rect.y < tgtTierZone.rect.y ? srcTierZone : tgtTierZone;
+          const lowerZone =
+            srcTierZone.rect.y < tgtTierZone.rect.y ? tgtTierZone : srcTierZone;
+          const gapStart = upperZone.rect.y + upperZone.rect.height;
+          const gapEnd = lowerZone.rect.y;
+          const corridorY =
+            gapStart +
+            Math.max(18, (gapEnd - gapStart) * 0.34) +
+            (tierCorridorLane % 5) * 10;
+          tierCorridorLane += 1;
+          const srcGoingDown = srcCenter.y < tgtCenter.y;
+          const srcExitY = srcGoingDown ? srcRect.y + srcRect.height : srcRect.y;
+          const tgtEnterY = srcGoingDown ? tgtRect.y : tgtRect.y + tgtRect.height;
+          points2D = [
+            { x: srcCenter.x, y: srcExitY },
+            { x: srcCenter.x, y: corridorY },
+            { x: tgtCenter.x, y: corridorY },
+            { x: tgtCenter.x, y: tgtEnterY },
+          ];
+        } else {
+          // Multi-tier bypass (e.g. SPDK -> Physical HW DRAM or App -> OS Kernel skipping Virt):
+          // Route cleanly around the East bypass lane so wires never slash through bypassed boards!
+          const rootZone = srcRoot ? rootZoneRectById.get(srcRoot.id) : null;
+          const maxTierRight = Math.max(
+            srcTierZone.rect.x + srcTierZone.rect.width,
+            tgtTierZone.rect.x + tgtTierZone.rect.width,
+          );
+          const bypassBaseX = rootZone
+            ? Math.min(rootZone.x + rootZone.width - 14, maxTierRight + 18)
+            : maxTierRight + 18;
+          const bypassX = bypassBaseX + (tierBypassLane % 5) * 10;
+          tierBypassLane += 1;
+          points2D = [
+            { x: srcRect.x + srcRect.width, y: srcCenter.y },
+            { x: bypassX, y: srcCenter.y },
+            { x: bypassX, y: tgtCenter.y },
+            { x: tgtRect.x + tgtRect.width, y: tgtCenter.y },
+          ];
+        }
       } else {
-        // Different row & column inside same zone: route cleanly through the local card gutter!
-        const goRight = dx >= 0;
-        const exitX = goRight ? srcRect.x + srcRect.width : srcRect.x;
-        const exitY = srcCenter.y;
-        const gutterY =
-          dy >= 0
-            ? srcRect.y + srcRect.height + UNIFIED_CARD_GAP_Y * 0.5
-            : srcRect.y - UNIFIED_CARD_GAP_Y * 0.5;
-        const enterX = tgtCenter.x;
-        const enterY = dy >= 0 ? tgtRect.y : tgtRect.y + tgtRect.height;
-        points2D = [
-          { x: exitX, y: exitY },
-          { x: exitX + (goRight ? 10 : -10), y: exitY },
-          { x: exitX + (goRight ? 10 : -10), y: gutterY },
-          { x: enterX, y: gutterY },
-          { x: enterX, y: enterY },
-        ];
+        // Intra-board orthogonal local-gutter routing
+        const dx = tgtCenter.x - srcCenter.x;
+        const dy = tgtCenter.y - srcCenter.y;
+        if (Math.abs(dy) < UNIFIED_CARD_H * 0.55) {
+          // Same horizontal row: connect right->left cleanly
+          const leftR = dx >= 0 ? srcRect : tgtRect;
+          const rightR = dx >= 0 ? tgtRect : srcRect;
+          const p0: IsoPoint = { x: leftR.x + leftR.width, y: leftR.y + leftR.height * 0.5 };
+          const p1: IsoPoint = { x: rightR.x, y: rightR.y + rightR.height * 0.5 };
+          points2D = dx >= 0 ? [p0, p1] : [p1, p0];
+        } else if (Math.abs(dx) < UNIFIED_CARD_W * 0.55) {
+          // Same vertical column: connect bottom->top cleanly
+          const topR = dy >= 0 ? srcRect : tgtRect;
+          const botR = dy >= 0 ? tgtRect : srcRect;
+          const p0: IsoPoint = { x: topR.x + topR.width * 0.5, y: topR.y + topR.height };
+          const p1: IsoPoint = { x: botR.x + botR.width * 0.5, y: botR.y };
+          points2D = dy >= 0 ? [p0, p1] : [p1, p0];
+        } else {
+          // Different row & column inside same board: route cleanly through the local card gutter!
+          const goRight = dx >= 0;
+          const exitX = goRight ? srcRect.x + srcRect.width : srcRect.x;
+          const exitY = srcCenter.y;
+          const gutterY =
+            dy >= 0
+              ? srcRect.y + srcRect.height + UNIFIED_CARD_GAP_Y * 0.5
+              : srcRect.y - UNIFIED_CARD_GAP_Y * 0.5;
+          const enterX = tgtCenter.x;
+          const enterY = dy >= 0 ? tgtRect.y : tgtRect.y + tgtRect.height;
+          points2D = [
+            { x: exitX, y: exitY },
+            { x: exitX + (goRight ? 10 : -10), y: exitY },
+            { x: exitX + (goRight ? 10 : -10), y: gutterY },
+            { x: enterX, y: gutterY },
+            { x: enterX, y: enterY },
+          ];
+        }
       }
       pointsIso = points2D.map((pt) => toIso(pt.x, pt.y, UNIFIED_EDGE_Z));
     } else if (channelKind === 'oob-security') {
