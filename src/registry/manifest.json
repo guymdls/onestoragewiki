@@ -2242,6 +2242,14 @@
           "plane": "security-crypto",
           "label": "ACS P2P Request / Completion Redirect Upstream -> RC IOMMU",
           "interconnectType": "PCIe 6.0 ACS Upstream Redirect Path"
+        },
+        {
+          "id": "bus-pcie-edsff-to-ssd-hfe",
+          "fromEntityId": "pcie-edsff-connector",
+          "toEntityId": "ssd-host-frontend",
+          "plane": "in-band-data",
+          "label": "PCIe 6.0 x4 EDSFF E3.S Card-Edge Link -> SSD Host Front-End",
+          "interconnectType": "PCIe 6.0 x4 (EDSFF)"
         }
       ]
     },

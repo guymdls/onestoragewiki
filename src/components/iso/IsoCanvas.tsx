@@ -5775,8 +5775,16 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       return null;
     }
     // Focus-on-Demand Wire Mode: at rest, hide secondary/internal spaghetti wires and keep ONLY
-    // clean primary inter-domain hardware trunks until the user hovers or clicks a block or wire!
-    const isPrimaryTrunkAtRest = Boolean(edge.isPrimarySpine || edge.isNandFlashBus || isTrunk);
+    // clean primary inter-domain trunks until the user hovers or clicks a block or wire!
+    const isCrossRootDataInStack =
+      canvasPerspective === 'stack' &&
+      channelKind === 'data' &&
+      edge.sourceVisibleId !== edge.targetVisibleId &&
+      layout?.nodesById[edge.sourceVisibleId]?.visibleParentId !==
+        layout?.nodesById[edge.targetVisibleId]?.visibleParentId;
+    const isPrimaryTrunkAtRest = Boolean(
+      edge.isPrimarySpine || edge.isNandFlashBus || isTrunk || isCrossRootDataInStack,
+    );
     if (
       wireFocusMode === 'focus' &&
       !hasActiveFlowStep &&

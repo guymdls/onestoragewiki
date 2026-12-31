@@ -789,4 +789,38 @@ export const buses: BusLink[] = [
     ],
     sourceCitation: 'PCI Express Base Specification, Revision 6.0, Section 6.12.1.1, 6.12.3 & 6.12.6 (pp. 752-761)',
   },
+  {
+    id: 'bus-pcie-edsff-to-ssd-hfe',
+    fromEntityId: 'pcie-edsff-connector',
+    toEntityId: 'ssd-host-frontend',
+    plane: 'in-band-data',
+    label: 'PCIe 6.0 x4 EDSFF E3.S Card-Edge Link -> SSD Host Front-End',
+    protocolLayers: ['PCIe 6.0 64 GT/s PAM4 SerDes', '256B Flit + FEC', 'NVMe TLP / DMA Transport'],
+    interconnectType: 'PCIe 6.0 x4 (EDSFF)',
+    bandwidth: '32 GB/s/dir (64 GT/s PAM4 x4)',
+    lanesOrWidth: 'PCIe 6.0 x4',
+    medium: 'serdes-lanes',
+    summary:
+      'Physical EDSFF E3.S (SFF-TA-1002) card-edge PCIe 6.0 x4 SerDes lane bundle carrying full-duplex 256B Flit TLPs directly into the SSD Controller SoC Host Front-End.',
+    specOverlays: [
+      {
+        specName: 'PCI Express Base Specification, Revision 6.0',
+        sectionRef: 'Section 4.2.3 (64.0 GT/s PAM4 Flit Mode) & SFF-TA-1002 EDSFF x4 Pinout',
+        requirementLevel: 'mandatory',
+        fieldsOrRegisters: [
+          {
+            name: 'PCIe 6.0 x4 Full-Duplex PAM4 Lanes',
+            description:
+              'Delivers 64.0 GT/s per lane (~32 GB/s/dir raw across x4) with lightweight FEC and 256B Flit framing between the server backplane connector and SSD controller silicon.',
+          },
+        ],
+        notes:
+          'Forms the physical PCIe interconnect bridge between the host/switch fabric and the SSD controller ASIC.',
+        sourceCitation:
+          'PCI Express Base Specification, Revision 6.0, Sec. 4.2.3 (pp. 340-352); OCP Datacenter NVMe SSD Specification v2.8, Sec. 4.1',
+      },
+    ],
+    sourceCitation:
+      'PCI Express Base Specification, Revision 6.0, Sec. 4.2.3 (pp. 340-352); OCP Datacenter NVMe SSD Specification v2.8, Sec. 4.1',
+  },
 ];

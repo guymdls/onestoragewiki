@@ -947,6 +947,7 @@ export const entities: Entity[] = [
     parentId: 'pcie-endpoint-interface',
     zoneColor: '#2563eb',
     iconType: 'sriov-vf-array',
+    layerKind: 'protocol-plane',
     summary:
       'Hardware SR-IOV PF0 + VF1..VF64 demultiplexer mapping ARI Requester IDs and strided VF BAR0 doorbell apertures to NVMe Primary/Secondary controllers',
     deepDetails:
@@ -1094,6 +1095,7 @@ export const entities: Entity[] = [
     parentId: 'pcie-endpoint-interface',
     zoneColor: '#6366f1',
     iconType: 'sliders',
+    layerKind: 'protocol-plane',
     summary:
       '4 KiB PCIe config space: Device/Command/Status, PM, MSI-X, PCIe Cap, AER, SR-IOV, PASID, DOE, IDE',
     deepDetails:
@@ -1279,6 +1281,7 @@ export const entities: Entity[] = [
     parentId: 'pcie-endpoint-interface',
     zoneColor: '#4f46e5',
     iconType: 'bell-ring',
+    layerKind: 'protocol-plane',
     summary:
       'Per-CQ interrupt address/data/mask entries and PBA enabling lockless per-core completion signaling',
     deepDetails:
@@ -1426,6 +1429,7 @@ export const entities: Entity[] = [
     parentId: 'pcie-endpoint-interface',
     zoneColor: '#dc2626',
     iconType: 'alert-triangle',
+    layerKind: 'protocol-plane',
     summary:
       'Correctable (RxErr, Bad TLP/DLLP, Replay) and Uncorrectable (CTO, Poisoned TLP, ECRC) AER registers',
     deepDetails:
@@ -1695,6 +1699,7 @@ export const entities: Entity[] = [
     parentId: 'pcie-endpoint-interface',
     zoneColor: '#0284c7',
     iconType: 'layers',
+    layerKind: 'protocol-plane',
     summary:
       'Generates/parses MRd/MWr/CplD/Msg TLPs, enforces Producer-Consumer ordering and Posted/Non-Posted/Cpl FC credits',
     deepDetails:
@@ -1873,6 +1878,7 @@ export const entities: Entity[] = [
     parentId: 'pcie-endpoint-interface',
     zoneColor: '#0ea5e9',
     iconType: 'repeat',
+    layerKind: 'protocol-plane',
     summary:
       'Manages DL_Init, UpdateFC DLLPs, sequence numbers, LCRC, and Ack/Nak replay buffer',
     deepDetails:
@@ -2157,6 +2163,7 @@ export const entities: Entity[] = [
     parentId: 'pcie-endpoint-interface',
     zoneColor: '#7c3aed',
     iconType: 'mail',
+    layerKind: 'protocol-plane',
     summary:
       'Config-space DOE protocol mailbox carrying CMA/SPDM attestation and IDE_KM key-management objects',
     deepDetails:
@@ -2318,6 +2325,7 @@ export const entities: Entity[] = [
     parentId: 'pcie-endpoint-interface',
     zoneColor: '#9333ea',
     iconType: 'shield-check',
+    layerKind: 'protocol-plane',
     summary:
       'AES-GCM link/selective stream encryption and MAC integrity protection on PCIe TLP/Flit traffic',
     deepDetails:
@@ -2525,7 +2533,7 @@ export const entities: Entity[] = [
       'PF Type 0 SR-IOV Extended Capability (Section 9.3.3) governing VF Enable, VF MSE, TotalVFs, NumVFs, First VF Offset, VF Stride, Page Sizes, and VF BAR0..5.',
     deepDetails:
       'Located exclusively in a Physical Function Type 0 Extended Configuration Space (Section 9.3.3, pp. 1450–1463). Exposes SR-IOV Capabilities (+04h), SR-IOV Control (+08h: VF Enable, VF MSE, ARI Capable Hierarchy, VF 10-Bit/14-Bit Tag Requester Enables), SR-IOV Status (+0Ah), InitialVFs (+0Ch), TotalVFs (+0Eh), NumVFs (+10h), Function Dependency Link (+12h), First VF Offset (+14h), VF Stride (+16h), VF Device ID (+1Ah), Supported/System Page Sizes (+1Ch/+20h), and VF BAR0..VF BAR5 (+24h..+38h). Per Section 6.22.2 and Section 5.10.1, after software sets VF Enable, VF internal initialization must complete within 1.0 s (or upon responding without RRS / sending FRS), and VFs enter D0active once VF Bus Master Enable or SR-IOV VF MSE is set (VF Command MSE/IOSE bits are ROZ per Table 7-4). Enabling ARI Forwarding (Device Control 2 bit 5 in the upstream Downstream Port, Section 6.13 / Table 7-34) expands each bus from 8 to 256 Functions.',
-    layerKind: 'physical-interconnect',
+    layerKind: 'protocol-plane',
     elevationTier: 0,
     visualArchetype: 'register-bank',
     specs: [
@@ -2711,7 +2719,7 @@ export const entities: Entity[] = [
       'Endpoint Address Translation Cache (ATC) issuing ATS Translation Requests (AT=01b), Translated DMAs (AT=10b), ATC Invalidations, and PRI Page Requests.',
     deepDetails:
       'Implements PCIe 6.0 Chapter 10 Address Translation Services (Section 10.2–10.3 & 10.5.1) and Page Request Services (Section 10.4 & 10.5.2), mandated for datacenter NVMe SSDs by OCP DSSD v2.8 PCI-28. When an Endpoint misses in its local Address Translation Cache (ATC), it issues an ATS Translation Request (Memory Read with AT=01b per Section 6.20, p. 791; using Flit OHC-A1 NW bit per Table 2-6 / Figure 2-7, pp. 131–132) to the Root Complex Translation Agent (`host-iommu`) and caches the returned Translated HPA. Subsequent DMA Memory Reads/Writes carry AT=10b (located in DW0 Byte 2[3:2] in Non-Flit Mode or DW3 Byte 15[1:0] / DW2 Byte 11[1:0] in Flit Mode per Figures 2-16..2-19, pp. 145–146) to bypass IOMMU page walks and enable ACS Direct Translated P2P. Coherency with IOMMU page-table unmaps is maintained via ATS Invalidate Request / Invalidate Completion Messages (Section 10.3), while demand-paged unmapped buffers trigger PRI Page Request and PRG Response Messages (Section 10.4).',
-    layerKind: 'physical-interconnect',
+    layerKind: 'protocol-plane',
     elevationTier: 0,
     visualArchetype: 'register-bank',
     specs: [
@@ -2831,7 +2839,7 @@ export const entities: Entity[] = [
       '20-bit Process Address Space ID carried in Flit Mode OHC-A1/A4 or Non-Flit End-End PASID TLP Prefix with PV, PMR, and ER attributes.',
     deepDetails:
       'Defined in PCIe 6.0 Section 6.20 (pp. 791–795) and configured via the PASID Extended Capability (Section 7.8.9, pp. 1148–1151: +00h Header, +04h Capability [Max PASID Width, Execute Permission Supported, Privileged Mode Supported], +06h Control [PASID Enable, Translated Requests with PASID Enable, Execute Permission Enable, Privileged Mode Enable]). Combined with the Function Requester ID, the 20-bit PASID identifies a distinct process virtual address space per Function (values are unrelated across Functions) and is permitted only on Untranslated/Translated Memory & AtomicOp Requests, ATS Translation Requests (MRd AT=01b), ATS Invalidation Requests, Page Request Messages, and PRG Response Messages. In Flit Mode, PASID is encoded in 1-DW OHC-A1 (Figure 2-7, p. 132) for Memory/Translation Requests or OHC-A4 (Figure 2-10) for ID-Routed Messages; in Non-Flit Mode, it uses a 1-DW End-End PASID TLP Prefix (Figure 6-20 / Table 6-15, p. 792). Endpoints receiving a PASID TLP while PASID Enable is Clear must signal Unsupported Request (UR).',
-    layerKind: 'physical-interconnect',
+    layerKind: 'protocol-plane',
     elevationTier: 0,
     visualArchetype: 'register-bank',
     specs: [
@@ -2971,7 +2979,7 @@ export const entities: Entity[] = [
       'Switch Downstream Port & SR-IOV ACS enforcement: Source Validation, Translation Blocking, P2P Request/Completion Redirect, Egress Control, and Direct Translated P2P.',
     deepDetails:
       'Defined in PCIe 6.0 Section 6.12 (pp. 751–761) and configured via the ACS Extended Capability (Section 7.7.11, pp. 1083–1088: +00h Header, +04h Capability, +06h Control, +08h Egress Control Vector). Prevents VM-assigned Functions from spoofing Requester IDs (Source Validation checks Bus Number against Secondary..Subordinate Bus aperture or FPB), forging Translated addresses (Translation Blocking checks AT != default with precedence over P2P rules), or silently bypassing IOMMU inspection via Switch peer-to-peer routing (P2P Request Redirect + P2P Completion Redirect for RO=0b Completions + Upstream Forwarding + per-port P2P Egress Control governed by Table 6-11). ACS Direct Translated P2P exempts IOMMU-translated (AT=10b) Memory Requests so verified NVMe<->GPU P2P routes directly across the Switch. ACS Enhanced Capability (Section 6.12.4) adds I/O Request Blocking, DSP/USP Memory Target Access, and Unclaimed Request Redirect. Single-Function SR-IOV devices follow Multi-Function ACS rules (Section 6.12.1.2). Violations return Completer Abort (CA) on Non-Posted Requests, log AER ACS Violation (instead of CA), and set Signaled/Received Target Abort (Section 6.12.5).',
-    layerKind: 'physical-interconnect',
+    layerKind: 'protocol-plane',
     elevationTier: 0,
     visualArchetype: 'register-bank',
     specs: [
