@@ -1041,7 +1041,7 @@ export function computeTraceHighlight(
     };
   }
 
-  // 3. Single Wire / Bus inspection mode
+  // 3. Click-to-Trace Wire Mode — lights the clicked wire AND traces upstream/downstream connected path end-to-end!
   if (selectedBusId) {
     const matchingEdge = visibleEdges.find(
       (e) => e.id === selectedBusId || e.busIds.includes(selectedBusId),
@@ -1057,14 +1057,76 @@ export function computeTraceHighlight(
     const litBusIds = new Set<string>();
     const busDirections = new Map<string, PortDirection>();
 
-    if (matchingEdge) {
-      litBusIds.add(matchingEdge.id);
-      for (const bid of matchingEdge.busIds) litBusIds.add(bid);
-      if (visibleSet.has(matchingEdge.sourceVisibleId)) {
-        litEntityIds.add(matchingEdge.sourceVisibleId);
+    const markEdge = (edge: TraceVisibleEdge, dir: PortDirection) => {
+      litBusIds.add(edge.id);
+      busDirections.set(edge.id, dir);
+      for (const bid of edge.busIds) {
+        litBusIds.add(bid);
+        busDirections.set(bid, dir);
       }
-      if (visibleSet.has(matchingEdge.targetVisibleId)) {
-        litEntityIds.add(matchingEdge.targetVisibleId);
+      if (visibleSet.has(edge.sourceVisibleId)) {
+        litEntityIds.add(edge.sourceVisibleId);
+      }
+      if (visibleSet.has(edge.targetVisibleId)) {
+        litEntityIds.add(edge.targetVisibleId);
+      }
+    };
+
+    const seedPlane = matchingBus?.plane ?? matchingEdge?.bus?.plane ?? 'in-band-data';
+    const compatiblePlanes =
+      seedPlane === 'in-band-data' || seedPlane === 'control-admin'
+        ? new Set(['in-band-data', 'control-admin'])
+        : new Set([seedPlane]);
+
+    const edgeMatchesChain = (edge: TraceVisibleEdge): boolean => {
+      if (edge.id.startsWith('gov-anchor:')) return false;
+      const edgeBuses = edge.buses ?? (edge.bus ? [edge.bus] : []);
+      if (edgeBuses.length === 0) return true;
+      return edgeBuses.some((b) => compatiblePlanes.has(b.plane));
+    };
+
+    if (matchingEdge) {
+      const seedDir = matchingBus
+        ? classifyBusDirection(matchingBus, true, Boolean(matchingEdge.bidirectional))
+        : matchingEdge.bidirectional
+          ? 'bi'
+          : 'out';
+      markEdge(matchingEdge, seedDir);
+
+      // Walk upstream (into sourceVisibleId) and downstream (from targetVisibleId) along visible edges
+      const MAX_HOPS = 4;
+      const visitedDown = new Set<string>([matchingEdge.sourceVisibleId, matchingEdge.targetVisibleId]);
+      let frontierDown: string[] = [matchingEdge.targetVisibleId];
+      for (let hop = 0; hop < MAX_HOPS && frontierDown.length > 0; hop += 1) {
+        const nextFrontier: string[] = [];
+        for (const nodeId of frontierDown) {
+          for (const edge of visibleEdges) {
+            if (litBusIds.has(edge.id) || !edgeMatchesChain(edge)) continue;
+            if (edge.sourceVisibleId === nodeId && !visitedDown.has(edge.targetVisibleId)) {
+              markEdge(edge, 'out');
+              visitedDown.add(edge.targetVisibleId);
+              nextFrontier.push(edge.targetVisibleId);
+            }
+          }
+        }
+        frontierDown = nextFrontier;
+      }
+
+      const visitedUp = new Set<string>([matchingEdge.sourceVisibleId, matchingEdge.targetVisibleId]);
+      let frontierUp: string[] = [matchingEdge.sourceVisibleId];
+      for (let hop = 0; hop < MAX_HOPS && frontierUp.length > 0; hop += 1) {
+        const nextFrontier: string[] = [];
+        for (const nodeId of frontierUp) {
+          for (const edge of visibleEdges) {
+            if (litBusIds.has(edge.id) || !edgeMatchesChain(edge)) continue;
+            if (edge.targetVisibleId === nodeId && !visitedUp.has(edge.sourceVisibleId)) {
+              markEdge(edge, 'in');
+              visitedUp.add(edge.sourceVisibleId);
+              nextFrontier.push(edge.sourceVisibleId);
+            }
+          }
+        }
+        frontierUp = nextFrontier;
       }
     }
 

@@ -3,6 +3,7 @@ import { Maximize2, Minus, Plus } from 'lucide-react';
 import {
   computeIsoLayout,
   computeStackFloorLiftY,
+  resolveEffectiveLayerKind,
   resolveEffectiveLayoutMode,
   type IsoBoundaryPort,
   type IsoEdgeChannelKind,
@@ -590,6 +591,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   onSetShowSpecDots,
   onTriggerZoomToSelection,
   onSetActiveSpecLensId,
+  onClearTraceAndLens,
   onSelectEntity,
   onSelectLink,
   onDrillDown,
@@ -662,6 +664,9 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   const [enabledChannelKinds, setEnabledChannelKinds] = useState<Set<IsoEdgeChannelKind>>(
     () => new Set<IsoEdgeChannelKind>(['data', 'control', 'oob-security']),
   );
+  const [canvasPerspective, setCanvasPerspective] = useState<'all' | 'physical' | 'stack'>('all');
+  const [wireFocusMode, setWireFocusMode] = useState<'focus' | 'all'>('focus');
+  const prevPresetBeforeTraceRef = useRef<CadViewPreset | null>(null);
   const pendingFocusZoneAfterLayoutRef = useRef<string | null>(null);
   const pendingRefitAfterCollapseRef = useRef<boolean>(false);
   const userToggledLegendRef = useRef<boolean>(false);
@@ -1411,6 +1416,176 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [bundlePopover, boundaryPortPopover, zoomEntityId, activeLayoutMode, onZoomOut]);
 
+  const handleSetCanvasPerspective = useCallback(
+    (next: 'all' | 'physical' | 'stack') => {
+      setCanvasPerspective(next);
+      // When entering Physical or Stack perspective while everything is folded, auto-expand matching domains
+      // so the user immediately sees the chips/memory regions or layered software stack!
+      if (next !== 'all' && activeExpandedZoneIds.length === 0) {
+        const rootsToOpen = layoutEntities
+          .filter((e) => e.parentId === null)
+          .filter((root) => {
+            const lk = resolveEffectiveLayerKind(root, entityById);
+            if (next === 'physical') {
+              return lk === 'physical-chassis' || lk === 'physical-interconnect';
+            }
+            return (
+              lk !== 'physical-interconnect' &&
+              (lk !== 'physical-chassis' ||
+                layoutEntities.some(
+                  (child) =>
+                    child.parentId === root.id &&
+                    resolveEffectiveLayerKind(child, entityById) !== 'physical-chassis',
+                ))
+            );
+          })
+          .slice(0, 2)
+          .map((r) => r.id);
+        if (rootsToOpen.length > 0) {
+          if (onExpandAllIsoZones) {
+            onExpandAllIsoZones(rootsToOpen);
+          } else {
+            setLocalExpandedZoneIds(rootsToOpen);
+          }
+        }
+      }
+      pendingRefitAfterCollapseRef.current = true;
+    },
+    [activeExpandedZoneIds.length, layoutEntities, entityById, onExpandAllIsoZones],
+  );
+
+  // Domain-agnostic entity filter for Physical HW vs. Software/Protocol Stack views
+  const perspectiveHiddenEntityIds = useMemo(() => {
+    if (canvasPerspective === 'all') return undefined;
+    const hidden = new Set<string>();
+    const isNonPhysicalKind = (lk: ReturnType<typeof resolveEffectiveLayerKind>): boolean =>
+      lk === 'software-plane' ||
+      lk === 'protocol-plane' ||
+      lk === 'logical-plane' ||
+      lk === 'compliance-plane';
+
+    if (canvasPerspective === 'physical') {
+      for (const ent of layoutEntities) {
+        const lk = resolveEffectiveLayerKind(ent, entityById);
+        if (isNonPhysicalKind(lk)) {
+          hidden.add(ent.id);
+        }
+      }
+      return hidden.size > 0 ? hidden : undefined;
+    }
+
+    // 'stack' perspective: hide pure-hardware branches that contain zero non-physical descendants
+    const hasNonPhysicalDescendant = new Map<string, boolean>();
+    const childrenMap = new Map<string, Entity[]>();
+    for (const ent of layoutEntities) {
+      if (ent.parentId) {
+        const list = childrenMap.get(ent.parentId) ?? [];
+        list.push(ent);
+        childrenMap.set(ent.parentId, list);
+      }
+    }
+    const checkHasNonPhys = (id: string, visiting = new Set<string>()): boolean => {
+      if (hasNonPhysicalDescendant.has(id)) return hasNonPhysicalDescendant.get(id)!;
+      if (visiting.has(id)) return false;
+      visiting.add(id);
+      const ent = entityById.get(id);
+      if (ent && isNonPhysicalKind(resolveEffectiveLayerKind(ent, entityById))) {
+        hasNonPhysicalDescendant.set(id, true);
+        return true;
+      }
+      const kids = childrenMap.get(id) ?? [];
+      const found = kids.some((k) => checkHasNonPhys(k.id, visiting));
+      hasNonPhysicalDescendant.set(id, found);
+      return found;
+    };
+    for (const ent of layoutEntities) {
+      if (!checkHasNonPhys(ent.id)) {
+        hidden.add(ent.id);
+      }
+    }
+    return hidden.size > 0 ? hidden : undefined;
+  }, [canvasPerspective, layoutEntities, entityById]);
+
+  // Domain-agnostic "runs on -> HW" anchor label for every flat Code/Spec entity via physicalAnchorIds
+  const hardwareAnchorLabelByEntityId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const ent of entities) {
+      if (!ent.physicalAnchorIds || ent.physicalAnchorIds.length === 0) continue;
+      for (const anchorId of ent.physicalAnchorIds) {
+        const anchor = entityById.get(anchorId);
+        if (anchor) {
+          map.set(ent.id, anchor.shortLabel || anchor.name);
+          break;
+        }
+      }
+    }
+    return map;
+  }, [entities, entityById]);
+
+  // Domain-agnostic resident memory regions rendered as colored stripes inside physical MEM chips
+  const embeddedMemoryRegionsByEntityId = useMemo(() => {
+    const map = new Map<string, Array<{ id: string; label: string; color: string }>>();
+    const stripeColors = ['#0284C7', '#7C3AED', '#0D9488', '#D97706'];
+    const isPhysicalMem = (ent: Entity): boolean => {
+      const lk = resolveEffectiveLayerKind(ent, entityById);
+      if (lk !== 'physical-chassis') return false;
+      const cat = (ent.category || '').toLowerCase();
+      const arch = (ent.visualArchetype || '').toLowerCase();
+      return (
+        cat === 'memory-hardware' ||
+        cat === 'memory-buffer' ||
+        cat === 'accelerator-memory' ||
+        cat === 'cache-hierarchy' ||
+        arch === 'dram-dimm' ||
+        arch === 'hbm-stack'
+      );
+    };
+
+    const extractShortRegionName = (bus: BusLink, peer: Entity | undefined): string | null => {
+      const lbl = bus.label || '';
+      if (/sqe|sq\/cq|doorbell|ring/i.test(lbl)) return 'SQ/CQ Rings';
+      if (/prp|sgl/i.test(lbl)) return 'PRP/SGL Lists';
+      if (/hugepage|spdk/i.test(lbl)) return 'HugePages';
+      if (/page\s*cache|pte|page\s*walk/i.test(lbl)) return 'Page Cache';
+      if (/l2p|mapping|indirection/i.test(lbl)) return 'L2P Table';
+      if (/write\s*buf|coalesc/i.test(lbl)) return 'Write Buffer';
+      if (/checkpoint|journal|meta/i.test(lbl)) return 'FTL Ckpt';
+      if (/hbm|tensor|bar1|gds/i.test(lbl)) return 'HBM Tensors';
+      if (/ddio|llc|snoop|coherent/i.test(lbl)) return 'DDIO / LLC';
+      if (peer) {
+        const peerLk = resolveEffectiveLayerKind(peer, entityById);
+        if (peerLk && peerLk !== 'physical-chassis') {
+          return peer.shortLabel || peer.name;
+        }
+      }
+      return null;
+    };
+
+    for (const ent of layoutEntities) {
+      if (!isPhysicalMem(ent)) continue;
+      const seenLabels = new Set<string>();
+      const regions: Array<{ id: string; label: string; color: string }> = [];
+      for (const bus of layoutBuses) {
+        if (bus.fromEntityId !== ent.id && bus.toEntityId !== ent.id) continue;
+        const peerId = bus.fromEntityId === ent.id ? bus.toEntityId : bus.fromEntityId;
+        const peer = entityById.get(peerId);
+        const regLabel = extractShortRegionName(bus, peer);
+        if (!regLabel || seenLabels.has(regLabel)) continue;
+        seenLabels.add(regLabel);
+        regions.push({
+          id: `${ent.id}::${bus.id}`,
+          label: regLabel,
+          color: stripeColors[regions.length % stripeColors.length],
+        });
+        if (regions.length >= 3) break;
+      }
+      if (regions.length > 0) {
+        map.set(ent.id, regions);
+      }
+    }
+    return map;
+  }, [layoutEntities, layoutBuses, entityById]);
+
   // Run deterministic unified 2-band isometric layout (<15ms) whenever graph inputs or fold/expand state change
   const wantStackedTierFloors = activeViewPreset !== 'top-down';
   useEffect(() => {
@@ -1424,6 +1599,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       zoomEntityId: effectiveZoomEntityId,
       activePlanes,
       mode: activeLayoutMode,
+      hiddenEntityIds: perspectiveHiddenEntityIds,
       expandedZoneIds: effectiveExpandedZoneIds,
       bypassedEntityIds: isStackDimMode ? stackProfile?.bypassedEntityIds : undefined,
       stackedTierFloors: wantStackedTierFloors,
@@ -1434,7 +1610,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         setSettledExpandedKey(runExpandedKey);
         setIsLayouting(false);
 
-        const zoomKey = `${effectiveZoomEntityId ?? '__root__'}::${res.mode}::${res.isStackedFloorLayout ? 'stack' : 'flat'}::${layoutEntities.length}::${layoutBuses.length}::${isStackHideMode ? 'hide' : 'full'}`;
+        const zoomKey = `${effectiveZoomEntityId ?? '__root__'}::${res.mode}::${res.isStackedFloorLayout ? 'stack' : 'flat'}::${canvasPerspective}::${layoutEntities.length}::${layoutBuses.length}::${isStackHideMode ? 'hide' : 'full'}`;
 
         // Smoothly glide camera onto a newly unfolded domain without abrupt jumps
         const pendingFocusId = pendingFocusZoneAfterLayoutRef.current;
@@ -1502,6 +1678,8 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     effectiveZoomEntityId,
     activePlanes,
     activeLayoutMode,
+    perspectiveHiddenEntityIds,
+    canvasPerspective,
     effectiveExpandedKey,
     isStackDimMode,
     stackProfile?.bypassedEntityIds,
@@ -2036,6 +2214,27 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     }
     return map;
   }, [visibleEntityIds, resolvedSpecCatalog]);
+
+  // Auto-switch to flat 2D Top-Down view when tracing a clicked wire or stepping a guided flow,
+  // and cleanly restore the previous 3D preset once the trace/flow ends!
+  const shouldAutoTopDown = Boolean(
+    selectedLinkId !== null || (activeFlow !== null && activeStep !== null),
+  );
+  useEffect(() => {
+    if (shouldAutoTopDown) {
+      if (activeViewPreset !== 'top-down') {
+        prevPresetBeforeTraceRef.current = activeViewPreset;
+        if (onCadViewPresetChange) onCadViewPresetChange('top-down');
+        else setLocalViewPreset('top-down');
+      }
+    } else if (prevPresetBeforeTraceRef.current !== null) {
+      const restore = prevPresetBeforeTraceRef.current;
+      prevPresetBeforeTraceRef.current = null;
+      if (onCadViewPresetChange) onCadViewPresetChange(restore);
+      else setLocalViewPreset(restore);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shouldAutoTopDown]);
 
   // Keep ancestor PCB zones un-dimmed whenever a child chip inside them is lit by Spec Lens or I/O Trace
   const traceAncestorZoneSet = useMemo(() => {
@@ -5345,6 +5544,8 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         showSpecDots={activeShowSpecDots}
         primarySpecBadge={blockPrimarySpecById.get(block.entity.id) ?? null}
         headlineMetrics={blockHeadlineMetricsById.get(block.entity.id)}
+        hardwareAnchorLabel={hardwareAnchorLabelByEntityId.get(block.entity.id) ?? null}
+        embeddedMemoryRegions={embeddedMemoryRegionsByEntityId.get(block.entity.id)}
         lensBadgeNumber={lensBadgeNumber}
         lensGlowColor={lensGlowColor}
         traceDimmed={traceDimmed}
@@ -5573,6 +5774,18 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     ) {
       return null;
     }
+    // Focus-on-Demand Wire Mode: at rest, hide secondary/internal spaghetti wires and keep ONLY
+    // clean primary inter-domain hardware trunks until the user hovers or clicks a block or wire!
+    const isPrimaryTrunkAtRest = Boolean(edge.isPrimarySpine || edge.isNandFlashBus || isTrunk);
+    if (
+      wireFocusMode === 'focus' &&
+      !hasActiveFlowStep &&
+      !hasCompareMode &&
+      !isEdgeRevealedByInteraction &&
+      !isPrimaryTrunkAtRest
+    ) {
+      return null;
+    }
     if (
       channelKind !== 'spec-governance' &&
       !enabledChannelKinds.has(channelKind) &&
@@ -5726,6 +5939,16 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       ? { ...edge, labelAnchorIso: overriddenLabelAnchor }
       : edge;
 
+    const srcEnt = entityById.get(edge.sourceVisibleId) ?? entityById.get(edge.bus.fromEntityId);
+    const tgtEnt = entityById.get(edge.targetVisibleId) ?? entityById.get(edge.bus.toEntityId);
+    const sourceEntityLabel = srcEnt ? srcEnt.shortLabel || srcEnt.name : null;
+    const targetEntityLabel = tgtEnt ? tgtEnt.shortLabel || tgtEnt.name : null;
+    const portEdgeLabel =
+      (activeBusOverride ?? edge.bus).lanesOrWidth?.trim() ||
+      (activeBusOverride ?? edge.bus).interconnectType?.trim() ||
+      edge.interconnectBadge ||
+      null;
+
     return (
       <IsoLink
         key={`${renderPart}-${edge.id}`}
@@ -5748,6 +5971,9 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         traceDimmed={traceDimmed}
         portAnchorPoint={portAnchorPoint}
         traceFocusEnd={traceFocusEnd}
+        sourceEntityLabel={sourceEntityLabel}
+        targetEntityLabel={targetEntityLabel}
+        portEdgeLabel={portEdgeLabel}
         calmRestingOpacity={edgePreviewState !== 'none' ? undefined : calmRestingOpacity}
         isMacroLevel={Boolean(edge.isPrimarySpine || edge.isNandFlashBus)}
         stackLinkState={stackLinkState}
@@ -6679,6 +6905,10 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
           onToggleSpecGovernanceLinks={() =>
             handleSetShowSpecGovernanceLinks(!activeShowSpecGovernanceLinks)
           }
+          canvasPerspective={canvasPerspective}
+          onCanvasPerspectiveChange={handleSetCanvasPerspective}
+          wireFocusMode={wireFocusMode}
+          onWireFocusModeChange={setWireFocusMode}
           showLegend={activeLegendOpen}
           onToggleLegend={() => applyLegendOpen(!activeLegendOpen, true)}
           explodeFactor={activeExplodeFactor}
@@ -6722,6 +6952,122 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
           onReturnToStep={handleReturnToStep}
         />
       </div>
+
+      {/* Floating Click-to-Trace Status Bar (Wire end-to-end trace or Block I/O trace + 1-click 2D/3D switch) */}
+      {!activeFlow &&
+        !compareHighlight &&
+        (traceHighlight.mode === 'wire' || traceHighlight.mode === 'trace') && (() => {
+          const tracedBus =
+            traceHighlight.focusBusId
+              ? layoutBuses.find((b) => b.id === traceHighlight.focusBusId) ??
+                layout?.edges.find(
+                  (e) =>
+                    e.id === traceHighlight.focusBusId ||
+                    e.busIds.includes(traceHighlight.focusBusId!),
+                )?.bus ??
+                null
+              : null;
+          const tracedEntity =
+            traceHighlight.focusEntityId
+              ? entityById.get(traceHighlight.focusEntityId) ?? null
+              : null;
+          const fromEnt = tracedBus ? entityById.get(tracedBus.fromEntityId) ?? null : null;
+          const toEnt = tracedBus ? entityById.get(tracedBus.toEntityId) ?? null : null;
+          const hopCount = layout
+            ? layout.edges.filter(
+                (e) =>
+                  traceHighlight.litBusIds.has(e.id) ||
+                  e.busIds.some((bid) => traceHighlight.litBusIds.has(bid)),
+              ).length
+            : 0;
+          return (
+            <div
+              data-iso-ui="trace-banner"
+              data-trace-mode={traceHighlight.mode}
+              className="pointer-events-auto absolute top-[54px] left-1/2 z-30 flex max-w-[min(90%,640px)] -translate-x-1/2 items-center gap-2 rounded-xl border px-3 py-1.5 text-[11px] shadow-lg backdrop-blur-md"
+              style={{
+                backgroundColor: palette.pillBg,
+                borderColor: theme === 'dark' ? 'rgba(56, 189, 248, 0.45)' : 'rgba(2, 132, 199, 0.35)',
+                color: palette.text,
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              <span
+                className="inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 font-mono text-[9.5px] font-extrabold uppercase tracking-wider text-white"
+                style={{
+                  backgroundColor: traceHighlight.mode === 'wire' ? '#0284C7' : '#0D9488',
+                }}
+              >
+                {traceHighlight.mode === 'wire' ? 'Path Trace' : 'I/O Trace'}
+              </span>
+              {traceHighlight.mode === 'wire' && tracedBus ? (
+                <span className="min-w-0 truncate font-medium">
+                  <span className="font-semibold">
+                    {fromEnt?.shortLabel || fromEnt?.name || tracedBus.fromEntityId}
+                  </span>
+                  <span className="mx-1 opacity-60">→</span>
+                  <span className="font-semibold">
+                    {toEnt?.shortLabel || toEnt?.name || tracedBus.toEntityId}
+                  </span>
+                  <span className="mx-1.5 opacity-45">·</span>
+                  <span>{tracedBus.label}</span>
+                  {tracedBus.interconnectType && (
+                    <span className="ml-1.5 font-mono text-[10px] opacity-70">
+                      ({tracedBus.interconnectType})
+                    </span>
+                  )}
+                </span>
+              ) : tracedEntity ? (
+                <span className="min-w-0 truncate font-medium">
+                  <span className="font-semibold">{tracedEntity.shortLabel || tracedEntity.name}</span>
+                  <span className="mx-1.5 opacity-45">·</span>
+                  <span className="font-mono text-[10px] opacity-80">
+                    {hopCount} connected {hopCount === 1 ? 'link' : 'links'}
+                  </span>
+                </span>
+              ) : null}
+              {traceHighlight.mode === 'wire' && hopCount > 1 && (
+                <span className="shrink-0 rounded-full bg-sky-500/15 px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-sky-700 dark:text-sky-300">
+                  {hopCount} hops
+                </span>
+              )}
+              <button
+                type="button"
+                data-iso-ui="trace-2d-toggle"
+                onClick={() => {
+                  const nextPreset: CadViewPreset =
+                    activeViewPreset === 'top-down' ? 'isometric' : 'top-down';
+                  if (onCadViewPresetChange) onCadViewPresetChange(nextPreset);
+                  else setLocalViewPreset(nextPreset);
+                }}
+                className="shrink-0 cursor-pointer rounded-md border px-2 py-0.5 font-mono text-[10px] font-bold transition hover:opacity-90"
+                style={{
+                  borderColor: theme === 'dark' ? '#334155' : '#CBD5E1',
+                  backgroundColor:
+                    activeViewPreset === 'top-down'
+                      ? theme === 'dark'
+                        ? 'rgba(56, 189, 248, 0.22)'
+                        : '#E0F2FE'
+                      : 'transparent',
+                }}
+              >
+                {activeViewPreset === 'top-down' ? '3D View' : '2D Trace'}
+              </button>
+              <button
+                type="button"
+                data-iso-ui="trace-clear"
+                onClick={() => {
+                  onSelectLink?.(null);
+                  onSelectEntity?.(null);
+                  onClearTraceAndLens?.();
+                }}
+                className="shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold opacity-70 transition hover:bg-black/5 hover:opacity-100 dark:hover:bg-white/10"
+              >
+                Clear
+              </button>
+            </div>
+          );
+        })()}
 
       {/* Left HUD Corner: Rendered ONLY when Wire Legend (toggled in Signals ▾) or Impact Compare is active */}
       {(activeLegendOpen || Boolean(compareHighlight)) && (

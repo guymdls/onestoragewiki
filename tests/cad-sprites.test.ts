@@ -519,11 +519,63 @@ describe('CAD hardware sprites & Physical vs Non-Physical visual distinction', (
       }),
     );
 
+    expect(html).toContain('data-iso-ui="legend-3-line-styles"');
     expect(html).toContain('data-iso-ui="legend-physical-types"');
     expect(html).toContain('data-iso-ui="legend-non-physical-types"');
     for (const code of ['HW', 'MEM', 'SW', 'FW', 'VIRT', 'PROTO', 'LOGICAL', 'SPEC']) {
       expect(html).toContain(`>${code}<`);
     }
+  });
+
+  it('renders flat 2D code cards with runs-on hardware anchor pins and embedded memory-region stripes inside MEM chips', () => {
+    const commonProps = {
+      theme: 'light' as const,
+      isActive: false,
+      isFocused: false,
+      isSelected: false,
+      isHovered: true,
+      isMutated: false,
+      isDimmed: false,
+      showCadSprites: true,
+      showCalloutLabels: true,
+      cadViewPreset: 'isometric' as const,
+      onSelect: () => {},
+      onHoverChange: () => {},
+    };
+
+    const nvmeDrv = byId.get('host-nvme-driver')!;
+    const codeSvg = renderToStaticMarkup(
+      React.createElement(
+        'svg',
+        null,
+        React.createElement(IsoBlock, {
+          ...commonProps,
+          hardwareAnchorLabel: 'Server Motherboard',
+          node: makeSyntheticNode(nvmeDrv, { layerKind: 'software-plane', sheetBand: 'hardware' }),
+        }),
+      ),
+    );
+    expect(codeSvg).toContain('data-flat-code-card="true"');
+    expect(codeSvg).toContain('data-iso-ui="runs-on-anchor"');
+    expect(codeSvg).toContain('Server Motherbo');
+
+    const dram = byId.get('host-dram-memory')!;
+    const memSvg = renderToStaticMarkup(
+      React.createElement(
+        'svg',
+        null,
+        React.createElement(IsoBlock, {
+          ...commonProps,
+          embeddedMemoryRegions: [
+            { id: 'r1', label: 'SQ/CQ Rings', color: '#0284C7' },
+            { id: 'r2', label: 'Page Cache', color: '#7C3AED' },
+          ],
+          node: makeSyntheticNode(dram, { layerKind: 'physical-chassis', sheetBand: 'hardware' }),
+        }),
+      ),
+    );
+    expect(memSvg).toContain('data-iso-ui="embedded-memory-regions"');
+    expect(memSvg).not.toContain('data-flat-code-card="true"');
   });
 
   it('keeps owned isometric visual components 100% domain-agnostic (zero <foreignObject> and zero hardcoded entity IDs)', () => {

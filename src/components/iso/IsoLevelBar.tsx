@@ -79,6 +79,12 @@ export interface IsoLevelBarProps {
   onToggleChannelKind?: (channel: IsoEdgeChannelKind) => void;
   showSpecGovernanceLinks?: boolean;
   onToggleSpecGovernanceLinks?: () => void;
+  /** Separate Physical HW vs Software/Protocol Stack view filter. */
+  canvasPerspective?: 'all' | 'physical' | 'stack';
+  onCanvasPerspectiveChange?: (perspective: 'all' | 'physical' | 'stack') => void;
+  /** Focus-on-demand wire visibility ('focus' hides spaghetti until pick/hover, 'all' shows all). */
+  wireFocusMode?: 'focus' | 'all';
+  onWireFocusModeChange?: (mode: 'focus' | 'all') => void;
   /** Consolidated Wire Legend & collapsible 3D CAD Options inside the Signals ▾ dropdown. */
   showLegend?: boolean;
   onToggleLegend?: () => void;
@@ -202,6 +208,10 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
   onToggleChannelKind,
   showSpecGovernanceLinks = false,
   onToggleSpecGovernanceLinks,
+  canvasPerspective = 'all',
+  onCanvasPerspectiveChange,
+  wireFocusMode = 'focus',
+  onWireFocusModeChange,
   showLegend = false,
   onToggleLegend,
   explodeFactor = 0.35,
@@ -823,6 +833,104 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
                     </div>
                   )}
                 </div>
+              </>
+            )}
+
+            {/* 4. Separate Perspective Switcher: All | Physical HW | Software Stack */}
+            {onCanvasPerspectiveChange && (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="mx-0.5 hidden h-3.5 w-px shrink-0 sm:inline-block"
+                  style={{ backgroundColor: isDark ? '#334155' : '#E2E8F0' }}
+                />
+                <div
+                  data-iso-ui="perspective-toggle"
+                  role="group"
+                  aria-label="Schematic perspective"
+                  className="hidden shrink-0 items-center rounded-lg p-0.5 sm:inline-flex"
+                  style={{
+                    backgroundColor: isDark
+                      ? 'rgba(30, 41, 59, 0.85)'
+                      : 'rgba(241, 245, 249, 0.95)',
+                  }}
+                >
+                  {(
+                    [
+                      { id: 'all', label: 'All', title: 'Show full hardware + software architecture' },
+                      {
+                        id: 'physical',
+                        label: 'Physical',
+                        title: 'Physical HW only: boards, chips, memory regions, and physical buses',
+                      },
+                      {
+                        id: 'stack',
+                        label: 'Stack',
+                        title: 'Software, virtualization, kernel, firmware & protocol layers with runs-on pins',
+                      },
+                    ] as const
+                  ).map((opt) => {
+                    const active = canvasPerspective === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        data-perspective-option={opt.id}
+                        aria-pressed={active}
+                        title={opt.title}
+                        onClick={() => onCanvasPerspectiveChange(opt.id)}
+                        className={`h-[22px] cursor-pointer rounded-md px-2 text-[10.5px] font-semibold transition ${
+                          active
+                            ? isDark
+                              ? 'bg-sky-500/25 text-sky-200 shadow-xs'
+                              : 'bg-white text-slate-900 shadow-xs'
+                            : isDark
+                              ? 'text-slate-400 hover:text-slate-200'
+                              : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+
+            {/* 5. Focus-on-Demand Wire Toggle (Focus hides spaghetti until pick/hover · All shows every wire) */}
+            {onWireFocusModeChange && (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="mx-0.5 hidden h-3.5 w-px shrink-0 md:inline-block"
+                  style={{ backgroundColor: isDark ? '#334155' : '#E2E8F0' }}
+                />
+                <button
+                  type="button"
+                  data-iso-ui="wire-focus-toggle"
+                  data-wire-focus-mode={wireFocusMode}
+                  aria-pressed={wireFocusMode === 'focus'}
+                  title={
+                    wireFocusMode === 'focus'
+                      ? 'Focus mode: hides secondary wires until you hover or click a block/wire. Click to show all wires.'
+                      : 'Showing all wires. Click to switch back to Focus mode (hide until picked).'
+                  }
+                  onClick={() =>
+                    onWireFocusModeChange(wireFocusMode === 'focus' ? 'all' : 'focus')
+                  }
+                  className={`hidden h-[26px] shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[10.5px] font-semibold transition md:inline-flex ${
+                    wireFocusMode === 'focus'
+                      ? isDark
+                        ? 'bg-emerald-500/18 text-emerald-300 hover:bg-emerald-500/28'
+                        : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                      : isDark
+                        ? 'text-slate-200 hover:bg-white/10 hover:text-white'
+                        : 'text-slate-700 hover:bg-slate-900/5 hover:text-slate-900'
+                  }`}
+                >
+                  <Route size={11} className="shrink-0" />
+                  <span>{wireFocusMode === 'focus' ? 'Wires: Focus' : 'Wires: All'}</span>
+                </button>
               </>
             )}
           </div>

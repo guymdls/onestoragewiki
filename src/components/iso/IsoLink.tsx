@@ -17,7 +17,6 @@ import {
   resolveBusMedium,
   resolveWireStyleFamily,
   samplePointAlongPolyline,
-  shadeHexColor,
   truncateText,
   type CadViewPresetKind,
   type IsoPoint,
@@ -56,6 +55,11 @@ export interface IsoLinkProps {
   portAnchorPoint?: IsoPoint | null;
   /** Which visible endpoint (`source` or `target`) belongs to the traced block so arrows orient accurately. */
   traceFocusEnd?: 'source' | 'target' | null;
+  /** Optional short source/target entity names for clear endpoint labels on hovered/selected wires. */
+  sourceEntityLabel?: string | null;
+  targetEntityLabel?: string | null;
+  /** Optional labeled port tag rendered right at the wire's entry/exit edge when highlighted or traced. */
+  portEdgeLabel?: string | null;
   /** Optional subtle resting opacity multiplier (e.g. calm unhovered wires at rest). */
   calmRestingOpacity?: number;
   /** True when rendered at L1 Macro system overview (allows minimal inter-board resting labels). */
@@ -108,6 +112,8 @@ export interface MediumTraceRenderOptions {
   isTraceLit?: boolean;
   /** Reverse packet dot motion direction (e.g. inbound I/O trace wire). */
   reversePackets?: boolean;
+  /** Simplified 3-style semantic channel override ('data' solid, 'control' dashed, 'oob-security' dotted orange). */
+  semanticStyle?: 'data' | 'control' | 'oob';
 }
 
 function scaleDashArray(dashArray: string | undefined, factor: number): string | undefined {
@@ -281,7 +287,7 @@ export function renderMediumStyledTrace({
   medium,
   dominantPlane = 'in-band-data',
   strokeColor,
-  coreBgColor,
+  coreBgColor: _coreBgColor,
   shadowColor,
   baseWidth,
   isHighlighted,
@@ -295,6 +301,7 @@ export function renderMediumStyledTrace({
   isHovered = false,
   isTraceLit = false,
   reversePackets = false,
+  semanticStyle,
 }: MediumTraceRenderOptions): React.ReactNode {
   const theme = isDark ? 'dark' : 'light';
   const family =
@@ -304,24 +311,38 @@ export function renderMediumStyledTrace({
       theme,
     );
 
-  const overrideColor = hasCompare || isTraceLit;
-  const primaryColor = overrideColor ? strokeColor : family.color;
-  const accentColor = overrideColor ? '#FFFFFF' : family.accentColor;
-  const glowRgba = overrideColor ? hexToRgba(strokeColor, 0.56) : family.glow;
+  // Unified 3-Style Wire Grammar:
+  // 1) 'data'    -> Thick solid line (bandwidth-scaled, zero dashes)
+  // 2) 'control' -> Thin crisp dashed line (doorbells / admin / IPC)
+  // 3) 'oob'     -> Dotted warm amber/orange line (OOB / management / security)
+  const resolvedStyle: 'data' | 'control' | 'oob' =
+    semanticStyle ??
+    (dominantPlane === 'oob-management' || dominantPlane === 'security-crypto'
+      ? 'oob'
+      : dominantPlane === 'control-admin'
+        ? 'control'
+        : 'data');
 
-  const dielectricChannel = isDark ? '#111827' : coreBgColor;
+  const overrideColor = hasCompare || isTraceLit;
+  const oobAmber = isDark ? '#F59E0B' : '#D97706';
+  const controlCyan = isDark ? '#38BDF8' : '#0284C7';
+  const primaryColor = overrideColor
+    ? strokeColor
+    : resolvedStyle === 'oob'
+      ? oobAmber
+      : resolvedStyle === 'control'
+        ? controlCyan
+        : family.color;
+  const accentColor = overrideColor ? '#FFFFFF' : family.accentColor;
+  const glowRgba = overrideColor ? hexToRgba(strokeColor, 0.56) : hexToRgba(primaryColor, 0.48);
+
   const traceW = Math.max(1.5, baseWidth);
   const dashScale = Math.min(1.4, Math.max(0.9, screenComp));
-
-  const isMultiTrack =
-    family.pattern === 'twin-rail' ||
-    family.pattern === 'dual-track' ||
-    family.pattern === 'wide-ribbon';
-
+  const isDataBand = resolvedStyle === 'data';
   const shouldStreamPackets = isActive || (livePacketsActive && !isDimmed);
   const dotScale = Math.min(1.42, Math.max(0.84, screenComp * (isActive ? 1.14 : 0.92)));
   const animDur = isActive ? 1.25 : 2.1;
-  const packetOffsets = isMultiTrack ? [0, animDur * 0.34, animDur * 0.68] : [0, animDur * 0.5];
+  const packetOffsets = isDataBand ? [0, animDur * 0.36, animDur * 0.72] : [0, animDur * 0.5];
 
   const glowFilter = isHovered
     ? `drop-shadow(0 0 6px ${glowRgba})`
@@ -331,12 +352,7 @@ export function renderMediumStyledTrace({
         ? `drop-shadow(0 0 4px ${hexToRgba(primaryColor, 0.44)})`
         : undefined;
 
-  const shadowWidth =
-    family.pattern === 'wide-ribbon'
-      ? traceW * 1.85 + 1.4
-      : family.pattern === 'twin-rail' || family.pattern === 'dual-track'
-        ? traceW * 1.55 + 1.2
-        : traceW * 1.3 + 1.0;
+  const shadowWidth = isDataBand ? traceW * 1.55 + 1.2 : traceW * 1.25 + 0.8;
 
   return (
     <>
@@ -349,55 +365,16 @@ export function renderMediumStyledTrace({
         strokeLinecap="round"
         strokeLinejoin="round"
         transform="translate(0, 1.4)"
-        opacity={isDark ? 0.34 : 0.14}
+        opacity={isDark ? 0.32 : 0.13}
       />
 
-      {family.pattern === 'wide-ribbon' ? (
-        /* Flash / Die-to-Die: Wide Emerald Solid Ribbon */
+      {resolvedStyle === 'data' ? (
+        /* Style 1 — DATA PATH: Thick Solid Bandwidth-Scaled Line */
         <g style={{ filter: glowFilter }}>
           <path
             d={svgPath}
             fill="none"
-            stroke={hexToRgba(primaryColor, isDark ? 0.28 : 0.2)}
-            strokeWidth={traceW * 1.88}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          <path
-            d={svgPath}
-            fill="none"
-            stroke={primaryColor}
-            strokeWidth={traceW * 1.4}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeOpacity={isHighlighted ? 1 : 0.96}
-          />
-          <path
-            d={svgPath}
-            fill="none"
-            stroke={dielectricChannel}
-            strokeWidth={traceW * 0.64}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeOpacity={0.92}
-          />
-          <path
-            d={svgPath}
-            fill="none"
-            stroke={isActive ? accentColor : primaryColor}
-            strokeWidth={Math.max(0.85, traceW * 0.3)}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeOpacity={0.98}
-          />
-        </g>
-      ) : family.pattern === 'twin-rail' ? (
-        /* PCIe / High-Speed Data: Solid Cobalt Twin-Rail */
-        <g style={{ filter: glowFilter }}>
-          <path
-            d={svgPath}
-            fill="none"
-            stroke={hexToRgba(primaryColor, isDark ? 0.24 : 0.14)}
+            stroke={hexToRgba(primaryColor, isDark ? 0.24 : 0.15)}
             strokeWidth={traceW * 1.85}
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -406,59 +383,20 @@ export function renderMediumStyledTrace({
             d={svgPath}
             fill="none"
             stroke={primaryColor}
-            strokeWidth={traceW * 1.45}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeOpacity={isHighlighted ? 1 : 0.96}
-          />
-          <path
-            d={svgPath}
-            fill="none"
-            stroke={dielectricChannel}
-            strokeWidth={Math.max(0.95, traceW * 0.44)}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeOpacity={0.95}
-          />
-        </g>
-      ) : family.pattern === 'dual-track' ? (
-        /* Memory / SoC Fabric: Solid Deep Teal Dual-Track */
-        <g style={{ filter: glowFilter }}>
-          <path
-            d={svgPath}
-            fill="none"
-            stroke={hexToRgba(primaryColor, isDark ? 0.2 : 0.13)}
-            strokeWidth={traceW * 1.65}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          <path
-            d={svgPath}
-            fill="none"
-            stroke={primaryColor}
-            strokeWidth={traceW * 1.36}
+            strokeWidth={Math.max(2.4, traceW * 1.32)}
             strokeLinecap="round"
             strokeLinejoin="round"
             strokeOpacity={isHighlighted ? 1 : 0.95}
           />
-          <path
-            d={svgPath}
-            fill="none"
-            stroke={dielectricChannel}
-            strokeWidth={Math.max(0.82, traceW * 0.38)}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeOpacity={0.94}
-          />
         </g>
-      ) : family.pattern === 'power-ticks' ? (
-        /* Power / PLP Rail: Thick Solid Coral-Orange Rail + Subtle Voltage Ticks */
+      ) : resolvedStyle === 'oob' ? (
+        /* Style 3 — OOB / MANAGEMENT & SECURITY: Crisp Dotted Orange/Amber Line */
         <g style={{ filter: glowFilter }}>
           <path
             d={svgPath}
             fill="none"
-            stroke={hexToRgba(primaryColor, isDark ? 0.26 : 0.18)}
-            strokeWidth={traceW * 1.65}
+            stroke={hexToRgba(primaryColor, isDark ? 0.2 : 0.12)}
+            strokeWidth={traceW * 1.35}
             strokeLinecap="round"
             strokeLinejoin="round"
           />
@@ -466,74 +404,21 @@ export function renderMediumStyledTrace({
             d={svgPath}
             fill="none"
             stroke={primaryColor}
-            strokeWidth={traceW * 1.1}
+            strokeWidth={Math.max(1.55, traceW * 0.95)}
+            strokeDasharray={scaleDashArray('2.0 3.8', dashScale)}
             strokeLinecap="round"
             strokeLinejoin="round"
-            strokeOpacity={isHighlighted ? 1 : 0.96}
-          />
-          <path
-            d={svgPath}
-            fill="none"
-            stroke={isDark ? '#FEF3C7' : '#FFF7ED'}
-            strokeWidth={traceW * 1.48}
-            strokeDasharray={`${(1.4 * dashScale).toFixed(1)} ${(9.6 * dashScale).toFixed(1)}`}
-            strokeLinecap="butt"
-            strokeLinejoin="round"
-            strokeOpacity={isDark ? 0.78 : 0.72}
-          />
-        </g>
-      ) : family.pattern === 'dotted-chain' ? (
-        /* Security / Crypto: Royal Violet Dotted Chain */
-        <g style={{ filter: glowFilter }}>
-          <path
-            d={svgPath}
-            fill="none"
-            stroke={hexToRgba(primaryColor, isDark ? 0.22 : 0.13)}
-            strokeWidth={traceW * 1.45}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          <path
-            d={svgPath}
-            fill="none"
-            stroke={primaryColor}
-            strokeWidth={traceW * 1.08}
-            strokeDasharray={scaleDashArray(family.dashArray ?? '2.5 3.5', dashScale)}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeOpacity={isHighlighted ? 1 : 0.96}
-          />
-        </g>
-      ) : family.pattern === 'dash-dot' ? (
-        /* OOB / SMBus / MCTP: Warm Amber Long Dash-Dot */
-        <g style={{ filter: glowFilter }}>
-          <path
-            d={svgPath}
-            fill="none"
-            stroke={hexToRgba(primaryColor, isDark ? 0.18 : 0.11)}
-            strokeWidth={traceW * 1.38}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          <path
-            d={svgPath}
-            fill="none"
-            stroke={primaryColor}
-            strokeWidth={traceW * 1.04}
-            strokeDasharray={scaleDashArray(family.dashArray ?? '10 4 2 4', dashScale)}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeOpacity={isHighlighted ? 1 : 0.95}
+            strokeOpacity={isHighlighted ? 1 : 0.92}
           />
         </g>
       ) : (
-        /* Control / Admin / IPC: Magenta-Pink Crisp Short Dash */
+        /* Style 2 — CONTROL / DOORBELLS / IPC: Thin Crisp Dashed Line */
         <g style={{ filter: glowFilter }}>
           <path
             d={svgPath}
             fill="none"
             stroke={hexToRgba(primaryColor, isDark ? 0.18 : 0.11)}
-            strokeWidth={traceW * 1.38}
+            strokeWidth={traceW * 1.3}
             strokeLinecap="round"
             strokeLinejoin="round"
           />
@@ -541,11 +426,11 @@ export function renderMediumStyledTrace({
             d={svgPath}
             fill="none"
             stroke={primaryColor}
-            strokeWidth={traceW * 1.04}
-            strokeDasharray={scaleDashArray(family.dashArray ?? '6 3.5', dashScale)}
-            strokeLinecap={family.strokeLinecap ?? 'butt'}
+            strokeWidth={Math.max(1.45, traceW * 0.9)}
+            strokeDasharray={scaleDashArray('5.5 3.6', dashScale)}
+            strokeLinecap="round"
             strokeLinejoin="round"
-            strokeOpacity={isHighlighted ? 1 : 0.95}
+            strokeOpacity={isHighlighted ? 1 : 0.92}
           />
         </g>
       )}
@@ -616,6 +501,9 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
   traceDimmed = false,
   portAnchorPoint = null,
   traceFocusEnd = null,
+  sourceEntityLabel = null,
+  targetEntityLabel = null,
+  portEdgeLabel = null,
   calmRestingOpacity,
   isMacroLevel = false,
   stackLinkState = 'none',
@@ -693,14 +581,15 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
     channelKind === 'control'
       ? {
           ...rawWireFamily,
-          color: isDark ? '#22D3EE' : '#0891B2',
-          dashArray: '8 4',
+          color: isDark ? '#38BDF8' : '#0284C7',
+          dashArray: '5.5 3.6',
           pattern: 'short-dash',
         }
       : channelKind === 'oob-security'
         ? {
             ...rawWireFamily,
-            dashArray: '3 3',
+            color: isDark ? '#F59E0B' : '#D97706',
+            dashArray: '2.0 3.8',
             pattern: 'dotted-chain',
           }
         : channelKind === 'spec-governance'
@@ -777,7 +666,7 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
     ? traceDirection === 'bi' || (traceDirection !== null && traceFlowForward)
     : flowLinkRole === 'active' || isFlowPrevGhost || isFlowNextPreview
       ? flowDirectionForward !== false
-      : isHighlighted || isPrimaryDataSpine;
+      : isHighlighted || isPrimaryDataSpine || channelKind === 'data' || channelKind === 'control';
   const showStartArrow = isTraceLit
     ? traceDirection === 'bi' || (traceDirection !== null && !traceFlowForward)
     : flowLinkRole === 'active' || isFlowPrevGhost || isFlowNextPreview
@@ -837,22 +726,30 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
                   : wireFamily.shortLabel;
   const isStackedRiserTrunk = isTierTrunk && Boolean(edge.floorRiserWaypoints?.length);
 
+  const isDirectInspect = isHovered || isSelected;
+  const endpointPrefix =
+    isDirectInspect && sourceEntityLabel && targetEntityLabel
+      ? `${truncateText(sourceEntityLabel, 14)} → ${truncateText(targetEntityLabel, 14)} · `
+      : '';
   const rawLabelText = activeBusOverride
     ? truncateText(formatBusInterconnectBadge(activeBusOverride, 20), 20)
     : isStackedRiserTrunk && !isHighlighted
       ? compactTrunkTag
       : isTierTrunk
         ? truncateText(edge.interconnectBadge || wireFamily.shortLabel, 14)
-        : isHighlighted
-          ? truncateText(edge.interconnectBadge || formatBusInterconnectBadge(bus, 20), 20)
-          : formatCompactCadTracePill(bus, 15);
+        : isDirectInspect && endpointPrefix
+          ? `${endpointPrefix}${truncateText(edge.interconnectBadge || formatBusInterconnectBadge(bus, 18), 18)}`
+          : isHighlighted
+            ? truncateText(edge.interconnectBadge || formatBusInterconnectBadge(bus, 20), 20)
+            : formatCompactCadTracePill(bus, 15);
   const labelText = rawLabelText.replace(/\b([A-Za-z0-9-]+)\s+\1\b/gi, '$1');
 
-  const extraCountText = isAggregated ? (isTierTrunk ? `×${count}` : `+${count - 1}`) : '';
+  const extraCountText = isAggregated ? (isTierTrunk || isPrimaryDataSpine ? `×${count}` : `+${count - 1}`) : '';
   const countWidth = isAggregated ? Math.max(19, extraCountText.length * 5.8 + 7) : 0;
-  const textWidth = Math.min(116, Math.max(isStackedRiserTrunk && !isHighlighted ? 20 : 30, labelText.length * 5.25 + 4));
+  const maxTextW = isDirectInspect && endpointPrefix ? 250 : 116;
+  const textWidth = Math.min(maxTextW, Math.max(isStackedRiserTrunk && !isHighlighted ? 20 : 30, labelText.length * 5.2 + 4));
   const pillHeight = isTierTrunk ? 18 : 17;
-  const pillWidth = Math.min(144, 14 + textWidth + (isAggregated ? countWidth + 4 : 4));
+  const pillWidth = Math.min(isDirectInspect && endpointPrefix ? 286 : 144, 14 + textWidth + (isAggregated ? countWidth + 4 : 4));
   const labelFactor = lodLabelFactor(
     zoomScale,
     isTierTrunk ? 8.8 : 8.3,
@@ -961,7 +858,6 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
   const crossPlaneDashArray = isHighlighted
     ? `${(4.2 * screenComp).toFixed(1)} ${(3.6 * screenComp).toFixed(1)}`
     : `${(2.5 * Math.min(1.2, screenComp)).toFixed(1)} ${(4.5 * Math.min(1.2, screenComp)).toFixed(1)}`;
-  const viaStrokeColor = shadeHexColor(strokeColor, isDark ? -0.35 : -0.32);
 
   return (
     <g
@@ -1205,33 +1101,85 @@ export const IsoLink: React.FC<IsoLinkProps> = ({
                 isHovered,
                 isTraceLit,
                 reversePackets: isTraceLit && !traceFlowForward,
+                semanticStyle:
+                  channelKind === 'oob-security' ||
+                  dominantPlane === 'oob-management' ||
+                  dominantPlane === 'security-crypto'
+                    ? 'oob'
+                    : channelKind === 'control' || dominantPlane === 'control-admin'
+                      ? 'control'
+                      : 'data',
               })}
 
-              {/* Annular Color-Keyed Solder Via Pads at Physical Endpoints */}
+              {/* Named Edge Port Connectors at Physical Endpoints (with labeled port tags on highlighted/traced wires) */}
               {[startPt, endPt].map((pt, idx) => (
                 <g
                   key={idx}
                   transform={`translate(${pt.x.toFixed(2)}, ${pt.y.toFixed(2)}) scale(${Math.min(1.38, screenComp).toFixed(3)})`}
                   pointerEvents="none"
                 >
-                  <ellipse
-                    cx={0}
-                    cy={0}
-                    rx={4.6}
-                    ry={2.7}
-                    fill={strokeColor}
-                    stroke={viaStrokeColor}
-                    strokeWidth={0.85}
+                  <rect
+                    x={-4.6}
+                    y={-3.1}
+                    width={9.2}
+                    height={6.2}
+                    rx={2.2}
+                    fill={isHighlighted ? strokeColor : isDark ? '#1E293B' : '#FFFFFF'}
+                    stroke={strokeColor}
+                    strokeWidth={isHighlighted ? 1.25 : 0.95}
                   />
-                  <ellipse
+                  <circle
                     cx={0}
                     cy={0}
-                    rx={1.85}
-                    ry={1.1}
-                    fill={isDark ? '#0F172A' : '#FFFFFF'}
+                    r={1.45}
+                    fill={isHighlighted ? '#FFFFFF' : strokeColor}
                   />
                 </g>
               ))}
+              {isHighlighted &&
+                !traceDimmed &&
+                portEdgeLabel &&
+                traceLen >= 90 &&
+                [
+                  samplePointAlongPolyline(effectivePointsIso, true, 26, 0.08, 0.24),
+                  samplePointAlongPolyline(effectivePointsIso, false, 26, 0.08, 0.24),
+                ]
+                  .filter((pt): pt is IsoPoint => Boolean(pt))
+                  .map((pt, idx) => {
+                  const tagText = truncateText(portEdgeLabel, 13);
+                  const tagW = Math.max(30, tagText.length * 4.7 + 10);
+                  const tagFactor = Math.min(1.25, labelFactor);
+                  return (
+                    <g
+                      key={`port-tag-${idx}`}
+                      data-iso-ui="labeled-edge-port"
+                      transform={`${getCadCounterTransform(pt.x, pt.y - 10, cadViewPreset)} scale(${tagFactor.toFixed(3)}) translate(${(-tagW * 0.5).toFixed(1)}, -6.5)`}
+                      pointerEvents="none"
+                    >
+                      <rect
+                        x={0}
+                        y={0}
+                        width={tagW}
+                        height={13}
+                        rx={3.5}
+                        fill={isDark ? 'rgba(15, 23, 42, 0.94)' : 'rgba(255, 255, 255, 0.96)'}
+                        stroke={hexToRgba(strokeColor, isDark ? 0.85 : 0.72)}
+                        strokeWidth={0.95}
+                      />
+                      <text
+                        x={tagW * 0.5}
+                        y={9.1}
+                        textAnchor="middle"
+                        fill={isDark ? '#E2E8F0' : '#0F172A'}
+                        fontSize={7.2}
+                        fontWeight={700}
+                        fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                      >
+                        {tagText}
+                      </text>
+                    </g>
+                  );
+                })}
             </>
           )}
 

@@ -6,8 +6,6 @@ import {
   CANVAS_PALETTE,
   WIRE_STYLE_FAMILIES,
   getWireStyleFamilyForTheme,
-  hexToRgba,
-  type WireStyleFamily,
 } from './isoMath';
 
 const PHYSICAL_BADGE_KEYS: Array<{ code: EntityTypeBadgeCode; shortDesc: string }> = [
@@ -24,110 +22,6 @@ const NON_PHYSICAL_BADGE_KEYS: Array<{ code: EntityTypeBadgeCode; shortDesc: str
   { code: 'SPEC', shortDesc: 'Spec' },
 ];
 
-type LegendSculptureKey =
-  | 'vm'
-  | 'container'
-  | 'hypervisor'
-  | 'gpu-slice'
-  | 'sriov'
-  | 'secondary-ctrl';
-
-const SCULPTURE_LEGEND_ITEMS: Array<{ key: LegendSculptureKey; label: string }> = [
-  { key: 'vm', label: 'VM' },
-  { key: 'container', label: 'Container' },
-  { key: 'hypervisor', label: 'Hypervisor' },
-  { key: 'gpu-slice', label: 'GPU Slice' },
-  { key: 'sriov', label: 'SR-IOV VF' },
-  { key: 'secondary-ctrl', label: '2° Ctrl' },
-];
-
-const MiniSculptureSwatchSvg: React.FC<{ kind: LegendSculptureKey; isDark: boolean }> = ({
-  kind,
-  isDark,
-}) => {
-  if (kind === 'vm') {
-    return (
-      <svg width="14" height="12" viewBox="0 0 14 12" aria-hidden="true" className="shrink-0">
-        <polygon
-          points="7,1 13,4 7,7 1,4"
-          fill={isDark ? 'rgba(167,139,250,0.38)' : 'rgba(221,214,254,0.9)'}
-          stroke="#7C3AED"
-          strokeWidth="0.9"
-          strokeDasharray="2 1"
-        />
-        <polygon points="1,4 7,7 7,11 1,8" fill="rgba(124,58,237,0.45)" stroke="#7C3AED" strokeWidth="0.7" />
-        <polygon points="7,7 13,4 13,8 7,11" fill="rgba(91,33,182,0.55)" stroke="#7C3AED" strokeWidth="0.7" />
-        <polygon points="7,2.6 10,4 7,5.4 4,4" fill="#38BDF8" />
-      </svg>
-    );
-  }
-  if (kind === 'container') {
-    return (
-      <svg width="14" height="12" viewBox="0 0 14 12" aria-hidden="true" className="shrink-0">
-        <ellipse
-          cx="7"
-          cy="7.5"
-          rx="6"
-          ry="3.4"
-          fill="none"
-          stroke="#8B5CF6"
-          strokeWidth="0.85"
-          strokeDasharray="2 1.2"
-        />
-        <polygon points="7,1.5 11.2,3.7 7,5.8 2.8,3.7" fill="#14B8A6" stroke="#0F766E" strokeWidth="0.65" />
-        <polygon points="2.8,3.7 7,5.8 7,9 2.8,6.9" fill="#0D9488" />
-        <polygon points="7,5.8 11.2,3.7 11.2,6.9 7,9" fill="#0F766E" />
-      </svg>
-    );
-  }
-  if (kind === 'hypervisor') {
-    return (
-      <svg width="14" height="12" viewBox="0 0 14 12" aria-hidden="true" className="shrink-0">
-        <polygon points="7,2.5 13,5.5 7,8.5 1,5.5" fill={isDark ? '#4C1D95' : '#DDD6FE'} stroke="#7C3AED" strokeWidth="0.8" />
-        <line x1="3" y1="4.8" x2="10.5" y2="8.2" stroke="#E2E8F0" strokeWidth="1.35" strokeLinecap="round" />
-        <line x1="5" y1="3.4" x2="12" y2="6.6" stroke="#CBD5E1" strokeWidth="1.35" strokeLinecap="round" />
-        <circle cx="7" cy="5.5" r="1.4" fill="#F59E0B" />
-      </svg>
-    );
-  }
-  if (kind === 'gpu-slice') {
-    return (
-      <svg width="14" height="12" viewBox="0 0 14 12" aria-hidden="true" className="shrink-0">
-        <polygon points="7,1 13,4.2 7,7.4 1,4.2" fill="#0F766E" opacity="0.35" />
-        <polygon points="7,1.5 9.8,3 7,4.5 4.2,3" fill="#38BDF8" />
-        <polygon points="10.2,3.3 12.6,4.6 10.2,6 7.8,4.6" fill="#A78BFA" />
-        <polygon points="3.8,3.3 6.2,4.6 3.8,6 1.4,4.6" fill="#34D399" />
-        <polygon points="7,5 9.8,6.5 7,8 4.2,6.5" fill="#60A5FA" />
-      </svg>
-    );
-  }
-  if (kind === 'sriov') {
-    return (
-      <svg width="14" height="12" viewBox="0 0 14 12" aria-hidden="true" className="shrink-0">
-        <rect x="1" y="2.5" width="5.5" height="7" rx="1" fill="#CBD5E1" stroke="#475569" strokeWidth="0.7" />
-        <line x1="6.5" y1="4" x2="8.5" y2="4" stroke="#F59E0B" strokeWidth="0.9" />
-        <line x1="6.5" y1="6" x2="8.5" y2="6" stroke="#F59E0B" strokeWidth="0.9" />
-        <line x1="6.5" y1="8" x2="8.5" y2="8" stroke="#F59E0B" strokeWidth="0.9" />
-        <rect x="8.5" y="2.8" width="4.2" height="1.8" rx="0.5" fill="#8B5CF6" />
-        <rect x="8.5" y="5.1" width="4.2" height="1.8" rx="0.5" fill="#A78BFA" />
-        <rect x="8.5" y="7.4" width="4.2" height="1.8" rx="0.5" fill="#8B5CF6" />
-      </svg>
-    );
-  }
-  // secondary-ctrl
-  return (
-    <svg width="14" height="12" viewBox="0 0 14 12" aria-hidden="true" className="shrink-0">
-      <rect x="2.5" y="1.5" width="9" height="4.2" rx="1" fill="#CBD5E1" stroke="#D97706" strokeWidth="0.7" />
-      <line x1="4.5" y1="5.7" x2="3.5" y2="7.5" stroke="#38BDF8" strokeWidth="0.85" />
-      <line x1="7" y1="5.7" x2="7" y2="7.5" stroke="#38BDF8" strokeWidth="0.85" />
-      <line x1="9.5" y1="5.7" x2="10.5" y2="7.5" stroke="#F59E0B" strokeWidth="0.85" />
-      <rect x="1.5" y="7.5" width="3.2" height="3" rx="0.5" fill="#8B5CF6" />
-      <rect x="5.4" y="7.5" width="3.2" height="3" rx="0.5" fill="#A78BFA" />
-      <rect x="9.3" y="7.5" width="3.2" height="3" rx="0.5" fill="#94A3B8" />
-    </svg>
-  );
-};
-
 export interface IsoLegendProps {
   theme: 'light' | 'dark';
   isOpen: boolean;
@@ -137,156 +31,6 @@ export interface IsoLegendProps {
   showSpecGovernanceLinks?: boolean;
   onToggleSpecGovernanceLinks?: () => void;
 }
-
-const WireSwatchSvg: React.FC<{
-  family: WireStyleFamily;
-  isDark: boolean;
-  bgColor: string;
-}> = ({ family, isDark, bgColor }) => {
-  const c = family.color;
-
-  if (family.pattern === 'twin-rail') {
-    return (
-      <svg
-        width="26"
-        height="8"
-        viewBox="0 0 26 8"
-        aria-hidden="true"
-        className="shrink-0 overflow-visible"
-      >
-        <line x1="1" y1="4" x2="25" y2="4" stroke={hexToRgba(c, isDark ? 0.25 : 0.16)} strokeWidth="6" strokeLinecap="round" />
-        <line x1="1" y1="2.4" x2="25" y2="2.4" stroke={c} strokeWidth="1.5" strokeLinecap="round" />
-        <line x1="1" y1="5.6" x2="25" y2="5.6" stroke={c} strokeWidth="1.5" strokeLinecap="round" />
-      </svg>
-    );
-  }
-
-  if (family.pattern === 'dual-track') {
-    return (
-      <svg
-        width="26"
-        height="8"
-        viewBox="0 0 26 8"
-        aria-hidden="true"
-        className="shrink-0 overflow-visible"
-      >
-        <line x1="1" y1="2.7" x2="25" y2="2.7" stroke={c} strokeWidth="1.25" strokeLinecap="round" />
-        <line x1="1" y1="5.3" x2="25" y2="5.3" stroke={c} strokeWidth="1.25" strokeLinecap="round" />
-      </svg>
-    );
-  }
-
-  if (family.pattern === 'wide-ribbon') {
-    return (
-      <svg
-        width="26"
-        height="8"
-        viewBox="0 0 26 8"
-        aria-hidden="true"
-        className="shrink-0 overflow-visible"
-      >
-        <line x1="1" y1="4" x2="25" y2="4" stroke={hexToRgba(c, isDark ? 0.3 : 0.22)} strokeWidth="6.4" strokeLinecap="round" />
-        <line x1="1" y1="4" x2="25" y2="4" stroke={c} strokeWidth="4.2" strokeLinecap="round" />
-        <line x1="1.5" y1="4" x2="24.5" y2="4" stroke={bgColor} strokeWidth="1.3" strokeLinecap="round" />
-        <line x1="1.5" y1="4" x2="24.5" y2="4" stroke={c} strokeWidth="0.65" strokeLinecap="round" />
-      </svg>
-    );
-  }
-
-  if (family.pattern === 'power-ticks') {
-    return (
-      <svg
-        width="26"
-        height="8"
-        viewBox="0 0 26 8"
-        aria-hidden="true"
-        className="shrink-0 overflow-visible"
-      >
-        <line x1="1" y1="4" x2="25" y2="4" stroke={hexToRgba(c, isDark ? 0.28 : 0.2)} strokeWidth="5.4" strokeLinecap="round" />
-        <line x1="1" y1="4" x2="25" y2="4" stroke={c} strokeWidth="3" strokeLinecap="round" />
-        <line
-          x1="4"
-          y1="4"
-          x2="23"
-          y2="4"
-          stroke={isDark ? '#FEF3C7' : '#FFF7ED'}
-          strokeWidth="4.6"
-          strokeDasharray="1.3 5.4"
-          strokeLinecap="butt"
-          strokeOpacity="0.88"
-        />
-      </svg>
-    );
-  }
-
-  if (family.pattern === 'dotted-chain') {
-    return (
-      <svg
-        width="26"
-        height="8"
-        viewBox="0 0 26 8"
-        aria-hidden="true"
-        className="shrink-0 overflow-visible"
-      >
-        <line
-          x1="2"
-          y1="4"
-          x2="24"
-          y2="4"
-          stroke={c}
-          strokeWidth="2.3"
-          strokeDasharray="1.6 3.4"
-          strokeLinecap="round"
-        />
-      </svg>
-    );
-  }
-
-  if (family.pattern === 'dash-dot') {
-    return (
-      <svg
-        width="26"
-        height="8"
-        viewBox="0 0 26 8"
-        aria-hidden="true"
-        className="shrink-0 overflow-visible"
-      >
-        <line
-          x1="1.5"
-          y1="4"
-          x2="24.5"
-          y2="4"
-          stroke={c}
-          strokeWidth="2.1"
-          strokeDasharray="7.5 2.8 1.8 2.8"
-          strokeLinecap="round"
-        />
-      </svg>
-    );
-  }
-
-  // short-dash (control-ipc)
-  return (
-    <svg
-      width="26"
-      height="8"
-      viewBox="0 0 26 8"
-      aria-hidden="true"
-      className="shrink-0 overflow-visible"
-    >
-      <line
-        x1="1"
-        y1="4"
-        x2="25"
-        y2="4"
-        stroke={c}
-        strokeWidth="2.1"
-        strokeDasharray="4.8 2.8"
-        strokeLinecap="butt"
-      />
-    </svg>
-  );
-};
 
 export const IsoLegend: React.FC<IsoLegendProps> = ({
   theme,
@@ -388,30 +132,45 @@ export const IsoLegend: React.FC<IsoLegendProps> = ({
         </button>
       </div>
 
-      {/* Section 1: Wires & Buses (All 7 Families) */}
+      {/* Section 1: 3 Clean Line Styles (Data Solid · Control Dashed · OOB Dotted) */}
       <div className="border-t pt-1" style={{ borderColor: dividerColor }}>
         <div
           className="mb-0.5 px-0.5 font-mono text-[8px] font-bold uppercase tracking-wider"
           style={{ color: palette.mutedText }}
         >
-          Wires &amp; Buses
+          Wires (3 Styles · Click to Trace)
         </div>
-        <div className="flex flex-col gap-[2px]">
-          {themedFamilies.map((fam) => (
-            <div
-              key={fam.id}
-              className="flex items-center gap-1.5 px-0.5 text-[9.5px] leading-tight"
-            >
-              <WireSwatchSvg family={fam} isDark={isDark} bgColor={palette.surface} />
-              <span className="truncate font-medium" style={{ color: palette.text }}>
-                {fam.label}
-              </span>
-            </div>
-          ))}
+        <div data-iso-ui="legend-3-line-styles" className="flex flex-col gap-[3px]">
+          <div className="flex items-center gap-1.5 px-0.5 text-[9.5px] leading-tight">
+            <svg width="26" height="8" viewBox="0 0 26 8" aria-hidden="true" className="shrink-0">
+              <line x1="1" y1="4" x2="21" y2="4" stroke={isDark ? '#60A5FA' : '#2563EB'} strokeWidth="2.8" strokeLinecap="round" />
+              <polygon points="19,1.2 25.5,4 19,6.8" fill={isDark ? '#60A5FA' : '#2563EB'} />
+            </svg>
+            <span className="truncate font-medium" style={{ color: palette.text }}>
+              Data Path (Solid · BW)
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 px-0.5 text-[9.5px] leading-tight">
+            <svg width="26" height="8" viewBox="0 0 26 8" aria-hidden="true" className="shrink-0">
+              <line x1="1" y1="4" x2="21" y2="4" stroke={isDark ? '#38BDF8' : '#0284C7'} strokeWidth="1.6" strokeDasharray="4.5 2.8" strokeLinecap="round" />
+              <polygon points="19.5,1.6 25,4 19.5,6.4" fill={isDark ? '#38BDF8' : '#0284C7'} />
+            </svg>
+            <span className="truncate font-medium" style={{ color: palette.text }}>
+              Control / Doorbells (Dashed)
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 px-0.5 text-[9.5px] leading-tight">
+            <svg width="26" height="8" viewBox="0 0 26 8" aria-hidden="true" className="shrink-0">
+              <line x1="1" y1="4" x2="24" y2="4" stroke={isDark ? '#F59E0B' : '#D97706'} strokeWidth="1.7" strokeDasharray="1.8 3.2" strokeLinecap="round" />
+            </svg>
+            <span className="truncate font-medium" style={{ color: palette.text }}>
+              OOB / Mgmt (Dotted)
+            </span>
+          </div>
         </div>
       </div>
 
-      {/* Section 2: Physical vs Non-Physical Layers & Sculptures */}
+      {/* Section 2: 4 Clean Visual Types (Solid 3D HW · MEM + Regions · Flat 2D Code · Spec Overlay) */}
       <div
         data-iso-ui="legend-entity-types"
         className="border-t pt-1"
@@ -421,7 +180,7 @@ export const IsoLegend: React.FC<IsoLegendProps> = ({
           className="mb-0.5 px-0.5 font-mono text-[8px] font-bold uppercase tracking-wider"
           style={{ color: palette.mutedText }}
         >
-          Physical Hardware (Solid)
+          1–2 · Physical 3D (HW &amp; MEM Regions)
         </div>
         <div
           data-iso-ui="legend-physical-types"
@@ -442,7 +201,9 @@ export const IsoLegend: React.FC<IsoLegendProps> = ({
                 >
                   {code}
                 </span>
-                <span className="truncate opacity-85">{shortDesc}</span>
+                <span className="truncate opacity-85">
+                  {code === 'MEM' ? 'Mem + Regions' : shortDesc}
+                </span>
               </div>
             );
           })}
@@ -451,7 +212,7 @@ export const IsoLegend: React.FC<IsoLegendProps> = ({
           className="mb-0.5 px-0.5 font-mono text-[8px] font-bold uppercase tracking-wider"
           style={{ color: palette.mutedText }}
         >
-          Non-Physical Layers (Dashed Glass)
+          3–4 · Flat 2D Code &amp; Spec (↳ Runs on HW)
         </div>
         <div
           data-iso-ui="legend-non-physical-types"
@@ -476,16 +237,6 @@ export const IsoLegend: React.FC<IsoLegendProps> = ({
               </div>
             );
           })}
-        </div>
-        <div className="grid grid-cols-2 gap-x-1 gap-y-[2px] px-0.5 text-[8.5px] leading-tight">
-          {SCULPTURE_LEGEND_ITEMS.map((item) => (
-            <div key={item.key} className="flex min-w-0 items-center gap-1">
-              <MiniSculptureSwatchSvg kind={item.key} isDark={isDark} />
-              <span className="truncate font-medium" style={{ color: palette.text }}>
-                {item.label}
-              </span>
-            </div>
-          ))}
         </div>
       </div>
 

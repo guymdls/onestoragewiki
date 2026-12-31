@@ -3760,6 +3760,10 @@ export interface IsoBlockProps {
   /** Primary Source-of-Truth badge (`getPrimarySpecBadge`) & up to 2 headline KPI chips (`getHeadlineMetrics`). */
   primarySpecBadge?: SpecAuthorityBadge | null;
   headlineMetrics?: EntityMetricItem[];
+  /** Physical hardware target name ("runs on -> HW") resolved dynamically from `physicalAnchorIds` for flat Code/Spec cards. */
+  hardwareAnchorLabel?: string | null;
+  /** Resident software/protocol memory regions (SQ/CQ, Page Cache, L2P, Write Buffer) rendered as colored stripes inside physical MEM chips. */
+  embeddedMemoryRegions?: Array<{ id: string; label: string; color: string }>;
   lensBadgeNumber?: number | null;
   lensGlowColor?: string | null;
   traceDimmed?: boolean;
@@ -3802,6 +3806,8 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
   showSpecDots = false,
   primarySpecBadge = null,
   headlineMetrics = [],
+  hardwareAnchorLabel = null,
+  embeddedMemoryRegions = [],
   lensBadgeNumber = null,
   lensGlowColor = null,
   traceDimmed = false,
@@ -4919,26 +4925,48 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
     zoomIconW +
     effectiveSpecDotsW +
     6;
+  const visibleAnchorChip =
+    showUnifiedMetaDetails && isNonPhysicalVisual && hardwareAnchorLabel
+      ? `↳ ${truncateText(hardwareAnchorLabel, 16)}`
+      : null;
+  const visibleMemRegionChips =
+    showUnifiedMetaDetails && kindMeta.typeBadge === 'MEM' && embeddedMemoryRegions.length > 0
+      ? embeddedMemoryRegions.slice(0, 3)
+      : [];
   const kpiChipLayouts = visibleKpiChips.map((chip) => ({
     ...chip,
     width: Math.max(44, Math.ceil(chip.text.length * 4.75) + 16),
   }));
-  const kpiRowW =
-    kpiChipLayouts.length > 0
-      ? 8 + kpiChipLayouts.reduce((sum, c) => sum + c.width + 4, 0) + 4
-      : 0;
+  const anchorChipW = visibleAnchorChip
+    ? Math.max(48, Math.ceil(visibleAnchorChip.length * 4.7) + 12)
+    : 0;
+  const memRegionChipLayouts = visibleMemRegionChips.map((reg) => ({
+    ...reg,
+    shortLabel: truncateText(reg.label, 12),
+    width: Math.max(38, Math.ceil(truncateText(reg.label, 12).length * 4.55) + 14),
+  }));
+  const hasSecondaryPillRow =
+    kpiChipLayouts.length > 0 || anchorChipW > 0 || memRegionChipLayouts.length > 0;
+  const kpiRowW = hasSecondaryPillRow
+    ? 8 +
+      kpiChipLayouts.reduce((sum, c) => sum + c.width + 4, 0) +
+      (anchorChipW > 0 ? anchorChipW + 4 : 0) +
+      (kpiChipLayouts.length === 0 && memRegionChipLayouts.length > 0
+        ? memRegionChipLayouts.reduce((sum, r) => sum + r.width + 4, 0)
+        : 0) +
+      4
+    : 0;
   const calloutW = Math.max(topRowW, kpiRowW);
-  const calloutH =
-    kpiChipLayouts.length > 0
-      ? 35
-      : isUnifiedBlock
+  const calloutH = hasSecondaryPillRow
+    ? 35
+    : isUnifiedBlock
+      ? 21
+      : isMacroAssembly
         ? 21
-        : isMacroAssembly
-          ? 21
-          : isFloorBlock
-            ? 18.5
-            : 19.5;
-  const topRowCenterY = kpiChipLayouts.length > 0 ? 10.5 : calloutH * 0.5;
+        : isFloorBlock
+          ? 18.5
+          : 19.5;
+  const topRowCenterY = hasSecondaryPillRow ? 10.5 : calloutH * 0.5;
   // In Top-Down PCB mode, strictly clamp pill width to column footprint + safe gutter so adjacent pills NEVER touch!
   const maxTopDownPillW = rect.width + 32;
   const calloutFactor =
@@ -5846,6 +5874,83 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
             })}
           </>
           );
+        })() : isNonPhysicalVisual ? (() => {
+          /* ================================================================= */
+          /* FLAT 2D CODE / SPEC CARD (ZERO 3D extrusion — unmistakably non-HW)*/
+          /* ================================================================= */
+          const flatCardRect = insetRect(rect, rect.width * 0.04, rect.height * 0.06);
+          const flatAccentRailRect = subRectFrac(flatCardRect, 0, 0, 0.055, 1);
+          const glassTagId =
+            visualKind === 'firmware-sw'
+              ? 'non-physical-glass-fw'
+              : visualKind === 'virtual-instance'
+                ? 'non-physical-glass-virt'
+                : visualKind === 'protocol-model'
+                  ? 'non-physical-glass-proto'
+                  : visualKind === 'logical-model'
+                    ? 'non-physical-glass-logical'
+                    : visualKind === 'spec-policy'
+                      ? 'non-physical-glass-spec'
+                      : 'non-physical-glass-sw';
+          const flatAccent = typeBadgeStyle.dot;
+          const flatFill = isDark
+            ? hexToRgba(flatAccent, 0.16)
+            : hexToRgba(flatAccent, 0.10);
+          const flatStroke = isFocused
+            ? '#FBBF24'
+            : isSelected || isHovered
+              ? flatAccent
+              : hexToRgba(flatAccent, isDark ? 0.85 : 0.72);
+          const cardZ = 0.8;
+          return (
+            <g data-iso-ui={glassTagId} data-flat-code-card="true">
+              {/* Crisp 4 corner anchor ticks ("anchored onto hardware deck" — zero tall 3D shadow) */}
+              <g data-iso-ui="non-physical-anchor-posts" pointerEvents="none">
+                {[
+                  toIso(flatCardRect.x, flatCardRect.y, cardZ),
+                  toIso(flatCardRect.x + flatCardRect.width, flatCardRect.y, cardZ),
+                  toIso(flatCardRect.x + flatCardRect.width, flatCardRect.y + flatCardRect.height, cardZ),
+                  toIso(flatCardRect.x, flatCardRect.y + flatCardRect.height, cardZ),
+                ].map((pt, idx) => (
+                  <circle
+                    key={idx}
+                    cx={pt.x}
+                    cy={pt.y}
+                    r={1.7}
+                    fill={flatAccent}
+                    opacity={0.78}
+                  />
+                ))}
+              </g>
+              {/* Single flat 2D translucent card face — ZERO extruded 3D side walls */}
+              <path
+                d={pointsToSvgPath(extrudeTopFace(flatCardRect, cardZ), true)}
+                fill={xrayMode ? 'none' : flatFill}
+                stroke={flatStroke}
+                strokeWidth={isElevated ? 1.75 : 1.15}
+                strokeDasharray={visualKind === 'virtual-instance' ? '4 3' : '4 2.5'}
+                strokeLinejoin="round"
+              />
+              {/* Bold colored West-edge code/spec accent rail */}
+              <path
+                d={pointsToSvgPath(extrudeTopFace(flatAccentRailRect, cardZ + 0.15), true)}
+                fill={flatAccent}
+                opacity={isDark ? 0.88 : 0.82}
+                pointerEvents="none"
+              />
+              {!xrayMode && (
+                <IsoLidSilkscreen
+                  lidRect={subRectFrac(flatCardRect, 0.1, 0.16, 0.86, 0.68)}
+                  z={cardZ + 0.2}
+                  primary={rawShortLabel}
+                  secondary={hardwareAnchorLabel ? `runs on ${hardwareAnchorLabel}` : primarySpec}
+                  textColor={isDark ? typeBadgeStyle.darkText : typeBadgeStyle.lightText}
+                  subColor={isDark ? hexToRgba(flatAccent, 0.88) : hexToRgba(flatAccent, 0.9)}
+                  pin1Dot={false}
+                />
+              )}
+            </g>
+          );
         })() : blockCadSprite ? (() => {
           const blockBaseCenter = toIso(
             rect.x + rect.width * 0.5,
@@ -5890,28 +5995,75 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
                 preserveAspectRatio="xMidYMid meet"
                 pointerEvents="none"
               />
+              {/* Colored Resident Memory-Region Stripes projected inside physical MEM chips */}
+              {kindMeta.typeBadge === 'MEM' && embeddedMemoryRegions.length > 0 && (
+                <g data-iso-ui="embedded-memory-regions" pointerEvents="none">
+                  {embeddedMemoryRegions.slice(0, 3).map((reg, rIdx) => {
+                    const stripeRect = subRectFrac(
+                      insetRect(rect, rect.width * 0.12, rect.height * 0.14),
+                      0.04,
+                      0.14 + rIdx * 0.27,
+                      0.92,
+                      0.2,
+                    );
+                    return (
+                      <path
+                        key={reg.id}
+                        d={pointsToSvgPath(extrudeTopFace(stripeRect, 12), true)}
+                        fill={hexToRgba(reg.color, isDark ? 0.78 : 0.72)}
+                        stroke={isDark ? '#0F172A' : '#FFFFFF'}
+                        strokeWidth={0.7}
+                      />
+                    );
+                  })}
+                </g>
+              )}
             </g>
           );
         })() : (
           /* ================================================================= */
-          /* L2/L3 FULL-FOOTPRINT 3D CAD HARDWARE / GLASS PACKAGE ON DECK      */
+          /* L2/L3 FULL-FOOTPRINT 3D CAD HARDWARE SILICON PACKAGE ON DECK      */
           /* ================================================================= */
-          <FullFootprintCadPackage
-            archetype={archetype}
-            visualKind={visualKind}
-            stateVisualKind={entity.defaultStateVisual?.kind}
-            isStackedCube={isStackedCube}
-            isSiliconDetailLevel={true}
-            theme={theme}
-            rect={rect}
-            zBase={0}
-            label={rawShortLabel}
-            specText={primarySpec}
-            explodeFactor={explodeFactor}
-            xrayMode={xrayMode}
-            isHighlighted={isElevated}
-            accentColor={baseColor}
-          />
+          <g>
+            <FullFootprintCadPackage
+              archetype={archetype}
+              visualKind={visualKind}
+              stateVisualKind={entity.defaultStateVisual?.kind}
+              isStackedCube={isStackedCube}
+              isSiliconDetailLevel={true}
+              theme={theme}
+              rect={rect}
+              zBase={0}
+              label={rawShortLabel}
+              specText={primarySpec}
+              explodeFactor={explodeFactor}
+              xrayMode={xrayMode}
+              isHighlighted={isElevated}
+              accentColor={baseColor}
+            />
+            {kindMeta.typeBadge === 'MEM' && embeddedMemoryRegions.length > 0 && !xrayMode && (
+              <g data-iso-ui="embedded-memory-regions" pointerEvents="none">
+                {embeddedMemoryRegions.slice(0, 3).map((reg, rIdx) => {
+                  const stripeRect = subRectFrac(
+                    insetRect(rect, rect.width * 0.14, rect.height * 0.16),
+                    0.04,
+                    0.12 + rIdx * 0.28,
+                    0.92,
+                    0.2,
+                  );
+                  return (
+                    <path
+                      key={reg.id}
+                      d={pointsToSvgPath(extrudeTopFace(stripeRect, 15.5), true)}
+                      fill={hexToRgba(reg.color, isDark ? 0.82 : 0.76)}
+                      stroke={isDark ? '#0F172A' : '#FFFFFF'}
+                      strokeWidth={0.7}
+                    />
+                  );
+                })}
+              </g>
+            )}
+          </g>
         )}
 
         {/* Active / Focused / Mutated / Spec Lens / Trace Focus PCB Footprint Halo Rings */}
@@ -6355,9 +6507,10 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
               </g>
             )}
 
-            {/* Up to 2 Compact Monospace KPI Chips (readable zoom >= 0.45 or hovered/selected) */}
-            {kpiChipLayouts.length > 0 && (() => {
+            {/* Secondary Pill Row: KPI Chips, "↳ runs on HW" Pin (Code/Spec), or Resident Memory Regions (MEM) */}
+            {hasSecondaryPillRow && (() => {
               let kx = 5.5;
+              const showMemStripesInline = kpiChipLayouts.length === 0 && memRegionChipLayouts.length > 0;
               return (
                 <g data-iso-ui="block-kpi-chips" transform="translate(0, 19.5)" pointerEvents="none">
                   {kpiChipLayouts.map((chip) => {
@@ -6389,6 +6542,67 @@ export const IsoBlock: React.FC<IsoBlockProps> = ({
                       </g>
                     );
                   })}
+                  {showMemStripesInline &&
+                    memRegionChipLayouts.map((reg) => {
+                      const rxPos = kx;
+                      kx += reg.width + 4;
+                      return (
+                        <g
+                          key={reg.id}
+                          data-iso-ui="mem-region-chip"
+                          transform={`translate(${rxPos.toFixed(1)}, 0)`}
+                        >
+                          <rect
+                            x={0}
+                            y={0}
+                            width={reg.width}
+                            height={12}
+                            rx={3.5}
+                            fill={hexToRgba(reg.color, isDark ? 0.24 : 0.14)}
+                            stroke={hexToRgba(reg.color, isDark ? 0.65 : 0.5)}
+                            strokeWidth={0.7}
+                          />
+                          <rect x={2} y={2} width={2.8} height={8} rx={1.2} fill={reg.color} />
+                          <text
+                            x={7.5}
+                            y={8.6}
+                            fill={isDark ? '#F8FAFC' : '#0F172A'}
+                            fontSize={6.5}
+                            fontWeight={700}
+                            fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                          >
+                            {reg.shortLabel}
+                          </text>
+                        </g>
+                      );
+                    })}
+                  {visibleAnchorChip && anchorChipW > 0 && (
+                    <g
+                      data-iso-ui="runs-on-anchor"
+                      transform={`translate(${kx.toFixed(1)}, 0)`}
+                    >
+                      <rect
+                        x={0}
+                        y={0}
+                        width={anchorChipW}
+                        height={12}
+                        rx={4}
+                        fill={isDark ? 'rgba(16, 185, 129, 0.16)' : '#ECFDF5'}
+                        stroke={isDark ? 'rgba(52, 211, 153, 0.48)' : '#6EE7B7'}
+                        strokeWidth={0.7}
+                      />
+                      <text
+                        x={5.5}
+                        y={8.6}
+                        fill={isDark ? '#6EE7B7' : '#065F46'}
+                        fontSize={6.6}
+                        fontWeight={700}
+                        fontFamily="var(--font-mono, 'JetBrains Mono', monospace)"
+                      >
+                        {visibleAnchorChip}
+                      </text>
+                    </g>
+                  )}
                 </g>
               );
             })()}
