@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
+  Box,
   ChevronDown,
   ChevronUp,
   ChevronsDownUp,
@@ -14,23 +15,26 @@ import {
   X,
 } from 'lucide-react';
 import {
-  computeStackPipelineLayout,
-  type PipelineEdgeLayout,
-  type PipelineLayoutBounds,
-  type PipelineRect,
-  type PipelineStageLayout,
-} from '../../layout/stackPipelineLayout';
+  computeStackMatrixLayout,
+  type MatrixCellLayout,
+  type MatrixEdgeLayout,
+  type MatrixNodeLayout,
+} from '../../layout/stackMatrixLayout';
+import type { PipelineLayoutBounds } from '../../layout/stackPipelineLayout';
+import {
+  buildStackMatrixModel,
+  type MatrixNodeItem,
+} from '../../lib/matrixModel';
 import {
   deriveNandArraySpecPill,
   getTierDisplayMetrics,
   type DetectedNandArray,
 } from '../../lib/nandHierarchy';
+import { formatCompactMetricChip } from '../../lib/specBadges';
 import {
-  buildStackPipelineGraph,
-  type PipelineConnection,
-  type PipelineStage,
-} from '../../lib/pipelineModel';
-import type { SpecCatalog } from '../../lib/specTrace';
+  computeTraceHighlight,
+  type SpecCatalog,
+} from '../../lib/specTrace';
 import {
   getOptionImpact,
   type ResolvedStackProfile,
@@ -55,8 +59,6 @@ import {
 import { NandHierarchy3DCutawayCard } from '../nand';
 import { SpecRichText } from '../shell/SpecRichText';
 import { usePopover } from '../shell/usePopover';
-import { PipelineEdgeLayer } from './PipelineEdgeLayer';
-import { PipelineStageColumn } from './PipelineStageColumn';
 
 export interface StackPipelineCanvasProps {
   dataset: AtlasDataset;
@@ -84,8 +86,8 @@ export interface StackPipelineCanvasProps {
   onToggleStage: (stageId: string) => void;
   onExpandAllStages: (stageIds: string[]) => void;
   onCollapseAllStages: () => void;
-  onSelectEntity: (entityId: string) => void;
-  onSelectLink: (busId: string) => void;
+  onSelectEntity: (entityId: string | null) => void;
+  onSelectLink: (busId: string | null) => void;
   onOpenStageInIso: (entityId: string) => void;
   onOpenStackBuilder: (layerId?: string) => void;
   onSetShowLegend: (show: boolean) => void;
@@ -101,16 +103,19 @@ interface CameraState {
   scale: number;
 }
 
-const MIN_SCALE = 0.24;
+const MIN_SCALE = 0.28;
 const MAX_SCALE = 2.0;
-const NAND_SIM_MIN_READABLE_SCALE = 0.86;
 const MOBILE_BREAKPOINT_PX = 768;
 
 const LEGEND_BADGE_CODES: Array<{ code: EntityTypeBadgeCode; label: string }> = [
-  { code: 'HW', label: 'Hardware' },
-  { code: 'MEM', label: 'Memory / Media' },
-  { code: 'SW', label: 'Software / OS' },
-  { code: 'VIRT', label: 'Virtual' },
+  { code: 'HW', label: 'Hardware (Solid)' },
+  { code: 'MEM', label: 'Memory (Striped)' },
+  { code: 'SW', label: 'Software (Dashed)' },
+  { code: 'FW', label: 'Firmware (Dashed)' },
+  { code: 'PROTO', label: 'Protocol / Queue' },
+  { code: 'LOGICAL', label: 'Storage Model' },
+  { code: 'VIRT', label: 'Virtual / Guest' },
+  { code: 'SPEC', label: 'Spec / Telemetry' },
 ];
 
 const WireLegendSwatch: React.FC<{ family: WireStyleFamily }> = ({ family }) => (
@@ -149,11 +154,11 @@ const PipelineWireLegendPopover: React.FC<{
       data-pipeline-ui="wire-legend"
       data-pipeline-no-pan="true"
       aria-label="Wire and Block Legend"
-      className="pointer-events-auto w-[224px] rounded-2xl border border-slate-200/90 bg-white/95 p-3 shadow-lg backdrop-blur-md dark:border-slate-700/85 dark:bg-slate-900/95"
+      className="pointer-events-auto w-[240px] rounded-2xl border border-slate-200/90 bg-white/95 p-3 shadow-lg backdrop-blur-md dark:border-slate-700/85 dark:bg-slate-900/95"
     >
       <div className="mb-2 flex items-center justify-between gap-2">
         <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-          Wire &amp; Block Legend
+          Matrix &amp; Wire Legend
         </span>
         <button
           type="button"
@@ -179,13 +184,13 @@ const PipelineWireLegendPopover: React.FC<{
 
       <div className="mt-2.5 border-t border-slate-200/80 pt-2 dark:border-slate-800">
         <div className="mb-1.5 font-mono text-[9px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-          Block Types
+          Card Types
         </div>
         <div className="grid grid-cols-2 gap-1.5 text-[10px] text-slate-600 dark:text-slate-300">
           {LEGEND_BADGE_CODES.map(({ code, label }) => {
             const st = ENTITY_TYPE_BADGE_STYLES[code];
             return (
-              <div key={code} className="flex items-center gap-1">
+              <div key={code} className="flex items-center gap-1 min-w-0">
                 <span
                   className="inline-flex shrink-0 items-center justify-center rounded border px-1 py-px font-mono text-[8.5px] font-bold"
                   style={{
@@ -196,24 +201,10 @@ const PipelineWireLegendPopover: React.FC<{
                 >
                   {code}
                 </span>
-                <span className="text-[10px]">{label}</span>
+                <span className="truncate text-[9.5px]">{label}</span>
               </div>
             );
           })}
-        </div>
-      </div>
-
-      <div className="mt-2.5 border-t border-slate-200/80 pt-2 dark:border-slate-800">
-        <div className="mb-1 font-mono text-[9px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-          Live Preview
-        </div>
-        <div className="flex items-center gap-2 text-[10px]">
-          <span className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-300">
-            <span className="h-2 w-2 rounded-full bg-emerald-500" />+ Added
-          </span>
-          <span className="inline-flex items-center gap-1 font-medium text-amber-700 dark:text-amber-300">
-            <span className="h-2 w-2 rounded-full bg-amber-500" />− Bypassed
-          </span>
         </div>
       </div>
     </aside>
@@ -292,10 +283,10 @@ const FoldableNandBayCard: React.FC<{
     <div
       data-pipeline-nand-shell="true"
       data-pipeline-nand-folded={folded ? 'true' : 'false'}
-      className={`overflow-hidden rounded-2xl border shadow-sm transition-colors ${
+      className={`overflow-hidden rounded-xl border shadow-xs transition-colors ${
         isDark
           ? 'border-emerald-500/40 bg-slate-900/95'
-          : 'border-emerald-500/35 bg-white/95'
+          : 'border-emerald-500/35 bg-white/98'
       }`}
     >
       <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 bg-emerald-50/60 px-2.5 py-1.5 dark:border-slate-800 dark:bg-emerald-950/35">
@@ -304,8 +295,8 @@ const FoldableNandBayCard: React.FC<{
             aria-hidden="true"
             className="h-2 w-2 shrink-0 rounded-full bg-emerald-500 dark:bg-emerald-400"
           />
-          <span className="truncate font-display text-[11.5px] font-bold text-slate-900 dark:text-slate-100">
-            3D NAND Flash Array
+          <span className="truncate font-display text-[11px] font-bold text-slate-900 dark:text-slate-100">
+            3D NAND Cutaway
           </span>
           <span className="hidden truncate rounded border border-emerald-500/30 bg-white/80 px-1.5 py-0.2 font-mono text-[8.5px] font-semibold text-emerald-800 dark:border-emerald-400/30 dark:bg-slate-900/70 dark:text-emerald-300 sm:inline">
             {specPill}
@@ -327,7 +318,7 @@ const FoldableNandBayCard: React.FC<{
       </div>
 
       {folded ? (
-        <div className="space-y-1.5 p-2.5">
+        <div className="space-y-1.5 p-2">
           <div className="grid grid-cols-2 gap-1">
             {nand.tiers.map((tier) => {
               const isSel = selectedEntityId === tier.entity.id;
@@ -353,7 +344,7 @@ const FoldableNandBayCard: React.FC<{
                         : 'border-slate-200/90 bg-slate-50/80 hover:border-emerald-400 dark:border-slate-800 dark:bg-slate-950/60'
                   }`}
                 >
-                  <span className="truncate font-mono text-[9px] font-bold uppercase text-emerald-700 dark:text-emerald-300">
+                  <span className="truncate font-mono text-[8.5px] font-bold uppercase text-emerald-700 dark:text-emerald-300">
                     {tier.role}
                   </span>
                   <span className="truncate text-[10px] font-semibold text-slate-800 dark:text-slate-100">
@@ -381,10 +372,206 @@ const FoldableNandBayCard: React.FC<{
           onSelectEntity={onSelectEntity}
           onHoverEntity={onHoverEntity}
           onSimulatorOpenChange={onSimulatorOpenChange}
-          className="rounded-none rounded-b-2xl border-0 shadow-none"
+          className="rounded-none rounded-b-xl border-0 shadow-none"
         />
       )}
     </div>
+  );
+};
+
+interface MatrixNodeCardViewProps {
+  item: MatrixNodeItem;
+  theme: 'light' | 'dark';
+  compact?: boolean;
+  isSelected: boolean;
+  isHovered: boolean;
+  isLit: boolean;
+  isDimmed: boolean;
+  specLensColor: string | null;
+  onSelect: (entityId: string) => void;
+  onHover: (entityId: string | null) => void;
+}
+
+const MatrixNodeCardView: React.FC<MatrixNodeCardViewProps> = ({
+  item,
+  theme,
+  compact = false,
+  isSelected,
+  isHovered,
+  isLit,
+  isDimmed,
+  specLensColor,
+  onSelect,
+  onHover,
+}) => {
+  const isDark = theme === 'dark';
+  const badgeStyle = ENTITY_TYPE_BADGE_STYLES[item.typeBadge];
+  const highlighted =
+    isSelected || isHovered || isLit || item.isFlowFocus || item.isFlowActive;
+
+  const borderStyle = item.isNonPhysical ? 'border-dashed' : 'border-solid';
+  const hwBevel = !item.isNonPhysical
+    ? isDark
+      ? 'shadow-[2px_3px_0_0_rgba(15,23,42,0.85)]'
+      : 'shadow-[2px_3px_0_0_rgba(148,163,184,0.32)]'
+    : '';
+
+  return (
+    <button
+      type="button"
+      data-matrix-node={item.id}
+      data-non-physical={item.isNonPhysical ? 'true' : 'false'}
+      data-type-badge={item.typeBadge}
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelect(item.id);
+      }}
+      onMouseEnter={() => onHover(item.id)}
+      onMouseLeave={() => onHover(null)}
+      style={
+        specLensColor
+          ? { borderColor: specLensColor, boxShadow: `0 0 0 1.5px ${specLensColor}` }
+          : undefined
+      }
+      className={`group relative flex h-full w-full cursor-pointer flex-col justify-between overflow-hidden rounded-xl border px-2.5 py-1.5 text-left transition-all ${borderStyle} ${hwBevel} ${
+        item.isBypassed
+          ? 'opacity-40 grayscale'
+          : isDimmed && !highlighted
+            ? 'opacity-40'
+            : 'opacity-100'
+      } ${
+        isSelected || item.isFlowFocus
+          ? 'border-blue-600 bg-blue-50/85 ring-2 ring-blue-500/30 dark:border-sky-400 dark:bg-sky-950/45 dark:ring-sky-400/30'
+          : highlighted
+            ? 'border-sky-500/80 bg-white shadow-sm dark:border-sky-400/75 dark:bg-slate-800/95'
+            : item.isNonPhysical
+              ? 'border-slate-300/90 bg-slate-50/75 hover:border-cyan-500/70 hover:bg-white dark:border-slate-700 dark:bg-slate-900/70 dark:hover:border-cyan-400/70 dark:hover:bg-slate-800/90'
+              : 'border-slate-300 bg-white hover:border-blue-500/70 dark:border-slate-600/90 dark:bg-slate-800/90 dark:hover:border-sky-400/70'
+      }`}
+    >
+      {/* Left active accent stripe */}
+      {highlighted && (
+        <span
+          aria-hidden="true"
+          className="absolute inset-y-0 left-0 w-1"
+          style={{
+            backgroundColor:
+              specLensColor ??
+              (item.rowKey === 'oobRow'
+                ? '#D97706'
+                : item.isNonPhysical
+                  ? '#0891B2'
+                  : '#2563EB'),
+          }}
+        />
+      )}
+
+      {/* Top row: Type Badge + Title + Primary Spec Badge */}
+      <div className="min-w-0">
+        <div className="flex items-center justify-between gap-1">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span
+              className="inline-flex shrink-0 items-center justify-center rounded border px-1 py-px font-mono text-[8.5px] font-bold leading-tight"
+              style={{
+                backgroundColor: isDark ? badgeStyle.darkBg : badgeStyle.lightBg,
+                color: isDark ? badgeStyle.darkText : badgeStyle.lightText,
+                borderColor: isDark ? badgeStyle.darkBorder : badgeStyle.lightBorder,
+              }}
+            >
+              {item.typeBadge}
+            </span>
+            <span className="truncate text-[11.5px] font-bold leading-snug text-slate-900 dark:text-slate-100">
+              {item.title}
+            </span>
+          </div>
+
+          {item.previewDelta && (
+            <span
+              className={`shrink-0 rounded px-1 py-px font-mono text-[8.5px] font-bold ${
+                item.previewDelta === 'add'
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+              }`}
+            >
+              {item.previewDelta === 'add' ? '+ADD' : '−BYP'}
+            </span>
+          )}
+          {!item.previewDelta && item.primarySpecBadge && !compact && (
+            <span
+              data-pipeline-node-spec-badge="true"
+              className="shrink-0 truncate rounded border px-1 py-px font-mono text-[8.5px] font-semibold"
+              style={{
+                borderColor: hexToRgba(item.primarySpecBadge.color, 0.35),
+                backgroundColor: hexToRgba(item.primarySpecBadge.color, isDark ? 0.16 : 0.08),
+                color: isDark ? '#E2E8F0' : item.primarySpecBadge.color,
+              }}
+            >
+              {item.primarySpecBadge.shortTag}
+            </span>
+          )}
+        </div>
+
+        {/* Subtitle or Embedded Memory Stripes for physical MEM blocks */}
+        {!compact &&
+          (item.memoryStripes.length > 0 ? (
+            <div
+              data-matrix-memory-stripes="true"
+              className="mt-1 flex items-center gap-1 overflow-hidden"
+            >
+              {item.memoryStripes.map((st) => (
+                <span
+                  key={st.id}
+                  className="inline-flex min-w-0 flex-1 items-center justify-center truncate rounded border px-1 py-0.5 font-mono text-[8.5px] font-semibold leading-none"
+                  style={{
+                    borderColor: hexToRgba(st.color, 0.5),
+                    backgroundColor: hexToRgba(st.color, isDark ? 0.22 : 0.12),
+                    color: isDark ? '#F1F5F9' : '#0F172A',
+                  }}
+                >
+                  {st.label}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <p className="mt-0.5 line-clamp-1 text-[10px] leading-tight text-slate-500 dark:text-slate-400">
+              <SpecRichText text={item.subtitle} hoverOnly />
+            </p>
+          ))}
+      </div>
+
+      {/* Bottom row: KPI metrics or Runs-On Hardware Anchor */}
+      {!compact && (item.headlineMetrics.length > 0 || item.runsOnLabel) && (
+        <div className="mt-1 flex flex-wrap items-center justify-between gap-1 overflow-hidden">
+          {item.headlineMetrics.length > 0 ? (
+            <div
+              data-pipeline-node-kpi-chips="true"
+              className="flex min-w-0 items-center gap-1 overflow-hidden"
+            >
+              {item.headlineMetrics.slice(0, 2).map((m) => (
+                <span
+                  key={`${item.id}-${m.label}`}
+                  className="truncate rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[8.5px] font-semibold text-slate-700 dark:bg-slate-900/85 dark:text-slate-300"
+                >
+                  {formatCompactMetricChip(m)}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <span />
+          )}
+
+          {item.runsOnLabel && (
+            <span
+              data-matrix-runs-on="true"
+              className="max-w-[132px] shrink-0 truncate font-mono text-[8.5px] font-medium text-cyan-700 dark:text-cyan-300"
+              title={`Runs on ${item.runsOnLabel}`}
+            >
+              ↳ {item.runsOnLabel}
+            </span>
+          )}
+        </div>
+      )}
+    </button>
   );
 };
 
@@ -425,17 +612,18 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
 }) => {
   const isDark = theme === 'dark';
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const mobileScrollRef = useRef<HTMLDivElement | null>(null);
   const signalsMenu = usePopover<HTMLDivElement>();
   const [localShowSpecGovernance, setLocalShowSpecGovernance] = useState(false);
+  const [wireFocusMode, setWireFocusMode] = useState<'focus' | 'all'>('focus');
   const [nandBayFolded, setNandBayFolded] = useState(false);
-  // Lift the desktop NAND bay above neighbouring stages while its Cell & GC Simulator is open
   const [nandSimOpen, setNandSimOpen] = useState(false);
-  const [sidebandCollapsed, setSidebandCollapsed] = useState(true);
+  const [oobCollapsed, setOobCollapsed] = useState(false);
+
   const effectiveShowSpecGovernance =
     showSpecGovernanceLinks !== undefined
       ? showSpecGovernanceLinks
       : localShowSpecGovernance;
+
   const handleToggleSpecGovernance = useCallback(() => {
     if (onSetShowSpecGovernanceLinks) {
       onSetShowSpecGovernanceLinks(!effectiveShowSpecGovernance);
@@ -445,31 +633,25 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
   }, [onSetShowSpecGovernanceLinks, effectiveShowSpecGovernance]);
 
   const [viewport, setViewport] = useState<{ width: number; height: number }>(() => ({
-    width: typeof window !== 'undefined' ? window.innerWidth : 1280,
-    height: typeof window !== 'undefined' ? window.innerHeight : 760,
+    width: typeof window !== 'undefined' ? window.innerWidth : 1440,
+    height: typeof window !== 'undefined' ? window.innerHeight : 852,
   }));
-  const [viewportMeasured, setViewportMeasured] = useState(false);
 
   const isMobile = viewport.width < MOBILE_BREAKPOINT_PX;
   const effectiveLeftPanelWidth = isMobile ? 0 : Math.max(0, leftPanelWidth);
 
   const [hoveredEntityId, setHoveredEntityId] = useState<string | null>(null);
-  const [hoveredStageId, setHoveredStageId] = useState<string | null>(null);
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
-  const [camera, setCamera] = useState<CameraState>({ x: 24, y: 64, scale: 0.9 });
+  const [camera, setCamera] = useState<CameraState>({ x: 24, y: 54, scale: 0.9 });
   const cameraRef = useRef<CameraState>(camera);
   cameraRef.current = camera;
 
   const animFrameRef = useRef<number | null>(null);
-  const userHasAdjustedCameraRef = useRef<boolean>(false);
-  const lastFitTriggerRef = useRef<string>('');
+  const suppressNextClickRef = useRef<boolean>(false);
   const lastFitNonceRef = useRef<number>(fitAllNonce);
   const lastCameraFocusNonceRef = useRef<number>(cameraFocusNonce);
-  const prevExpandedStageIdsRef = useRef<string[]>(expandedStageIds);
-  const focusedExpandedStageIdRef = useRef<string | null>(null);
-  const suppressNextClickRef = useRef<boolean>(false);
 
   const dragRef = useRef<{
     active: boolean;
@@ -491,14 +673,12 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
     captured: false,
   });
 
-  // Measure container viewport cleanly via ResizeObserver
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const measure = () => {
       const r = el.getBoundingClientRect();
       if (r.width > 0 && r.height > 0) {
-        setViewportMeasured(true);
         setViewport((prev) =>
           Math.abs(prev.width - r.width) > 1 || Math.abs(prev.height - r.height) > 1
             ? { width: r.width, height: r.height }
@@ -512,7 +692,6 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
     return () => ro.disconnect();
   }, []);
 
-  // Compute live stack hover preview delta (+ Add / - Bypass rings)
   const stackPreviewImpact = useMemo(() => {
     if (!stackConfigurator || !stackProfile || !stackPreview) return null;
     const impact = getOptionImpact(
@@ -535,7 +714,6 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
     };
   }, [dataset, stackConfigurator, stackProfile, stackPreview, stackDisplayMode]);
 
-  // Normalize activePlanes (accepts Set<PlaneId> or PlaneId[])
   const activePlanesSet = useMemo<Set<PlaneId>>(
     () => (activePlanes instanceof Set ? activePlanes : new Set(activePlanes)),
     [activePlanes],
@@ -566,14 +744,14 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
     }
   }, [onTogglePlane, oobSecChannelActive, activePlanesSet]);
 
-  // Build domain-agnostic 2D pipeline graph
-  const graph = useMemo(
+  // Build 4-Column × 3-Row Stack × I/O Matrix Model
+  const model = useMemo(
     () =>
-      buildStackPipelineGraph({
+      buildStackMatrixModel({
         dataset,
         stackProfile,
         stackDisplayMode,
-        expandedStageIds,
+        expandedCellIds: expandedStageIds,
         activePlanes: activePlanesSet,
         activeEntityIds: activeStep?.activeEntityIds,
         activeLinkIds: activeStep?.activeLinkIds,
@@ -595,287 +773,158 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
     ],
   );
 
-  // Compute deterministic orthographic layout for desktop horizontal mode
   const layout = useMemo(
     () =>
-      computeStackPipelineLayout(graph, {
+      computeStackMatrixLayout(model, {
         orientation: isMobile ? 'vertical' : 'horizontal',
-        collapsedStageWidth: 224,
-        expandedStageWidth: 280,
-        expandedGridStageWidth: 468,
-        stageGapX: 56,
-        compactWidth: Math.max(224, Math.min(360, Math.floor(viewport.width - 32))),
-        nandBayFolded,
-        sidebandCollapsed,
+        compactWidth: Math.max(240, Math.min(358, Math.floor(viewport.width - 28))),
+        nandFolded: nandBayFolded,
+        oobCollapsed,
       }),
-    [graph, isMobile, viewport.width, nandBayFolded, sidebandCollapsed],
+    [model, isMobile, viewport.width, nandBayFolded, oobCollapsed],
   );
 
-  // Auto-unfold Sideband rail cleanly whenever an expanded stage, active flow step, or selected entity lives in sideband
+  // Auto-open OOB rail when an active flow step or selection lives in Row 2 (OOB)
   useEffect(() => {
-    if (graph.sidebandStages.length === 0) return;
-    const sbIds = new Set(graph.sidebandStages.map((s) => s.id));
-    const sbNodeIds = new Set(
-      graph.sidebandStages.flatMap((s) => [
-        s.id,
-        s.entity.id,
-        ...s.allActiveNodes.map((n) => n.id),
-      ]),
+    if (!oobCollapsed) return;
+    const oobEntityIds = new Set(
+      model.cells
+        .filter((c) => c.rowKey === 'oobRow')
+        .flatMap((c) => c.allNodes.map((n) => n.id)),
     );
-    const touchedByExpand = expandedStageIds.some((id) => sbIds.has(id));
-    const touchedBySelection = Boolean(selectedEntityId && sbNodeIds.has(selectedEntityId));
-    const touchedByFlow = Boolean(
+    const hitBySelection = Boolean(selectedEntityId && oobEntityIds.has(selectedEntityId));
+    const hitByFlow = Boolean(
       activeStep &&
-        ((activeStep.focusEntityId && sbNodeIds.has(activeStep.focusEntityId)) ||
-          activeStep.activeEntityIds.some((id) => sbNodeIds.has(id))),
+        ((activeStep.focusEntityId && oobEntityIds.has(activeStep.focusEntityId)) ||
+          activeStep.activeEntityIds.some((id) => oobEntityIds.has(id))),
     );
-    if (touchedByExpand || touchedBySelection || touchedByFlow || effectiveShowSpecGovernance) {
-      setSidebandCollapsed(false);
+    if (hitBySelection || hitByFlow || effectiveShowSpecGovernance) {
+      setOobCollapsed(false);
     }
+  }, [oobCollapsed, model.cells, selectedEntityId, activeStep, effectiveShowSpecGovernance]);
+
+  const entityById = useMemo(
+    () => new Map(dataset.entities.map((e) => [e.id, e])),
+    [dataset.entities],
+  );
+
+  const visibleMatrixEntityIds = useMemo(() => {
+    const ids = new Set<string>(Object.keys(layout.nodesById));
+    if (model.nandArray) {
+      for (const id of model.nandArray.mediaEntityIds) ids.add(id);
+    }
+    return ids;
+  }, [layout.nodesById, model.nandArray]);
+
+  const traceVisibleEdges = useMemo(
+    () =>
+      layout.edges.map((e) => ({
+        id: e.id,
+        sourceVisibleId: e.connection.fromNodeId ?? e.connection.fromCellId,
+        targetVisibleId: e.connection.toNodeId ?? e.connection.toCellId,
+        busIds: e.connection.buses.map((b) => b.id),
+        buses: e.connection.buses,
+        bus: e.connection.primaryBus,
+      })),
+    [layout.edges],
+  );
+
+  // Multi-hop end-to-end trace & Spec Lens state (reusing specTrace.ts!)
+  const traceHighlight = useMemo(
+    () =>
+      computeTraceHighlight({
+        entities: dataset.entities,
+        buses: dataset.buses,
+        specCatalog,
+        visibleEntityIds: visibleMatrixEntityIds,
+        visibleEdges: traceVisibleEdges,
+        activeFlowId: activeFlow?.id ?? null,
+        activeSpecLensId,
+        selectedEntityId: hoveredEntityId ?? selectedEntityId,
+        selectedBusId: selectedLinkId,
+      }),
+    [
+      dataset.entities,
+      dataset.buses,
+      specCatalog,
+      visibleMatrixEntityIds,
+      traceVisibleEdges,
+      activeFlow?.id,
+      activeSpecLensId,
+      hoveredEntityId,
+      selectedEntityId,
+      selectedLinkId,
+    ],
+  );
+
+  // Spotlight calculation across matrix nodes & edges
+  const { hasSpotlight, litNodeIds, litEdgeIds } = useMemo(() => {
+    const nIds = new Set<string>();
+    const eIds = new Set<string>();
+
+    if (hoveredEdgeId) {
+      const hit = layout.edges.find((e) => e.id === hoveredEdgeId);
+      if (hit) {
+        eIds.add(hit.id);
+        if (hit.connection.fromNodeId) nIds.add(hit.connection.fromNodeId);
+        if (hit.connection.toNodeId) nIds.add(hit.connection.toNodeId);
+        for (const b of hit.connection.buses) {
+          nIds.add(b.fromEntityId);
+          nIds.add(b.toEntityId);
+        }
+        return { hasSpotlight: true, litNodeIds: nIds, litEdgeIds: eIds };
+      }
+    }
+
+    if (activeStep) {
+      if (activeStep.focusEntityId) nIds.add(activeStep.focusEntityId);
+      for (const id of activeStep.activeEntityIds) nIds.add(id);
+      for (const edge of layout.edges) {
+        if (edge.connection.isFlowActive) {
+          eIds.add(edge.id);
+          if (edge.connection.fromNodeId) nIds.add(edge.connection.fromNodeId);
+          if (edge.connection.toNodeId) nIds.add(edge.connection.toNodeId);
+        }
+      }
+      if (nIds.size > 0 || eIds.size > 0) {
+        return { hasSpotlight: true, litNodeIds: nIds, litEdgeIds: eIds };
+      }
+    }
+
+    if (
+      traceHighlight.mode === 'wire' ||
+      traceHighlight.mode === 'trace' ||
+      traceHighlight.mode === 'lens'
+    ) {
+      for (const eid of traceHighlight.litEntityIds) {
+        nIds.add(eid);
+        const vis = model.entityToVisibleNodeId[eid];
+        if (vis) nIds.add(vis);
+      }
+      for (const edge of layout.edges) {
+        if (edge.connection.buses.some((b) => traceHighlight.litBusIds.has(b.id))) {
+          eIds.add(edge.id);
+          if (edge.connection.fromNodeId) nIds.add(edge.connection.fromNodeId);
+          if (edge.connection.toNodeId) nIds.add(edge.connection.toNodeId);
+        }
+      }
+      return {
+        hasSpotlight: nIds.size > 0 || eIds.size > 0,
+        litNodeIds: nIds,
+        litEdgeIds: eIds,
+      };
+    }
+
+    return { hasSpotlight: false, litNodeIds: nIds, litEdgeIds: eIds };
   }, [
-    graph.sidebandStages,
-    expandedStageIds,
-    selectedEntityId,
+    hoveredEdgeId,
     activeStep,
-    effectiveShowSpecGovernance,
+    traceHighlight,
+    layout.edges,
+    model.entityToVisibleNodeId,
   ]);
 
-  // Build entity lookup & owning stage map for spotlighting and tooltips
-  const { entityById, stageIdByEntityId } = useMemo(() => {
-    const entMap = new Map(dataset.entities.map((e) => [e.id, e]));
-    const stgMap = new Map<string, string>();
-    const allStages = [...graph.mainStages, ...graph.sidebandStages];
-
-    for (const stage of allStages) {
-      stgMap.set(stage.id, stage.id);
-      stgMap.set(stage.entity.id, stage.id);
-      for (const node of stage.allActiveNodes) {
-        stgMap.set(node.id, stage.id);
-      }
-    }
-
-    if (graph.nandArray) {
-      for (const mediaId of graph.nandArray.mediaEntityIds) {
-        stgMap.set(mediaId, graph.nandArray.hostChassisRootId);
-      }
-    }
-
-    // Walk ancestors for any entity not directly in allActiveNodes
-    for (const ent of dataset.entities) {
-      if (stgMap.has(ent.id)) continue;
-      let cur = ent.parentId;
-      const visited = new Set<string>([ent.id]);
-      while (cur && !visited.has(cur)) {
-        visited.add(cur);
-        if (stgMap.has(cur)) {
-          stgMap.set(ent.id, stgMap.get(cur)!);
-          break;
-        }
-        cur = entMap.get(cur)?.parentId ?? null;
-      }
-    }
-
-    return { entityById: entMap, stageIdByEntityId: stgMap };
-  }, [dataset.entities, graph.mainStages, graph.sidebandStages, graph.nandArray]);
-
-  // Compute In -> Out spotlight sets for hovered/selected block, bus, or active flow step
-  const { hasSpotlight, spotlightEdgeIds, spotlightEntityIds, spotlightStageIds } =
-    useMemo(() => {
-      const edgeIds = new Set<string>();
-      const entityIds = new Set<string>();
-      const stageIds = new Set<string>();
-
-      const addEdgeAndEndpoints = (edge: PipelineEdgeLayout) => {
-        edgeIds.add(edge.id);
-        stageIds.add(edge.fromStageId);
-        stageIds.add(edge.toStageId);
-        if (edge.fromNodeId) entityIds.add(edge.fromNodeId);
-        if (edge.toNodeId) entityIds.add(edge.toNodeId);
-      };
-
-      // Priority 1: Hovered bus/edge
-      if (hoveredEdgeId) {
-        const edge = layout.edges.find((e) => e.id === hoveredEdgeId);
-        if (edge) {
-          addEdgeAndEndpoints(edge);
-          return {
-            hasSpotlight: true,
-            spotlightEdgeIds: edgeIds,
-            spotlightEntityIds: entityIds,
-            spotlightStageIds: stageIds,
-          };
-        }
-      }
-
-      // Priority 2: Hovered node or hovered stage
-      const focusNodeOrStage = hoveredEntityId ?? hoveredStageId;
-      if (focusNodeOrStage) {
-        const focusStageId =
-          stageIdByEntityId.get(focusNodeOrStage) ??
-          (layout.stagesById[focusNodeOrStage] ? focusNodeOrStage : null);
-        entityIds.add(focusNodeOrStage);
-        if (focusStageId) stageIds.add(focusStageId);
-
-        const isStageItself = Boolean(layout.stagesById[focusNodeOrStage]);
-        const directMatches: PipelineEdgeLayout[] = [];
-        const stageMatches: PipelineEdgeLayout[] = [];
-
-        for (const edge of layout.edges) {
-          const touchesExactEntity =
-            edge.fromNodeId === focusNodeOrStage ||
-            edge.toNodeId === focusNodeOrStage ||
-            edge.connection.buses.some(
-              (b) =>
-                b.fromEntityId === focusNodeOrStage ||
-                b.toEntityId === focusNodeOrStage,
-            );
-          if (touchesExactEntity) {
-            directMatches.push(edge);
-          } else if (
-            focusStageId &&
-            (edge.fromStageId === focusStageId || edge.toStageId === focusStageId)
-          ) {
-            stageMatches.push(edge);
-          }
-        }
-
-        const chosen =
-          isStageItself || directMatches.length === 0
-            ? [...directMatches, ...stageMatches]
-            : directMatches;
-        for (const edge of chosen) {
-          addEdgeAndEndpoints(edge);
-        }
-
-        return {
-          hasSpotlight: true,
-          spotlightEdgeIds: edgeIds,
-          spotlightEntityIds: entityIds,
-          spotlightStageIds: stageIds,
-        };
-      }
-
-      // Priority 3: Selected bus wire
-      if (selectedLinkId) {
-        let matched = false;
-        for (const edge of layout.edges) {
-          if (
-            edge.connection.primaryBus.id === selectedLinkId ||
-            edge.connection.buses.some((b) => b.id === selectedLinkId)
-          ) {
-            addEdgeAndEndpoints(edge);
-            matched = true;
-          }
-        }
-        if (matched) {
-          return {
-            hasSpotlight: true,
-            spotlightEdgeIds: edgeIds,
-            spotlightEntityIds: entityIds,
-            spotlightStageIds: stageIds,
-          };
-        }
-      }
-
-      // Priority 4: Selected entity block or stage
-      if (selectedEntityId) {
-        const focusStageId =
-          stageIdByEntityId.get(selectedEntityId) ??
-          (layout.stagesById[selectedEntityId] ? selectedEntityId : null);
-        if (focusStageId) {
-          entityIds.add(selectedEntityId);
-          stageIds.add(focusStageId);
-
-          const isStageItself = Boolean(layout.stagesById[selectedEntityId]);
-          const directMatches: PipelineEdgeLayout[] = [];
-          const stageMatches: PipelineEdgeLayout[] = [];
-
-          for (const edge of layout.edges) {
-            const touchesExact =
-              edge.fromNodeId === selectedEntityId ||
-              edge.toNodeId === selectedEntityId ||
-              edge.connection.buses.some(
-                (b) =>
-                  b.fromEntityId === selectedEntityId ||
-                  b.toEntityId === selectedEntityId,
-              );
-            if (touchesExact) {
-              directMatches.push(edge);
-            } else if (
-              edge.fromStageId === focusStageId ||
-              edge.toStageId === focusStageId
-            ) {
-              stageMatches.push(edge);
-            }
-          }
-
-          const chosen =
-            isStageItself || directMatches.length === 0
-              ? [...directMatches, ...stageMatches]
-              : directMatches;
-          for (const edge of chosen) {
-            addEdgeAndEndpoints(edge);
-          }
-
-          return {
-            hasSpotlight: true,
-            spotlightEdgeIds: edgeIds,
-            spotlightEntityIds: entityIds,
-            spotlightStageIds: stageIds,
-          };
-        }
-      }
-
-      // Priority 5: Active Flow Step
-      if (activeStep) {
-        let hasFlowHighlight = false;
-        if (activeStep.focusEntityId) {
-          entityIds.add(activeStep.focusEntityId);
-          const sid = stageIdByEntityId.get(activeStep.focusEntityId);
-          if (sid) stageIds.add(sid);
-          hasFlowHighlight = true;
-        }
-        for (const eid of activeStep.activeEntityIds) {
-          entityIds.add(eid);
-          const sid = stageIdByEntityId.get(eid);
-          if (sid) stageIds.add(sid);
-          hasFlowHighlight = true;
-        }
-        for (const edge of layout.edges) {
-          if (edge.connection.isFlowActive) {
-            addEdgeAndEndpoints(edge);
-            hasFlowHighlight = true;
-          }
-        }
-        if (hasFlowHighlight) {
-          return {
-            hasSpotlight: true,
-            spotlightEdgeIds: edgeIds,
-            spotlightEntityIds: entityIds,
-            spotlightStageIds: stageIds,
-          };
-        }
-      }
-
-      return {
-        hasSpotlight: false,
-        spotlightEdgeIds: edgeIds,
-        spotlightEntityIds: entityIds,
-        spotlightStageIds: stageIds,
-      };
-    }, [
-      hoveredEdgeId,
-      hoveredEntityId,
-      hoveredStageId,
-      selectedLinkId,
-      selectedEntityId,
-      activeStep,
-      layout.edges,
-      layout.stagesById,
-      stageIdByEntityId,
-    ]);
-
-  // Camera animation helpers (desktop pan/zoom)
+  // Camera fit & smooth transitions
   const cancelAnimation = useCallback(() => {
     if (animFrameRef.current !== null) {
       cancelAnimationFrame(animFrameRef.current);
@@ -886,7 +935,7 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
   useEffect(() => () => cancelAnimation(), [cancelAnimation]);
 
   const animateCameraTo = useCallback(
-    (target: CameraState, durationMs = 240) => {
+    (target: CameraState, durationMs = 220) => {
       cancelAnimation();
       const start = cameraRef.current;
       if (
@@ -898,9 +947,9 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
         setCamera(target);
         return;
       }
-      const startTime = performance.now();
+      const t0 = performance.now();
       const tick = (now: number) => {
-        const t = Math.min(1, (now - startTime) / durationMs);
+        const t = Math.min(1, (now - t0) / durationMs);
         const eased = 1 - Math.pow(1 - t, 3);
         setCamera({
           x: start.x + (target.x - start.x) * eased,
@@ -920,18 +969,18 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
 
   const computeFitCamera = useCallback(
     (bounds: PipelineLayoutBounds): CameraState => {
-      const safeLeft = effectiveLeftPanelWidth + (showLegend ? 240 : 14);
+      const safeLeft = effectiveLeftPanelWidth + (showLegend ? 252 : 12);
       const safeRight = 14;
-      const safeTop = 50;
-      const safeBottom = 50;
-      const availW = Math.max(220, viewport.width - safeLeft - safeRight);
-      const availH = Math.max(180, viewport.height - safeTop - safeBottom);
+      const safeTop = 52;
+      const safeBottom = 48;
+      const availW = Math.max(240, viewport.width - safeLeft - safeRight);
+      const availH = Math.max(200, viewport.height - safeTop - safeBottom);
 
       const rawScale = Math.min(
         availW / Math.max(1, bounds.width),
         availH / Math.max(1, bounds.height),
       );
-      const scale = Math.max(MIN_SCALE, Math.min(1.06, rawScale));
+      const scale = Math.max(MIN_SCALE, Math.min(1.05, rawScale));
       const cx = bounds.minX + bounds.width * 0.5;
       const cy = bounds.minY + bounds.height * 0.5;
 
@@ -944,366 +993,116 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
     [effectiveLeftPanelWidth, showLegend, viewport.width, viewport.height],
   );
 
-  // Smooth focus camera for an expanded stage (keeps readable ~78–98% zoom instead of zooming out to 24%)
-  const computeStageFocusCamera = useCallback(
-    (stageLayout: PipelineStageLayout): CameraState => {
-      const safeLeft = effectiveLeftPanelWidth + (showLegend ? 240 : 18);
-      const safeRight = 18;
-      const safeTop = 54;
-      const safeBottom = 56;
-      const availW = Math.max(220, viewport.width - safeLeft - safeRight);
-      const availH = Math.max(180, viewport.height - safeTop - safeBottom);
-
-      const currentScale = cameraRef.current.scale;
-      const maxHorizScale = (availW * 0.92) / Math.max(1, stageLayout.rect.width);
-      const desiredScale = Math.min(
-        Math.max(currentScale, 0.84),
-        Math.max(0.75, maxHorizScale),
-      );
-      const targetScale = Math.max(0.75, Math.min(0.98, desiredScale));
-
-      const stageCx = stageLayout.rect.x + stageLayout.rect.width * 0.5;
-      const scaledStageH = stageLayout.rect.height * targetScale;
-
-      const targetX = safeLeft + availW * 0.5 - stageCx * targetScale;
-      let targetY: number;
-
-      if (scaledStageH <= availH) {
-        targetY =
-          safeTop + (availH - scaledStageH) * 0.5 - stageLayout.rect.y * targetScale;
-      } else {
-        const selectedNode =
-          selectedEntityId &&
-          layout.nodesById[selectedEntityId]?.stageId === stageLayout.id
-            ? layout.nodesById[selectedEntityId]
-            : null;
-        if (selectedNode) {
-          const desiredY =
-            safeTop + availH * 0.45 - selectedNode.center.y * targetScale;
-          const maxY = safeTop + 14 - stageLayout.rect.y * targetScale;
-          const minY =
-            safeTop +
-            availH -
-            (stageLayout.rect.y + stageLayout.rect.height) * targetScale;
-          targetY = Math.max(minY, Math.min(maxY, desiredY));
-        } else {
-          targetY = safeTop + 14 - stageLayout.rect.y * targetScale;
-        }
-      }
-
-      return { x: targetX, y: targetY, scale: targetScale };
-    },
-    [
-      effectiveLeftPanelWidth,
-      showLegend,
-      viewport.width,
-      viewport.height,
-      selectedEntityId,
-      layout.nodesById,
-    ],
-  );
-
-  const stackProfileKey = useMemo(() => {
-    if (!stackProfile) return `none::${stackDisplayMode}`;
-    const pairs = Object.entries(stackProfile.selection)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([k, v]) => `${k}=${v}`)
-      .join('&');
-    return `${stackDisplayMode}::${pairs}`;
-  }, [stackProfile, stackDisplayMode]);
-
-  // Reset manual camera flag when stack profile changes
-  const lastStackKeyRef = useRef<string>(stackProfileKey);
-  useEffect(() => {
-    if (lastStackKeyRef.current !== stackProfileKey) {
-      lastStackKeyRef.current = stackProfileKey;
-      userHasAdjustedCameraRef.current = false;
-      focusedExpandedStageIdRef.current = null;
-    }
-  }, [stackProfileKey]);
-
-  // Smart camera framing:
-  // - Full-pipeline fit on initial mount, stackProfile change, fitAllNonce bump, or when collapsing back to 0 expanded stages
-  // - Smooth readable stage-focus pan/zoom (~84%) when expanding a stage (NEVER zooming out the whole canvas to 24%!)
-  useEffect(() => {
-    if (isMobile || !viewportMeasured) return;
-
-    const nonceBumped = fitAllNonce !== lastFitNonceRef.current;
-    if (nonceBumped) {
-      lastFitNonceRef.current = fitAllNonce;
-      userHasAdjustedCameraRef.current = false;
-      focusedExpandedStageIdRef.current = null;
-      prevExpandedStageIdsRef.current = expandedStageIds;
-      lastFitTriggerRef.current = `${stackProfileKey}::${Math.round(viewport.width)}x${Math.round(
-        viewport.height,
-      )}::${Math.round(effectiveLeftPanelWidth)}`;
-      animateCameraTo(computeFitCamera(layout.bounds), 220);
-      return;
-    }
-
-    const prevExpanded = prevExpandedStageIdsRef.current;
-    const prevSet = new Set(prevExpanded);
-    const addedIds = expandedStageIds.filter((id) => !prevSet.has(id));
-    const expandedChanged =
-      prevExpanded.length !== expandedStageIds.length || addedIds.length > 0;
-    prevExpandedStageIdsRef.current = expandedStageIds;
-
-    if (addedIds.length > 0) {
-      const targetStageId = addedIds[0];
-      const stageLayout = layout.stagesById[targetStageId];
-      if (stageLayout) {
-        focusedExpandedStageIdRef.current = targetStageId;
-        userHasAdjustedCameraRef.current = false;
-        animateCameraTo(computeStageFocusCamera(stageLayout), 240);
-        return;
-      }
-    }
-
-    if (expandedChanged && prevExpanded.length > 0 && expandedStageIds.length === 0) {
-      focusedExpandedStageIdRef.current = null;
-      userHasAdjustedCameraRef.current = false;
-      animateCameraTo(computeFitCamera(layout.bounds), 240);
-      return;
-    }
-
-    if (expandedChanged && expandedStageIds.length > 0) {
-      const remainingId = expandedStageIds[expandedStageIds.length - 1];
-      const stageLayout = layout.stagesById[remainingId];
-      if (stageLayout) {
-        focusedExpandedStageIdRef.current = remainingId;
-        userHasAdjustedCameraRef.current = false;
-        animateCameraTo(computeStageFocusCamera(stageLayout), 220);
-        return;
-      }
-    }
-
-    const baseTriggerKey = `${stackProfileKey}::${Math.round(viewport.width)}x${Math.round(
-      viewport.height,
-    )}::${Math.round(effectiveLeftPanelWidth)}`;
-
-    if (userHasAdjustedCameraRef.current) {
-      return;
-    }
-
-    const isFirstFit = lastFitTriggerRef.current === '';
-    if (lastFitTriggerRef.current === baseTriggerKey) {
-      return;
-    }
-    lastFitTriggerRef.current = baseTriggerKey;
-
-    if (expandedStageIds.length > 0) {
-      const focusId = focusedExpandedStageIdRef.current ?? expandedStageIds[0];
-      const stageLayout = layout.stagesById[focusId];
-      if (stageLayout) {
-        animateCameraTo(computeStageFocusCamera(stageLayout), isFirstFit ? 0 : 200);
-        return;
-      }
-    }
-
-    const target = computeFitCamera(layout.bounds);
-    animateCameraTo(target, isFirstFit ? 0 : 220);
-  }, [
-    isMobile,
-    viewportMeasured,
-    stackProfileKey,
-    viewport.width,
-    viewport.height,
-    effectiveLeftPanelWidth,
-    expandedStageIds,
-    fitAllNonce,
-    layout.bounds,
-    layout.stagesById,
-    computeFitCamera,
-    computeStageFocusCamera,
-    animateCameraTo,
-  ]);
-
-  // Smooth focus camera for an arbitrary world rect (used for cameraFocusRegionId & NAND bay)
-  const computeRectFocusCamera = useCallback(
-    (rect: PipelineRect): CameraState => {
-      const safeLeft = effectiveLeftPanelWidth + (showLegend ? 240 : 18);
-      const safeRight = 18;
-      const safeTop = 58;
-      const safeBottom = 56;
-      const availW = Math.max(220, viewport.width - safeLeft - safeRight);
-      const availH = Math.max(180, viewport.height - safeTop - safeBottom);
-
-      const fitScale = Math.min(
-        (availW * 0.88) / Math.max(1, rect.width),
-        (availH * 0.88) / Math.max(1, rect.height),
-      );
-      const targetScale = Math.max(0.72, Math.min(1.05, fitScale));
-      const cx = rect.x + rect.width * 0.5;
-      const cy = rect.y + rect.height * 0.5;
-      return {
-        x: safeLeft + availW * 0.5 - cx * targetScale,
-        y: safeTop + availH * 0.5 - cy * targetScale,
-        scale: targetScale,
-      };
-    },
-    [effectiveLeftPanelWidth, showLegend, viewport.width, viewport.height],
-  );
-
-  // Focus camera cleanly when cameraFocusNonce bumps (e.g. jump-to-region or search focus)
-  useEffect(() => {
-    if (isMobile || !viewportMeasured) return;
-    if (cameraFocusNonce === lastCameraFocusNonceRef.current) return;
-    lastCameraFocusNonceRef.current = cameraFocusNonce;
-
-    if (!cameraFocusRegionId) {
-      userHasAdjustedCameraRef.current = false;
-      animateCameraTo(computeFitCamera(layout.bounds), 240);
-      return;
-    }
-
-    if (
-      layout.nandBay &&
-      (cameraFocusRegionId === layout.nandBay.nand.mediaRootId ||
-        layout.nandBay.nand.mediaEntityIds.has(cameraFocusRegionId))
-    ) {
-      userHasAdjustedCameraRef.current = true;
-      animateCameraTo(computeRectFocusCamera(layout.nandBay.rect), 240);
-      return;
-    }
-
-    const stageId =
-      layout.stagesById[cameraFocusRegionId]?.id ??
-      stageIdByEntityId.get(cameraFocusRegionId) ??
-      null;
-    const stageLayout = stageId ? layout.stagesById[stageId] : undefined;
-    if (stageLayout) {
-      userHasAdjustedCameraRef.current = true;
-      animateCameraTo(computeStageFocusCamera(stageLayout), 240);
-    }
-  }, [
-    isMobile,
-    viewportMeasured,
-    cameraFocusNonce,
-    cameraFocusRegionId,
-    layout.bounds,
-    layout.nandBay,
-    layout.stagesById,
-    stageIdByEntityId,
-    computeFitCamera,
-    computeRectFocusCamera,
-    computeStageFocusCamera,
-    animateCameraTo,
-  ]);
-
-  // Wheel zoom around cursor (desktop)
+  // Auto-fit when viewport, bounds, or fitAllNonce changes
   useEffect(() => {
     if (isMobile) return;
-    const el = containerRef.current;
-    if (!el) return;
+    animateCameraTo(computeFitCamera(layout.bounds), 180);
+  }, [
+    isMobile,
+    layout.bounds.width,
+    layout.bounds.height,
+    effectiveLeftPanelWidth,
+    viewport.width,
+    viewport.height,
+    animateCameraTo,
+    computeFitCamera,
+  ]);
 
-    const onWheel = (e: WheelEvent) => {
-      // Allow scrolling inside floating popovers like Wire Legend; over the open NAND simulator
-      // panel, plain wheel stays scroll while ctrl/meta+wheel (and trackpad pinch) zooms the canvas.
-      const targetEl = e.target as HTMLElement | null;
-      const noPanEl = targetEl?.closest('[data-pipeline-no-pan="true"]');
-      const zoomOverSimPanel =
-        Boolean(targetEl?.closest('[data-nand-sim-panel="true"]')) &&
-        (e.ctrlKey || e.metaKey);
-      if (noPanEl && !zoomOverSimPanel) {
-        return;
+  useEffect(() => {
+    if (fitAllNonce !== lastFitNonceRef.current) {
+      lastFitNonceRef.current = fitAllNonce;
+      if (!isMobile) {
+        animateCameraTo(computeFitCamera(layout.bounds), 220);
       }
+    }
+  }, [fitAllNonce, isMobile, layout.bounds, animateCameraTo, computeFitCamera]);
+
+  useEffect(() => {
+    if (cameraFocusNonce !== lastCameraFocusNonceRef.current) {
+      lastCameraFocusNonceRef.current = cameraFocusNonce;
+      if (!isMobile && cameraFocusRegionId) {
+        const cellId = model.nodeToCellId[cameraFocusRegionId];
+        const cellLayout = cellId ? layout.cellsById[cellId] : null;
+        if (cellLayout) {
+          const safeLeft = effectiveLeftPanelWidth + 18;
+          const availW = Math.max(240, viewport.width - safeLeft - 18);
+          const availH = Math.max(200, viewport.height - 100);
+          const scale = Math.min(
+            1.04,
+            Math.max(
+              0.72,
+              Math.min(
+                availW / (cellLayout.rect.width + 120),
+                availH / (cellLayout.rect.height + 120),
+              ),
+            ),
+          );
+          const cx = cellLayout.rect.x + cellLayout.rect.width * 0.5;
+          const cy = cellLayout.rect.y + cellLayout.rect.height * 0.5;
+          animateCameraTo({
+            x: safeLeft + availW * 0.5 - cx * scale,
+            y: 52 + availH * 0.5 - cy * scale,
+            scale,
+          });
+        }
+      }
+    }
+  }, [
+    cameraFocusNonce,
+    cameraFocusRegionId,
+    isMobile,
+    model.nodeToCellId,
+    layout.cellsById,
+    effectiveLeftPanelWidth,
+    viewport.width,
+    viewport.height,
+    animateCameraTo,
+  ]);
+
+  // Wheel zoom & pan
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || isMobile) return;
+    const onWheel = (e: WheelEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-pipeline-no-pan="true"]')) return;
       e.preventDefault();
       cancelAnimation();
-      userHasAdjustedCameraRef.current = true;
-
-      const rect = el.getBoundingClientRect();
-      const mx = e.clientX - rect.left;
-      const my = e.clientY - rect.top;
-
-      const clampedDelta = Math.max(-180, Math.min(180, e.deltaY));
-      const factor = Math.exp(-clampedDelta * 0.0016);
-
-      setCamera((prev) => {
-        const nextScale = Math.max(
-          MIN_SCALE,
-          Math.min(MAX_SCALE, prev.scale * factor),
-        );
-        const worldX = (mx - prev.x) / prev.scale;
-        const worldY = (my - prev.y) / prev.scale;
-        return {
-          x: mx - worldX * nextScale,
-          y: my - worldY * nextScale,
+      const cur = cameraRef.current;
+      if (e.ctrlKey || e.metaKey || Math.abs(e.deltaX) < 2) {
+        const rect = el.getBoundingClientRect();
+        const px = e.clientX - rect.left;
+        const py = e.clientY - rect.top;
+        const factor = Math.exp(-e.deltaY * 0.0014);
+        const nextScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, cur.scale * factor));
+        const wx = (px - cur.x) / cur.scale;
+        const wy = (py - cur.y) / cur.scale;
+        setCamera({
+          x: px - wx * nextScale,
+          y: py - wy * nextScale,
           scale: nextScale,
-        };
-      });
+        });
+      } else {
+        setCamera({
+          x: cur.x - e.deltaX,
+          y: cur.y - e.deltaY,
+          scale: cur.scale,
+        });
+      }
     };
-
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
   }, [isMobile, cancelAnimation]);
 
-  // Reframe/zoom the camera when the NAND Cell & GC simulator opens so the panel is readable
-  // (>= ~86% zoom) and framed inside the visible viewport.
-  useEffect(() => {
-    if (isMobile || !nandSimOpen || nandBayFolded) return;
-    const raf = requestAnimationFrame(() => {
-      const el = containerRef.current;
-      const simEl = el?.querySelector<HTMLElement>(
-        '[data-pipeline-nand-bay="true"] [data-nand-sim="root"]',
-      );
-      if (!el) return;
-
-      const cam = cameraRef.current;
-      let world: PipelineRect | null = null;
-      if (simEl && cam.scale > 0) {
-        const box = el.getBoundingClientRect();
-        const r = simEl.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0) {
-          world = {
-            x: (r.left - box.left - cam.x) / cam.scale,
-            y: (r.top - box.top - cam.y) / cam.scale,
-            width: r.width / cam.scale,
-            height: r.height / cam.scale,
-          };
-        }
-      }
-      if (!world && layout.nandBay) {
-        world = layout.nandBay.rect;
-      }
-      if (!world) return;
-
-      const safeLeft = effectiveLeftPanelWidth + (showLegend ? 240 : 18);
-      const safeRight = 18;
-      const safeTop = 58;
-      const safeBottom = 56;
-      const availW = Math.max(220, viewport.width - safeLeft - safeRight);
-      const availH = Math.max(180, viewport.height - safeTop - safeBottom);
-
-      const fitScale = Math.min(
-        (availW * 0.94) / Math.max(1, world.width),
-        (availH * 0.94) / Math.max(1, world.height),
-      );
-      const targetScale = Math.max(
-        NAND_SIM_MIN_READABLE_SCALE,
-        Math.min(1.0, fitScale),
-      );
-      const scaledH = world.height * targetScale;
-      const x =
-        safeLeft + availW * 0.5 - (world.x + world.width * 0.5) * targetScale;
-      const y =
-        scaledH <= availH
-          ? safeTop + (availH - scaledH) * 0.5 - world.y * targetScale
-          : safeTop + 8 - world.y * targetScale;
-
-      userHasAdjustedCameraRef.current = true;
-      animateCameraTo({ x, y, scale: targetScale }, 260);
-    });
-    return () => cancelAnimationFrame(raf);
-    // Reframe only on open/unfold transitions so later manual pan/zoom is respected
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isMobile, nandSimOpen, nandBayFolded]);
-
-  // Pointer drag pan handlers (desktop)
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (isMobile || e.button !== 0) return;
-      const targetEl = e.target as HTMLElement | null;
-      if (targetEl?.closest('[data-pipeline-no-pan="true"]')) {
+      if (e.button !== 0) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target?.closest(
+          'button, a, input, select, [data-pipeline-no-pan="true"], [data-matrix-node]',
+        )
+      ) {
         return;
       }
       cancelAnimation();
@@ -1318,297 +1117,166 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
         captured: false,
       };
     },
-    [isMobile, cancelAnimation],
+    [cancelAnimation],
   );
 
   const handlePointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current;
-    if (!drag.active || drag.pointerId !== e.pointerId) return;
-
-    const dx = e.clientX - drag.startX;
-    const dy = e.clientY - drag.startY;
-    if (!drag.moved && Math.hypot(dx, dy) > 4) {
-      drag.moved = true;
-      userHasAdjustedCameraRef.current = true;
+    const d = dragRef.current;
+    if (!d.active || d.pointerId !== e.pointerId) return;
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
+    if (!d.moved && Math.hypot(dx, dy) > 4) {
+      d.moved = true;
       setIsDragging(true);
-      if (!drag.captured && containerRef.current) {
-        try {
-          containerRef.current.setPointerCapture(e.pointerId);
-          drag.captured = true;
-        } catch {
-          // Ignore if pointer capture is unavailable
-        }
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        d.captured = true;
+      } catch {
+        // Ignore capture errors
       }
     }
-
-    if (drag.moved) {
+    if (d.moved) {
       setCamera((prev) => ({
         ...prev,
-        x: drag.camX + dx,
-        y: drag.camY + dy,
+        x: d.camX + dx,
+        y: d.camY + dy,
       }));
     }
   }, []);
 
   const endPointerDrag = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current;
-    if (!drag.active || drag.pointerId !== e.pointerId) return;
-
-    if (drag.captured && containerRef.current) {
+    const d = dragRef.current;
+    if (!d.active || d.pointerId !== e.pointerId) return;
+    if (d.captured) {
       try {
-        containerRef.current.releasePointerCapture(e.pointerId);
+        e.currentTarget.releasePointerCapture(e.pointerId);
       } catch {
         // Ignore
       }
     }
-    if (drag.moved) {
+    if (d.moved) {
       suppressNextClickRef.current = true;
-      window.setTimeout(() => {
-        suppressNextClickRef.current = false;
-      }, 40);
+    } else if (selectedEntityId || selectedLinkId) {
+      // Clicking empty canvas background clears selection trace cleanly
+      onSelectEntity(null);
+      onSelectLink(null);
     }
-    dragRef.current.active = false;
-    dragRef.current.captured = false;
+    d.active = false;
     setIsDragging(false);
-  }, []);
+  }, [selectedEntityId, selectedLinkId, onSelectEntity, onSelectLink]);
 
   const handleClickCapture = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false;
       e.stopPropagation();
-      e.preventDefault();
     }
   }, []);
 
   const handleZoomBy = useCallback(
     (factor: number) => {
-      cancelAnimation();
-      userHasAdjustedCameraRef.current = true;
-      const safeLeft = effectiveLeftPanelWidth;
-      const cx = safeLeft + (viewport.width - safeLeft) * 0.5;
+      const cur = cameraRef.current;
+      const nextScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, cur.scale * factor));
+      const cx = viewport.width * 0.5;
       const cy = viewport.height * 0.5;
-      const prev = cameraRef.current;
-      const nextScale = Math.max(
-        MIN_SCALE,
-        Math.min(MAX_SCALE, prev.scale * factor),
-      );
-      const worldX = (cx - prev.x) / prev.scale;
-      const worldY = (cy - prev.y) / prev.scale;
-      animateCameraTo(
-        {
-          x: cx - worldX * nextScale,
-          y: cy - worldY * nextScale,
-          scale: nextScale,
-        },
-        160,
-      );
+      const wx = (cx - cur.x) / cur.scale;
+      const wy = (cy - cur.y) / cur.scale;
+      animateCameraTo({
+        x: cx - wx * nextScale,
+        y: cy - wy * nextScale,
+        scale: nextScale,
+      });
     },
-    [
-      cancelAnimation,
-      effectiveLeftPanelWidth,
-      viewport.width,
-      viewport.height,
-      animateCameraTo,
-    ],
+    [viewport.width, viewport.height, animateCameraTo],
   );
 
   const handleFitView = useCallback(() => {
-    userHasAdjustedCameraRef.current = false;
     animateCameraTo(computeFitCamera(layout.bounds), 220);
   }, [animateCameraTo, computeFitCamera, layout.bounds]);
 
   const handleResetViewClick = useCallback(() => {
-    userHasAdjustedCameraRef.current = false;
-    focusedExpandedStageIdRef.current = null;
-    setSidebandCollapsed(true);
+    setWireFocusMode('focus');
+    setOobCollapsed(false);
     setNandBayFolded(false);
-    signalsMenu.close();
-    if (isMobile && mobileScrollRef.current) {
-      mobileScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' });
-    } else if (expandedStageIds.length === 0) {
-      animateCameraTo(computeFitCamera(layout.bounds), 220);
-    }
     onResetView();
-  }, [
-    isMobile,
-    expandedStageIds.length,
-    animateCameraTo,
-    computeFitCamera,
-    layout.bounds,
-    onResetView,
-    signalsMenu,
-  ]);
+  }, [onResetView]);
 
-  // Expand all / Fold all helper state
-  const allStages: PipelineStage[] = useMemo(
-    () => [...graph.mainStages, ...graph.sidebandStages],
-    [graph.mainStages, graph.sidebandStages],
-  );
-  const expandableStageIds = useMemo(
+  const expandableCellIds = useMemo(
     () =>
-      allStages
-        .filter((s) => s.hiddenActiveNodeCount > 0 || s.isExpanded)
-        .map((s) => s.id),
-    [allStages],
+      model.cells
+        .filter((c) => c.allNodes.length > c.visibleNodes.length || c.isExpanded)
+        .map((c) => c.id),
+    [model.cells],
   );
-  const anyExpanded =
-    expandedStageIds.length > 0 ||
-    (graph.sidebandStages.length > 0 && !sidebandCollapsed);
+  const anyExpanded = useMemo(
+    () => model.cells.some((c) => c.isExpanded) || expandedStageIds.length > 0,
+    [model.cells, expandedStageIds.length],
+  );
+
   const signalsHasCustomState =
     !dataChannelActive ||
     !controlChannelActive ||
     !oobSecChannelActive ||
     effectiveShowSpecGovernance ||
+    wireFocusMode === 'all' ||
     showLegend;
-
-  // Divider horizontal span for sideband rail (spans main stages + embedded NAND cutaway + sideband stages)
-  const dividerSpanX = useMemo(() => {
-    const rects: PipelineRect[] = [
-      ...layout.mainStages.map((s) => s.rect),
-      ...layout.sidebandStages.map((s) => s.rect),
-    ];
-    if (layout.nandBay) {
-      rects.push(layout.nandBay.rect);
-    }
-    if (rects.length === 0) return null;
-    const minX = Math.min(...rects.map((r) => r.x));
-    const maxX = Math.max(...rects.map((r) => r.x + r.width));
-    return { minX, maxX };
-  }, [layout.mainStages, layout.sidebandStages, layout.nandBay]);
-
-  const hoveredEdge = useMemo(
-    () =>
-      hoveredEdgeId
-        ? layout.edges.find((e) => e.id === hoveredEdgeId) ?? null
-        : null,
-    [hoveredEdgeId, layout.edges],
-  );
-
-  // Subtle architectural dot-grid surface background
-  const dotGridBackground: React.CSSProperties = {
-    backgroundColor: isDark ? '#0B1120' : '#F8FAFC',
-    backgroundImage: isDark
-      ? 'radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px)'
-      : 'radial-gradient(rgba(15, 23, 42, 0.085) 1px, transparent 1px)',
-    backgroundSize: '24px 24px',
-  };
 
   const zoomPercent = Math.round(camera.scale * 100);
 
-  const mainStageIndexById = useMemo(
-    () => new Map(graph.mainStages.map((s, idx) => [s.id, idx])),
-    [graph.mainStages],
+  const dotGridBackground: React.CSSProperties = useMemo(
+    () => ({
+      backgroundColor: isDark ? '#0B1120' : '#F8FAFC',
+      backgroundImage: isDark
+        ? 'radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px)'
+        : 'radial-gradient(rgba(15, 23, 42, 0.08) 1px, transparent 1px)',
+      backgroundSize: '22px 22px',
+    }),
+    [isDark],
   );
 
-  // Mobile helper: ONLY show actual connections linking fromStage <-> toStage
-  // (or strictly downstream stages >= toIndex from fromStage), NEVER repeating an
-  // upstream edge (e.g. Stage 2 -> Stage 1) between Stage 2 and Stage 3.
-  const getMobileBetweenConnections = (
-    fromStage: PipelineStage,
-    toStage: PipelineStage,
-    toIndex: number,
-  ): PipelineConnection[] => {
-    const isVisibleConn = (c: PipelineConnection): boolean => {
-      if (!c.isSpecGovernance || effectiveShowSpecGovernance) return true;
-      if (c.isFlowActive) return true;
-      if (
-        selectedLinkId &&
-        (c.primaryBus.id === selectedLinkId ||
-          c.buses.some((b) => b.id === selectedLinkId))
-      ) {
-        return true;
-      }
-      return false;
-    };
+  const hoveredEdge = useMemo(
+    () => (hoveredEdgeId ? layout.edges.find((e) => e.id === hoveredEdgeId) ?? null : null),
+    [hoveredEdgeId, layout.edges],
+  );
 
-    const forwardDirect = graph.connections.filter(
-      (c) =>
-        isVisibleConn(c) &&
-        c.fromStageId === fromStage.id &&
-        c.toStageId === toStage.id,
-    );
-    const reverseDirect = graph.connections.filter(
-      (c) =>
-        isVisibleConn(c) &&
-        c.fromStageId === toStage.id &&
-        c.toStageId === fromStage.id,
-    );
-    const direct = [...forwardDirect, ...reverseDirect];
-    if (direct.length > 0) return direct.slice(0, 2);
-
-    const downstreamSkip = graph.connections.filter((c) => {
-      if (!isVisibleConn(c) || c.fromStageId !== fromStage.id) return false;
-      const targetIdx = mainStageIndexById.get(c.toStageId);
-      return targetIdx !== undefined && targetIdx >= toIndex;
-    });
-    return downstreamSkip.slice(0, 2);
-  };
-
-  const isNandBusSpotlighted = useMemo(() => {
-    if (!layout.nandBay) return false;
-    const busId = layout.nandBay.busId;
-    if (busId && selectedLinkId === busId) return true;
-    if (busId && activeStep?.activeLinkIds.includes(busId)) return true;
-    const mediaIds = layout.nandBay.nand.mediaEntityIds;
-    const channelId = layout.nandBay.nand.channelEntity?.id ?? null;
-    const touchesNand = (id: string | null | undefined): boolean =>
-      Boolean(id && (mediaIds.has(id) || id === channelId));
-    if (touchesNand(hoveredEntityId) || touchesNand(selectedEntityId)) return true;
-    if (
-      activeStep &&
-      (touchesNand(activeStep.focusEntityId) ||
-        activeStep.activeEntityIds.some((id) => touchesNand(id)))
-    ) {
-      return true;
-    }
-    return false;
-  }, [layout.nandBay, selectedLinkId, activeStep, hoveredEntityId, selectedEntityId]);
-
-  // Ultra-calm Top-of-Canvas Strip: ONLY 3 controls on desktop (+ single compact Reset on mobile)
   const contextStrip = (
     <div
       data-pipeline-ui="context-strip"
       data-pipeline-no-pan="true"
-      className={`pointer-events-auto inline-flex h-[34px] max-w-full flex-nowrap items-center gap-1 rounded-xl border border-slate-200/90 bg-white/95 text-[11px] shadow-sm backdrop-blur-md dark:border-slate-700/80 dark:bg-slate-900/95 ${
-        isMobile ? 'px-1.5 py-1' : 'px-1.5'
-      }`}
+      className="pointer-events-auto inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-slate-200/90 bg-white/95 p-1 shadow-md backdrop-blur-md dark:border-slate-700/85 dark:bg-slate-900/95"
     >
-      {/* 1. Fold All / Expand All */}
-      {(expandableStageIds.length > 0 || graph.sidebandStages.length > 0) && (
-        <button
-          type="button"
-          data-pipeline-ui="expand-collapse-all"
-          aria-label={anyExpanded ? 'Fold all' : 'Expand all'}
-          onClick={() => {
-            if (anyExpanded) {
-              onCollapseAllStages();
-              setSidebandCollapsed(true);
-            } else {
-              onExpandAllStages(expandableStageIds);
-              setSidebandCollapsed(false);
-              setNandBayFolded(false);
-            }
-          }}
-          className={`inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white ${
-            isMobile ? 'px-1.5' : 'px-2'
-          }`}
-        >
-          {anyExpanded ? (
-            <>
-              <ChevronsDownUp size={12} className="shrink-0" />
-              <span>{isMobile ? 'Fold' : 'Fold all'}</span>
-            </>
-          ) : (
-            <>
-              <ChevronsUpDown size={12} className="shrink-0" />
-              <span>{isMobile ? 'Expand' : 'Expand all'}</span>
-            </>
-          )}
-        </button>
-      )}
+      {/* 1. Expand all / Fold all */}
+      <button
+        type="button"
+        data-pipeline-ui="expand-collapse-all"
+        onClick={() => {
+          if (anyExpanded) {
+            onCollapseAllStages();
+          } else {
+            onExpandAllStages(expandableCellIds);
+          }
+        }}
+        className={`inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11px] font-semibold transition ${
+          anyExpanded
+            ? 'bg-sky-50 text-sky-700 hover:bg-sky-100 dark:bg-sky-500/20 dark:text-sky-200'
+            : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white'
+        }`}
+      >
+        {anyExpanded ? (
+          <>
+            <ChevronsDownUp size={12} className="shrink-0" />
+            <span>{isMobile ? 'Fold' : 'Fold all'}</span>
+          </>
+        ) : (
+          <>
+            <ChevronsUpDown size={12} className="shrink-0" />
+            <span>{isMobile ? 'Expand' : 'Expand all'}</span>
+          </>
+        )}
+      </button>
 
       <span className="h-3.5 w-px shrink-0 bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
 
-      {/* 2. Signals ▾ Single Compact Popover */}
+      {/* 2. Signals ▾ Popover */}
       <div ref={signalsMenu.ref} className="relative shrink-0">
         <button
           type="button"
@@ -1616,9 +1284,7 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
           aria-haspopup="menu"
           aria-expanded={signalsMenu.open}
           onClick={signalsMenu.toggle}
-          className={`inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg text-[11px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
-            isMobile ? 'px-1.5' : 'px-2'
-          } ${
+          className={`inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11px] font-semibold transition ${
             signalsMenu.open
               ? 'bg-blue-50 text-blue-800 dark:bg-blue-950/60 dark:text-blue-200'
               : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white'
@@ -1646,7 +1312,7 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
             aria-label="Signal channels and overlays"
             data-pipeline-ui="signals-popover"
             data-pipeline-no-pan="true"
-            className="absolute left-0 top-full z-50 mt-1.5 w-[224px] rounded-xl border border-slate-200/95 bg-white p-1.5 shadow-2xl dark:border-slate-700 dark:bg-[#0F172A]"
+            className="absolute left-0 top-full z-50 mt-1.5 w-[232px] rounded-xl border border-slate-200/95 bg-white p-1.5 shadow-2xl dark:border-slate-700 dark:bg-[#0F172A]"
           >
             <div className="px-2 pt-0.5 pb-1 font-mono text-[9px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
               Signal Channels
@@ -1660,8 +1326,8 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
               onToggle={() => onTogglePlane?.('in-band-data')}
             />
             <SignalsMenuSwitchRow
-              glyph={<span className="text-pink-600 dark:text-pink-400">┄</span>}
-              label="Control"
+              glyph={<span className="text-cyan-600 dark:text-cyan-400">┄</span>}
+              label="Control & Queues"
               checked={controlChannelActive}
               disabled={!onTogglePlane}
               dataFilter="control"
@@ -1669,7 +1335,7 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
             />
             <SignalsMenuSwitchRow
               glyph={<span className="text-amber-600 dark:text-amber-400">⋯</span>}
-              label="OOB / Sec"
+              label="OOB & Security"
               checked={oobSecChannelActive}
               disabled={!onTogglePlane}
               dataFilter="oob-sec"
@@ -1677,15 +1343,24 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
             />
             <SignalsMenuSwitchRow
               glyph={<span className="text-violet-600 dark:text-violet-400">◇</span>}
-              label="Spec Links"
+              label="Spec Governance Links"
               checked={effectiveShowSpecGovernance}
               dataFilter="spec-links"
               onToggle={handleToggleSpecGovernance}
             />
             <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
             <SignalsMenuSwitchRow
+              glyph={<span className="text-emerald-600 dark:text-emerald-400">⇶</span>}
+              label="Show All Cross-Links"
+              checked={wireFocusMode === 'all'}
+              dataFilter="all-wires"
+              onToggle={() =>
+                setWireFocusMode((m) => (m === 'focus' ? 'all' : 'focus'))
+              }
+            />
+            <SignalsMenuSwitchRow
               glyph={<span className="text-slate-500 dark:text-slate-400">≡</span>}
-              label="Wire Legend"
+              label="Matrix & Wire Legend"
               checked={showLegend}
               dataFilter="wire-legend"
               onToggle={() => onSetShowLegend(!showLegend)}
@@ -1694,8 +1369,30 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
         )}
       </div>
 
-      {/* 3. Edit Setup */}
-      {stackConfigurator && stackProfile && stackProfile.decidedCount > 0 && (
+      {/* 3. Wires Focus Indicator Pill */}
+      {!isMobile && (
+        <>
+          <span className="h-3.5 w-px shrink-0 bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
+          <button
+            type="button"
+            data-matrix-ui="wire-mode-pill"
+            onClick={() =>
+              setWireFocusMode((m) => (m === 'focus' ? 'all' : 'focus'))
+            }
+            title="Click any block or wire to trace its path, or toggle between calm spine trunks and all cross-links"
+            className={`inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11px] font-semibold transition ${
+              wireFocusMode === 'focus'
+                ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-500/15 dark:text-emerald-300'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200'
+            }`}
+          >
+            <span>{wireFocusMode === 'focus' ? 'Wires: Clean Spine' : 'Wires: All'}</span>
+          </button>
+        </>
+      )}
+
+      {/* 4. Edit Setup */}
+      {stackConfigurator && (
         <>
           <span className="h-3.5 w-px shrink-0 bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
           <button
@@ -1703,9 +1400,7 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
             data-pipeline-ui="edit-setup"
             aria-label="Edit Setup"
             onClick={() => onOpenStackBuilder()}
-            className={`inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg text-[11px] font-semibold text-sky-700 transition hover:bg-sky-50 hover:text-sky-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:text-sky-300 dark:hover:bg-sky-950/60 dark:hover:text-sky-200 ${
-              isMobile ? 'px-1.5' : 'px-2'
-            }`}
+            className="inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11px] font-semibold text-sky-700 transition hover:bg-sky-50 hover:text-sky-800 dark:text-sky-300 dark:hover:bg-sky-950/60"
           >
             <SlidersHorizontal size={11.5} className="shrink-0" />
             <span>{isMobile ? 'Setup' : 'Edit Setup'}</span>
@@ -1713,17 +1408,6 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
         </>
       )}
 
-      {/* Active flow indicator only when tracing a flow (desktop) */}
-      {activeFlow && !isMobile && (
-        <>
-          <span className="h-3.5 w-px shrink-0 bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
-          <span className="inline-flex max-w-[160px] items-center gap-1 truncate rounded-full border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-sky-700 dark:text-sky-300">
-            {activeFlow.title}
-          </span>
-        </>
-      )}
-
-      {/* Single Reset View button on Mobile (< 768px): cleanly inside top bar with zero overlap */}
       {isMobile && (
         <>
           <span className="h-3.5 w-px shrink-0 bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
@@ -1734,7 +1418,7 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
             aria-label="Reset View"
             title="Reset View (R)"
             onClick={handleResetViewClick}
-            className="inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-1.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white"
+            className="inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-1.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <RotateCcw size={11.5} className="shrink-0" />
             <span>Reset</span>
@@ -1744,250 +1428,333 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
     </div>
   );
 
+  const renderCellCard = (cellLayout: MatrixCellLayout, mobileMode = false) => {
+    const { cell } = cellLayout;
+    const isOob = cell.rowKey === 'oobRow';
+    const isStack = cell.rowKey === 'stackRow';
+    const cellBorderStyle = isStack
+      ? 'border-dashed border-cyan-500/35 dark:border-cyan-400/30'
+      : isOob
+        ? 'border-amber-500/35 dark:border-amber-400/30'
+        : 'border-slate-300/95 dark:border-slate-700/90';
+
+    const cellBg = isStack
+      ? 'bg-cyan-50/30 dark:bg-slate-900/55'
+      : isOob
+        ? 'bg-amber-50/30 dark:bg-slate-900/60'
+        : 'bg-white/85 dark:bg-slate-900/80';
+
+    return (
+      <section
+        key={cell.id}
+        data-matrix-cell={cell.id}
+        data-matrix-row={cell.rowKey}
+        data-matrix-col={cell.colKey}
+        style={
+          mobileMode
+            ? undefined
+            : {
+                position: 'absolute',
+                left: `${cellLayout.rect.x}px`,
+                top: `${cellLayout.rect.y}px`,
+                width: `${cellLayout.rect.width}px`,
+                height: `${cellLayout.rect.height}px`,
+                zIndex:
+                  cell.hasNandCutaway && nandSimOpen && !nandBayFolded ? 45 : 12,
+              }
+        }
+        className={`rounded-2xl border shadow-xs transition-colors ${cellBorderStyle} ${cellBg} ${
+          mobileMode ? 'relative w-full p-2.5' : ''
+        }`}
+      >
+        {/* Cell Header */}
+        <div
+          style={
+            mobileMode
+              ? undefined
+              : {
+                  height: `${cellLayout.headerRect.height}px`,
+                }
+          }
+          className="flex items-center justify-between gap-1.5 border-b border-slate-200/75 px-3 py-1 dark:border-slate-800/85"
+        >
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span
+              aria-hidden="true"
+              className="h-2 w-2 shrink-0 rounded-full"
+              style={{ backgroundColor: cell.accentColor }}
+            />
+            <h3 className="truncate font-display text-[11.5px] font-bold text-slate-800 dark:text-slate-100">
+              {cell.title}
+            </h3>
+          </div>
+
+          <div
+            data-pipeline-stage-spec-badges="true"
+            className="flex shrink-0 items-center gap-1"
+          >
+            {cell.specBadges.slice(0, 1).map((sb) => (
+              <span
+                key={sb.shortTag}
+                data-pipeline-spec-badge={sb.shortTag}
+                className="rounded border px-1.5 py-0.2 font-mono text-[8.5px] font-semibold"
+                style={{
+                  borderColor: hexToRgba(sb.color, 0.35),
+                  backgroundColor: hexToRgba(sb.color, isDark ? 0.16 : 0.08),
+                  color: isDark ? '#E2E8F0' : sb.color,
+                }}
+              >
+                {sb.shortTag}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        {mobileMode ? (
+          <div className="mt-2 space-y-2">
+            {cell.hasNandCutaway && model.nandArray && (
+              <FoldableNandBayCard
+                nand={model.nandArray}
+                folded={nandBayFolded}
+                onToggleFold={() => setNandBayFolded((v) => !v)}
+                theme={theme}
+                selectedEntityId={selectedEntityId}
+                hoveredEntityId={hoveredEntityId}
+                activeEntityIds={flowActiveEntitySet}
+                focusEntityId={activeStep?.focusEntityId ?? null}
+                mutatedEntityIds={mutatedEntitySet}
+                onSelectEntity={(id) => onSelectEntity(id)}
+                onHoverEntity={setHoveredEntityId}
+              />
+            )}
+            {cell.visibleNodes.map((node) => (
+              <div key={node.id} className="w-full">
+                <MatrixNodeCardView
+                  item={node}
+                  theme={theme}
+                  isSelected={selectedEntityId === node.id}
+                  isHovered={hoveredEntityId === node.id}
+                  isLit={litNodeIds.has(node.id)}
+                  isDimmed={hasSpotlight && !litNodeIds.has(node.id)}
+                  specLensColor={
+                    activeSpecLensId && traceHighlight.litEntityIds.has(node.id)
+                      ? traceHighlight.lensColor
+                      : null
+                  }
+                  onSelect={(id) => onSelectEntity(id)}
+                  onHover={setHoveredEntityId}
+                />
+              </div>
+            ))}
+            {(cell.hiddenNodeCount > 0 || cell.isExpanded) && (
+              <button
+                type="button"
+                onClick={() => onToggleStage(cell.id)}
+                className="flex w-full cursor-pointer items-center justify-center gap-1 rounded-lg border border-slate-200/90 bg-white/85 py-1 font-mono text-[10px] font-semibold text-sky-700 transition hover:bg-sky-50 dark:border-slate-700 dark:bg-slate-800/80 dark:text-sky-300"
+              >
+                <span>
+                  {cell.isExpanded
+                    ? 'Fold blocks'
+                    : `+${cell.hiddenNodeCount} more blocks`}
+                </span>
+                {cell.isExpanded ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            {/* Sub-group dividers (Desktop) */}
+            {cellLayout.subGroupHeaders.map((sg) => (
+              <div
+                key={`${cell.id}-sg-${sg.label}`}
+                style={{
+                  position: 'absolute',
+                  left: `${sg.rect.x - cellLayout.rect.x}px`,
+                  top: `${sg.rect.y - cellLayout.rect.y}px`,
+                  width: `${sg.rect.width}px`,
+                  height: `${sg.rect.height}px`,
+                }}
+                className="flex items-center gap-1.5 px-1"
+              >
+                <span className="truncate font-mono text-[9px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                  {sg.label}
+                </span>
+                <span className="h-px flex-1 bg-slate-200/80 dark:bg-slate-800" />
+              </div>
+            ))}
+
+            {/* Embedded 3D NAND Cutaway inside (siliconRow, mediaCol) */}
+            {cell.hasNandCutaway && model.nandArray && cellLayout.nandRect && (
+              <div
+                data-pipeline-nand-bay="true"
+                style={{
+                  position: 'absolute',
+                  left: `${cellLayout.nandRect.x - cellLayout.rect.x}px`,
+                  top: `${cellLayout.nandRect.y - cellLayout.rect.y}px`,
+                  width: `${cellLayout.nandRect.width}px`,
+                }}
+              >
+                <FoldableNandBayCard
+                  nand={model.nandArray}
+                  folded={nandBayFolded}
+                  onToggleFold={() => setNandBayFolded((v) => !v)}
+                  theme={theme}
+                  selectedEntityId={selectedEntityId}
+                  hoveredEntityId={hoveredEntityId}
+                  activeEntityIds={flowActiveEntitySet}
+                  focusEntityId={activeStep?.focusEntityId ?? null}
+                  mutatedEntityIds={mutatedEntitySet}
+                  onSelectEntity={(id) => onSelectEntity(id)}
+                  onHoverEntity={setHoveredEntityId}
+                  onSimulatorOpenChange={setNandSimOpen}
+                />
+              </div>
+            )}
+
+            {/* Node Cards */}
+            {cellLayout.nodes.map((nl: MatrixNodeLayout) => (
+              <div
+                key={nl.id}
+                style={{
+                  position: 'absolute',
+                  left: `${nl.rect.x - cellLayout.rect.x}px`,
+                  top: `${nl.rect.y - cellLayout.rect.y}px`,
+                  width: `${nl.rect.width}px`,
+                  height: `${nl.rect.height}px`,
+                }}
+              >
+                <MatrixNodeCardView
+                  item={nl.item}
+                  theme={theme}
+                  compact={isOob && !cell.isExpanded}
+                  isSelected={selectedEntityId === nl.id}
+                  isHovered={hoveredEntityId === nl.id}
+                  isLit={litNodeIds.has(nl.id)}
+                  isDimmed={hasSpotlight && !litNodeIds.has(nl.id)}
+                  specLensColor={
+                    activeSpecLensId && traceHighlight.litEntityIds.has(nl.id)
+                      ? traceHighlight.lensColor
+                      : null
+                  }
+                  onSelect={(id) => onSelectEntity(id)}
+                  onHover={setHoveredEntityId}
+                />
+              </div>
+            ))}
+
+            {/* Expand / Fold Footer */}
+            {cellLayout.footerRect && (
+              <button
+                type="button"
+                data-matrix-cell-toggle={cell.id}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleStage(cell.id);
+                }}
+                style={{
+                  position: 'absolute',
+                  left: `${cellLayout.footerRect.x - cellLayout.rect.x}px`,
+                  top: `${cellLayout.footerRect.y - cellLayout.rect.y}px`,
+                  width: `${cellLayout.footerRect.width}px`,
+                  height: `${cellLayout.footerRect.height}px`,
+                }}
+                className="flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-slate-200/90 bg-white/90 font-mono text-[10px] font-semibold text-sky-700 transition hover:border-sky-400 hover:bg-sky-50 dark:border-slate-700/80 dark:bg-slate-800/85 dark:text-sky-300 dark:hover:bg-slate-800"
+              >
+                <span>
+                  {cell.isExpanded
+                    ? 'Fold cell'
+                    : `+${cell.hiddenNodeCount} more in ${cell.title.split(' ')[0]}`}
+                </span>
+                {cell.isExpanded ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+              </button>
+            )}
+          </>
+        )}
+      </section>
+    );
+  };
+
   return (
     <div
       ref={containerRef}
       data-pipeline-canvas="true"
+      data-matrix-canvas="true"
       data-pipeline-mode={isMobile ? 'mobile' : 'desktop'}
       className="relative h-full w-full select-none overflow-hidden"
       style={dotGridBackground}
     >
       {isMobile ? (
-        /* Mobile (< 768px): Clean top-to-bottom scrollable stack with downward arrow connectors */
-        <div className="relative h-full w-full overflow-hidden">
-          <div
-            ref={mobileScrollRef}
-            className="h-full w-full overflow-y-auto overflow-x-hidden px-3 pt-2.5 pb-8"
-          >
-            {/* Slim top context strip */}
-            <div className="mb-3 flex max-w-full flex-col gap-2">
-              {contextStrip}
-              {showLegend && (
-                <div className="w-full">
-                  <PipelineWireLegendPopover
-                    theme={theme}
-                    onClose={() => onSetShowLegend(false)}
-                  />
-                </div>
-              )}
-            </div>
+        <div className="h-full w-full overflow-y-auto overflow-x-hidden px-3 pt-2.5 pb-8">
+          <div className="mb-3 flex max-w-full flex-col gap-2">
+            {contextStrip}
+            {showLegend && (
+              <PipelineWireLegendPopover
+                theme={theme}
+                onClose={() => onSetShowLegend(false)}
+              />
+            )}
+          </div>
 
-            {graph.mainStages.length === 0 && graph.sidebandStages.length === 0 ? (
-              <div className="mx-auto mt-8 max-w-sm rounded-2xl border border-slate-200/90 bg-white/95 p-5 text-center shadow-sm dark:border-slate-700/80 dark:bg-slate-900/90">
-                <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-                  No active pipeline stages match the current filters.
-                </p>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  Adjust your setup or reset the view to restore all active stages.
-                </p>
-                {stackConfigurator && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenStackBuilder()}
-                    className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-700"
-                  >
-                    <SlidersHorizontal size={12} />
-                    <span>Edit Setup</span>
-                  </button>
-                )}
-              </div>
-            ) : (
-              <>
-                {/* Main Pipeline Stages (Vertical Stack) */}
-                <div className="flex w-full min-w-0 flex-col">
-                  {graph.mainStages.map((stage, idx) => {
-                    const nextStage = graph.mainStages[idx + 1] ?? null;
-                    const betweenConns = nextStage
-                      ? getMobileBetweenConnections(stage, nextStage, idx + 1)
-                      : [];
-
-                    return (
-                      <React.Fragment key={stage.id}>
-                        <PipelineStageColumn
-                          stage={stage}
-                          mode="mobile"
-                          theme={theme}
-                          selectedEntityId={selectedEntityId}
-                          hoveredEntityId={hoveredEntityId}
-                          spotlightEntityIds={spotlightEntityIds}
-                          spotlightStageIds={spotlightStageIds}
-                          hasSpotlight={hasSpotlight}
-                          activeSpecLensId={activeSpecLensId}
-                          specCatalog={specCatalog}
-                          onToggleStage={onToggleStage}
-                          onSelectEntity={onSelectEntity}
-                          onHoverEntity={setHoveredEntityId}
-                          onHoverStage={setHoveredStageId}
-                          onOpenStageInIso={onOpenStageInIso}
-                        />
-
-                        {nextStage && (
-                          <div
-                            data-pipeline-mobile-connector="true"
-                            className="flex flex-col items-center py-2"
-                          >
-                            <div
-                              aria-hidden="true"
-                              className="h-3 w-[1.5px] bg-slate-300 dark:bg-slate-600"
-                            />
-                            {betweenConns.length > 0 && (
-                              <div className="my-1 flex max-w-full flex-wrap items-center justify-center gap-1.5 px-2">
-                                {betweenConns.map((conn) => {
-                                  const wireStyle = resolveWireStyleFamily(
-                                    conn.primaryBus,
-                                    theme,
-                                  );
-                                  const isSelectedBus =
-                                    selectedLinkId === conn.primaryBus.id ||
-                                    conn.buses.some((b) => b.id === selectedLinkId);
-                                  return (
-                                    <button
-                                      key={conn.id}
-                                      type="button"
-                                      onClick={() => onSelectLink(conn.primaryBus.id)}
-                                      className="inline-flex max-w-full items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold leading-tight transition"
-                                      style={{
-                                        backgroundColor: isDark
-                                          ? 'rgba(15, 23, 42, 0.92)'
-                                          : '#FFFFFF',
-                                        borderColor: isSelectedBus
-                                          ? wireStyle.color
-                                          : hexToRgba(wireStyle.color, 0.45),
-                                        color: isDark ? '#E2E8F0' : '#0F172A',
-                                      }}
-                                    >
-                                      <span
-                                        aria-hidden="true"
-                                        className="h-1.5 w-1.5 shrink-0 rounded-full"
-                                        style={{ backgroundColor: wireStyle.color }}
-                                      />
-                                      <span className="break-words">
-                                        <SpecRichText text={conn.label} hoverOnly />
-                                      </span>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            )}
-                            <ArrowDown
-                              size={15}
-                              aria-hidden="true"
-                              className="text-slate-400 dark:text-slate-500"
-                            />
+          <div className="space-y-4">
+            {model.columns.map((colMeta, idx) => {
+              const colCells = layout.cells.filter(
+                (cl) => cl.cell.colKey === colMeta.key,
+              );
+              return (
+                <React.Fragment key={colMeta.key}>
+                  <div className="space-y-2 rounded-2xl border border-slate-200/90 bg-white/70 p-2.5 dark:border-slate-800 dark:bg-slate-900/60">
+                    <div className="flex items-center justify-between gap-2 px-1">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md font-mono text-[11px] font-bold text-white"
+                          style={{ backgroundColor: colMeta.accentColor }}
+                        >
+                          {colMeta.stepNumber}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="truncate font-display text-xs font-bold text-slate-900 dark:text-slate-100">
+                            {colMeta.title}
                           </div>
-                        )}
-                      </React.Fragment>
-                    );
-                  })}
-
-                  {/* Embedded 3D NAND Flash Array Cutaway Card (Mobile vertical stack right after SSD SoC) */}
-                  {graph.nandArray && (
-                    <div
-                      data-pipeline-nand-bay="true"
-                      className="flex w-full min-w-0 flex-col"
-                    >
-                      <div
-                        data-pipeline-mobile-nand-connector="true"
-                        className="flex flex-col items-center py-2"
-                      >
-                        <div
-                          aria-hidden="true"
-                          className="h-3 w-[2px] bg-emerald-500/70 dark:bg-emerald-400/70"
-                        />
+                          <div className="truncate text-[10px] text-slate-500 dark:text-slate-400">
+                            {colMeta.subtitle}
+                          </div>
+                        </div>
+                      </div>
+                      {colMeta.primaryRootId && (
                         <button
                           type="button"
-                          data-pipeline-nand-bus-pill="true"
-                          onClick={() => {
-                            if (graph.nandArray?.busFromController?.id) {
-                              onSelectLink(graph.nandArray.busFromController.id);
-                            }
-                          }}
-                          className="my-1 inline-flex max-w-full items-center gap-1.5 rounded-full border border-emerald-500/60 bg-white px-2.5 py-0.5 font-mono text-[10px] font-bold leading-tight text-emerald-800 shadow-xs transition hover:bg-emerald-50 dark:border-emerald-400/50 dark:bg-slate-900/95 dark:text-emerald-200 dark:hover:bg-emerald-950/60"
+                          onClick={() => onOpenStageInIso(colMeta.primaryRootId!)}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
                         >
-                          <span
-                            aria-hidden="true"
-                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500 dark:bg-emerald-400"
-                          />
-                          <span>ONFI / Toggle Flash Channels</span>
+                          <Box size={11} />
+                          <span>3D</span>
                         </button>
-                        <ArrowDown
-                          size={15}
-                          aria-hidden="true"
-                          className="text-emerald-600 dark:text-emerald-400"
-                        />
-                      </div>
-
-                      <FoldableNandBayCard
-                        nand={graph.nandArray}
-                        folded={nandBayFolded}
-                        onToggleFold={() => setNandBayFolded((v) => !v)}
-                        theme={theme}
-                        selectedEntityId={selectedEntityId}
-                        hoveredEntityId={hoveredEntityId}
-                        activeEntityIds={flowActiveEntitySet}
-                        focusEntityId={activeStep?.focusEntityId ?? null}
-                        mutatedEntityIds={mutatedEntitySet}
-                        onSelectEntity={onSelectEntity}
-                        onHoverEntity={setHoveredEntityId}
-                      />
+                      )}
+                    </div>
+                    {colCells.map((cl) => renderCellCard(cl, true))}
+                  </div>
+                  {idx < model.columns.length - 1 && (
+                    <div className="flex justify-center">
+                      <ArrowDown size={15} className="text-slate-400 dark:text-slate-500" />
                     </div>
                   )}
-                </div>
+                </React.Fragment>
+              );
+            })}
 
-                {/* Collapsible Sideband Stages below main pipeline */}
-                {graph.sidebandStages.length > 0 && (
-                  <div className="mt-5 border-t border-dashed border-slate-300/90 pt-3 dark:border-slate-700">
-                    <button
-                      type="button"
-                      data-pipeline-sideband-toggle="true"
-                      aria-expanded={!sidebandCollapsed}
-                      onClick={() => setSidebandCollapsed((v) => !v)}
-                      className="mb-3 flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-slate-200/90 bg-white/90 px-3 py-2 text-left font-mono text-[10px] font-bold uppercase tracking-wider text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-900/85 dark:text-slate-300 dark:hover:bg-slate-800"
-                    >
-                      <span>
-                        Sideband · Mgmt &amp; Compliance ({graph.sidebandStages.length})
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold normal-case tracking-normal text-sky-700 dark:text-sky-300">
-                        <span>{sidebandCollapsed ? 'Expand' : 'Fold'}</span>
-                        {sidebandCollapsed ? (
-                          <ChevronDown size={13} />
-                        ) : (
-                          <ChevronUp size={13} />
-                        )}
-                      </span>
-                    </button>
-                    {!sidebandCollapsed && (
-                      <div className="flex w-full min-w-0 flex-col gap-3">
-                        {graph.sidebandStages.map((stage) => (
-                          <PipelineStageColumn
-                            key={stage.id}
-                            stage={stage}
-                            mode="mobile"
-                            theme={theme}
-                            selectedEntityId={selectedEntityId}
-                            hoveredEntityId={hoveredEntityId}
-                            spotlightEntityIds={spotlightEntityIds}
-                            spotlightStageIds={spotlightStageIds}
-                            hasSpotlight={hasSpotlight}
-                            activeSpecLensId={activeSpecLensId}
-                            specCatalog={specCatalog}
-                            onToggleStage={onToggleStage}
-                            onSelectEntity={onSelectEntity}
-                            onHoverEntity={setHoveredEntityId}
-                            onHoverStage={setHoveredStageId}
-                            onOpenStageInIso={onOpenStageInIso}
-                          />
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </>
-            )}
+            <button
+              type="button"
+              data-pipeline-sideband-toggle="true"
+              aria-expanded={!oobCollapsed}
+              onClick={() => setOobCollapsed((v) => !v)}
+              className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-amber-500/35 bg-white/90 px-3 py-2 font-mono text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:bg-slate-900/85 dark:text-amber-300"
+            >
+              <span>OOB, Telemetry, Security &amp; PLP Rail</span>
+              <span>{oobCollapsed ? 'Expand' : 'Fold'}</span>
+            </button>
           </div>
         </div>
       ) : (
-        /* Desktop (>= 768px): Flat 2D Orthographic Pan & Zoom Canvas */
         <div
           className={`relative h-full w-full overflow-hidden ${
             isDragging ? 'cursor-grabbing' : 'cursor-grab'
@@ -1998,7 +1765,7 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
           onPointerCancel={endPointerDrag}
           onClickCapture={handleClickCapture}
         >
-          {/* Slim Top-of-Canvas Context Strip (shifted cleanly past docked StackBuilderPanel) */}
+          {/* Top-Left Context Strip */}
           <div
             className="pointer-events-none absolute top-3 right-3 z-30 flex items-start justify-start transition-[left] duration-200"
             style={{ left: `${effectiveLeftPanelWidth + 14}px` }}
@@ -2006,10 +1773,70 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
             {contextStrip}
           </div>
 
-          {/* Optional Wire Legend Popover (ONLY visible when showLegend is true) */}
+          {/* Active Click-to-Trace Status Pill (Top-Center) */}
+          {!activeFlow &&
+            (traceHighlight.mode === 'wire' || traceHighlight.mode === 'trace') && (() => {
+              const tracedBus = traceHighlight.focusBusId
+                ? dataset.buses.find((b) => b.id === traceHighlight.focusBusId) ?? null
+                : null;
+              const tracedEnt = traceHighlight.focusEntityId
+                ? entityById.get(traceHighlight.focusEntityId) ?? null
+                : null;
+              const fromEnt = tracedBus ? entityById.get(tracedBus.fromEntityId) : null;
+              const toEnt = tracedBus ? entityById.get(tracedBus.toEntityId) : null;
+              return (
+                <div
+                  data-matrix-ui="trace-banner"
+                  data-pipeline-no-pan="true"
+                  className="pointer-events-auto absolute top-3 left-1/2 z-30 flex max-w-[min(90%,600px)] -translate-x-1/2 items-center gap-2 rounded-xl border border-sky-500/45 bg-white/96 px-3 py-1.5 text-[11px] shadow-lg backdrop-blur-md dark:border-sky-400/45 dark:bg-slate-900/96"
+                >
+                  <span className="rounded bg-sky-600 px-1.5 py-0.5 font-mono text-[9.5px] font-bold uppercase text-white">
+                    {traceHighlight.mode === 'wire' ? 'Path Trace' : 'I/O Trace'}
+                  </span>
+                  {tracedBus ? (
+                    <span className="min-w-0 truncate font-medium text-slate-800 dark:text-slate-100">
+                      <strong>{fromEnt?.shortLabel || tracedBus.fromEntityId}</strong>
+                      <span className="mx-1 opacity-60">→</span>
+                      <strong>{toEnt?.shortLabel || tracedBus.toEntityId}</strong>
+                      <span className="mx-1.5 opacity-40">·</span>
+                      <span>{tracedBus.interconnectType || tracedBus.label}</span>
+                    </span>
+                  ) : tracedEnt ? (
+                    <span className="min-w-0 truncate font-medium text-slate-800 dark:text-slate-100">
+                      <strong>{tracedEnt.shortLabel || tracedEnt.name}</strong>
+                      <span className="mx-1.5 opacity-40">·</span>
+                      <span className="font-mono text-[10px] opacity-75">
+                        {litEdgeIds.size} connected {litEdgeIds.size === 1 ? 'path' : 'paths'}
+                      </span>
+                    </span>
+                  ) : null}
+                  {tracedEnt && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenStageInIso(tracedEnt.id)}
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    >
+                      <Box size={10.5} />
+                      <span>3D Bench</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectEntity(null);
+                      onSelectLink(null);
+                    }}
+                    className="shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                  >
+                    Clear
+                  </button>
+                </div>
+              );
+            })()}
+
           {showLegend && (
             <div
-              className="pointer-events-none absolute top-[54px] z-30 transition-[left] duration-200"
+              className="pointer-events-none absolute top-[52px] z-30 transition-[left] duration-200"
               style={{ left: `${effectiveLeftPanelWidth + 14}px` }}
             >
               <PipelineWireLegendPopover
@@ -2019,7 +1846,7 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
             </div>
           )}
 
-          {/* World-Transformed Orthographic Scene Layer (Edges + Stage Columns + Bus Pills) */}
+          {/* World-Transformed Matrix Layer */}
           <div
             data-pipeline-world="true"
             className="absolute top-0 left-0 origin-top-left will-change-transform"
@@ -2029,156 +1856,285 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
               )}px, 0) scale(${camera.scale.toFixed(4)})`,
             }}
           >
-            {/* Orthogonal SVG Edges + Spotlight-Only Bus Label Pills + ONFI Flash Channel Bus */}
-            <PipelineEdgeLayer
-              edges={layout.edges}
-              bounds={layout.bounds}
-              theme={theme}
-              selectedLinkId={selectedLinkId}
-              hoveredEdgeId={hoveredEdgeId}
-              spotlightEdgeIds={spotlightEdgeIds}
-              hasSpotlight={hasSpotlight}
-              activeSpecLensId={activeSpecLensId}
-              specCatalog={specCatalog}
-              livePacketsActive={livePacketsActive}
-              showSpecGovernanceLinks={effectiveShowSpecGovernance}
-              nandBay={layout.nandBay}
-              isNandBusSpotlighted={isNandBusSpotlighted}
-              hideStaticSidebandBadge={graph.sidebandStages.length > 0}
-              sidebandDividerY={layout.sidebandDividerY}
-              sidebandCenterX={layout.sidebandCenterX}
-              dividerSpanX={dividerSpanX}
-              onSelectLink={onSelectLink}
-              onHoverEdge={setHoveredEdgeId}
-            />
+            {/* 1. Column Swimlane Backdrops & Top Column Banners */}
+            {layout.columnHeaders.map((colHdr) => (
+              <React.Fragment key={colHdr.meta.key}>
+                <div
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    left: `${colHdr.backdropRect.x}px`,
+                    top: `${colHdr.backdropRect.y}px`,
+                    width: `${colHdr.backdropRect.width}px`,
+                    height: `${colHdr.backdropRect.height}px`,
+                  }}
+                  className="rounded-2xl border border-slate-200/55 bg-slate-100/35 dark:border-slate-800/70 dark:bg-slate-900/30"
+                />
+                <div
+                  data-matrix-col-header={colHdr.meta.key}
+                  style={{
+                    position: 'absolute',
+                    left: `${colHdr.rect.x}px`,
+                    top: `${colHdr.rect.y}px`,
+                    width: `${colHdr.rect.width}px`,
+                    height: `${colHdr.rect.height}px`,
+                    zIndex: 14,
+                  }}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/95 bg-white/95 px-3 shadow-xs dark:border-slate-700/90 dark:bg-slate-900/95"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span
+                      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md font-mono text-[11px] font-extrabold text-white"
+                      style={{ backgroundColor: colHdr.meta.accentColor }}
+                    >
+                      {colHdr.meta.stepNumber}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="truncate font-display text-[12px] font-bold leading-tight text-slate-900 dark:text-slate-100">
+                        {colHdr.meta.title}
+                      </div>
+                      <div className="truncate text-[9.5px] leading-tight text-slate-500 dark:text-slate-400">
+                        {colHdr.meta.subtitle}
+                      </div>
+                    </div>
+                  </div>
+                  {colHdr.meta.primaryRootId && (
+                    <button
+                      type="button"
+                      title="Inspect physical board on 3D Hardware Bench"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenStageInIso(colHdr.meta.primaryRootId!);
+                      }}
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-slate-200/90 bg-slate-50 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-slate-600 transition hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-sky-400 dark:hover:text-sky-300"
+                    >
+                      <Box size={10.5} />
+                      <span>3D</span>
+                    </button>
+                  )}
+                </div>
+              </React.Fragment>
+            ))}
 
-            {/* Interactive Foldable Sideband Divider Pill (Desktop) */}
-            {graph.sidebandStages.length > 0 && layout.sidebandDividerY !== null && (
+            {/* 2. Left Row-Band Pills (SW & SPEC · HW & DRAM · OOB & PWR) */}
+            {layout.rowHeaders.map((rowHdr) => (
+              <div
+                key={rowHdr.meta.key}
+                data-matrix-row-header={rowHdr.meta.key}
+                style={{
+                  position: 'absolute',
+                  left: `${rowHdr.rect.x}px`,
+                  top: `${rowHdr.rect.y}px`,
+                  width: `${rowHdr.rect.width}px`,
+                  height: `${rowHdr.rect.height}px`,
+                  borderColor: hexToRgba(rowHdr.meta.accentColor, 0.4),
+                  backgroundColor: hexToRgba(
+                    rowHdr.meta.accentColor,
+                    isDark ? 0.14 : 0.08,
+                  ),
+                }}
+                className="flex flex-col items-center justify-center rounded-2xl border px-1.5 text-center"
+              >
+                <span
+                  className="rounded px-1.5 py-0.5 font-mono text-[9.5px] font-extrabold tracking-wide text-white"
+                  style={{ backgroundColor: rowHdr.meta.accentColor }}
+                >
+                  {rowHdr.meta.shortTag}
+                </span>
+                <span className="mt-1.5 text-[9.5px] font-semibold leading-tight text-slate-600 dark:text-slate-300">
+                  {rowHdr.meta.index === 0
+                    ? 'Dashed Layers'
+                    : rowHdr.meta.index === 1
+                      ? 'Solid Silicon'
+                      : 'Sideband Rail'}
+                </span>
+              </div>
+            ))}
+
+            {/* 3. Matrix Cells (4 Columns × 3 Rows) */}
+            {layout.cells.map((cl) => renderCellCard(cl, false))}
+
+            {/* 4. Collapsible OOB Rail Divider Pill */}
+            {layout.oobDividerRect && (
               <button
                 type="button"
                 data-pipeline-sideband-toggle="true"
                 data-pipeline-no-pan="true"
-                aria-expanded={!sidebandCollapsed}
+                aria-expanded={!oobCollapsed}
                 onClick={(e) => {
                   e.stopPropagation();
-                  setSidebandCollapsed((v) => !v);
+                  setOobCollapsed((v) => !v);
                 }}
-                className="absolute inline-flex -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-300/90 bg-white/98 px-3 py-1 font-mono text-[9.5px] font-bold uppercase tracking-wider text-slate-600 shadow-xs transition hover:border-sky-500/60 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-900/98 dark:text-slate-300 dark:hover:border-sky-400/60 dark:hover:text-sky-300"
                 style={{
-                  left: `${
-                    layout.sidebandCenterX ??
-                    (dividerSpanX ? (dividerSpanX.minX + dividerSpanX.maxX) * 0.5 : 400)
-                  }px`,
-                  top: `${layout.sidebandDividerY}px`,
+                  position: 'absolute',
+                  left: `${layout.oobDividerRect.x + layout.oobDividerRect.width * 0.5}px`,
+                  top: `${layout.oobDividerRect.y}px`,
                   zIndex: 28,
                 }}
+                className="inline-flex -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-500/40 bg-white/98 px-3 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-amber-800 shadow-xs transition hover:border-amber-500 hover:bg-amber-50 dark:border-amber-400/35 dark:bg-slate-900/98 dark:text-amber-300"
               >
-                <span>
-                  Sideband · Mgmt &amp; Compliance ({graph.sidebandStages.length})
-                </span>
+                <span>Row 3 · OOB Management, Telemetry, Security &amp; PLP</span>
                 <span className="inline-flex items-center gap-0.5 text-sky-700 dark:text-sky-300">
-                  <span>{sidebandCollapsed ? 'Expand' : 'Fold'}</span>
-                  {sidebandCollapsed ? (
-                    <ChevronDown size={11} />
-                  ) : (
-                    <ChevronUp size={11} />
-                  )}
+                  <span>{oobCollapsed ? 'Expand' : 'Fold'}</span>
+                  {oobCollapsed ? <ChevronDown size={10} /> : <ChevronUp size={10} />}
                 </span>
               </button>
             )}
 
-            {/* Main Pipeline Stage Columns (Left-to-Right) */}
-            <div data-pipeline-layer="main-stages" className="relative" style={{ zIndex: 10 }}>
-              {layout.mainStages.map((stageLayout) => (
-                <PipelineStageColumn
-                  key={stageLayout.id}
-                  stage={stageLayout.stage}
-                  stageLayout={stageLayout}
-                  mode="desktop"
-                  theme={theme}
-                  selectedEntityId={selectedEntityId}
-                  hoveredEntityId={hoveredEntityId}
-                  spotlightEntityIds={spotlightEntityIds}
-                  spotlightStageIds={spotlightStageIds}
-                  hasSpotlight={hasSpotlight}
-                  activeSpecLensId={activeSpecLensId}
-                  specCatalog={specCatalog}
-                  onToggleStage={onToggleStage}
-                  onSelectEntity={onSelectEntity}
-                  onHoverEntity={setHoveredEntityId}
-                  onHoverStage={setHoveredStageId}
-                  onOpenStageInIso={onOpenStageInIso}
-                />
-              ))}
+            {/* 5. Orthogonal Corridor & Gutter SVG Wire Overlay (rendered ABOVE backdrops & cells so traces stay crisp!) */}
+            <svg
+              width={layout.bounds.width}
+              height={layout.bounds.height}
+              viewBox={`0 0 ${layout.bounds.width} ${layout.bounds.height}`}
+              className="pointer-events-none absolute top-0 left-0 overflow-visible"
+              style={{ zIndex: 22 }}
+            >
+              <style>{`
+                @keyframes matrixDashFlow {
+                  to { stroke-dashoffset: -24; }
+                }
+                .matrix-trace-flow {
+                  stroke-dasharray: 7 5;
+                  animation: matrixDashFlow 0.85s linear infinite;
+                }
+              `}</style>
+              {layout.edges.map((edge: MatrixEdgeLayout) => {
+                const { connection: conn } = edge;
+                if (
+                  conn.isSpecGovernance &&
+                  !effectiveShowSpecGovernance &&
+                  !litEdgeIds.has(edge.id)
+                ) {
+                  return null;
+                }
+                const isLit =
+                  litEdgeIds.has(edge.id) ||
+                  hoveredEdgeId === edge.id ||
+                  conn.isFlowActive ||
+                  conn.buses.some((b) => b.id === selectedLinkId);
 
-              {/* Dedicated Split-Out 3D NAND Flash Array Cutaway Bay (Desktop Right-End Foldable Bay) */}
-              {layout.nandBay && (
-                <div
-                  data-pipeline-layer="nand-cutaway-bay"
-                  data-pipeline-nand-bay="true"
-                  className="absolute"
-                  style={{
-                    left: `${layout.nandBay.rect.x}px`,
-                    top: `${layout.nandBay.rect.y}px`,
-                    width: `${layout.nandBay.rect.width}px`,
-                    zIndex: nandSimOpen && !nandBayFolded ? 40 : 12,
-                  }}
-                >
-                  <FoldableNandBayCard
-                    nand={layout.nandBay.nand}
-                    folded={nandBayFolded}
-                    onToggleFold={() => setNandBayFolded((v) => !v)}
-                    theme={theme}
-                    selectedEntityId={selectedEntityId}
-                    hoveredEntityId={hoveredEntityId}
-                    activeEntityIds={flowActiveEntitySet}
-                    focusEntityId={activeStep?.focusEntityId ?? null}
-                    mutatedEntityIds={mutatedEntitySet}
-                    onSelectEntity={onSelectEntity}
-                    onHoverEntity={setHoveredEntityId}
-                    onSimulatorOpenChange={setNandSimOpen}
-                  />
-                </div>
-              )}
-            </div>
+                // In Clean Spine focus mode, show ONLY primary straight trunks at rest,
+                // and reveal exact multi-hop node-to-node wires on hover, click, or flow playback!
+                if (
+                  wireFocusMode === 'focus' &&
+                  !isLit &&
+                  (!conn.isPrimaryTrunk || hasSpotlight)
+                ) {
+                  return null;
+                }
 
-            {/* Sideband Stage Columns (Below Main Pipeline) */}
-            {layout.sidebandStages.length > 0 && (
-              <div
-                data-pipeline-layer="sideband-stages"
-                className="relative"
-                style={{ zIndex: 10 }}
-              >
-                {layout.sidebandStages.map((stageLayout) => (
-                  <PipelineStageColumn
-                    key={stageLayout.id}
-                    stage={stageLayout.stage}
-                    stageLayout={stageLayout}
-                    mode="desktop"
-                    theme={theme}
-                    selectedEntityId={selectedEntityId}
-                    hoveredEntityId={hoveredEntityId}
-                    spotlightEntityIds={spotlightEntityIds}
-                    spotlightStageIds={spotlightStageIds}
-                    hasSpotlight={hasSpotlight}
-                    activeSpecLensId={activeSpecLensId}
-                    specCatalog={specCatalog}
-                    onToggleStage={onToggleStage}
-                    onSelectEntity={onSelectEntity}
-                    onHoverEntity={setHoveredEntityId}
-                    onHoverStage={setHoveredStageId}
-                    onOpenStageInIso={onOpenStageInIso}
-                  />
-                ))}
-              </div>
-            )}
+                const wireTheme = getWireStyleFamilyForTheme(
+                  resolveWireStyleFamily(conn.primaryBus),
+                  theme,
+                );
+                const strokeColor = wireTheme.color;
+                const strokeW = isLit
+                  ? conn.primaryBus.plane === 'in-band-data'
+                    ? 3.2
+                    : 2.5
+                  : conn.primaryBus.plane === 'in-band-data'
+                    ? 2.4
+                    : 1.75;
+                const dashAttr = conn.isDotted
+                  ? '2.5 3.5'
+                  : conn.isDashed
+                    ? '5 3.5'
+                    : undefined;
+                const opacity = hasSpotlight && !isLit ? 0.2 : isLit ? 1 : 0.78;
+                const showPill =
+                  isLit || (conn.isPrimaryTrunk && conn.fromRowIndex === conn.toRowIndex);
+
+                return (
+                  <g
+                    key={edge.id}
+                    data-matrix-edge={edge.id}
+                    opacity={opacity}
+                    className="pointer-events-auto cursor-pointer"
+                    onMouseEnter={() => setHoveredEdgeId(edge.id)}
+                    onMouseLeave={() => setHoveredEdgeId(null)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectLink(conn.primaryBus.id);
+                    }}
+                  >
+                    {/* Wide invisible hit target for easy clicking */}
+                    <path
+                      d={edge.svgPath}
+                      fill="none"
+                      stroke="transparent"
+                      strokeWidth={14}
+                    />
+                    <path
+                      d={edge.svgPath}
+                      fill="none"
+                      stroke={strokeColor}
+                      strokeWidth={strokeW}
+                      strokeDasharray={isLit ? undefined : dashAttr}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    {isLit && livePacketsActive && (
+                      <path
+                        d={edge.svgPath}
+                        fill="none"
+                        stroke={isDark ? '#F8FAFC' : '#FFFFFF'}
+                        strokeWidth={1.5}
+                        strokeLinecap="round"
+                        className="matrix-trace-flow"
+                        opacity={0.9}
+                      />
+                    )}
+                    {/* Directional Arrowhead */}
+                    <g
+                      transform={`translate(${edge.arrowTip.x.toFixed(1)}, ${edge.arrowTip.y.toFixed(
+                        1,
+                      )}) rotate(${edge.arrowAngleDeg.toFixed(1)})`}
+                    >
+                      <polygon
+                        points="-7,-3.6 0,0 -7,3.6"
+                        fill={strokeColor}
+                      />
+                    </g>
+
+                    {/* Clean Corridor Protocol Pill */}
+                    {showPill && (
+                      <g
+                        transform={`translate(${edge.labelRect.x.toFixed(
+                          1,
+                        )}, ${edge.labelRect.y.toFixed(1)})`}
+                      >
+                        <rect
+                          width={edge.labelRect.width}
+                          height={edge.labelRect.height}
+                          rx={5}
+                          fill={isDark ? '#0F172A' : '#FFFFFF'}
+                          stroke={strokeColor}
+                          strokeWidth={isLit ? 1.5 : 1}
+                        />
+                        <text
+                          x={edge.labelRect.width * 0.5}
+                          y={13}
+                          textAnchor="middle"
+                          fontSize={9.5}
+                          fontWeight={700}
+                          fontFamily="JetBrains Mono, monospace"
+                          fill={isDark ? '#F1F5F9' : '#0F172A'}
+                        >
+                          {conn.label}
+                        </text>
+                      </g>
+                    )}
+                  </g>
+                );
+              })}
+            </svg>
           </div>
 
-          {/* Calm Bottom-Left Bus Inspector Micro-Card on Wire Hover */}
+          {/* Bottom-Left Bus Hover Micro-Card */}
           {hoveredEdge && !isDragging && (
             <div
               data-pipeline-ui="edge-hover-card"
-              className="pointer-events-none absolute bottom-3.5 z-30 max-w-[340px] rounded-xl border border-slate-200/90 bg-white/95 px-3 py-2 shadow-lg backdrop-blur-md transition-[left] duration-200 dark:border-slate-700/85 dark:bg-slate-900/95"
+              className="pointer-events-none absolute bottom-3.5 z-30 max-w-[340px] rounded-xl border border-slate-200/90 bg-white/95 px-3 py-2 shadow-lg backdrop-blur-md dark:border-slate-700/85 dark:bg-slate-900/95"
               style={{ left: `${effectiveLeftPanelWidth + 14}px` }}
             >
               <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-slate-900 dark:text-slate-100">
@@ -2196,11 +2152,6 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
                   {hoveredEdge.connection.primaryBus.interconnectType ??
                     hoveredEdge.connection.primaryBus.label}
                 </span>
-                {hoveredEdge.connection.count > 1 && (
-                  <span className="shrink-0 rounded-full bg-slate-100 px-1.5 py-px font-mono text-[9.5px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                    {hoveredEdge.connection.count} links
-                  </span>
-                )}
               </div>
               <div className="mt-0.5 break-words font-mono text-[10px] text-slate-500 dark:text-slate-400">
                 {entityById.get(hoveredEdge.connection.primaryBus.fromEntityId)
@@ -2210,21 +2161,6 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
                 {entityById.get(hoveredEdge.connection.primaryBus.toEntityId)
                   ?.shortLabel ?? hoveredEdge.connection.primaryBus.toEntityId}
               </div>
-              {(hoveredEdge.connection.primaryBus.lanesOrWidth ||
-                hoveredEdge.connection.primaryBus.bandwidth) && (
-                <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[9.5px]">
-                  {hoveredEdge.connection.primaryBus.lanesOrWidth && (
-                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                      {hoveredEdge.connection.primaryBus.lanesOrWidth}
-                    </span>
-                  )}
-                  {hoveredEdge.connection.primaryBus.bandwidth && (
-                    <span className="rounded bg-sky-500/10 px-1.5 py-0.5 font-semibold text-sky-700 dark:text-sky-300">
-                      {hoveredEdge.connection.primaryBus.bandwidth}
-                    </span>
-                  )}
-                </div>
-              )}
             </div>
           )}
 
@@ -2232,14 +2168,14 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
           <div
             data-pipeline-ui="camera-controls"
             data-pipeline-no-pan="true"
-            className="pointer-events-auto absolute right-3.5 bottom-3.5 z-30 flex items-center gap-1 rounded-2xl border border-slate-200/90 bg-white/95 p-1 shadow-[0_8px_24px_-10px_rgba(15,23,42,0.18)] backdrop-blur-md dark:border-slate-700/85 dark:bg-slate-900/95 dark:shadow-[0_10px_28px_-10px_rgba(2,6,23,0.75)]"
+            className="pointer-events-auto absolute right-3.5 bottom-3.5 z-30 flex items-center gap-1 rounded-2xl border border-slate-200/90 bg-white/95 p-1 shadow-lg backdrop-blur-md dark:border-slate-700/85 dark:bg-slate-900/95"
           >
             <button
               type="button"
               title="Zoom out"
               aria-label="Zoom out"
               onClick={() => handleZoomBy(0.84)}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-xl text-slate-600 transition hover:bg-slate-100 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-xl text-slate-600 transition hover:bg-slate-100 hover:text-slate-950 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
             >
               <Minus size={13} />
             </button>
@@ -2256,16 +2192,16 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
               title="Zoom in"
               aria-label="Zoom in"
               onClick={() => handleZoomBy(1.19)}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-xl text-slate-600 transition hover:bg-slate-100 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-xl text-slate-600 transition hover:bg-slate-100 hover:text-slate-950 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
             >
               <Plus size={13} />
             </button>
 
             <button
               type="button"
-              title="Fit pipeline to view (0)"
+              title="Fit matrix to view (0)"
               onClick={handleFitView}
-              className="inline-flex h-7 items-center gap-1 rounded-xl px-2 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-xl px-2 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-950 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
             >
               <Maximize2 size={11.5} className="shrink-0" />
               <span>Fit</span>
@@ -2282,7 +2218,7 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
               data-iso-ui="reset-view"
               title="Reset View (R)"
               onClick={handleResetViewClick}
-              className="inline-flex h-7 items-center gap-1.5 rounded-xl px-2.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white"
+              className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-xl px-2.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100 hover:text-slate-950 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white"
             >
               <RotateCcw size={12} className="shrink-0" />
               <span>Reset View</span>

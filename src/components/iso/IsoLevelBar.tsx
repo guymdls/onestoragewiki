@@ -800,6 +800,34 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
                               <MiniSwitch checked={showSpecDots} isDark={isDark} />
                             </button>
                           )}
+                          {onCanvasPerspectiveChange && (
+                            <button
+                              type="button"
+                              data-iso-ui="floating-stack-on-3d-toggle"
+                              onClick={() =>
+                                onCanvasPerspectiveChange(
+                                  canvasPerspective === 'physical' ? 'all' : 'physical',
+                                )
+                              }
+                              className="flex w-full cursor-pointer items-center justify-between gap-2 py-0.5 text-left"
+                            >
+                              <span className="min-w-0 flex-1">
+                                <span className="block font-medium leading-tight">
+                                  Pure Hardware Bench
+                                </span>
+                                <span
+                                  className="block truncate text-[9px] leading-tight"
+                                  style={{ color: palette.mutedText }}
+                                >
+                                  Keep software &amp; specs in synced 2D drawer
+                                </span>
+                              </span>
+                              <MiniSwitch
+                                checked={canvasPerspective === 'physical'}
+                                isDark={isDark}
+                              />
+                            </button>
+                          )}
                           {onLivePacketsActiveChange && (
                             <button
                               type="button"
@@ -836,68 +864,7 @@ export const IsoLevelBar: React.FC<IsoLevelBarProps> = ({
               </>
             )}
 
-            {/* 4. Separate Perspective Switcher: All | Physical HW | Software Stack */}
-            {onCanvasPerspectiveChange && (
-              <>
-                <span
-                  aria-hidden="true"
-                  className="mx-0.5 hidden h-3.5 w-px shrink-0 sm:inline-block"
-                  style={{ backgroundColor: isDark ? '#334155' : '#E2E8F0' }}
-                />
-                <div
-                  data-iso-ui="perspective-toggle"
-                  role="group"
-                  aria-label="Schematic perspective"
-                  className="hidden shrink-0 items-center rounded-lg p-0.5 sm:inline-flex"
-                  style={{
-                    backgroundColor: isDark
-                      ? 'rgba(30, 41, 59, 0.85)'
-                      : 'rgba(241, 245, 249, 0.95)',
-                  }}
-                >
-                  {(
-                    [
-                      { id: 'all', label: 'All', title: 'Show full hardware + software architecture' },
-                      {
-                        id: 'physical',
-                        label: 'Physical',
-                        title: 'Physical HW only: boards, chips, memory regions, and physical buses',
-                      },
-                      {
-                        id: 'stack',
-                        label: 'Stack',
-                        title: 'Software, virtualization, kernel, firmware & protocol layers with runs-on pins',
-                      },
-                    ] as const
-                  ).map((opt) => {
-                    const active = canvasPerspective === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        data-perspective-option={opt.id}
-                        aria-pressed={active}
-                        title={opt.title}
-                        onClick={() => onCanvasPerspectiveChange(opt.id)}
-                        className={`h-[22px] cursor-pointer rounded-md px-2 text-[10.5px] font-semibold transition ${
-                          active
-                            ? isDark
-                              ? 'bg-sky-500/25 text-sky-200 shadow-xs'
-                              : 'bg-white text-slate-900 shadow-xs'
-                            : isDark
-                              ? 'text-slate-400 hover:text-slate-200'
-                              : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </>
-            )}
-
-            {/* 5. Focus-on-Demand Wire Toggle (Focus hides spaghetti until pick/hover · All shows every wire) */}
+            {/* 4. Focus-on-Demand Wire Toggle (Focus hides spaghetti until pick/hover · All shows every wire) */}
             {onWireFocusModeChange && (
               <>
                 <span

@@ -1585,7 +1585,7 @@ describe('atlasStore calm defaults, setup gate & urlState contract', () => {
   it('initializes with calm UI defaults, setup gate open, hide-bypassed mode, and zero unfiltered-atlas state', () => {
     const state = useAtlasStore.getState();
 
-    expect(state.viewMode).toBe('iso');
+    expect(state.viewMode).toBe('pipeline');
     expect(state.layoutMode).toBe('unified');
     expect(state.expandedIsoZoneIds).toEqual([]);
     expect(state.showSpecGovernanceLinks).toBe(false);
@@ -1622,7 +1622,7 @@ describe('atlasStore calm defaults, setup gate & urlState contract', () => {
       store.getState().toggleIsoZone(firstEntity.id);
       expect(store.getState().expandedIsoZoneIds).toEqual([firstEntity.id]);
       store.getState().confirmSetupAndShowLayout();
-      expect(store.getState().viewMode).toBe('iso');
+      expect(store.getState().viewMode).toBe('pipeline');
       expect(store.getState().expandedIsoZoneIds).toEqual([]);
       expect(store.getState().stackSetupGateOpen).toBe(false);
       expect(store.getState().stackBuilderOpen).toBe(false);
@@ -1685,7 +1685,7 @@ describe('atlasStore calm defaults, setup gate & urlState contract', () => {
       expect(store.getState().stackBuilderOpen).toBe(false);
     } finally {
       store.setState({
-        viewMode: 'iso',
+        viewMode: 'pipeline',
         layoutMode: 'unified',
         expandedIsoZoneIds: [],
         showSpecGovernanceLinks: false,

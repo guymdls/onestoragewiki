@@ -334,37 +334,19 @@ export function TopBar({
             </button>
           </div>
 
-          {/* 1-Click 3D Schematic | 2D Schematic Segmented Switch Pill */}
+          {/* 1-Click 2D Matrix (Makeover A) | 3D Bench (Makeover B) Segmented Switch Pill */}
           <div
             role="group"
-            aria-label="Schematic view mode"
+            aria-label="Architecture layout mode"
             data-topbar-mode-switch="true"
             className="inline-flex h-7 shrink-0 items-center rounded-lg border border-slate-200/90 bg-slate-100/90 p-0.5 dark:border-slate-700/80 dark:bg-slate-900/90"
           >
             <button
               type="button"
-              data-topbar-mode="iso"
-              aria-pressed={viewMode === 'iso'}
-              aria-label="3D Schematic"
-              title="3D Schematic — Unified High-Resolution Architectural Sheet"
-              onClick={() => onViewModeChange('iso')}
-              className={`inline-flex h-full cursor-pointer items-center gap-0.5 whitespace-nowrap rounded-md px-1.5 text-[11px] font-semibold transition-all sm:gap-1 sm:px-2 ${
-                viewMode === 'iso'
-                  ? 'bg-white text-blue-700 shadow-xs dark:bg-blue-600 dark:text-white'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-              }`}
-            >
-              <Box className="h-3 w-3 shrink-0" />
-              <span>
-                3D<span className="hidden lg:inline"> Schematic</span>
-              </span>
-            </button>
-            <button
-              type="button"
               data-topbar-mode="pipeline"
               aria-pressed={viewMode === 'pipeline'}
-              aria-label="2D Schematic"
-              title="2D Schematic — Left-to-Right Pipeline with 3D NAND Cutaway"
+              aria-label="2D Matrix"
+              title="Makeover A: 2D Stack × I/O Matrix — Aligned Software, Silicon/DRAM & OOB Swimlanes"
               onClick={() => onViewModeChange('pipeline')}
               className={`inline-flex h-full cursor-pointer items-center gap-0.5 whitespace-nowrap rounded-md px-1.5 text-[11px] font-semibold transition-all sm:gap-1 sm:px-2 ${
                 viewMode === 'pipeline'
@@ -374,7 +356,25 @@ export function TopBar({
             >
               <Workflow className="h-3 w-3 shrink-0" />
               <span>
-                2D<span className="hidden lg:inline"> Schematic</span>
+                2D<span className="hidden lg:inline"> Matrix</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              data-topbar-mode="iso"
+              aria-pressed={viewMode === 'iso'}
+              aria-label="3D Bench"
+              title="Makeover B: 3D Hardware Bench — Pure Physical PCBs + Synced 2D Software/Spec Drawer"
+              onClick={() => onViewModeChange('iso')}
+              className={`inline-flex h-full cursor-pointer items-center gap-0.5 whitespace-nowrap rounded-md px-1.5 text-[11px] font-semibold transition-all sm:gap-1 sm:px-2 ${
+                viewMode === 'iso'
+                  ? 'bg-white text-blue-700 shadow-xs dark:bg-blue-600 dark:text-white'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+              }`}
+            >
+              <Box className="h-3 w-3 shrink-0" />
+              <span>
+                3D<span className="hidden lg:inline"> Bench</span>
               </span>
             </button>
           </div>
@@ -583,16 +583,16 @@ export function TopBar({
                   {(
                     [
                       {
-                        mode: 'iso' as const,
-                        label: '3D Schematic',
+                        mode: 'pipeline' as const,
+                        label: '2D Stack × I/O Matrix',
                         badge: 'Default',
-                        icon: <Box className="h-3.5 w-3.5" />,
+                        icon: <Workflow className="h-3.5 w-3.5" />,
                       },
                       {
-                        mode: 'pipeline' as const,
-                        label: '2D Schematic',
-                        badge: null,
-                        icon: <Workflow className="h-3.5 w-3.5" />,
+                        mode: 'iso' as const,
+                        label: '3D Hardware Bench',
+                        badge: 'Dual-Deck',
+                        icon: <Box className="h-3.5 w-3.5" />,
                       },
                       {
                         mode: 'micro' as const,

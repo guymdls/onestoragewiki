@@ -158,7 +158,7 @@ export interface NavSnapshot {
 const MAX_NAV_HISTORY = 30;
 
 const INITIAL_NAV_SNAPSHOT: NavSnapshot = {
-  viewMode: 'iso',
+  viewMode: 'pipeline',
   zoomEntityId: null,
   layoutMode: 'unified',
   selectedEntityId: null,
@@ -845,7 +845,7 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
   preFlowView: null,
 
   activePlanes: [...PlaneIdValues],
-  viewMode: 'iso',
+  viewMode: 'pipeline',
   theme: initialTheme,
   expandedPipelineStageIds: [],
   expandedIsoZoneIds: [],
@@ -2036,7 +2036,11 @@ export const useAtlasStore = create<AtlasState>((set, get) => ({
       const nextDisplayMode: StackDisplayMode =
         displayMode ?? state.stackDisplayMode ?? 'hide-bypassed';
       const nextViewMode: ViewMode =
-        state.viewMode === 'micro' ? 'micro' : 'iso';
+        state.viewMode === 'micro'
+          ? 'micro'
+          : state.viewMode === 'iso'
+            ? 'iso'
+            : 'pipeline';
       const nextSnap: NavSnapshot = {
         viewMode: nextViewMode,
         zoomEntityId: null,

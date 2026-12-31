@@ -8,8 +8,14 @@ import {
 } from '../src/components/iso/cadHardwareSprites';
 import { IsoBlock } from '../src/components/iso/IsoBlock';
 import { IsoZone } from '../src/components/iso/IsoZone';
+import { SyncedStackDeck } from '../src/components/iso/SyncedStackDeck';
 import { formatCompactCadTracePill } from '../src/components/iso/isoMath';
 import { computeUnifiedSinglePageLayout } from '../src/layout/elkIsoLayout';
+import { computeStackMatrixLayout } from '../src/layout/stackMatrixLayout';
+import {
+  buildStackMatrixModel,
+  resolvePhysicalHardwareAnchors,
+} from '../src/lib/matrixModel';
 import {
   PipelineEdgeLayer,
   PipelineNodeCard,
@@ -875,23 +881,25 @@ describe('atlasStore & urlState unified 3D default and 2D Pipeline actions', () 
     const expectedStageId = resolvePipelineStageIdForEntity(entities, sampleLeaf.id)!;
 
     try {
-      expect(store.getState().viewMode).toBe('iso');
+      expect(store.getState().viewMode).toBe('pipeline');
       expect(store.getState().layoutMode).toBe('unified');
       expect(store.getState().showSpecGovernanceLinks).toBe(false);
       expect(store.getState().cameraFocusRegionId).toBeNull();
       expect(store.getState().expandedPipelineStageIds).toEqual([]);
 
-      // confirmSetupAndShowLayout lands on unified 'iso' and resets expanded stages & spec links
+      // confirmSetupAndShowLayout lands on primary 2D Matrix ('pipeline') and resets expanded cells & spec links
       store.getState().selectOption(firstLayer.id, firstOpt.id);
       store.getState().setShowSpecGovernanceLinks(true);
       store.getState().togglePipelineStage(expectedStageId);
       store.getState().confirmSetupAndShowLayout();
-      expect(store.getState().viewMode).toBe('iso');
+      expect(store.getState().viewMode).toBe('pipeline');
       expect(store.getState().layoutMode).toBe('unified');
       expect(store.getState().showSpecGovernanceLinks).toBe(false);
       expect(store.getState().expandedPipelineStageIds).toEqual([]);
 
-      // Switch to 2D Schematic ('pipeline') and test all pipeline stage controls
+      // Toggle to 3D Bench ('iso') and back to 2D Matrix ('pipeline')
+      store.getState().setViewMode('iso');
+      expect(store.getState().viewMode).toBe('iso');
       store.getState().setViewMode('pipeline');
       expect(store.getState().viewMode).toBe('pipeline');
 
@@ -933,7 +941,7 @@ describe('atlasStore & urlState unified 3D default and 2D Pipeline actions', () 
       expect(store.getState().viewMode).toBe('pipeline');
     } finally {
       store.setState({
-        viewMode: 'iso',
+        viewMode: 'pipeline',
         expandedPipelineStageIds: [],
         zoomEntityId: null,
         layoutMode: 'unified',
@@ -958,29 +966,31 @@ describe('atlasStore & urlState unified 3D default and 2D Pipeline actions', () 
     const firstRoot = store.getState().entities.find((e) => e.parentId === null)!;
 
     try {
-      // Default unified iso mode omits view= when no active flow
+      // Default 2D Matrix ('pipeline') mode omits view= when no active flow
       store.getState().selectOption(firstLayer.id, firstOpt.id);
       store.getState().confirmSetupAndShowLayout();
-      const isoHash = serializeState(store.getState());
-      expect(isoHash).toContain(`stack=${code}`);
-      expect(isoHash).not.toContain('view=');
+      const matrixHash = serializeState(store.getState());
+      expect(matrixHash).toContain(`stack=${code}`);
+      expect(matrixHash).not.toContain('view=');
 
-      // Switching to pipeline or micro emits view=pipeline / view=micro
-      store.getState().setViewMode('pipeline');
-      expect(serializeState(store.getState())).toContain('view=pipeline');
+      // Switching to 3D Bench ('iso') or Micro emits view=iso / view=micro
+      store.getState().setViewMode('iso');
+      expect(serializeState(store.getState())).toContain('view=iso');
       store.getState().setViewMode('micro');
       expect(serializeState(store.getState())).toContain('view=micro');
 
-      // #stack=v1.<code> without view= defaults to 'iso'
+      // #stack=v1.<code> without view= defaults to 'pipeline' (2D Matrix)
       applyUrlState(parseHash(`#stack=${code}`));
-      expect(store.getState().viewMode).toBe('iso');
+      expect(store.getState().viewMode).toBe('pipeline');
       expect(store.getState().stackSetupGateOpen).toBe(false);
 
-      // #stack=v1.<code>&view=pipeline opens 'pipeline'
-      applyUrlState(parseHash(`#stack=${code}&view=pipeline`));
+      // #stack=v1.<code>&view=iso (or view=matrix) toggles cleanly
+      applyUrlState(parseHash(`#stack=${code}&view=iso`));
+      expect(store.getState().viewMode).toBe('iso');
+      applyUrlState(parseHash(`#stack=${code}&view=matrix`));
       expect(store.getState().viewMode).toBe('pipeline');
 
-      // Legacy #zoom=<id> or #lvl=overview without explicit view= switches to unified 'iso' camera focus
+      // Legacy #zoom=<id>&lvl=overview without explicit view= switches to unified 'iso' camera focus
       store.getState().setViewMode('pipeline');
       applyUrlState(parseHash(`#stack=${code}&zoom=${firstRoot.id}&lvl=overview`));
       expect(store.getState().viewMode).toBe('iso');
@@ -993,7 +1003,7 @@ describe('atlasStore & urlState unified 3D default and 2D Pipeline actions', () 
       expect(store.getState().viewMode).toBe('pipeline');
     } finally {
       store.setState({
-        viewMode: 'iso',
+        viewMode: 'pipeline',
         expandedPipelineStageIds: [],
         zoomEntityId: null,
         layoutMode: 'unified',
@@ -1017,9 +1027,11 @@ describe('domain-agnosticism and hygiene guards', () => {
     const rawModules = import.meta.glob<string>(
       [
         '../src/lib/pipelineModel.ts',
+        '../src/lib/matrixModel.ts',
         '../src/lib/nandHierarchy.ts',
         '../src/lib/specBadges.ts',
         '../src/layout/stackPipelineLayout.ts',
+        '../src/layout/stackMatrixLayout.ts',
         '../src/layout/elkIsoLayout.ts',
         '../src/store/atlasStore.ts',
         '../src/components/shell/GlobalSearchModal.tsx',
@@ -1354,7 +1366,60 @@ describe('domain-agnosticism and hygiene guards', () => {
     expect(canvasHtml).toContain('data-pipeline-nand-toggle="true"');
     expect(canvasHtml).toContain('data-pipeline-sideband-toggle="true"');
     expect((canvasHtml.match(/data-reset-view-button="true"/g) ?? []).length).toBe(1);
-    expect(canvasHtml).not.toMatch(/\bL[1-4]\b/);
+    // Strip valid CPU cache hardware metrics (e.g. "2 MiB L2/Core") before asserting zero L1-L4 hierarchy level badges
+    const canvasWithoutCpuCacheMetric = canvasHtml.replace(/\bL[1-3]\/Core\b/g, '');
+    expect(canvasWithoutCpuCacheMetric).not.toMatch(/\bL[1-4]\b/);
+
+    // 7. Makeover A (4x3 Stack x I/O Matrix) & Makeover B (SyncedStackDeck) layout & cross-deck anchor sync
+    const matrixModel = buildStackMatrixModel({
+      dataset,
+      stackProfile: profile,
+      stackDisplayMode: 'hide-bypassed',
+      expandedCellIds: [],
+      activePlanes: ALL_PLANES,
+    });
+    expect(matrixModel.columns).toHaveLength(4);
+    expect(matrixModel.rows).toHaveLength(3);
+    expect(matrixModel.nandArray).not.toBeNull();
+    const matrixLayout = computeStackMatrixLayout(matrixModel, { orientation: 'horizontal' });
+    expect(matrixLayout.columnHeaders).toHaveLength(4);
+    expect(matrixLayout.rowHeaders).toHaveLength(3);
+    for (let i = 0; i < matrixLayout.cells.length; i += 1) {
+      for (let j = i + 1; j < matrixLayout.cells.length; j += 1) {
+        expect(
+          rectsOverlapStrict(matrixLayout.cells[i]!.rect, matrixLayout.cells[j]!.rect),
+          `matrix cells ${matrixLayout.cells[i]!.id} and ${matrixLayout.cells[j]!.id} overlap`,
+        ).toBe(false);
+      }
+    }
+    expect(
+      resolvePhysicalHardwareAnchors('host-app-spdk-userspace', dataset.entities, dataset.buses)
+        .length,
+    ).toBeGreaterThan(0);
+    const deckHtml = renderToStaticMarkup(
+      React.createElement(SyncedStackDeck, {
+        entities: dataset.entities,
+        buses: dataset.buses,
+        activePlanes: [...PlaneIdValues],
+        stackProfile: profile,
+        stackDisplayMode: 'hide-bypassed',
+        selectedEntityId: null,
+        hoveredCanvasEntityId: null,
+        activeStep: null,
+        mutatedEntityIds: [],
+        leftPanelWidth: 0,
+        isOpen: true,
+        onToggleOpen: () => {},
+        theme: 'light',
+        onSelectEntity: () => {},
+        onHoverDeckEntity: () => {},
+      }),
+    );
+    expect(deckHtml).toContain('data-iso-ui="synced-stack-deck"');
+    expect(deckHtml).toContain('data-synced-deck-col="hostCol"');
+    expect(deckHtml).toContain('data-synced-deck-col="fabricCol"');
+    expect(deckHtml).toContain('data-synced-deck-col="deviceCol"');
+    expect(deckHtml).toContain('data-synced-deck-col="mediaCol"');
   });
 
   it('resolves Build123d CAD hardware sprites strictly for physical hardware and renders native SVG <image> with zero foreignObject', () => {

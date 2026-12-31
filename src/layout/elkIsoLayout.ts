@@ -70,6 +70,8 @@ export interface ComputeIsoLayoutInput {
   bypassedEntityIds?: Set<string>;
   /** Domain / NAND root IDs currently unfolded in-place on the unified sheet (empty = calm folded overview). */
   expandedZoneIds?: Iterable<string>;
+  /** When true (Pure 3D Hardware Bench mode), remaps hidden non-physical OOB/control bus endpoints onto their kept physical hardware anchors. */
+  projectHiddenBusesToAnchors?: boolean;
   /** Kept for compatibility with existing callers. */
   stackedTierFloors?: boolean;
   /** Kept for compatibility with existing callers. */
@@ -858,6 +860,7 @@ export function computeUnifiedSinglePageLayout(
     hiddenEntityIds,
     bypassedEntityIds,
     expandedZoneIds,
+    projectHiddenBusesToAnchors = false,
   } = input;
 
   const expandedZoneSet = new Set<string>(expandedZoneIds ?? []);
@@ -884,9 +887,47 @@ export function computeUnifiedSinglePageLayout(
     };
     entities = rawEntities.filter((e) => !isHidden(e));
     const keptIds = new Set(entities.map((e) => e.id));
-    buses = rawBuses.filter(
-      (b) => keptIds.has(b.fromEntityId) && keptIds.has(b.toEntityId),
-    );
+    if (projectHiddenBusesToAnchors) {
+      const resolveKeptRootId = (id: string): string => {
+        let cur = rawById.get(id);
+        const seen = new Set<string>();
+        while (cur && cur.parentId && rawById.has(cur.parentId) && !seen.has(cur.id)) {
+          seen.add(cur.id);
+          cur = rawById.get(cur.parentId);
+        }
+        return cur?.id ?? id;
+      };
+      const resolveKeptAnchor = (id: string): string | null => {
+        if (keptIds.has(id)) return id;
+        const ent = rawById.get(id);
+        if (!ent?.physicalAnchorIds) return null;
+        for (const aid of ent.physicalAnchorIds) {
+          if (keptIds.has(aid)) return aid;
+        }
+        return null;
+      };
+      const projected: BusLink[] = [];
+      for (const b of rawBuses) {
+        if (keptIds.has(b.fromEntityId) && keptIds.has(b.toEntityId)) {
+          projected.push(b);
+        } else if (b.plane === 'oob-management') {
+          const fromK = resolveKeptAnchor(b.fromEntityId);
+          const toK = resolveKeptAnchor(b.toEntityId);
+          if (fromK && toK && resolveKeptRootId(fromK) !== resolveKeptRootId(toK)) {
+            projected.push({
+              ...b,
+              fromEntityId: fromK,
+              toEntityId: toK,
+            });
+          }
+        }
+      }
+      buses = projected;
+    } else {
+      buses = rawBuses.filter(
+        (b) => keptIds.has(b.fromEntityId) && keptIds.has(b.toEntityId),
+      );
+    }
   }
 
   if (entities.length === 0) {

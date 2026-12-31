@@ -93,8 +93,13 @@ export function hasDeepLinkInHash(hash: string): boolean {
   );
 }
 
-function isViewMode(value: unknown): value is ViewMode {
-  return value === 'pipeline' || value === 'iso' || value === 'micro';
+function parseViewModeParam(value: string | undefined): ViewMode | undefined {
+  if (!value) return undefined;
+  const norm = value.trim().toLowerCase();
+  if (norm === 'pipeline' || norm === 'matrix') return 'pipeline';
+  if (norm === 'iso' || norm === 'bench') return 'iso';
+  if (norm === 'micro') return 'micro';
+  return undefined;
 }
 
 function isFlowViewMode(value: unknown): value is FlowViewMode {
@@ -153,8 +158,9 @@ export function parseHash(hash: string): UrlState {
   const view = str(KEYS.view);
   if (isFlowViewMode(view)) {
     out.flowViewMode = view;
-  } else if (isViewMode(view)) {
-    out.viewMode = view;
+  } else {
+    const parsedVm = parseViewModeParam(view);
+    if (parsedVm) out.viewMode = parsedVm;
   }
   const theme = str(KEYS.theme);
   if (isThemeMode(theme)) out.theme = theme;
@@ -205,7 +211,7 @@ export function serializeState(state: SerializableSlice): string {
     if (state.triggerPath) params.set(KEYS.trig, state.triggerPath);
     params.set(KEYS.step, String(state.stepIndex));
   }
-  if (state.viewMode !== 'iso') {
+  if (state.viewMode !== 'pipeline') {
     params.set(KEYS.view, state.viewMode);
   } else if (state.activeFlowId) {
     params.set(KEYS.view, state.flowViewMode);
@@ -375,7 +381,8 @@ export function applyUrlState(url: UrlState): void {
     patch.activeSpecLensId = null;
   }
 
-  const view: ViewMode = url.viewMode ?? 'iso';
+  const view: ViewMode =
+    url.viewMode ?? (url.layoutMode !== undefined ? 'iso' : 'pipeline');
   if (current.viewMode !== view) patch.viewMode = view;
 
   if (view === 'pipeline' && selValid && url.selectedEntityId) {

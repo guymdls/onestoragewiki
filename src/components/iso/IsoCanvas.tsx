@@ -81,6 +81,8 @@ import {
   type ScreenRect,
 } from './IsoOverlays';
 import { IsoZone } from './IsoZone';
+import { SyncedStackDeck } from './SyncedStackDeck';
+import { resolvePhysicalHardwareAnchors } from '../../lib/matrixModel';
 import { resolveZoneCadSprite } from './cadHardwareSprites';
 import {
   CANVAS_PALETTE,
@@ -664,8 +666,11 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   const [enabledChannelKinds, setEnabledChannelKinds] = useState<Set<IsoEdgeChannelKind>>(
     () => new Set<IsoEdgeChannelKind>(['data', 'control', 'oob-security']),
   );
-  const [canvasPerspective, setCanvasPerspective] = useState<'all' | 'physical' | 'stack'>('all');
+  const [canvasPerspective, setCanvasPerspective] = useState<'all' | 'physical' | 'stack'>('physical');
   const [wireFocusMode, setWireFocusMode] = useState<'focus' | 'all'>('focus');
+  const [syncedDeckOpen, setSyncedDeckOpen] = useState<boolean>(true);
+  const [deckHoverEntityId, setDeckHoverEntityId] = useState<string | null>(null);
+  const [deckHoverAnchorIds, setDeckHoverAnchorIds] = useState<string[]>([]);
   const prevPresetBeforeTraceRef = useRef<CadViewPreset | null>(null);
   const pendingFocusZoneAfterLayoutRef = useRef<string | null>(null);
   const pendingRefitAfterCollapseRef = useRef<boolean>(false);
@@ -1180,15 +1185,24 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
 
   useEffect(() => () => cancelAnimation(), [cancelAnimation]);
 
+  const hasDockedSyncedDeck =
+    canvasPerspective === 'physical' && viewport.width >= 1024;
+
   const getSafeViewportCenter = useCallback(() => {
     const effAvailW = Math.max(200, viewport.width - effectiveLeftPanelWidth);
     const reserveLeftLegendCard = activeLegendOpen && effAvailW >= 560;
     const leftPad = effectiveLeftPanelWidth + (reserveLeftLegendCard ? 236 : 20);
     const rightPad = 24;
     const topPad = hasSecondTopHudRow ? 96 : 52;
-    const bottomPad = viewport.width >= 720 ? 72 : 64;
+    const bottomPad = hasDockedSyncedDeck
+      ? syncedDeckOpen
+        ? 214
+        : 64
+      : viewport.width >= 720
+        ? 72
+        : 64;
     const availW = Math.max(200, viewport.width - leftPad - rightPad);
-    const availH = Math.max(200, viewport.height - topPad - bottomPad);
+    const availH = Math.max(180, viewport.height - topPad - bottomPad);
     return {
       availW,
       availH,
@@ -1199,6 +1213,8 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     effectiveLeftPanelWidth,
     activeLegendOpen,
     hasSecondTopHudRow,
+    hasDockedSyncedDeck,
+    syncedDeckOpen,
     viewport.width,
     viewport.height,
   ]);
@@ -1467,7 +1483,10 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     if (canvasPerspective === 'physical') {
       for (const ent of layoutEntities) {
         const lk = resolveEffectiveLayerKind(ent, entityById);
-        if (isNonPhysicalKind(lk)) {
+        if (
+          isNonPhysicalKind(lk) ||
+          /translation-table|mapping-table/i.test(ent.category)
+        ) {
           hidden.add(ent.id);
         }
       }
@@ -1600,6 +1619,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
       activePlanes,
       mode: activeLayoutMode,
       hiddenEntityIds: perspectiveHiddenEntityIds,
+      projectHiddenBusesToAnchors: canvasPerspective === 'physical',
       expandedZoneIds: effectiveExpandedZoneIds,
       bypassedEntityIds: isStackDimMode ? stackProfile?.bypassedEntityIds : undefined,
       stackedTierFloors: wantStackedTierFloors,
@@ -1729,6 +1749,16 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     setCamera(computeFitCamera(projectedBounds));
   }, [projectedBounds, computeFitCamera, cancelAnimation]);
 
+  // Smoothly re-frame 3D Hardware Bench camera when the Lower Synced 2D Stack Drawer folds/expands
+  const prevSyncedDeckRef = useRef<boolean>(syncedDeckOpen);
+  useEffect(() => {
+    if (prevSyncedDeckRef.current === syncedDeckOpen) return;
+    prevSyncedDeckRef.current = syncedDeckOpen;
+    if (!projectedBounds || hasActiveFlowRef.current) return;
+    userAdjustedCameraRef.current = false;
+    animateCameraTo(computeFitCamera(projectedBounds), 240);
+  }, [syncedDeckOpen, projectedBounds, computeFitCamera, animateCameraTo]);
+
   // Smoothly re-frame camera when Inspector drawer, Legend, or docked Stack Builder toggles
   const hasLeftRailOpen = activeLegendOpen;
   const prevPanelLayoutRef = useRef<{
@@ -1795,19 +1825,44 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
 
   const visibleFocusId = useMemo(() => {
     if (!resolvedFocusId || !layout) return null;
-    return (
+    const direct =
       layout.descendantToVisibleMap[resolvedFocusId] ??
-      (layout.nodesById[resolvedFocusId] ? resolvedFocusId : null)
+      (layout.nodesById[resolvedFocusId] ? resolvedFocusId : null);
+    if (direct) return direct;
+    // In Pure 3D Hardware Bench mode, map a Lower-Deck software/spec focus onto its primary physical hardware anchor
+    const anchors = resolvePhysicalHardwareAnchors(
+      resolvedFocusId,
+      layoutEntities,
+      layoutBuses,
     );
-  }, [resolvedFocusId, layout]);
+    for (const aid of anchors) {
+      const mapped =
+        layout.descendantToVisibleMap[aid] ??
+        (layout.nodesById[aid] ? aid : null);
+      if (mapped) return mapped;
+    }
+    return null;
+  }, [resolvedFocusId, layout, layoutEntities, layoutBuses]);
 
   const visibleSelectedId = useMemo(() => {
     if (!selectedEntityId || !layout) return selectedEntityId;
-    return (
+    const direct =
       layout.descendantToVisibleMap[selectedEntityId] ??
-      (layout.nodesById[selectedEntityId] ? selectedEntityId : selectedEntityId)
+      (layout.nodesById[selectedEntityId] ? selectedEntityId : null);
+    if (direct) return direct;
+    const anchors = resolvePhysicalHardwareAnchors(
+      selectedEntityId,
+      layoutEntities,
+      layoutBuses,
     );
-  }, [selectedEntityId, layout]);
+    for (const aid of anchors) {
+      const mapped =
+        layout.descendantToVisibleMap[aid] ??
+        (layout.nodesById[aid] ? aid : null);
+      if (mapped) return mapped;
+    }
+    return selectedEntityId;
+  }, [selectedEntityId, layout, layoutEntities, layoutBuses]);
 
   // Numbered Step Trail Badges (1..K) + Previous/Next Step resolution across L1/L2/L3
   const {
@@ -1885,13 +1940,38 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   const visibleActiveEntitySet = useMemo(() => {
     const set = new Set<string>();
     if (!layout) return set;
-    for (const id of resolvedActiveEntityIds) {
+    const addOrMap = (id: string) => {
       const mapped = layout.descendantToVisibleMap[id] ?? id;
+      if (layout.nodesById[mapped]) {
+        set.add(mapped);
+        return;
+      }
+      for (const aid of resolvePhysicalHardwareAnchors(id, layoutEntities, layoutBuses)) {
+        const am = layout.descendantToVisibleMap[aid] ?? aid;
+        if (layout.nodesById[am]) set.add(am);
+      }
+    };
+    for (const id of resolvedActiveEntityIds) {
+      addOrMap(id);
+    }
+    for (const aid of deckHoverAnchorIds) {
+      const mapped = layout.descendantToVisibleMap[aid] ?? aid;
       if (layout.nodesById[mapped]) set.add(mapped);
+    }
+    if (selectedEntityId && !layout.nodesById[selectedEntityId] && !layout.descendantToVisibleMap[selectedEntityId]) {
+      addOrMap(selectedEntityId);
     }
     if (visibleFocusId) set.add(visibleFocusId);
     return set;
-  }, [resolvedActiveEntityIds, visibleFocusId, layout]);
+  }, [
+    resolvedActiveEntityIds,
+    deckHoverAnchorIds,
+    selectedEntityId,
+    visibleFocusId,
+    layout,
+    layoutEntities,
+    layoutBuses,
+  ]);
 
   // Keep parent zone mats un-dimmed whenever any child inside them is active
   const activeAncestorZoneSet = useMemo(() => {
@@ -2153,13 +2233,22 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     if (hasCompareMode && !activeSpecLensId && !hoverSpecLensId) {
       return EMPTY_TRACE_HIGHLIGHT;
     }
+    const rawTraceTarget = deckHoverEntityId ?? selectedEntityId;
+    const mappedTraceTarget =
+      rawTraceTarget &&
+      layout &&
+      !layout.nodesById[rawTraceTarget] &&
+      !layout.descendantToVisibleMap[rawTraceTarget]
+        ? resolvePhysicalHardwareAnchors(rawTraceTarget, layoutEntities, layoutBuses)[0] ??
+          rawTraceTarget
+        : rawTraceTarget;
     const effectiveTraceEntityId =
       isStackModeActive &&
       stackProfile &&
-      selectedEntityId &&
-      stackProfile.bypassedEntityIds.has(selectedEntityId)
+      mappedTraceTarget &&
+      stackProfile.bypassedEntityIds.has(mappedTraceTarget)
         ? null
-        : selectedEntityId;
+        : mappedTraceTarget;
     const effectiveTraceBusId =
       isStackModeActive &&
       stackProfile &&
@@ -2195,6 +2284,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
     hasActiveFlowStep,
     hoverMatrixEntityId,
     selectedEntityId,
+    deckHoverEntityId,
     selectedLinkId,
   ]);
 
@@ -7309,9 +7399,10 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
         </div>
       )}
 
-      {/* Corner minimap (shown automatically when zoomed in on wide desktop when Legend is closed) */}
+      {/* Corner minimap (shown automatically when zoomed in on wide desktop when Legend and Synced Deck are closed) */}
       {!isLayouting &&
         !activeLegendOpen &&
+        !(hasDockedSyncedDeck && syncedDeckOpen) &&
         isMinimapVisible &&
         visibleCanvasWidth >= 720 &&
         layout &&
@@ -7331,6 +7422,36 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
             />
           </div>
         )}
+
+      {/* Makeover B Lower Deck: Synchronized 2D Software, Queues & Spec Drawer aligned under the 3D Hardware Bench */}
+      {canvasPerspective === 'physical' && (
+        <SyncedStackDeck
+          entities={entities}
+          buses={buses}
+          activePlanes={activePlanes}
+          stackProfile={stackProfile}
+          stackDisplayMode={effectiveStackDisplayMode}
+          selectedEntityId={selectedEntityId ?? null}
+          hoveredCanvasEntityId={hoveredEntityId}
+          activeStep={activeStep}
+          mutatedEntityIds={resolvedMutatedIds}
+          leftPanelWidth={effectiveLeftPanelWidth}
+          isOpen={syncedDeckOpen}
+          onToggleOpen={() => {
+            setSyncedDeckOpen((prev) => {
+              const next = !prev;
+              pendingRefitAfterCollapseRef.current = true;
+              return next;
+            });
+          }}
+          theme={theme}
+          onSelectEntity={(id) => handleSelectEntity(id)}
+          onHoverDeckEntity={(id, anchors) => {
+            setDeckHoverEntityId(id);
+            setDeckHoverAnchorIds(anchors);
+          }}
+        />
+      )}
 
       {/* Single Clean Bottom-Right View & Zoom Pill (`3D | Top-Down | - % + | Fit | Reset View`) */}
       <div
