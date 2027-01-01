@@ -17,11 +17,19 @@ import {
   resolvePhysicalHardwareAnchors,
 } from '../src/lib/matrixModel';
 import {
+  FtlGcLiveStudio,
+  OneShotOverview,
   PipelineEdgeLayer,
   PipelineNodeCard,
   PipelineStageColumn,
   StackPipelineCanvas,
+  TrafficControlDock,
 } from '../src/components/pipeline';
+import {
+  TRAFFIC_WORKLOAD_LIST,
+  computeTrafficSummary,
+  getTrafficTick,
+} from '../src/lib/trafficSimulation';
 import { InspectorDrawer, StackWelcome, TopBar } from '../src/components/shell';
 import {
   GlobalSearchModal,
@@ -1028,6 +1036,7 @@ describe('domain-agnosticism and hygiene guards', () => {
       [
         '../src/lib/pipelineModel.ts',
         '../src/lib/matrixModel.ts',
+        '../src/lib/trafficSimulation.ts',
         '../src/lib/nandHierarchy.ts',
         '../src/lib/specBadges.ts',
         '../src/layout/stackPipelineLayout.ts',
@@ -1978,5 +1987,92 @@ describe('domain-agnosticism and hygiene guards', () => {
         inspectorOpen: false,
       });
     }
+  });
+
+  it('trafficSimulation engine & Deep Makeover UI components render cleanly across workloads', () => {
+    const dataset = loadAtlasRegistry();
+    for (const wl of TRAFFIC_WORKLOAD_LIST) {
+      const summary = computeTrafficSummary(wl.id);
+      expect(summary.summaryLine.length).toBeGreaterThan(0);
+      for (let t = 0; t < wl.tickCount; t += 1) {
+        const snap = getTrafficTick(wl.id, t);
+        expect(snap.workloadId).toBe(wl.id);
+        expect(snap.victimBlockPages.length).toBe(8);
+        expect(snap.openBlockPages.length).toBe(8);
+        expect(snap.l2pRows.length).toBeGreaterThan(0);
+        expect(snap.activePacketAnatomy.fields.length).toBeGreaterThanOrEqual(3);
+      }
+    }
+
+    const gcTick = getTrafficTick('wl-rand-write-gc', 3);
+    const fdpTick = getTrafficTick('wl-fdp-isolated', 3);
+    expect(gcTick.telemetry.wafValue).toBeGreaterThan(fdpTick.telemetry.wafValue);
+    expect(gcTick.victimBlockPages.filter((p) => p === 'gc').length).toBeGreaterThan(0);
+    expect(fdpTick.victimBlockPages.filter((p) => p === 'gc').length).toBe(0);
+
+    const oobTick = getTrafficTick('wl-oob-health', 3);
+    expect(oobTick.oobRailActive).toBe(true);
+    expect(oobTick.packets.some((p) => p.isOobRail)).toBe(true);
+
+    const readSuspendTick = getTrafficTick('wl-read-suspend', 3);
+    expect(readSuspendTick.telemetry.programSuspendActive).toBe(true);
+
+    const model = buildStackMatrixModel({
+      dataset,
+      stackProfile: null,
+      stackDisplayMode: 'hide-bypassed',
+      expandedCellIds: [],
+      activePlanes: ALL_PLANES,
+      theme: 'light',
+    });
+
+    const overviewHtml = renderToStaticMarkup(
+      React.createElement(OneShotOverview, {
+        model,
+        tick: gcTick,
+        theme: 'light',
+        leftPanelWidth: 0,
+        oobCollapsed: false,
+        onToggleOobCollapsed: () => {},
+        onFocusColumn: () => {},
+        onOpenLab: () => {},
+        onOpenNandCutaway: () => {},
+      }),
+    );
+    expect(overviewHtml).toContain('data-oneshot-overview="true"');
+    expect(overviewHtml).toContain('data-oneshot-ftl-heartbeat="true"');
+    expect(overviewHtml).toContain('data-pipeline-nand-toggle="true"');
+    expect(overviewHtml).toContain('data-pipeline-sideband-toggle="true"');
+
+    const labHtml = renderToStaticMarkup(
+      React.createElement(FtlGcLiveStudio, {
+        workloadId: 'wl-rand-write-gc',
+        tick: gcTick,
+        isPlaying: true,
+        theme: 'dark',
+        onBackToSystem: () => {},
+        onSelectWorkload: () => {},
+        onTogglePlay: () => {},
+        onStepNext: () => {},
+      }),
+    );
+    expect(labHtml).toContain('data-ftl-gc-studio="true"');
+    expect(labHtml).toContain('ftl-gc-cutaway.png');
+    expect(labHtml).toContain('Rendered in Blender 5.3 Cycles');
+
+    const dockHtml = renderToStaticMarkup(
+      React.createElement(TrafficControlDock, {
+        workloadId: 'wl-rand-write-gc',
+        tick: gcTick,
+        isPlaying: true,
+        theme: 'light',
+        leftPanelWidth: 0,
+        onSelectWorkload: () => {},
+        onTogglePlay: () => {},
+        onStepNext: () => {},
+      }),
+    );
+    expect(dockHtml).toContain('data-traffic-dock="true"');
+    expect(dockHtml).toContain('WAF 2.00×');
   });
 });

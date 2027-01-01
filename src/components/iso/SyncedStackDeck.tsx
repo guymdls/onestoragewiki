@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, Layers } from 'lucide-react';
+import { ChevronDown, ChevronUp, Layers, Sparkles } from 'lucide-react';
 import {
   buildStackMatrixModel,
   resolvePhysicalHardwareAnchors,
@@ -36,6 +36,7 @@ export interface SyncedStackDeckProps {
     entityId: string | null,
     physicalAnchorIds: string[],
   ) => void;
+  onOpenFtlLab?: () => void;
 }
 
 const COL_ORDER: MatrixColKey[] = ['hostCol', 'fabricCol', 'deviceCol', 'mediaCol'];
@@ -56,6 +57,7 @@ export const SyncedStackDeck: React.FC<SyncedStackDeckProps> = ({
   theme,
   onSelectEntity,
   onHoverDeckEntity,
+  onOpenFtlLab,
 }) => {
   const isDark = theme === 'dark';
   const [expandedCols, setExpandedCols] = useState<Record<string, boolean>>({});
@@ -182,16 +184,30 @@ export const SyncedStackDeck: React.FC<SyncedStackDeckProps> = ({
           </span>
         </div>
 
-        <button
-          type="button"
-          data-iso-ui="synced-stack-toggle"
-          aria-expanded={isOpen}
-          onClick={onToggleOpen}
-          className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-        >
-          <span>{isOpen ? 'Fold Deck' : 'Expand Deck'}</span>
-          {isOpen ? <ChevronDown size={11} /> : <ChevronUp size={11} />}
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {onOpenFtlLab && (
+            <button
+              type="button"
+              data-iso-ui="open-ftl-lab"
+              onClick={onOpenFtlLab}
+              title="Jump to Live FTL, GC & 3D NAND Cell Studio"
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-amber-400/70 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-800 transition hover:bg-amber-500/25 dark:border-amber-500/60 dark:bg-amber-500/20 dark:text-amber-200"
+            >
+              <Sparkles size={11} />
+              <span>FTL &amp; GC Lab</span>
+            </button>
+          )}
+          <button
+            type="button"
+            data-iso-ui="synced-stack-toggle"
+            aria-expanded={isOpen}
+            onClick={onToggleOpen}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+          >
+            <span>{isOpen ? 'Fold Deck' : 'Expand Deck'}</span>
+            {isOpen ? <ChevronDown size={11} /> : <ChevronUp size={11} />}
+          </button>
+        </div>
       </div>
 
       {/* 4 Aligned Columns Matching the 4 Physical Assemblies Above */}
@@ -244,8 +260,8 @@ export const SyncedStackDeck: React.FC<SyncedStackDeckProps> = ({
                   </span>
                 </div>
 
-                {/* Compact Non-Physical Chips */}
-                <div className="grid grid-cols-1 gap-1 xl:grid-cols-2">
+                {/* Compact Non-Physical Chips — 1-column full width eliminates mid-word truncation */}
+                <div className="grid grid-cols-1 gap-1">
                   {visible.map((item) => {
                     const st = ENTITY_TYPE_BADGE_STYLES[item.typeBadge];
                     const isSel = selectedEntityId === item.id;
@@ -282,18 +298,17 @@ export const SyncedStackDeck: React.FC<SyncedStackDeckProps> = ({
                               : 'border-slate-200/95 bg-white/90 hover:border-cyan-400 dark:border-slate-700/85 dark:bg-slate-900/90 dark:hover:border-cyan-500'
                         }`}
                       >
-                        <div className="flex min-w-0 items-center gap-1">
+                        <div className="flex min-w-0 items-center gap-1.5">
                           <span
-                            className="inline-flex shrink-0 items-center justify-center rounded border px-1 py-px font-mono text-[8px] font-bold leading-none"
+                            title={item.typeBadge}
+                            aria-hidden="true"
+                            className="h-2 w-2 shrink-0 rounded-full border"
                             style={{
-                              backgroundColor: isDark ? st.darkBg : st.lightBg,
-                              color: isDark ? st.darkText : st.lightText,
+                              backgroundColor: isDark ? st.darkText : st.lightText,
                               borderColor: isDark ? st.darkBorder : st.lightBorder,
                             }}
-                          >
-                            {item.typeBadge}
-                          </span>
-                          <span className="truncate text-[10px] font-semibold text-slate-800 dark:text-slate-100">
+                          />
+                          <span className="truncate text-[10.5px] font-semibold text-slate-800 dark:text-slate-100">
                             {item.title}
                           </span>
                         </div>

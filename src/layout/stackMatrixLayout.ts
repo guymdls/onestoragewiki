@@ -612,6 +612,16 @@ function routeDesktopEdges(
     const cellHeaderBoxes = Object.values(cellsById).map((cl) => cl.headerRect);
     const labelW = Math.max(58, Math.min(168, conn.label.length * 6.1 + 16));
     const labelH = 19;
+    // Keep intra-cell trace labels cleanly outside the source card's right edge inside the vertical corridor
+    if (sameRow && sameCol && fromNode && toNode) {
+      bestMid = {
+        x: Math.min(
+          fromCell.rect.x + fromCell.rect.width + labelW * 0.5 + 22,
+          (corridorCenterX[conn.fromColIndex] ?? fromCell.rect.x + fromCell.rect.width + 64),
+        ),
+        y: (fromNode.rightAnchor.y + toNode.rightAnchor.y) * 0.5,
+      };
+    }
     let chosenCenter = bestMid;
     let chosenRect: PipelineRect = {
       x: bestMid.x - labelW * 0.5,

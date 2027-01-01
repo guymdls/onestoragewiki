@@ -240,6 +240,11 @@ export function App() {
       ? window.matchMedia('(min-width: 768px)').matches
       : true,
   );
+  const [openFtlLabNonce, setOpenFtlLabNonce] = useState<number>(0);
+  const handleOpenFtlLab = useCallback(() => {
+    setViewMode('pipeline');
+    setOpenFtlLabNonce((n) => n + 1);
+  }, [setViewMode]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -791,6 +796,7 @@ export function App() {
                 theme={theme}
                 leftPanelWidth={leftPanelWidth}
                 fitAllNonce={fitAllNonce}
+                openFtlLabNonce={openFtlLabNonce}
                 onToggleStage={togglePipelineStage}
                 onExpandAllStages={expandAllPipelineStages}
                 onCollapseAllStages={collapseAllPipelineStages}
@@ -859,6 +865,7 @@ export function App() {
                 onLivePacketsActiveChange={setLivePacketsActive}
                 onCadViewPresetChange={setCadViewPreset}
                 onResetCadView={resetCadView}
+                onOpenFtlLab={handleOpenFtlLab}
                 onStartFlow={handleQuickStartLiveFlow}
                 onLocateEntity={locateEntityOnCanvas}
                 specCatalog={specCatalog}

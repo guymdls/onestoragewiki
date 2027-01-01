@@ -211,6 +211,7 @@ export interface IsoCanvasProps {
   onLivePacketsActiveChange?: (active: boolean) => void;
   onCadViewPresetChange?: (preset: CadViewPreset) => void;
   onResetCadView?: () => void;
+  onOpenFtlLab?: () => void;
   onStartFlow?: (flowId: string) => void;
   onLocateEntity?: (entityId: string) => void;
   /** Live Dynamic Stack Configurator props (100% domain-agnostic; Flow Step Focus takes priority during flows). */
@@ -609,6 +610,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
   onLivePacketsActiveChange,
   onCadViewPresetChange,
   onResetCadView,
+  onOpenFtlLab,
   onStartFlow,
   onLocateEntity,
   stackConfigurator = null,
@@ -6352,21 +6354,61 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
                         activeViewPreset,
                       )}
                     >
-                      <NandHierarchy3DCutawaySvg
-                        nand={bay.nand}
-                        x={-bay.width * 0.5}
-                        y={-bay.height * 0.5}
-                        width={bay.width}
-                        height={bay.height}
-                        theme={theme}
-                        selectedEntityId={selectedEntityId}
-                        hoveredEntityId={hoveredEntityId}
-                        activeEntityIds={rawActiveSet}
-                        focusEntityId={resolvedFocusId}
-                        mutatedEntityIds={rawMutatedSet}
-                        onSelectEntity={handleSelectEntity}
-                        onHoverEntity={setHoveredEntityId}
-                      />
+                      {isBayExpanded ? (
+                        <NandHierarchy3DCutawaySvg
+                          nand={bay.nand}
+                          x={-bay.width * 0.5}
+                          y={-bay.height * 0.5}
+                          width={bay.width}
+                          height={bay.height}
+                          theme={theme}
+                          selectedEntityId={selectedEntityId}
+                          hoveredEntityId={hoveredEntityId}
+                          activeEntityIds={rawActiveSet}
+                          focusEntityId={resolvedFocusId}
+                          mutatedEntityIds={rawMutatedSet}
+                          onSelectEntity={handleSelectEntity}
+                          onHoverEntity={setHoveredEntityId}
+                        />
+                      ) : (
+                        <g
+                          style={{ cursor: 'pointer' }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleToggleIsoZone(bay.nand.mediaRootId);
+                          }}
+                        >
+                          <image
+                            href={`${import.meta.env.BASE_URL}cad-sprites/nand-sim/nand-state-idle.png`}
+                            x={-bay.width * 0.56}
+                            y={-bay.height * 0.56}
+                            width={bay.width * 1.12}
+                            height={bay.height * 1.12}
+                            preserveAspectRatio="xMidYMid meet"
+                          />
+                          <rect
+                            x={-92}
+                            y={bay.height * 0.42}
+                            width={184}
+                            height={22}
+                            rx={11}
+                            fill={btnBg}
+                            stroke={btnBorder}
+                            strokeWidth={1.2}
+                          />
+                          <text
+                            x={0}
+                            y={bay.height * 0.42 + 14.5}
+                            textAnchor="middle"
+                            fontSize={10}
+                            fontWeight={700}
+                            fontFamily="JetBrains Mono, monospace"
+                            fill={btnInk}
+                          >
+                            3D NAND · Click Expand
+                          </text>
+                        </g>
+                      )}
                       {/* Native SVG Expand / Fold toggle anchored cleanly above the top-right rim */}
                       <g
                         data-nand-expand-btn="true"
@@ -7450,6 +7492,7 @@ export const IsoCanvas: React.FC<IsoCanvasProps> = ({
             setDeckHoverEntityId(id);
             setDeckHoverAnchorIds(anchors);
           }}
+          onOpenFtlLab={onOpenFtlLab}
         />
       )}
 

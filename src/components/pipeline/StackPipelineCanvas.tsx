@@ -12,6 +12,7 @@ import {
   RotateCcw,
   Sliders,
   SlidersHorizontal,
+  Sparkles,
   X,
 } from 'lucide-react';
 import {
@@ -56,9 +57,16 @@ import {
   resolveWireStyleFamily,
   type WireStyleFamily,
 } from '../iso/isoMath';
+import {
+  getTrafficTick,
+  type TrafficWorkloadId,
+} from '../../lib/trafficSimulation';
 import { NandHierarchy3DCutawayCard } from '../nand';
 import { SpecRichText } from '../shell/SpecRichText';
 import { usePopover } from '../shell/usePopover';
+import { FtlGcLiveStudio } from './FtlGcLiveStudio';
+import { OneShotOverview } from './OneShotOverview';
+import { TrafficControlDock } from './TrafficControlDock';
 
 export interface StackPipelineCanvasProps {
   dataset: AtlasDataset;
@@ -83,6 +91,7 @@ export interface StackPipelineCanvasProps {
   theme: 'light' | 'dark';
   leftPanelWidth: number;
   fitAllNonce: number;
+  openFtlLabNonce?: number;
   onToggleStage: (stageId: string) => void;
   onExpandAllStages: (stageIds: string[]) => void;
   onCollapseAllStages: () => void;
@@ -437,7 +446,7 @@ const MatrixNodeCardView: React.FC<MatrixNodeCardViewProps> = ({
         item.isBypassed
           ? 'opacity-40 grayscale'
           : isDimmed && !highlighted
-            ? 'opacity-40'
+            ? 'opacity-60'
             : 'opacity-100'
       } ${
         isSelected || item.isFlowFocus
@@ -598,6 +607,7 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
   theme,
   leftPanelWidth,
   fitAllNonce,
+  openFtlLabNonce = 0,
   onToggleStage,
   onExpandAllStages,
   onCollapseAllStages,
@@ -618,6 +628,65 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
   const [nandBayFolded, setNandBayFolded] = useState(false);
   const [nandSimOpen, setNandSimOpen] = useState(false);
   const [oobCollapsed, setOobCollapsed] = useState(false);
+
+  // One-Shot Semantic Zoom: 'overview' (LOD 0 Blender 4-pillar hero) -> 'matrix' (LOD 1 full 4x3) -> 'lab' (LOD 2 FTL/GC Studio)
+  const [lodView, setLodView] = useState<'overview' | 'matrix' | 'lab'>('overview');
+  const [trafficWorkloadId, setTrafficWorkloadId] = useState<TrafficWorkloadId>('wl-rand-write-gc');
+  const [trafficTickIndex, setTrafficTickIndex] = useState<number>(0);
+  const [trafficPlaying, setTrafficPlaying] = useState<boolean>(true);
+  const lastOpenLabNonceRef = useRef<number>(openFtlLabNonce);
+
+  // Respect prefers-reduced-motion on initial mount
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setTrafficPlaying(false);
+    }
+  }, []);
+
+  // Advance live traffic simulation ticks while playing & no protocol flow is overriding
+  useEffect(() => {
+    if (!trafficPlaying || trafficWorkloadId === 'wl-quiet' || activeFlow) return;
+    const id = window.setInterval(() => {
+      setTrafficTickIndex((prev) => (prev + 1) % 8);
+    }, 1900);
+    return () => window.clearInterval(id);
+  }, [trafficPlaying, trafficWorkloadId, activeFlow]);
+
+  // Honor explicit jump into FTL & GC Lab (e.g. from 3D Bench SyncedStackDeck)
+  useEffect(() => {
+    if (openFtlLabNonce !== lastOpenLabNonceRef.current) {
+      lastOpenLabNonceRef.current = openFtlLabNonce;
+      setLodView('lab');
+    }
+  }, [openFtlLabNonce]);
+
+  // Switch into LOD 1 matrix whenever a guided flow or explicit cell expansion starts
+  useEffect(() => {
+    if (activeFlow && lodView === 'overview') {
+      setLodView('matrix');
+    }
+  }, [activeFlow, lodView]);
+
+  const trafficTick = useMemo(
+    () => getTrafficTick(trafficWorkloadId, trafficTickIndex),
+    [trafficWorkloadId, trafficTickIndex],
+  );
+
+  const handleSelectWorkload = useCallback((id: TrafficWorkloadId) => {
+    setTrafficWorkloadId(id);
+    setTrafficTickIndex(0);
+    if (id === 'wl-quiet') {
+      setTrafficPlaying(false);
+    } else {
+      setTrafficPlaying(true);
+    }
+  }, []);
+
+  const handleStepTraffic = useCallback(() => {
+    setTrafficPlaying(false);
+    setTrafficTickIndex((prev) => (prev + 1) % 8);
+  }, []);
 
   const effectiveShowSpecGovernance =
     showSpecGovernanceLinks !== undefined
@@ -971,8 +1040,8 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
     (bounds: PipelineLayoutBounds): CameraState => {
       const safeLeft = effectiveLeftPanelWidth + (showLegend ? 252 : 12);
       const safeRight = 14;
-      const safeTop = 52;
-      const safeBottom = 48;
+      const safeTop = 58;
+      const safeBottom = activeFlow ? 48 : 96;
       const availW = Math.max(240, viewport.width - safeLeft - safeRight);
       const availH = Math.max(200, viewport.height - safeTop - safeBottom);
 
@@ -990,7 +1059,7 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
         scale,
       };
     },
-    [effectiveLeftPanelWidth, showLegend, viewport.width, viewport.height],
+    [effectiveLeftPanelWidth, showLegend, viewport.width, viewport.height, activeFlow],
   );
 
   // Auto-fit when viewport, bounds, or fitAllNonce changes
@@ -1174,8 +1243,16 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
 
   const handleZoomBy = useCallback(
     (factor: number) => {
+      if (lodView === 'overview' && factor > 1) {
+        setLodView('matrix');
+        return;
+      }
       const cur = cameraRef.current;
       const nextScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, cur.scale * factor));
+      if (nextScale >= 1.45 && lodView === 'matrix') {
+        setLodView('lab');
+        return;
+      }
       const cx = viewport.width * 0.5;
       const cy = viewport.height * 0.5;
       const wx = (cx - cur.x) / cur.scale;
@@ -1186,7 +1263,7 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
         scale: nextScale,
       });
     },
-    [viewport.width, viewport.height, animateCameraTo],
+    [lodView, viewport.width, viewport.height, animateCameraTo],
   );
 
   const handleFitView = useCallback(() => {
@@ -1197,8 +1274,62 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
     setWireFocusMode('focus');
     setOobCollapsed(false);
     setNandBayFolded(false);
+    setLodView('overview');
     onResetView();
   }, [onResetView]);
+
+  const handleFocusColumn = useCallback(
+    (colKey: string, rootEntityId: string | null) => {
+      setLodView('matrix');
+      if (rootEntityId) {
+        const cellId = model.cells.find((c) => c.colKey === colKey && c.rowKey === 'siliconRow')?.id;
+        if (cellId && !expandedStageIds.includes(cellId)) {
+          onToggleStage(cellId);
+        }
+        onSelectEntity(null);
+      }
+      // Smoothly frame the column once matrix mounts
+      window.setTimeout(() => {
+        const targetCell = model.cells.find(
+          (c) => c.colKey === colKey && c.rowKey === 'siliconRow',
+        );
+        const cellLayout = targetCell ? layout.cellsById[targetCell.id] : null;
+        if (cellLayout) {
+          const safeLeft = effectiveLeftPanelWidth + 18;
+          const availW = Math.max(240, viewport.width - safeLeft - 18);
+          const availH = Math.max(200, viewport.height - 130);
+          const scale = Math.min(
+            1.02,
+            Math.max(
+              0.68,
+              Math.min(
+                availW / (cellLayout.rect.width + 180),
+                availH / (cellLayout.rect.height + 260),
+              ),
+            ),
+          );
+          const cx = cellLayout.rect.x + cellLayout.rect.width * 0.5;
+          const cy = cellLayout.rect.y + cellLayout.rect.height * 0.5;
+          animateCameraTo({
+            x: safeLeft + availW * 0.5 - cx * scale,
+            y: 58 + availH * 0.5 - cy * scale,
+            scale,
+          });
+        }
+      }, 60);
+    },
+    [
+      model.cells,
+      expandedStageIds,
+      onToggleStage,
+      onSelectEntity,
+      layout.cellsById,
+      effectiveLeftPanelWidth,
+      viewport.width,
+      viewport.height,
+      animateCameraTo,
+    ],
+  );
 
   const expandableCellIds = useMemo(
     () =>
@@ -1252,6 +1383,7 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
           if (anyExpanded) {
             onCollapseAllStages();
           } else {
+            setLodView('matrix');
             onExpandAllStages(expandableCellIds);
           }
         }}
@@ -1674,19 +1806,151 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
     );
   };
 
+  const stageJumpStrip = !isMobile ? (
+    <div
+      role="tablist"
+      aria-label="Semantic zoom & stage jump navigator"
+      data-stage-jump-strip="true"
+      data-pipeline-no-pan="true"
+      className="pointer-events-auto inline-flex max-w-full flex-nowrap items-center gap-0.5 overflow-x-auto rounded-xl border border-slate-200/90 bg-white/95 p-1 shadow-md backdrop-blur-md dark:border-slate-700/85 dark:bg-slate-900/95 [scrollbar-width:none]"
+    >
+      <button
+        type="button"
+        role="tab"
+        aria-selected={lodView === 'overview'}
+        data-stage-jump="overview"
+        onClick={() => setLodView('overview')}
+        className={`inline-flex h-7 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-lg px-2 text-[11px] font-semibold transition ${
+          lodView === 'overview'
+            ? 'bg-blue-600 text-white shadow-xs'
+            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-950 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
+        }`}
+      >
+        Full System
+      </button>
+      {model.columns.map((colMeta) => {
+        const shortName =
+          colMeta.key === 'hostCol'
+            ? '1 Host'
+            : colMeta.key === 'fabricCol'
+              ? '2 PCIe'
+              : colMeta.key === 'deviceCol'
+                ? '3 SSD & FTL'
+                : '4 NAND';
+        return (
+          <button
+            key={`jmp-${colMeta.key}`}
+            type="button"
+            role="tab"
+            aria-selected={false}
+            data-stage-jump={colMeta.key}
+            onClick={() => handleFocusColumn(colMeta.key, colMeta.primaryRootId)}
+            className="inline-flex h-7 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-lg px-2 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-950 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+          >
+            {shortName}
+          </button>
+        );
+      })}
+      <button
+        type="button"
+        role="tab"
+        aria-selected={lodView === 'matrix'}
+        data-stage-jump="matrix"
+        onClick={() => {
+          setLodView('matrix');
+          window.setTimeout(() => animateCameraTo(computeFitCamera(layout.bounds), 220), 40);
+        }}
+        className={`inline-flex h-7 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-lg px-2 text-[11px] font-semibold transition ${
+          lodView === 'matrix'
+            ? 'bg-slate-900 text-white shadow-xs dark:bg-sky-500 dark:text-slate-950'
+            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-950 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
+        }`}
+      >
+        Matrix
+      </button>
+      <span className="mx-0.5 h-3.5 w-px shrink-0 bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
+      <button
+        type="button"
+        role="tab"
+        aria-selected={lodView === 'lab'}
+        data-stage-jump="lab"
+        onClick={() => setLodView('lab')}
+        className={`inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11px] font-bold transition ${
+          lodView === 'lab'
+            ? 'bg-amber-500 text-white shadow-xs'
+            : 'bg-amber-500/12 text-amber-800 hover:bg-amber-500/22 dark:bg-amber-500/20 dark:text-amber-200'
+        }`}
+      >
+        <Sparkles size={11} className="shrink-0" />
+        <span>FTL &amp; GC Lab</span>
+      </button>
+    </div>
+  ) : null;
+
+  const zoomTierLabel =
+    lodView === 'overview' ? 'Overview' : lodView === 'lab' ? 'Deep' : 'Subsystems';
+
   return (
     <div
       ref={containerRef}
       data-pipeline-canvas="true"
       data-matrix-canvas="true"
+      data-pipeline-lod={lodView}
       data-pipeline-mode={isMobile ? 'mobile' : 'desktop'}
       className="relative h-full w-full select-none overflow-hidden"
       style={dotGridBackground}
     >
+      {/* Top-Left Context Strip + Semantic Zoom Stage Jump Bar (Desktop) */}
+      {!isMobile && (
+        <div
+          className="pointer-events-none absolute top-3 right-3 z-30 flex flex-nowrap items-center justify-between gap-2 transition-[left] duration-200"
+          style={{ left: `${effectiveLeftPanelWidth + 14}px` }}
+        >
+          {contextStrip}
+          {stageJumpStrip}
+        </div>
+      )}
+
       {isMobile ? (
-        <div className="h-full w-full overflow-y-auto overflow-x-hidden px-3 pt-2.5 pb-8">
+        <div className="h-full w-full overflow-y-auto overflow-x-hidden px-3 pt-2.5 pb-28">
           <div className="mb-3 flex max-w-full flex-col gap-2">
             {contextStrip}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setLodView('overview')}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                  lodView === 'overview'
+                    ? 'border-blue-600 bg-blue-600 text-white'
+                    : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                }`}
+              >
+                Overview
+              </button>
+              <button
+                type="button"
+                onClick={() => setLodView('matrix')}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                  lodView === 'matrix'
+                    ? 'border-slate-900 bg-slate-900 text-white dark:border-sky-500 dark:bg-sky-500'
+                    : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                }`}
+              >
+                All Blocks
+              </button>
+              <button
+                type="button"
+                onClick={() => setLodView('lab')}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
+                  lodView === 'lab'
+                    ? 'border-amber-500 bg-amber-500 text-white'
+                    : 'border-amber-400/70 bg-amber-500/15 text-amber-800 dark:text-amber-200'
+                }`}
+              >
+                <Sparkles size={11} />
+                <span>FTL &amp; GC Lab</span>
+              </button>
+            </div>
             {showLegend && (
               <PipelineWireLegendPopover
                 theme={theme}
@@ -1695,7 +1959,39 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
             )}
           </div>
 
-          <div className="space-y-4">
+          {lodView === 'lab' ? (
+            <FtlGcLiveStudio
+              workloadId={trafficWorkloadId}
+              tick={trafficTick}
+              isPlaying={trafficPlaying}
+              theme={theme}
+              onBackToSystem={() => setLodView('overview')}
+              onSelectWorkload={handleSelectWorkload}
+              onTogglePlay={() => setTrafficPlaying((p) => !p)}
+              onStepNext={handleStepTraffic}
+            />
+          ) : lodView === 'overview' ? (
+            <OneShotOverview
+              model={model}
+              tick={trafficTick}
+              theme={theme}
+              leftPanelWidth={0}
+              oobCollapsed={oobCollapsed}
+              onToggleOobCollapsed={() => setOobCollapsed((v) => !v)}
+              onFocusColumn={handleFocusColumn}
+              onOpenLab={() => setLodView('lab')}
+              onOpenNandCutaway={() => {
+                const mediaCellId = model.cells.find(
+                  (c) => c.colKey === 'mediaCol' && c.rowKey === 'siliconRow',
+                )?.id;
+                if (mediaCellId && !expandedStageIds.includes(mediaCellId)) {
+                  onToggleStage(mediaCellId);
+                }
+                setLodView('matrix');
+              }}
+            />
+          ) : (
+            <div className="space-y-4">
             {model.columns.map((colMeta, idx) => {
               const colCells = layout.cells.filter(
                 (cl) => cl.cell.colKey === colMeta.key,
@@ -1753,6 +2049,159 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
               <span>{oobCollapsed ? 'Expand' : 'Fold'}</span>
             </button>
           </div>
+          )}
+          {!activeFlow && lodView === 'overview' && (
+            <TrafficControlDock
+              workloadId={trafficWorkloadId}
+              tick={trafficTick}
+              isPlaying={trafficPlaying}
+              theme={theme}
+              leftPanelWidth={0}
+              onSelectWorkload={handleSelectWorkload}
+              onTogglePlay={() => setTrafficPlaying((p) => !p)}
+              onStepNext={handleStepTraffic}
+              onOpenLab={() => setLodView('lab')}
+            />
+          )}
+        </div>
+      ) : lodView === 'lab' ? (
+        <div className="relative h-full w-full overflow-hidden">
+          <FtlGcLiveStudio
+            workloadId={trafficWorkloadId}
+            tick={trafficTick}
+            isPlaying={trafficPlaying}
+            theme={theme}
+            onBackToSystem={() => setLodView('overview')}
+            onSelectWorkload={handleSelectWorkload}
+            onTogglePlay={() => setTrafficPlaying((p) => !p)}
+            onStepNext={handleStepTraffic}
+          />
+          <div
+            data-pipeline-ui="camera-controls"
+            data-pipeline-no-pan="true"
+            className="pointer-events-auto absolute right-3.5 bottom-3.5 z-30 flex items-center gap-1 rounded-2xl border border-slate-200/90 bg-white/95 p-1 shadow-lg backdrop-blur-md dark:border-slate-700/85 dark:bg-slate-900/95"
+          >
+            <span
+              data-pipeline-lod-badge="true"
+              className="rounded-lg bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-800 dark:text-amber-200"
+            >
+              {zoomTierLabel}
+            </span>
+            <button
+              type="button"
+              data-reset-view-button="true"
+              data-iso-ui="reset-view"
+              title="Reset View (R)"
+              onClick={handleResetViewClick}
+              className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-xl px-2.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100 hover:text-slate-950 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white"
+            >
+              <RotateCcw size={12} className="shrink-0" />
+              <span>Reset View</span>
+            </button>
+          </div>
+        </div>
+      ) : lodView === 'overview' ? (
+        <div
+          className="relative h-full w-full overflow-hidden"
+          onWheel={(e) => {
+            if (e.target instanceof HTMLElement && e.target.closest('[data-pipeline-no-pan="true"]')) return;
+            if (e.deltaY < -40) {
+              setLodView('matrix');
+            }
+          }}
+        >
+          {showLegend && (
+            <div
+              className="pointer-events-none absolute top-[54px] z-30 transition-[left] duration-200"
+              style={{ left: `${effectiveLeftPanelWidth + 14}px` }}
+            >
+              <PipelineWireLegendPopover
+                theme={theme}
+                onClose={() => onSetShowLegend(false)}
+              />
+            </div>
+          )}
+
+          <OneShotOverview
+            model={model}
+            tick={trafficTick}
+            theme={theme}
+            leftPanelWidth={effectiveLeftPanelWidth}
+            oobCollapsed={oobCollapsed}
+            onToggleOobCollapsed={() => setOobCollapsed((v) => !v)}
+            onFocusColumn={handleFocusColumn}
+            onOpenLab={() => setLodView('lab')}
+            onOpenNandCutaway={() => {
+              const mediaCellId = model.cells.find(
+                (c) => c.colKey === 'mediaCol' && c.rowKey === 'siliconRow',
+              )?.id;
+              if (mediaCellId && !expandedStageIds.includes(mediaCellId)) {
+                onToggleStage(mediaCellId);
+              }
+              setLodView('matrix');
+            }}
+          />
+
+          {!activeFlow && (
+            <TrafficControlDock
+              workloadId={trafficWorkloadId}
+              tick={trafficTick}
+              isPlaying={trafficPlaying}
+              theme={theme}
+              leftPanelWidth={effectiveLeftPanelWidth}
+              onSelectWorkload={handleSelectWorkload}
+              onTogglePlay={() => setTrafficPlaying((p) => !p)}
+              onStepNext={handleStepTraffic}
+              onOpenLab={() => setLodView('lab')}
+            />
+          )}
+
+          {/* Bottom-Right Zoom Pill + LOD Tier Badge + Single Reset View */}
+          <div
+            data-pipeline-ui="camera-controls"
+            data-pipeline-no-pan="true"
+            className="pointer-events-auto absolute right-3.5 bottom-3.5 z-30 flex items-center gap-1 rounded-2xl border border-slate-200/90 bg-white/95 p-1 shadow-lg backdrop-blur-md dark:border-slate-700/85 dark:bg-slate-900/95"
+          >
+            <span
+              data-pipeline-lod-badge="true"
+              className="rounded-lg bg-blue-500/12 px-2 py-0.5 font-mono text-[10px] font-bold text-blue-700 dark:bg-blue-500/20 dark:text-blue-200"
+            >
+              {zoomTierLabel}
+            </span>
+            <button
+              type="button"
+              title="Zoom out (already at overview)"
+              aria-label="Zoom out"
+              disabled
+              className="inline-flex h-7 w-7 cursor-not-allowed items-center justify-center rounded-xl text-slate-300 dark:text-slate-600"
+            >
+              <Minus size={13} />
+            </button>
+            <button
+              type="button"
+              title="Inspect Sub-Components"
+              aria-label="Zoom into sub-components matrix"
+              onClick={() => setLodView('matrix')}
+              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-xl text-slate-600 transition hover:bg-slate-100 hover:text-slate-950 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+            >
+              <Plus size={13} />
+            </button>
+            <span
+              aria-hidden="true"
+              className="mx-0.5 h-4 w-px bg-slate-200 dark:bg-slate-700"
+            />
+            <button
+              type="button"
+              data-reset-view-button="true"
+              data-iso-ui="reset-view"
+              title="Reset View (R)"
+              onClick={handleResetViewClick}
+              className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-xl px-2.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100 hover:text-slate-950 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white"
+            >
+              <RotateCcw size={12} className="shrink-0" />
+              <span>Reset View</span>
+            </button>
+          </div>
         </div>
       ) : (
         <div
@@ -1765,13 +2214,6 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
           onPointerCancel={endPointerDrag}
           onClickCapture={handleClickCapture}
         >
-          {/* Top-Left Context Strip */}
-          <div
-            className="pointer-events-none absolute top-3 right-3 z-30 flex items-start justify-start transition-[left] duration-200"
-            style={{ left: `${effectiveLeftPanelWidth + 14}px` }}
-          >
-            {contextStrip}
-          </div>
 
           {/* Active Click-to-Trace Status Pill (Top-Center) */}
           {!activeFlow &&
@@ -2164,12 +2606,32 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
             </div>
           )}
 
-          {/* Bottom-Right Floating Zoom + Single Reset View Pill */}
+          {!activeFlow && (
+            <TrafficControlDock
+              workloadId={trafficWorkloadId}
+              tick={trafficTick}
+              isPlaying={trafficPlaying}
+              theme={theme}
+              leftPanelWidth={effectiveLeftPanelWidth}
+              onSelectWorkload={handleSelectWorkload}
+              onTogglePlay={() => setTrafficPlaying((p) => !p)}
+              onStepNext={handleStepTraffic}
+              onOpenLab={() => setLodView('lab')}
+            />
+          )}
+
+          {/* Bottom-Right Floating Zoom + LOD Badge + Single Reset View Pill */}
           <div
             data-pipeline-ui="camera-controls"
             data-pipeline-no-pan="true"
             className="pointer-events-auto absolute right-3.5 bottom-3.5 z-30 flex items-center gap-1 rounded-2xl border border-slate-200/90 bg-white/95 p-1 shadow-lg backdrop-blur-md dark:border-slate-700/85 dark:bg-slate-900/95"
           >
+            <span
+              data-pipeline-lod-badge="true"
+              className="rounded-lg bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              {zoomTierLabel}
+            </span>
             <button
               type="button"
               title="Zoom out"

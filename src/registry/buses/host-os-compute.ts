@@ -1651,7 +1651,7 @@ export const buses: BusLink[] = [
     plane: 'in-band-data',
     label: 'DB / KV Engine -> io_uring / POSIX Async I/O Submit',
     protocolLayers: ['liburing / POSIX API', 'User-Space SQE Ring Enqueue', 'Fixed O_DIRECT Buffer'],
-    interconnectType: 'Ring-3 User-Space Library Call',
+    interconnectType: 'User/Kernel Async Ring / Lib',
     bandwidth: 'User-Space Memory Ring',
     lanesOrWidth: '64B SQE / 16B CQE',
     medium: 'software-ipc',

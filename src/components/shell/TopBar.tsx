@@ -345,8 +345,8 @@ export function TopBar({
               type="button"
               data-topbar-mode="pipeline"
               aria-pressed={viewMode === 'pipeline'}
-              aria-label="2D Matrix"
-              title="Makeover A: 2D Stack × I/O Matrix — Aligned Software, Silicon/DRAM & OOB Swimlanes"
+              aria-label="2D Studio"
+              title="2D Studio: One-Shot Semantic Zoom System Overview, Sub-Component Matrix & Live FTL/GC Lab"
               onClick={() => onViewModeChange('pipeline')}
               className={`inline-flex h-full cursor-pointer items-center gap-0.5 whitespace-nowrap rounded-md px-1.5 text-[11px] font-semibold transition-all sm:gap-1 sm:px-2 ${
                 viewMode === 'pipeline'
@@ -356,7 +356,7 @@ export function TopBar({
             >
               <Workflow className="h-3 w-3 shrink-0" />
               <span>
-                2D<span className="hidden lg:inline"> Matrix</span>
+                2D<span className="hidden lg:inline"> Studio</span>
               </span>
             </button>
             <button
@@ -584,13 +584,13 @@ export function TopBar({
                     [
                       {
                         mode: 'pipeline' as const,
-                        label: '2D Stack × I/O Matrix',
+                        label: '2D Studio',
                         badge: 'Default',
                         icon: <Workflow className="h-3.5 w-3.5" />,
                       },
                       {
                         mode: 'iso' as const,
-                        label: '3D Hardware Bench',
+                        label: '3D Bench',
                         badge: 'Dual-Deck',
                         icon: <Box className="h-3.5 w-3.5" />,
                       },
