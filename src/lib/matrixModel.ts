@@ -373,10 +373,25 @@ function resolveSubGroup(
       return { label: 'OS Kernel & Drivers', rank: 3 };
     }
     if (colKey === 'fabricCol') {
-      if (/virtualization|sriov|pasid|ats/i.test(`${entity.category} ${entity.id}`)) {
-        return { label: 'Virtualization & Address Translation', rank: 1 };
+      const cat = entity.category.trim().toLowerCase();
+      if (cat === 'phy-layer') {
+        return { label: 'PHY & 64 GT/s Lanes', rank: 0 };
       }
-      return { label: 'TLP, Flit & Link Protocol', rank: 0 };
+      if (
+        cat === 'phy-retimer' ||
+        cat === 'fabric-switch' ||
+        cat === 'security-policy'
+      ) {
+        return { label: 'Retimer & Switch Fabric', rank: 1 };
+      }
+      if (
+        cat === 'physical-connector' ||
+        cat === 'transport-engine' ||
+        cat === 'management-store'
+      ) {
+        return { label: 'EDSFF / Card-Edge Slot', rank: 2 };
+      }
+      return { label: 'Endpoint TLP, DLLP & Virt', rank: 3 };
     }
     if (colKey === 'deviceCol') {
       if (
@@ -407,7 +422,11 @@ function resolveSubGroup(
       return { label: 'CPU Cores & Cache Hierarchy', rank: 0 };
     }
     if (colKey === 'fabricCol') {
-      return { label: 'Switch, Retimers & Slot PHY', rank: 0 };
+      const cat = entity.category.trim().toLowerCase();
+      if (cat === 'phy-layer') return { label: 'PHY & 64 GT/s Lanes', rank: 0 };
+      if (cat === 'physical-connector') return { label: 'EDSFF / Card-Edge Slot', rank: 2 };
+      if (cat === 'endpoint-interface') return { label: 'Endpoint TLP, DLLP & Virt', rank: 3 };
+      return { label: 'Retimer & Switch Fabric', rank: 1 };
     }
     if (colKey === 'deviceCol') {
       if (/memory/i.test(entity.category)) {
@@ -683,8 +702,8 @@ export function buildStackMatrixModel(params: BuildStackMatrixParams): StackMatr
       key: 'hostCol',
       index: 0,
       stepNumber: '1',
-      title: hostRoot?.shortLabel || 'Host Platform',
-      subtitle: 'Apps · OS/Bypass · CPU & DDR5',
+      title: 'Host / OS Server',
+      subtitle: 'Tenancy · User · Kernel · Silicon',
       accentColor: COL_ACCENTS.hostCol,
       primaryRootId: hostRoot?.id ?? null,
     },
@@ -692,8 +711,8 @@ export function buildStackMatrixModel(params: BuildStackMatrixParams): StackMatr
       key: 'fabricCol',
       index: 1,
       stepNumber: '2',
-      title: fabricRoot?.shortLabel || 'Interconnect Fabric',
-      subtitle: 'Protocol Flits · Switch · Slot',
+      title: 'PCIe 6.0 Interconnect',
+      subtitle: 'PHY → Retimer → Slot → EP',
       accentColor: COL_ACCENTS.fabricCol,
       primaryRootId: fabricRoot?.id ?? null,
     },

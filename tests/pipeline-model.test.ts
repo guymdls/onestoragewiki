@@ -1375,9 +1375,11 @@ describe('domain-agnosticism and hygiene guards', () => {
     expect(canvasHtml).toContain('data-pipeline-nand-toggle="true"');
     expect(canvasHtml).toContain('data-pipeline-sideband-toggle="true"');
     expect((canvasHtml.match(/data-reset-view-button="true"/g) ?? []).length).toBe(1);
-    // Strip valid CPU cache hardware metrics (e.g. "2 MiB L2/Core") before asserting zero L1-L4 hierarchy level badges
-    const canvasWithoutCpuCacheMetric = canvasHtml.replace(/\bL[1-3]\/Core\b/g, '');
-    expect(canvasWithoutCpuCacheMetric).not.toMatch(/\bL[1-4]\b/);
+    // Strip HTML title tooltips (raw registry CPU cache summaries) and valid CPU cache metrics before asserting zero L1-L4 badges
+    const canvasWithoutTooltipsAndCache = canvasHtml
+      .replace(/title="[^"]*"/g, '')
+      .replace(/\bL[1-3]\/Core\b/g, '');
+    expect(canvasWithoutTooltipsAndCache).not.toMatch(/\bL[1-4]\b/);
 
     // 7. Makeover A (4x3 Stack x I/O Matrix) & Makeover B (SyncedStackDeck) layout & cross-deck anchor sync
     const matrixModel = buildStackMatrixModel({
@@ -2040,9 +2042,29 @@ describe('domain-agnosticism and hygiene guards', () => {
       }),
     );
     expect(overviewHtml).toContain('data-oneshot-overview="true"');
+    expect(overviewHtml).toContain('host-os-cutaway.png');
+    expect(overviewHtml).toContain('pcie-link-cutaway.png');
+    expect(overviewHtml).toContain('controller-soc-cutaway.png');
+    expect(overviewHtml).toContain('nand-state-');
+    expect(overviewHtml).toContain('data-oneshot-subtier="host-tenancy"');
+    expect(overviewHtml).toContain('data-oneshot-subtier="host-user"');
+    expect(overviewHtml).toContain('data-oneshot-subtier="host-kernel"');
+    expect(overviewHtml).toContain('data-oneshot-subtier="host-hw"');
+    expect(overviewHtml).toContain('data-oneshot-subtier="pcie-phy"');
+    expect(overviewHtml).toContain('data-oneshot-subtier="pcie-retimer"');
+    expect(overviewHtml).toContain('data-oneshot-subtier="pcie-slot"');
+    expect(overviewHtml).toContain('data-oneshot-subtier="pcie-endpoint"');
+    expect(overviewHtml).toContain('data-oneshot-subtier="ctrl-fe"');
+    expect(overviewHtml).toContain('data-oneshot-subtier="ctrl-ftl"');
+    expect(overviewHtml).toContain('data-oneshot-subtier="ctrl-dram-sec"');
+    expect(overviewHtml).toContain('data-oneshot-subtier="ctrl-be"');
+    expect(overviewHtml).toContain('data-oneshot-subtier="media-silicon-hierarchy"');
     expect(overviewHtml).toContain('data-oneshot-ftl-heartbeat="true"');
     expect(overviewHtml).toContain('data-pipeline-nand-toggle="true"');
     expect(overviewHtml).toContain('data-pipeline-sideband-toggle="true"');
+    expect(
+      overviewHtml.replace(/title="[^"]*"/g, '').replace(/\bL[1-3]\/Core\b/g, ''),
+    ).not.toMatch(/\bL[1-4]\b/);
 
     const labHtml = renderToStaticMarkup(
       React.createElement(FtlGcLiveStudio, {

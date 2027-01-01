@@ -350,9 +350,9 @@ function buildRandWriteGcTick(tick: number): TrafficTickSnapshot {
       gcMode: 'standard',
       gcStage: 'relocate-valid',
       packets: [
-        { id: 'rw3-rd', badge: 'GC RD P1,3,5,7', plane: 'gc', fromCol: 3, toCol: 2, phaseOffset: 0.0, color: '#F59E0B' },
+        { id: 'rw3-rd', badge: 'GC P1,3,5,7', plane: 'gc', fromCol: 3, toCol: 2, phaseOffset: 0.0, color: '#F59E0B' },
         { id: 'rw3-wr', badge: 'GC REWRITE', plane: 'gc', fromCol: 2, toCol: 3, phaseOffset: 0.45, color: '#D97706' },
-        { id: 'rw3-h', badge: 'WR SQE 64B', plane: 'data', fromCol: 0, toCol: 1, phaseOffset: 0.25, color: '#2563EB' },
+        { id: 'rw3-h', badge: 'SQE 64B', plane: 'data', fromCol: 0, toCol: 1, phaseOffset: 0.25, color: '#2563EB' },
       ],
       activePacketAnatomy: {
         headerTitle: 'Internal GC Relocation Copyback',

@@ -1979,6 +1979,7 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
               oobCollapsed={oobCollapsed}
               onToggleOobCollapsed={() => setOobCollapsed((v) => !v)}
               onFocusColumn={handleFocusColumn}
+              onSelectEntity={(id) => onSelectEntity(id)}
               onOpenLab={() => setLodView('lab')}
               onOpenNandCutaway={() => {
                 const mediaCellId = model.cells.find(
@@ -2130,6 +2131,7 @@ export const StackPipelineCanvas: React.FC<StackPipelineCanvasProps> = ({
             oobCollapsed={oobCollapsed}
             onToggleOobCollapsed={() => setOobCollapsed((v) => !v)}
             onFocusColumn={handleFocusColumn}
+            onSelectEntity={(id) => onSelectEntity(id)}
             onOpenLab={() => setLodView('lab')}
             onOpenNandCutaway={() => {
               const mediaCellId = model.cells.find(
